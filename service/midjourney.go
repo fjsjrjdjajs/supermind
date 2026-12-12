@@ -328,11 +328,12 @@ func ConvertSimpleChangeParams(content string) *dto.MidjourneyRequest {
 	if len(action) < 2 {
 		return nil
 	}
-	if action[0] == 'u' {
+	switch action[0] {
+	case 'u':
 		changeParams.Action = "UPSCALE"
-	} else if action[0] == 'v' {
+	case 'v':
 		changeParams.Action = "VARIATION"
-	} else {
+	default:
 		return nil
 	}
 
