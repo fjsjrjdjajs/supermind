@@ -103,6 +103,9 @@ func Distribute() func(c *gin.Context) {
 						usingGroup = playgroundRequest.Group
 					}
 					common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
+					// Retries and the group rate limit read the token group: it must be the group
+					// just checked, not another "group" key of the same body.
+					common.SetContextKey(c, constant.ContextKeyTokenGroup, usingGroup)
 				}
 			}
 		}
@@ -482,6 +485,8 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		relayMode := relayconstant.RelayModeVideoSubmit
 		c.Set("relay_mode", relayMode)
 		shouldSelectChannel = false
+		// A remix runs the model of the video it remixes, so a token's model limit applies to that model.
+		modelRequest.Model = getTaskOriginModelName(c, "video_id")
 	} else if strings.Contains(c.Request.URL.Path, "/v1/videos") {
 		//curl https://api.openai.com/v1/videos \
 		//  -H "Authorization: Bearer $OPENAI_API_KEY" \
@@ -502,7 +507,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		case http.MethodGet:
 			relayMode = relayconstant.RelayModeVideoFetchByID
 			shouldSelectChannel = false
-			modelRequest.Model = getTaskOriginModelName(c)
+			modelRequest.Model = getTaskOriginModelName(c, "task_id")
 		}
 		c.Set("relay_mode", relayMode)
 	} else if strings.Contains(c.Request.URL.Path, "/v1/video/generations") {
@@ -518,7 +523,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		case http.MethodGet:
 			relayMode = relayconstant.RelayModeVideoFetchByID
 			shouldSelectChannel = false
-			modelRequest.Model = getTaskOriginModelName(c)
+			modelRequest.Model = getTaskOriginModelName(c, "task_id")
 		}
 		if _, ok := c.Get("relay_mode"); !ok {
 			c.Set("relay_mode", relayMode)
@@ -601,7 +606,6 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		}
 		modelRequest.Model = req.Model
 		modelRequest.Group = req.Group
-		common.SetContextKey(c, constant.ContextKeyTokenGroup, modelRequest.Group)
 	}
 
 	return &modelRequest, shouldSelectChannel, nil
@@ -624,13 +628,14 @@ func TokenModelLimitAllows(limit map[string]bool, model string) bool {
 // Fix #4834: GET /v1/video/generations/:task_id and /v1/video/:task_id did not previously parse model.
 // When the token enabled its available-model restriction, modelLimitEnable incorrectly reported
 // "This token has no access to model" because modelRequest.Model was empty.
+// A video remix (/v1/videos/:video_id/remix) reads its model the same way.
 // Fill OriginModelName from the stored task so validation uses the correct model.
-func getTaskOriginModelName(c *gin.Context) string {
+func getTaskOriginModelName(c *gin.Context, taskIDParam string) string {
 	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		return ""
 	}
 
-	taskId := c.Param("task_id")
+	taskId := c.Param(taskIDParam)
 	if taskId == "" {
 		return ""
 	}

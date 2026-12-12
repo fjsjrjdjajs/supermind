@@ -558,6 +558,7 @@ func TestPlaygroundGroupFollowsUserGroupRules(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		group     string
+		extra     string
 		forbidden bool
 		usingWant string
 	}{
@@ -566,13 +567,19 @@ func TestPlaygroundGroupFollowsUserGroupRules(t *testing.T) {
 		{name: "globally usable group", group: "default", usingWant: "default"},
 		{name: "the user's own group", group: "free", usingWant: "free"},
 		{name: "no group uses the user's group", group: "", usingWant: "free"},
+		// The check reads the last of repeated keys; retries and rate limits must use that group too.
+		{name: "refused group before an allowed duplicate", group: "premium", extra: `,"group":"default"`, usingWant: "default"},
+		{name: "refused group before an allowed letter-case variant", group: "premium", extra: `,"Group":"default"`, usingWant: "default"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()
+			var tokenGroup string
 			router.POST("/pg/chat/completions", func(c *gin.Context) {
 				common.SetContextKey(c, constant.ContextKeyUserGroup, "free")
+				c.Next()
+				tokenGroup = common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
 			}, Distribute())
-			body := `{"model":"playground-model","group":"` + tc.group + `","messages":[{"role":"user","content":"hi"}]}`
+			body := `{"model":"playground-model","group":"` + tc.group + `"` + tc.extra + `,"messages":[{"role":"user","content":"hi"}]}`
 			request := httptest.NewRequest(http.MethodPost, "/pg/chat/completions", strings.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("Accept-Language", "en")
@@ -586,6 +593,7 @@ func TestPlaygroundGroupFollowsUserGroupRules(t *testing.T) {
 			// No channel serves the model; the error names the group selection used.
 			assert.Equal(t, http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
 			assert.Contains(t, recorder.Body.String(), "under group "+tc.usingWant)
+			assert.Equal(t, tc.usingWant, tokenGroup)
 		})
 	}
 }

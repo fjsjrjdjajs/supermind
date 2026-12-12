@@ -445,6 +445,48 @@ func TestDistributeOriginTaskPinKeepsTokenModelLimitAndGroup(t *testing.T) {
 	}
 }
 
+// A remix names no model; it runs the model of the video it remixes, so a
+// token's model limit is checked against that model instead of refusing every
+// remix of a model-limited token.
+func TestDistributeChecksRemixAgainstTheRemixedVideosModel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		tokenModels map[string]bool
+		videoID     string
+		wantStatus  int
+	}{
+		{name: "model the token allows", tokenModels: map[string]bool{"sora-2": true}, videoID: "video-1"},
+		{name: "model the token does not allow", tokenModels: map[string]bool{"other-model": true}, videoID: "video-1", wantStatus: http.StatusForbidden},
+		{name: "video of another user", tokenModels: map[string]bool{"sora-2": true}, videoID: "video-2", wantStatus: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, appI18n.Init())
+			setupOriginTaskDB(t)
+			require.NoError(t, model.DB.Create(&model.Task{TaskID: "video-1", UserId: 7, Properties: model.Properties{OriginModelName: "sora-2"}}).Error)
+			require.NoError(t, model.DB.Create(&model.Task{TaskID: "video-2", UserId: 8, Properties: model.Properties{OriginModelName: "sora-2"}}).Error)
+
+			recorder := httptest.NewRecorder()
+			router := gin.New()
+			reached := false
+			router.POST("/v1/videos/:video_id/remix", func(c *gin.Context) {
+				c.Set("id", 7)
+				common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+				common.SetContextKey(c, constant.ContextKeyTokenModelLimit, tc.tokenModels)
+			}, Distribute(), func(c *gin.Context) { reached = true })
+			request := httptest.NewRequest(http.MethodPost, "/v1/videos/"+tc.videoID+"/remix", strings.NewReader(`{"prompt":"again"}`))
+			request.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(recorder, request)
+
+			if tc.wantStatus != 0 {
+				assert.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
+				assert.False(t, reached)
+				return
+			}
+			assert.True(t, reached, recorder.Body.String())
+		})
+	}
+}
+
 func TestDistributeTokenPinBeatsOriginPin(t *testing.T) {
 	require.NoError(t, appI18n.Init())
 	setupOriginTaskDB(t)
