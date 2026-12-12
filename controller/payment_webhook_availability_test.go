@@ -540,8 +540,7 @@ func TestEpayCallbackRejectsPaidAmountThatDiffersFromOrder(t *testing.T) {
 }
 
 // Epay is sent the order amount rounded the way the callback check rounds it, so a payment of
-// exactly what the gateway asked for completes. A subscription plan priced in USD is charged in
-// the gateway's currency through the Price setting, as wallet top-ups are.
+// exactly what the gateway asked for completes.
 func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	for _, money := range []float64{6.935, 1.005, 2.675, 0.125, 73} {
 		assert.True(t, epayPaidAmountMatches(epayMoney(money), money), "%v sent as %s", money, epayMoney(money))
@@ -552,11 +551,9 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
 	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
 	operation_setting.EpayKey = "test-key"
-	originalPrice := operation_setting.Price
-	t.Cleanup(func() { operation_setting.Price = originalPrice })
-	operation_setting.Price = 7.3
 	// Plans are cached by id, so this one must not reuse the id of a plan another test cached.
-	require.NoError(t, db.Create(&model.SubscriptionPlan{Id: 20, Title: "Monthly", PriceAmount: 20, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true}).Error)
+	// strconv rounds 6.935 down to "6.93", which the callback check, rounding half up, refused.
+	require.NoError(t, db.Create(&model.SubscriptionPlan{Id: 20, Title: "Monthly", PriceAmount: 6.935, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true}).Error)
 	user := model.User{Username: "epay-subscriber", Status: common.UserStatusEnabled, AffCode: "epay-subscriber-aff"}
 	require.NoError(t, db.Create(&user).Error)
 
@@ -570,7 +567,7 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 		Data map[string]string `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response), recorder.Body.String())
-	assert.Equal(t, "146.00", response.Data["money"])
+	assert.Equal(t, "6.94", response.Data["money"])
 	tradeNo := response.Data["out_trade_no"]
 	require.NotEmpty(t, tradeNo, recorder.Body.String())
 
@@ -590,9 +587,9 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 		SubscriptionEpayNotify(ctx)
 		return recorder.Body.String()
 	}
-	assert.Equal(t, "fail", notify("20.00"), "the plan's USD price paid in the gateway currency")
+	assert.Equal(t, "fail", notify("6.93"), "less than the order amount")
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
-	assert.Equal(t, "success", notify("146.00"))
+	assert.Equal(t, "success", notify("6.94"))
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
 }
 
@@ -1386,6 +1383,23 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 	gotStatus, gotQuota = orderState("WAFFO-closed")
 	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
 	assert.Equal(t, 2*orderCredit, gotQuota)
+
+	// Without a configured merchant id the notification is still bound to the order's amount
+	// and currency, and a matching payment is credited.
+	setting.WaffoMerchantId = ""
+	require.NoError(t, db.Create(&model.TopUp{UserId: user.Id, Amount: 10, Money: 10, TradeNo: "WAFFO-no-merchant", PaymentMethod: model.PaymentMethodWaffo, PaymentProvider: model.PaymentProviderWaffo, Status: common.TopUpStatusPending, CreateTime: now}).Error)
+	assert.JSONEq(t, `{"message":"failed"}`, send(waffocore.PaymentNotificationResult{
+		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "0.01", OrderCurrency: "USD",
+	}))
+	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
+	assert.Equal(t, common.TopUpStatusPending, gotStatus)
+	assert.Equal(t, 2*orderCredit, gotQuota)
+	assert.JSONEq(t, `{"message":"success"}`, send(waffocore.PaymentNotificationResult{
+		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "10.00", OrderCurrency: "USD",
+	}))
+	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
+	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
+	assert.Equal(t, 3*orderCredit, gotQuota)
 }
 
 // When the Waffo checkout cannot be started the order is marked failed, but only while it is still
