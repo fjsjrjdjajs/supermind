@@ -8,13 +8,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// defaultTrustedProxyCIDRs trusts only proxies on the same host. Private
+// ranges are not trusted by default: Docker's published ports and other
+// hosts on the network reach the server from them, and trusting them would
+// let any such client set its own address in X-Forwarded-For.
 var defaultTrustedProxyCIDRs = []string{
 	"127.0.0.0/8",
 	"::1",
-	"10.0.0.0/8",
-	"172.16.0.0/12",
-	"192.168.0.0/16",
-	"fc00::/7",
 }
 
 // ResolveTrustedProxies parses TRUSTED_PROXIES without applying it to an
