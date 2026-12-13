@@ -28,6 +28,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -52,21 +53,54 @@ export function AdminStep({ form, rootInitialized }: AdminStepProps) {
     name: 'confirmPassword',
   })
 
+  const setupTokenField = (
+    <FormField
+      control={form.control}
+      name='setup_token'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Setup token')}</FormLabel>
+          <FormControl>
+            <Input
+              {...field}
+              autoComplete='off'
+              spellCheck={false}
+              onChange={(event) => {
+                form.clearErrors('setup_token')
+                field.onChange(event)
+              }}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'The server prints the setup link with this token in its log at startup. SETUP_TOKEN sets it instead.'
+            )}
+          </FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  )
+
   if (rootInitialized) {
     return (
-      <Alert tone='info'>
-        <ShieldCheckIcon aria-hidden='true' />
-        <AlertDescription>
-          {t(
-            'The administrator account is already initialized. You can keep your existing credentials and continue to the next step.'
-          )}
-        </AlertDescription>
-      </Alert>
+      <div className='grid gap-4'>
+        {setupTokenField}
+        <Alert tone='info'>
+          <ShieldCheckIcon aria-hidden='true' />
+          <AlertDescription>
+            {t(
+              'The administrator account is already initialized. You can keep your existing credentials and continue to the next step.'
+            )}
+          </AlertDescription>
+        </Alert>
+      </div>
     )
   }
 
   return (
     <div className='grid gap-4'>
+      {setupTokenField}
       <FormField
         control={form.control}
         name='username'

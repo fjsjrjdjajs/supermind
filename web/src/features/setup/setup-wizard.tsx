@@ -68,12 +68,18 @@ const STEPS = [
 ]
 
 const DEFAULT_FORM_VALUES: SetupFormValues = {
+  setup_token: '',
   username: '',
   password: '',
   confirmPassword: '',
 }
 
-export function SetupWizard() {
+interface SetupWizardProps {
+  // Prefills the setup token from the link the server prints at startup.
+  setupToken?: string
+}
+
+export function SetupWizard({ setupToken }: SetupWizardProps = {}) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -83,7 +89,10 @@ export function SetupWizard() {
   const [setupStatus, setSetupStatus] = useState<SetupStatus | undefined>()
 
   const form = useForm<SetupFormValues>({
-    defaultValues: DEFAULT_FORM_VALUES,
+    defaultValues: {
+      ...DEFAULT_FORM_VALUES,
+      setup_token: setupToken?.trim() ?? '',
+    },
     mode: 'onChange',
   })
 
@@ -183,14 +192,22 @@ export function SetupWizard() {
   }, [currentStep, setupStatus, form, watchedValues])
 
   const validateAdminStep = () => {
-    if (setupStatus?.root_init) return true
+    let valid = true
+    if (!form.getValues('setup_token').trim()) {
+      form.setError('setup_token', {
+        type: 'manual',
+        message: t('Enter the setup token.'),
+      })
+      valid = false
+    }
+
+    if (setupStatus?.root_init) return valid
 
     const usernameValidation = validateSetupUsername(form.getValues('username'))
     const password = form.getValues('password')
     const confirmPassword = form.getValues('confirmPassword')
 
     // Report every invalid field at once, not one per click.
-    let valid = true
     if (usernameValidation !== true) {
       form.setError('username', {
         type: 'manual',
@@ -233,7 +250,11 @@ export function SetupWizard() {
     submitLockRef.current = true
 
     // An initialized root account must not have its credentials re-sent.
-    mutation.mutate(setupStatus?.root_init ? {} : { ...form.getValues() }, {
+    const { setup_token, ...account } = form.getValues()
+    const payload = setupStatus?.root_init
+      ? { setup_token: setup_token.trim() }
+      : { ...account, setup_token: setup_token.trim() }
+    mutation.mutate(payload, {
       onSettled: (response) => {
         // Keep the lock after success: the page redirects shortly.
         if (!response?.success) submitLockRef.current = false

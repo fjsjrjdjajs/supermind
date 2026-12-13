@@ -1,6 +1,9 @@
 package controller
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,29 @@ type SetupRequest struct {
 	Password        string `json:"password"`
 	ConfirmPassword string `json:"confirmPassword"`
 	DemoSiteEnabled bool   `json:"DemoSiteEnabled"`
+	SetupToken      string `json:"setup_token"`
+}
+
+// setupToken authorizes the first-run setup. Whoever submits the setup first
+// becomes the root administrator, so the setup must come from someone who can
+// read the server's environment or its log, not from whoever reaches the port.
+var setupToken string
+
+// InitSetupToken prepares the token POST /api/setup requires while the system
+// is not initialized: SETUP_TOKEN when set, otherwise a random token written to
+// the server log. Nodes of a multi-node deployment each log their own token
+// unless SETUP_TOKEN gives them one.
+func InitSetupToken() {
+	if setupCompleted() {
+		return
+	}
+	setupToken = strings.TrimSpace(os.Getenv("SETUP_TOKEN"))
+	if setupToken != "" {
+		common.SysLog(common.LogText("system is not initialized: the setup page asks for the token set in SETUP_TOKEN"))
+		return
+	}
+	setupToken = rand.Text()
+	common.SysLog(common.LogText("system is not initialized: open /setup?setup_token=%s to create the administrator account; the token stops working once setup is complete", setupToken))
 }
 
 // setupCompleted reports an initialized system. Another node may have run the
@@ -76,6 +102,10 @@ func PostSetup(c *gin.Context) {
 	err := c.ShouldBindJSON(&req)
 	if err != nil {
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if setupToken == "" || subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.SetupToken)), []byte(setupToken)) != 1 {
+		common.ApiErrorT(c, "Invalid setup token. Find it in the server log or in SETUP_TOKEN.")
 		return
 	}
 

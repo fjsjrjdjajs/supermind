@@ -35,21 +35,22 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('sends one setup request when Initialize system is double-clicked', async () => {
+function renderWizard({
+  rootInit = false,
+  setupToken,
+}: { rootInit?: boolean; setupToken?: string } = {}) {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
-      data: { status: false, root_init: false, database_type: 'sqlite' },
+      data: { status: false, root_init: rootInit, database_type: 'sqlite' },
     },
   })
-  const post = vi
-    .spyOn(api, 'post')
-    .mockReturnValue(new Promise(() => undefined))
   const router = createRouter({
-    routeTree: createRootRoute({ component: SetupWizard }),
+    routeTree: createRootRoute({
+      component: () => <SetupWizard setupToken={setupToken} />,
+    }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
-  const user = userEvent.setup()
   render(
     <QueryClientProvider client={new QueryClient()}>
       <ThemeProvider>
@@ -57,6 +58,14 @@ it('sends one setup request when Initialize system is double-clicked', async () 
       </ThemeProvider>
     </QueryClientProvider>
   )
+}
+
+it('sends one setup request when Initialize system is double-clicked', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockReturnValue(new Promise(() => undefined))
+  renderWizard({ setupToken: 'printed-token' })
+  const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'Next' }))
   await user.type(
     screen.getByRole('textbox', { name: 'Administrator username' }),
@@ -72,27 +81,17 @@ it('sends one setup request when Initialize system is double-clicked', async () 
 
   await waitFor(() => expect(post).toHaveBeenCalled())
   expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenCalledWith('/api/setup', {
+    setup_token: 'printed-token',
+    username: 'root',
+    password: 'Forest7!Lake',
+    confirmPassword: 'Forest7!Lake',
+  })
 })
 
 it('the administrator step reports the username and the password together', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: {
-      success: true,
-      data: { status: false, root_init: false, database_type: 'sqlite' },
-    },
-  })
-  const router = createRouter({
-    routeTree: createRootRoute({ component: SetupWizard }),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
-  })
+  renderWizard({ setupToken: 'printed-token' })
   const user = userEvent.setup()
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <RouterProvider router={router} />
-      </ThemeProvider>
-    </QueryClientProvider>
-  )
   await user.click(await screen.findByRole('button', { name: 'Next' }))
   await user.click(screen.getByRole('button', { name: 'Next' }))
 
@@ -102,4 +101,46 @@ it('the administrator step reports the username and the password together', asyn
   expect(
     screen.getByText('Password must contain between 8 and 128 characters.')
   ).toBeVisible()
+})
+
+it('the administrator step requires the setup token', async () => {
+  renderWizard()
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Next' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Administrator username' }),
+    'root'
+  )
+  await user.type(screen.getByLabelText('Password'), 'Forest7!Lake')
+  await user.type(screen.getByLabelText('Confirm password'), 'Forest7!Lake')
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+
+  expect(screen.getByRole('textbox', { name: 'Setup token' })).toHaveAttribute(
+    'aria-invalid',
+    'true'
+  )
+  expect(screen.getByText('Enter the setup token.')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Initialize system' })
+  ).not.toBeInTheDocument()
+})
+
+it('an initialized administrator sends only the setup token', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockReturnValue(new Promise(() => undefined))
+  renderWizard({ rootInit: true })
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Next' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Setup token' }),
+    '  typed-token  '
+  )
+  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await user.click(screen.getByRole('button', { name: 'Initialize system' }))
+
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  expect(post).toHaveBeenCalledWith('/api/setup', {
+    setup_token: 'typed-token',
+  })
 })

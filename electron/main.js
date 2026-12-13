@@ -6,6 +6,10 @@ const fs = require('fs');
 
 let mainWindow;
 let mainWindowURL;
+// The packaged backend requires this per-launch token to create the first
+// administrator; the window opens the setup page with it while setup is open.
+let setupToken;
+let setupPending = false;
 let serverProcess;
 let tray = null;
 let serverErrorLogs = [];
@@ -249,9 +253,11 @@ function windowURL(serverAddress, backendPort, loadPort) {
   return `http://${hostname}:${loadPort}`;
 }
 
-// Read the server address setting from the started backend. Any failure
-// resolves to an empty address, which keeps the 127.0.0.1 window.
-function readServerAddress(port) {
+// Read the server address setting and the setup state from the started
+// backend. Any failure resolves to an empty address, which keeps the 127.0.0.1
+// window, and to an unknown setup state, which opens the home page.
+function readServerStatus(port) {
+  const unknownStatus = { serverAddress: '', setupPending: false };
   return new Promise((resolve) => {
     const req = http.get({
       hostname: '127.0.0.1', // Same IPv4 address as the startup check
@@ -266,17 +272,20 @@ function readServerAddress(port) {
       });
       res.on('end', () => {
         try {
-          const address = JSON.parse(body)?.data?.server_address;
-          resolve(typeof address === 'string' ? address : '');
+          const data = JSON.parse(body)?.data;
+          resolve({
+            serverAddress: typeof data?.server_address === 'string' ? data.server_address : '',
+            setupPending: data?.setup === false,
+          });
         } catch {
-          resolve('');
+          resolve(unknownStatus);
         }
       });
     });
-    req.on('error', () => resolve(''));
+    req.on('error', () => resolve(unknownStatus));
     req.on('timeout', () => {
       req.destroy();
-      resolve('');
+      resolve(unknownStatus);
     });
   });
 }
@@ -321,12 +330,14 @@ function startServer() {
     // per-launch ready token, which it does once it holds the port itself. The
     // backend answers only to the loopback names, which stops DNS rebinding.
     const readyToken = crypto.randomUUID();
+    setupToken = process.env.SETUP_TOKEN?.trim() || crypto.randomUUID();
     const env = {
       ...process.env,
       HOST: '127.0.0.1',
       PORT: PORT.toString(),
       ALLOWED_HOSTS: '127.0.0.1,localhost',
-      STARTUP_READY_TOKEN: readyToken
+      STARTUP_READY_TOKEN: readyToken,
+      SETUP_TOKEN: setupToken
     };
 
     if (!fs.existsSync(dataDir)) {
@@ -581,7 +592,9 @@ function createWindow() {
   if (!mainWindowURL || (!isDev && !serverProcess)) {
     return;
   }
-  const loadURL = mainWindowURL;
+  const loadURL = setupPending && setupToken
+    ? `${mainWindowURL}/setup?setup_token=${encodeURIComponent(setupToken)}`
+    : mainWindowURL;
 
   mainWindow = new BrowserWindow({
     width: 1080,
@@ -684,7 +697,9 @@ app.whenReady().then(async () => {
   try {
     await startServer();
     const loadPort = process.env.NODE_ENV === 'development' ? DEV_FRONTEND_PORT : PORT;
-    mainWindowURL = windowURL(await readServerAddress(PORT), PORT, loadPort);
+    const status = await readServerStatus(PORT);
+    mainWindowURL = windowURL(status.serverAddress, PORT, loadPort);
+    setupPending = status.setupPending;
     createTray();
     createWindow();
   } catch (err) {

@@ -7522,6 +7522,10 @@
     "New": "New",
     "Turn off the email domain restriction before removing every allowed domain": "Turn off the email domain restriction before removing every allowed domain",
     "Enter at least one allowed domain": "Enter at least one allowed domain",
-    "The client already received part of the stream": "The client already received part of the stream"
+    "The client already received part of the stream": "The client already received part of the stream",
+    "Setup token": "Setup token",
+    "Enter the setup token.": "Enter the setup token.",
+    "The server prints the setup link with this token in its log at startup. SETUP_TOKEN sets it instead.": "The server prints the setup link with this token in its log at startup. SETUP_TOKEN sets it instead.",
+    "Invalid setup token. Find it in the server log or in SETUP_TOKEN.": "Invalid setup token. Find it in the server log or in SETUP_TOKEN."
   }
 }

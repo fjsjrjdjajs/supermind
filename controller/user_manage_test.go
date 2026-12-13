@@ -43,8 +43,17 @@ func TestAccountCreationUsernameLimit(t *testing.T) {
 	}
 }
 
+// useSetupToken sets the token the setup endpoint requires for one test.
+func useSetupToken(t *testing.T, token string) {
+	t.Helper()
+	previous := setupToken
+	setupToken = token
+	t.Cleanup(func() { setupToken = previous })
+}
+
 func TestSetupUsernameLimitCountsCharacters(t *testing.T) {
 	setupManageUserTestDB(t)
+	useSetupToken(t, "test-setup-token")
 	for _, tc := range []struct {
 		length  int
 		message string
@@ -52,7 +61,7 @@ func TestSetupUsernameLimitCountsCharacters(t *testing.T) {
 		{12, "Passwords do not match"},
 		{13, "Username must be 12 characters or fewer"},
 	} {
-		body, err := common.Marshal(SetupRequest{Username: strings.Repeat("я", tc.length), Password: "sample-password"})
+		body, err := common.Marshal(SetupRequest{Username: strings.Repeat("я", tc.length), Password: "sample-password", SetupToken: "test-setup-token"})
 		require.NoError(t, err)
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
@@ -76,6 +85,7 @@ func TestSetupConcurrentSubmissionsInitializeOnce(t *testing.T) {
 	})
 	gin.SetMode(gin.TestMode)
 
+	useSetupToken(t, "test-setup-token")
 	const submissions = 4
 	bodies := make([]string, submissions)
 	var start, done sync.WaitGroup
@@ -84,7 +94,7 @@ func TestSetupConcurrentSubmissionsInitializeOnce(t *testing.T) {
 		done.Go(func() {
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(`{"username":"root","password":"Forest7!Lake","confirmPassword":"Forest7!Lake"}`))
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(`{"username":"root","password":"Forest7!Lake","confirmPassword":"Forest7!Lake","setup_token":"test-setup-token"}`))
 			start.Wait()
 			PostSetup(ctx)
 			bodies[i] = recorder.Body.String()
@@ -107,6 +117,57 @@ func TestSetupConcurrentSubmissionsInitializeOnce(t *testing.T) {
 	require.NoError(t, db.Model(&model.Setup{}).Count(&setups).Error)
 	assert.EqualValues(t, 1, roots)
 	assert.EqualValues(t, 1, setups)
+}
+
+// Whoever submits the first-run setup becomes root, so it takes the token from
+// SETUP_TOKEN or the server log; without it nothing is created.
+func TestSetupRequiresTheSetupToken(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Setup{}))
+	previousSetup, previousOptions := constant.Setup.Load(), common.OptionMap
+	previousDemo := operation_setting.DemoSiteEnabled
+	constant.Setup.Store(false)
+	common.OptionMap = map[string]string{}
+	t.Cleanup(func() {
+		constant.Setup.Store(previousSetup)
+		common.OptionMap = previousOptions
+		operation_setting.DemoSiteEnabled = previousDemo
+	})
+	gin.SetMode(gin.TestMode)
+	useSetupToken(t, "")
+	t.Setenv("SETUP_TOKEN", " operator-chosen-token ")
+	InitSetupToken()
+	assert.Equal(t, "operator-chosen-token", setupToken)
+
+	submit := func(token string) string {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(fmt.Sprintf(`{"username":"root","password":"Forest7!Lake","confirmPassword":"Forest7!Lake","setup_token":%q}`, token)))
+		PostSetup(ctx)
+		return recorder.Body.String()
+	}
+	for _, token := range []string{"", "operator-chosen-tokem", "operator-chosen-token-and-more"} {
+		assert.Contains(t, submit(token), "Invalid setup token")
+	}
+	var roots int64
+	require.NoError(t, db.Model(&model.User{}).Where("role = ?", common.RoleRootUser).Count(&roots).Error)
+	assert.Zero(t, roots)
+	assert.False(t, constant.Setup.Load())
+
+	assert.Contains(t, submit("operator-chosen-token"), `"success":true`)
+	require.NoError(t, db.Model(&model.User{}).Where("role = ?", common.RoleRootUser).Count(&roots).Error)
+	assert.EqualValues(t, 1, roots)
+
+	// Without SETUP_TOKEN each start of an uninitialized system makes a random
+	// token for the log.
+	t.Setenv("SETUP_TOKEN", "")
+	require.NoError(t, db.Where("1 = 1").Delete(&model.Setup{}).Error)
+	constant.Setup.Store(false)
+	InitSetupToken()
+	first := setupToken
+	InitSetupToken()
+	assert.Len(t, first, 26)
+	assert.NotEqual(t, first, setupToken)
 }
 
 // A node started before another node ran the setup has not seen it; the

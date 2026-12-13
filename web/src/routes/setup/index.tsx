@@ -16,11 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { SetupWizard } from '@/features/setup'
 import { getSetupStatus } from '@/features/setup/api'
 
+const searchSchema = z.object({
+  setup_token: z.string().optional().catch(undefined),
+})
+
 export const Route = createFileRoute('/setup/')({
+  validateSearch: searchSchema,
   beforeLoad: async () => {
     const status = await getSetupStatus().catch((error) => {
       if (import.meta.env.DEV) {
@@ -34,5 +40,10 @@ export const Route = createFileRoute('/setup/')({
       throw redirect({ to: '/' })
     }
   },
-  component: SetupWizard,
+  component: SetupPage,
 })
+
+function SetupPage() {
+  const { setup_token } = Route.useSearch()
+  return <SetupWizard setupToken={setup_token} />
+}
