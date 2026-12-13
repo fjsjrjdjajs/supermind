@@ -14,6 +14,7 @@ import (
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
+	"github.com/shopspring/decimal"
 )
 
 type SubscriptionEpayPayRequest struct {
@@ -43,6 +44,13 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		common.ApiErrorT(c, "Payment method does not exist")
+		return
+	}
+	// Plan prices are in USD (every plan is saved with currency USD), while Epay charges in the
+	// gateway's currency: convert with the Price setting, as Epay top-ups do.
+	payMoney := decimal.NewFromFloat(plan.PriceAmount).Mul(decimal.NewFromFloat(operation_setting.Price)).InexactFloat64()
+	if payMoney < 0.01 {
+		common.ApiErrorT(c, "Payment amount is too low")
 		return
 	}
 
@@ -83,7 +91,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
 		PlanId:          plan.Id,
-		Money:           plan.PriceAmount,
+		Money:           payMoney,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
@@ -98,7 +106,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
-		Money:          epayMoney(plan.PriceAmount),
+		Money:          epayMoney(payMoney),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,

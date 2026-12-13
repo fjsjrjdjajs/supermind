@@ -543,7 +543,7 @@ export const STATIC_I18N_KEYS = [
   'e.g. Suitable for light usage',
   'Actual Amount',
   'Plan Price',
-  'Amount the user pays to purchase this plan; the actual currency depends on the payment gateway.',
+  'Amount the user pays for this plan, in USD. Epay converts it to local currency at the rate set in the payment settings.',
   'Plan allowance',
   'Amount the plan includes for each reset period, or for its whole term if it does not reset. 0 means unlimited.',
   '0 means unlimited',
