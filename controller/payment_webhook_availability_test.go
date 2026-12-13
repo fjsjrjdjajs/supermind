@@ -1017,6 +1017,13 @@ func TestStripeExpiryAndFailureEventsOnlyEndOrdersFromTheirOwnSession(t *testing
 	assert.Equal(t, common.TopUpStatusFailed, model.GetTopUpByTradeNo("ref_wait").Status)
 	assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionExpired, event("sub_ref_wait", "expired", map[string]string{stripeOrderMetadataKey: "sub_ref_wait"})))
 	assert.Equal(t, common.TopUpStatusExpired, model.GetSubscriptionOrderByTradeNo("sub_ref_wait").Status)
+
+	// A failure that arrives after the order was paid leaves it paid, and leaves its other fields as they are.
+	require.NoError(t, db.Create(&model.TopUp{UserId: payer.Id, Amount: 10, Money: 10, TradeNo: "ref_paid", PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusSuccess, CreateTime: time.Now().Unix(), CompleteTime: 1234}).Error)
+	assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionAsyncPaymentFailed, event("ref_paid", "complete", map[string]string{stripeOrderMetadataKey: "ref_paid"})))
+	paid := model.GetTopUpByTradeNo("ref_paid")
+	assert.Equal(t, common.TopUpStatusSuccess, paid.Status)
+	assert.EqualValues(t, 1234, paid.CompleteTime)
 	assert.Zero(t, api.callCount())
 }
 
