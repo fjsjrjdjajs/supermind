@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
@@ -97,19 +98,46 @@ func (b *StreamWriteBudget) Deadline(now time.Time, n int) time.Time {
 // streamResponseWriter sets the connection write deadline from its budget
 // before every write. Writers that don't support deadlines (e.g. httptest
 // recorders) are silently ignored.
+// It also records whether the client has received anything other than
+// heartbeat comments, so the relay never retries a stream it has started.
 type streamResponseWriter struct {
 	gin.ResponseWriter
-	budget StreamWriteBudget
+	budget         StreamWriteBudget
+	payloadStarted atomic.Bool
 }
 
 func (w *streamResponseWriter) Write(p []byte) (int, error) {
 	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(p)))
+	if len(p) > 0 && string(p) != pingFrame {
+		w.payloadStarted.Store(true)
+	}
 	return w.ResponseWriter.Write(p)
 }
 
 func (w *streamResponseWriter) WriteString(s string) (int, error) {
 	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(s)))
+	if s != "" && s != pingFrame {
+		w.payloadStarted.Store(true)
+	}
 	return w.ResponseWriter.WriteString(s)
+}
+
+// StreamPayloadStarted reports whether the client already received stream
+// data other than heartbeats. A retry after that point would append a second
+// stream to the one the client is reading.
+func StreamPayloadStarted(c *gin.Context) bool {
+	var writer http.ResponseWriter = c.Writer
+	for writer != nil {
+		if stream, ok := writer.(*streamResponseWriter); ok {
+			return stream.payloadStarted.Load()
+		}
+		unwrapper, ok := writer.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		writer = unwrapper.Unwrap()
+	}
+	return false
 }
 
 // Unwrap lets http.ResponseController reach the connection.

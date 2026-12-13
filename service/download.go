@@ -23,8 +23,9 @@ type WorkerRequest struct {
 	Body    json.RawMessage   `json:"body,omitempty"`
 }
 
-// DoWorkerRequest sends a request through a worker.
-func DoWorkerRequest(req *WorkerRequest) (*http.Response, error) {
+// DoWorkerRequest sends a request through a worker. ctx bounds the whole
+// exchange, so the caller's cancellation or deadline also stops the worker call.
+func DoWorkerRequest(ctx context.Context, req *WorkerRequest) (*http.Response, error) {
 	if !system_setting.EnableWorker() {
 		return nil, fmt.Errorf("worker not enabled")
 	}
@@ -49,7 +50,12 @@ func DoWorkerRequest(req *WorkerRequest) (*http.Response, error) {
 		return nil, fmt.Errorf("failed to marshal worker payload: %v", err)
 	}
 
-	return GetHttpClient().Post(workerUrl, "application/json", bytes.NewBuffer(workerPayload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, workerUrl, bytes.NewReader(workerPayload))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create worker request: %v", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	return GetHttpClient().Do(httpReq)
 }
 
 // DoDownloadRequest fetches a user-supplied URL. ctx should be the client
@@ -61,7 +67,7 @@ func DoDownloadRequest(ctx context.Context, originUrl string, reason ...string) 
 			URL: originUrl,
 			Key: system_setting.WorkerValidKey,
 		}
-		return DoWorkerRequest(req)
+		return DoWorkerRequest(ctx, req)
 	} else {
 		// Validate the target URL before fetching it directly.
 		if err := ValidateSSRFProtectedFetchURL(originUrl); err != nil {

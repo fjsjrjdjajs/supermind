@@ -311,7 +311,7 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			assert.Equal(t, tc.source, RelayErrorSource(tc.err))
-			assert.Equal(t, tc.wantDisable, ShouldDisableChannel(tc.err))
+			assert.Equal(t, tc.wantDisable, ShouldDisableChannel(c, tc.err))
 			assert.Equal(t, tc.wantRetry, DecideRelayRetry(c, tc.err, 1).Action == "retry")
 
 			c.Set("auto_ban", true)
@@ -326,4 +326,33 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 			assert.Equal(t, wantHealth, events[1].Health, "the logged health matches the disable decision")
 		})
 	}
+}
+
+// Upstream validation errors quote client input back. A disable keyword the
+// client's own request contains must not disable the channel for every user,
+// even when the client escaped it in JSON.
+func TestShouldDisableChannelIgnoresKeywordsQuotedFromTheRequest(t *testing.T) {
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
+	echoed := types.WithOpenAIError(types.OpenAIError{Message: "Invalid value: 'Permission denied'. Supported values are: 'system', 'user'.", Type: "invalid_request_error"}, http.StatusBadRequest)
+	for _, tc := range []struct {
+		name        string
+		body        string
+		wantDisable bool
+	}{
+		{name: "keyword sent by the client", body: `{"messages":[{"role":"Permission denied","content":"hi"}]}`, wantDisable: false},
+		{name: "keyword sent with JSON escapes", body: `{"messages":[{"role":"\u0050ermission DENIED","content":"hi"}]}`, wantDisable: false},
+		{name: "keyword only in the upstream answer", body: `{"messages":[{"role":"user","content":"hi"}]}`, wantDisable: true},
+		{name: "non-JSON body without the keyword", body: `model=gpt-image-1`, wantDisable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			storage, err := common.CreateBodyStorage([]byte(tc.body))
+			require.NoError(t, err)
+			c.Set(common.KeyBodyStorage, storage)
+			assert.Equal(t, tc.wantDisable, ShouldDisableChannel(c, echoed))
+		})
+	}
+	assert.True(t, ShouldDisableChannel(nil, echoed), "requests supermind made itself carry no client input")
 }

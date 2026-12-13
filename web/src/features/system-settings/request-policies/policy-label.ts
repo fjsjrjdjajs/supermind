@@ -45,6 +45,8 @@ export function policyLabel(t: TFunction, value: string): string {
     case 'non_retryable_error':
     case 'system_retry_exclusion':
       return t('System retry exclusion')
+    case 'response_already_streamed':
+      return t('The client already received part of the stream')
     case 'status_not_retryable':
       return t('Status is outside the retry rules')
     case 'retry_status_matched':

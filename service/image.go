@@ -67,8 +67,8 @@ func DecodeBase64FileData(base64String string) (string, string, error) {
 }
 
 // GetImageFromUrl returns the image type and base64-encoded data.
-func GetImageFromUrl(url string) (mimeType string, data string, err error) {
-	resp, err := DoDownloadRequest(context.Background(), url)
+func GetImageFromUrl(ctx context.Context, url string) (mimeType string, data string, err error) {
+	resp, err := DoDownloadRequest(ctx, url)
 	if err != nil {
 		return "", "", fmt.Errorf("failed to download image: %w", err)
 	}

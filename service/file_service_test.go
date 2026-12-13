@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -208,6 +210,49 @@ func TestWorkerDownloadMasksSignedURL(t *testing.T) {
 		for _, secret := range []string{"SECRETSIG123", "SECRETTOKEN456"} {
 			assert.NotContains(t, err.Error(), secret)
 		}
+	}
+}
+
+func TestWorkerDownloadStopsWithRequestContext(t *testing.T) {
+	workerReached, release := make(chan struct{}), make(chan struct{})
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(workerReached)
+		// A worker that does not answer, like a target trickling its body.
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	t.Cleanup(worker.Close)
+	t.Cleanup(func() { close(release) })
+	oldWorker := system_setting.WorkerUrl
+	system_setting.WorkerUrl = worker.URL
+	fetchSetting := system_setting.GetFetchSetting()
+	originalFetchSetting := *fetchSetting
+	fetchSetting.EnableSSRFProtection = false
+	t.Cleanup(func() {
+		system_setting.WorkerUrl = oldWorker
+		*fetchSetting = originalFetchSetting
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-workerReached
+		cancel()
+	}()
+	done := make(chan error, 1)
+	go func() {
+		resp, err := DoDownloadRequest(ctx, "https://media.example.com/x.png")
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker download kept running after the client request ended")
 	}
 }
 

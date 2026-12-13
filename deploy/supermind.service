@@ -16,6 +16,9 @@ EnvironmentFile=-/etc/supermind/supermind.env
 ExecStart=/usr/local/bin/supermind --log-dir /var/lib/supermind/logs
 Restart=on-failure
 RestartSec=5
+# Longer than SHUTDOWN_TIMEOUT_SECONDS (default 120) so open streams can finish
+# and pending quota and dashboard data are saved before systemd kills the process.
+TimeoutStopSec=130
 
 [Install]
 WantedBy=multi-user.target

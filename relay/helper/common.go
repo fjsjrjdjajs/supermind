@@ -266,6 +266,9 @@ func StringData(c *gin.Context, str string) error {
 	return FlushWriter(c)
 }
 
+// pingFrame is the SSE comment sent as a heartbeat. It carries no stream data.
+const pingFrame = ": PING\n\n"
+
 func PingData(c *gin.Context) error {
 	if c == nil || c.Writer == nil {
 		return errors.New("context or writer is nil")
@@ -275,7 +278,7 @@ func PingData(c *gin.Context) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	if _, err := c.Writer.Write([]byte(": PING\n\n")); err != nil {
+	if _, err := c.Writer.Write([]byte(pingFrame)); err != nil {
 		return fmt.Errorf("write ping data failed: %w", err)
 	}
 	return FlushWriter(c)

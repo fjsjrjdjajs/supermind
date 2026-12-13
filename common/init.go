@@ -44,6 +44,8 @@ func InitEnv() {
 		} else {
 			SessionSecret = ss
 		}
+	} else {
+		log.Println(LogText("WARNING: SESSION_SECRET is not set; a random secret is used until this process exits. Every restart signs all users out, and nodes of a multi-node deployment reject each other's sessions. Set SESSION_SECRET to a random string."))
 	}
 	if os.Getenv("CRYPTO_SECRET") != "" {
 		CryptoSecret = os.Getenv("CRYPTO_SECRET")

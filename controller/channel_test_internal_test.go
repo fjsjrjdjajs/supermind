@@ -424,6 +424,27 @@ func TestRunChannelTestWorkersHonorsConfiguredConcurrency(t *testing.T) {
 	assert.Equal(t, []int{0, 1, 2, 3, 4}, progress)
 }
 
+func TestRunChannelTestWorkersRecoversAdaptorPanic(t *testing.T) {
+	originalInterval := common.RequestInterval
+	common.RequestInterval = 0
+	t.Cleanup(func() { common.RequestInterval = originalInterval })
+
+	channels := []*model.Channel{
+		{Id: 1, Status: common.ChannelStatusEnabled},
+		{Id: 2, Status: common.ChannelStatusEnabled},
+		{Id: 3, Status: common.ChannelStatusEnabled},
+	}
+	summary := runChannelTestWorkers(context.Background(), channels, 2, func(_ context.Context, channel *model.Channel) channelTestSummary {
+		if channel.Id == 2 {
+			var response map[string]any
+			_ = response["choices"].([]any)[0] // a malformed upstream answer
+		}
+		return channelTestSummary{Tested: 1, Succeeded: 1}
+	}, nil)
+
+	assert.Equal(t, channelTestSummary{Tested: 3, Succeeded: 2, Failed: 1}, summary, "a panicking test counts as failed and the others still run")
+}
+
 func TestRunChannelTestWorkersStopsAfterCancellation(t *testing.T) {
 	originalInterval := common.RequestInterval
 	common.RequestInterval = 0
