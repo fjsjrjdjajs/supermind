@@ -498,11 +498,14 @@ func GetAffCode(c *gin.Context) {
 		return
 	}
 	if user.AffCode == "" {
-		user.AffCode = common.GetRandomString(4)
-		if err := user.Update(false); err != nil {
+		// Write only the new column: saving the row read above would put back
+		// any password or email change that committed in the meantime.
+		affCodeUpdate := model.User{Id: user.Id, AffCode: common.GetRandomString(4)}
+		if err := affCodeUpdate.Update(false); err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		user = &affCodeUpdate
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -1092,6 +1095,10 @@ func ManageUser(c *gin.Context) {
 		manageUserQuota(c, req)
 		return
 	}
+	if req.Id <= 0 {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	user := model.User{
 		Id: req.Id,
 	}
@@ -1106,15 +1113,19 @@ func ManageUser(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to update users of same or higher permission level")
 		return
 	}
+	// The change carries only the column the action sets. Saving the whole row
+	// read above would put back any password, email or profile change that
+	// committed after that read.
+	change := model.User{Id: user.Id}
 	switch req.Action {
 	case "disable":
-		user.Status = common.UserStatusDisabled
+		change.Status = common.UserStatusDisabled
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorT(c, "Cannot disable super administrator user")
 			return
 		}
 	case "enable":
-		user.Status = common.UserStatusEnabled
+		change.Status = common.UserStatusEnabled
 	case "delete":
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorT(c, "Cannot delete super administrator account")
@@ -1156,7 +1167,7 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorT(c, "This user is already an administrator")
 			return
 		}
-		user.Role = common.RoleAdminUser
+		change.Role = common.RoleAdminUser
 	case "demote":
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorT(c, "Cannot demote super administrator user")
@@ -1166,7 +1177,7 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorT(c, "This user is already a common user")
 			return
 		}
-		user.Role = common.RoleCommonUser
+		change.Role = common.RoleCommonUser
 	default:
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -1181,7 +1192,7 @@ func ManageUser(c *gin.Context) {
 		// and a promoted one starts from the admin baseline rather than from overrides an earlier
 		// holder of its id left behind.
 		if err := model.DB.Transaction(func(tx *gorm.DB) error {
-			if err := user.UpdateWithTx(tx, false); err != nil {
+			if err := change.UpdateWithTx(tx, false); err != nil {
 				return err
 			}
 			return authz.ClearUserAuthorizationInTx(tx, user.Id)
@@ -1207,7 +1218,7 @@ func ManageUser(c *gin.Context) {
 			return
 		}
 	} else {
-		if err := user.Update(false); err != nil {
+		if err := change.Update(false); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -1226,8 +1237,8 @@ func ManageUser(c *gin.Context) {
 		"verification_method": authorization.Method,
 	})
 	clearUser := model.User{
-		Role:   user.Role,
-		Status: user.Status,
+		Role:   change.Role,
+		Status: change.Status,
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

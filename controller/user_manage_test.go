@@ -270,6 +270,83 @@ func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T)
 	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
 }
 
+// A handler that reads the user row and later saves it must not put back a
+// password or email change that committed between the read and the save.
+func TestUserWritesKeepChangesCommittedAfterTheRead(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action func(t *testing.T, db *gorm.DB, userID int) *httptest.ResponseRecorder
+		check  func(t *testing.T, updated model.User)
+	}{
+		{
+			name: "admin disables the user",
+			action: func(t *testing.T, db *gorm.DB, userID int) *httptest.ResponseRecorder {
+				identity, proof := manageUserProof(t, db, service.VerificationOperation{Scope: service.VerificationScopeAdminUserManage, Context: fmt.Appendf(nil, `{"user_id":%d,"action":"disable"}`, userID)})
+				return performVerifiedManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"disable"}`, userID), identity, proof)
+			},
+			check: func(t *testing.T, updated model.User) {
+				assert.Equal(t, common.UserStatusDisabled, updated.Status)
+			},
+		},
+		{
+			name: "user reads the invitation code for the first time",
+			action: func(t *testing.T, db *gorm.DB, userID int) *httptest.ResponseRecorder {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodGet, "/api/user/aff", nil)
+				c.Set("id", userID)
+				GetAffCode(c)
+				return recorder
+			},
+			check: func(t *testing.T, updated model.User) {
+				assert.Len(t, updated.AffCode, 4)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupManageUserTestDB(t)
+			gin.SetMode(gin.TestMode)
+			user := model.User{
+				Username: "concurrent-change-user", Password: "old-password-hash", Email: "old@example.com",
+				Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
+			}
+			require.NoError(t, db.Create(&user).Error)
+
+			// The first read of the user's row arms a change made by another
+			// request, as if the user changed both secrets while the handler ran.
+			var changed sync.Once
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:concurrent_change", func(tx *gorm.DB) {
+				if tx.Statement.Table != "users" || tx.Statement.Dest == nil {
+					return
+				}
+				if read, ok := tx.Statement.Dest.(*model.User); !ok || read.Id != user.Id {
+					return
+				}
+				changed.Do(func() {
+					require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Model(&model.User{}).Where("id = ?", user.Id).
+						Updates(map[string]any{"password": "new-password-hash", "email": "new@example.com"}).Error)
+				})
+			}))
+
+			recorder := tc.action(t, db, user.Id)
+			assert.Contains(t, recorder.Body.String(), `"success":true`)
+
+			var updated model.User
+			require.NoError(t, db.First(&updated, user.Id).Error)
+			assert.Equal(t, "new-password-hash", updated.Password)
+			assert.Equal(t, "new@example.com", updated.Email)
+			tc.check(t, updated)
+		})
+	}
+}
+
+func TestManageUserRejectsMissingUserID(t *testing.T) {
+	setupManageUserTestDB(t)
+	recorder := performManageUserRequest(t, `{"action":"enable"}`)
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
+	assert.Contains(t, recorder.Body.String(), "Invalid parameters")
+}
+
 func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	previousMaster := common.IsMasterNode
