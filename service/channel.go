@@ -11,6 +11,8 @@ import (
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+
+	"github.com/gin-gonic/gin"
 )
 
 func formatNotifyType(channelId int, status int) string {
@@ -62,7 +64,10 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 	}
 }
 
-func ShouldDisableChannel(err *types.SuperMindError) bool {
+// ShouldDisableChannel reports whether err should disable the channel that
+// returned it. c is the relay request, or nil for requests supermind made
+// itself, such as channel tests.
+func ShouldDisableChannel(c *gin.Context, err *types.SuperMindError) bool {
 	if !common.AutomaticDisableChannelEnabled {
 		return false
 	}
@@ -87,8 +92,63 @@ func ShouldDisableChannel(err *types.SuperMindError) bool {
 	}
 
 	lowerMessage := strings.ToLower(err.Error())
-	search, _ := AcSearch(lowerMessage, operation_setting.AutomaticDisableKeywords, true)
-	return search
+	_, words := AcSearch(lowerMessage, operation_setting.AutomaticDisableKeywords, false)
+	if len(words) == 0 {
+		return false
+	}
+	// Upstream validation errors quote client input back, such as an invalid
+	// message role. A keyword the client's own request contains therefore says
+	// nothing about the channel, and would let any user disable it for everyone.
+	requestText := clientRequestText(c)
+	for _, word := range words {
+		if !strings.Contains(requestText, strings.ToLower(word)) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientRequestText returns the client's request body in lower case, with JSON
+// string escapes decoded so that an escaped keyword is still found.
+func clientRequestText(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	// Only the stored body: reading c.Request.Body here would consume it.
+	value, _ := c.Get(common.KeyBodyStorage)
+	storage, ok := value.(common.BodyStorage)
+	if !ok {
+		return ""
+	}
+	body, err := storage.Bytes()
+	if err != nil {
+		return ""
+	}
+	var parsed any
+	if common.Unmarshal(body, &parsed) != nil {
+		return strings.ToLower(string(body))
+	}
+	var text strings.Builder
+	appendJSONText(&text, parsed)
+	return strings.ToLower(text.String())
+}
+
+func appendJSONText(text *strings.Builder, value any) {
+	switch typed := value.(type) {
+	case string:
+		text.WriteString(typed)
+		text.WriteByte('\n')
+	case []any:
+		for _, item := range typed {
+			appendJSONText(text, item)
+		}
+	case map[string]any:
+		for key, item := range typed {
+			text.WriteString(key)
+			text.WriteByte('\n')
+			appendJSONText(text, item)
+		}
+	}
 }
 
 func ShouldEnableChannel(newAPIError *types.SuperMindError, status int) bool {
