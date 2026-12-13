@@ -178,6 +178,22 @@ func DeleteUserAccessTokensWithTx(tx *gorm.DB, userID int) (int64, error) {
 	return result.RowsAffected, result.Error
 }
 
+// DeleteOtherUserAccessTokensWithTx revokes a user's personal access tokens
+// after a change to a password or a second factor, as the change already
+// signs out the user's other browser sessions. The token that made the change
+// (an identity bound to pat:<id>) is kept, as the current browser session is.
+// A nil identity, an administrator's change, keeps no token.
+func DeleteOtherUserAccessTokensWithTx(tx *gorm.DB, userID int, identity *AuthSessionIdentity) (int64, error) {
+	query := tx.Where("user_id = ?", userID)
+	if identity != nil {
+		if tokenID, ok := ParseAccessTokenSessionID(identity.SessionID); ok {
+			query = query.Where("id <> ?", tokenID)
+		}
+	}
+	result := query.Delete(&UserAccessToken{})
+	return result.RowsAffected, result.Error
+}
+
 // TouchUserAccessToken records the last use at most once per interval per token.
 func TouchUserAccessToken(id int, ip string, now int64) error {
 	if len(ip) > 64 {

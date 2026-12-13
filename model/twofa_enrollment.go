@@ -103,6 +103,9 @@ func EnableTwoFAEnrollment(identity AuthSessionIdentity, token, code string) err
 		if _, err := IncrementUserAuthVersionWithTx(tx, identity.UserID); err != nil {
 			return err
 		}
+		if _, err := DeleteOtherUserAccessTokensWithTx(tx, identity.UserID, &identity); err != nil {
+			return err
+		}
 		// The confirmation code is consumed too, so it cannot also sign in.
 		return tx.Model(&pending).Updates(map[string]any{"is_enabled": true, "failed_attempts": 0, "locked_until": nil, "last_totp_counter": counter}).Error
 	})

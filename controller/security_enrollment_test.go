@@ -362,6 +362,7 @@ func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 	browser, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "browser")
 	require.NoError(t, err)
 	raw, token := createScopedAccessToken(t, user.Id, 0, "account_security:write", "profile:read")
+	otherRaw, _ := createScopedAccessToken(t, user.Id, 0, "profile:read")
 	router := newAccessTokenTestRouter()
 
 	response := accessTokenRequest(router, http.MethodGet, "/api/verify/methods?scope=2fa.disable", raw, "", "")
@@ -391,6 +392,7 @@ func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
 	assert.Equal(t, http.StatusOK, accessTokenRequest(router, http.MethodGet, "/api/user/self", raw, "", "").Code)
+	assert.Equal(t, http.StatusUnauthorized, accessTokenRequest(router, http.MethodGet, "/api/user/self", otherRaw, "", "").Code, "the user's other tokens are revoked")
 
 	var audits []model.AuditLog
 	require.NoError(t, model.LOG_DB.Where("action IN ?", []string{"user.security_verify", "user.2fa_disable_self"}).Order("id").Find(&audits).Error)
