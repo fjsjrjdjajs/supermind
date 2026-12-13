@@ -114,6 +114,12 @@ func clientRequestText(c *gin.Context) string {
 	if c == nil {
 		return ""
 	}
+	// A failed attempt checks the keywords more than once and every retry
+	// checks them again; the body does not change, so read it once.
+	if cached, ok := c.Get(clientRequestTextKey); ok {
+		text, _ := cached.(string)
+		return text
+	}
 	// Only the stored body: reading c.Request.Body here would consume it.
 	value, _ := c.Get(common.KeyBodyStorage)
 	storage, ok := value.(common.BodyStorage)
@@ -126,12 +132,18 @@ func clientRequestText(c *gin.Context) string {
 	}
 	var parsed any
 	if common.Unmarshal(body, &parsed) != nil {
-		return strings.ToLower(string(body))
+		lowered := strings.ToLower(string(body))
+		c.Set(clientRequestTextKey, lowered)
+		return lowered
 	}
 	var text strings.Builder
 	appendJSONText(&text, parsed)
-	return strings.ToLower(text.String())
+	lowered := strings.ToLower(text.String())
+	c.Set(clientRequestTextKey, lowered)
+	return lowered
 }
+
+const clientRequestTextKey = "client_request_text_lowercase"
 
 func appendJSONText(text *strings.Builder, value any) {
 	switch typed := value.(type) {

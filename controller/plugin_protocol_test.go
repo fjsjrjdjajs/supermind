@@ -1681,7 +1681,7 @@ func TestServeTaskPluginImageProtocolRendersImmediateResultAndInlinesBase64(t *t
 			c, recorder := newImageProtocolTestContext(tc.responseFormat)
 			deps := pluginProtocolTestDeps()
 			downloads := 0
-			deps.downloadImage = func(url string) (string, string, error) {
+			deps.downloadImage = func(_ context.Context, url string) (string, string, error) {
 				downloads++
 				if tc.downloadErr != nil {
 					return "", "", tc.downloadErr
@@ -1832,7 +1832,7 @@ func TestServeTaskPluginImageProtocolAppliesChannelOverrides(t *testing.T) {
 			deps := pluginProtocolTestDeps()
 			downloads, built, polls := 0, 0, 0
 			var finalAdaptor *taskjsplugin.TaskAdaptor
-			deps.downloadImage = func(string) (string, string, error) {
+			deps.downloadImage = func(context.Context, string) (string, string, error) {
 				downloads++
 				return "image/png", "QUFB", nil
 			}
