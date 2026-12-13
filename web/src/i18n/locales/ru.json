@@ -7529,6 +7529,7 @@
     "Invalid setup token. Find it in the server log or in SETUP_TOKEN.": "Неверный токен установки. Он есть в журнале сервера или в SETUP_TOKEN.",
     "Other devices are signed out and your personal access tokens stop working.": "Другие устройства выйдут из аккаунта, а ваши персональные токены доступа перестанут работать.",
     "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.": "Заказы тарифов Stripe завершаются через проверку оплаты Stripe по ID сессии Checkout. Она же отключает продление подписки в Stripe.",
-    "A used redemption code cannot be enabled or disabled": "Использованный код пополнения нельзя включить или отключить"
+    "A used redemption code cannot be enabled or disabled": "Использованный код пополнения нельзя включить или отключить",
+    "The token cache is unavailable, so the token was not changed. Try again later.": "Кэш токенов недоступен, поэтому токен не изменён. Повторите попытку позже."
   }
 }
