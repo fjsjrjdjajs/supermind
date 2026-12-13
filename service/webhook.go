@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,6 +32,9 @@ func generateSignature(secret string, payload []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// webhookTimeout bounds one webhook delivery, from connecting to reading the status.
+const webhookTimeout = 30 * time.Second
+
 // SendWebhookNotify sends a webhook notification.
 func SendWebhookNotify(webhookURL string, secret string, data dto.Notify) error {
 	// Replace placeholders.
@@ -53,6 +57,11 @@ func SendWebhookNotify(webhookURL string, secret string, data dto.Notify) error 
 	if err != nil {
 		return fmt.Errorf("failed to marshal webhook payload: %v", err)
 	}
+
+	// A webhook target is user-configured, so a server that never answers
+	// must not hold this goroutine and its connection indefinitely.
+	ctx, cancel := context.WithTimeout(context.Background(), webhookTimeout)
+	defer cancel()
 
 	// Create the HTTP request.
 	var req *http.Request
@@ -77,7 +86,7 @@ func SendWebhookNotify(webhookURL string, secret string, data dto.Notify) error 
 			workerReq.Headers["Authorization"] = "Bearer " + secret
 		}
 
-		resp, err = DoWorkerRequest(workerReq)
+		resp, err = DoWorkerRequest(ctx, workerReq)
 		if err != nil {
 			return fmt.Errorf("failed to send webhook request through worker: %v", err)
 		}
@@ -93,7 +102,7 @@ func SendWebhookNotify(webhookURL string, secret string, data dto.Notify) error 
 			return fmt.Errorf("request reject: %v", err)
 		}
 
-		req, err = http.NewRequest(http.MethodPost, webhookURL, bytes.NewBuffer(payloadBytes))
+		req, err = http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewBuffer(payloadBytes))
 		if err != nil {
 			return fmt.Errorf("failed to create webhook request: %v", err)
 		}
