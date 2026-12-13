@@ -22,6 +22,7 @@ export interface SetupStatus {
 }
 
 export interface SetupFormValues {
+  setup_token: string
   username: string
   password: string
   confirmPassword: string

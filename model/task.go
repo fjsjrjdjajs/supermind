@@ -117,11 +117,15 @@ type TaskPrivateData struct {
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
 	// The poller reads this billing context to issue refunds or settle the difference.
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" or "subscription".
-	SubscriptionId int                 `json:"subscription_id,omitempty"` // Subscription to credit when refunding.
-	TokenId        int                 `json:"token_id,omitempty"`        // Token to credit when refunding token quota.
-	NodeName       string              `json:"node_name,omitempty"`       // Attribute settlement logs to the submitting node, even if another node polls the task.
-	BillingContext *TaskBillingContext `json:"billing_context,omitempty"` // Snapshot of billing parameters for recalculation during polling.
+	BillingSource  string `json:"billing_source,omitempty"`  // "wallet" or "subscription".
+	SubscriptionId int    `json:"subscription_id,omitempty"` // Subscription to credit when refunding.
+	// SubscriptionQuotaPeriod is the subscription's quota period the task's reservation was counted
+	// in. A refund after a reset closed that period does not credit the new one. Tasks stored before
+	// this field existed read 0, the period every subscription had before the upgrade.
+	SubscriptionQuotaPeriod int64               `json:"subscription_quota_period,omitempty"`
+	TokenId                 int                 `json:"token_id,omitempty"`        // Token to credit when refunding token quota.
+	NodeName                string              `json:"node_name,omitempty"`       // Attribute settlement logs to the submitting node, even if another node polls the task.
+	BillingContext          *TaskBillingContext `json:"billing_context,omitempty"` // Snapshot of billing parameters for recalculation during polling.
 	// ResponsesBackground records that the openai_responses create request
 	// asked for background:true. Every task is durable and survives client
 	// disconnect regardless; this only echoes the protocol-level request

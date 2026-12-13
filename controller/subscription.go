@@ -622,6 +622,13 @@ func AdminCompleteSubscriptionOrder(c *gin.Context) {
 	if !requireManageableUser(c, order.UserId) {
 		return
 	}
+	// A Stripe plan checkout creates a Stripe subscription that renews every cycle while the gateway
+	// grants the plan once. Only AdminVerifyStripePayment, which reads the Checkout Session, can find
+	// that subscription and turn its renewal off before the order completes.
+	if order.PaymentProvider == model.PaymentProviderStripe {
+		common.ApiErrorT(c, "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.")
+		return
+	}
 
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)

@@ -374,6 +374,7 @@ func InitResources() error {
 	}
 
 	model.CheckSetup()
+	controller.InitSetupToken()
 
 	// Initialize options, should after model.InitDB()
 	if common.IsMasterNode {

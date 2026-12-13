@@ -170,9 +170,12 @@ func TestAdminCompleteSubscriptionOrderRequiresAdminAndRespectsRoleHierarchy(t *
 		{UserId: admin.Id, TradeNo: "sub_ref_admin", Status: common.TopUpStatusPending},
 		{UserId: member.Id, TradeNo: "sub_ref_expired", Status: common.TopUpStatusExpired},
 	} {
-		order.PlanId, order.Money, order.PaymentMethod, order.PaymentProvider = plan.Id, 20, model.PaymentMethodStripe, model.PaymentProviderStripe
+		order.PlanId, order.Money, order.PaymentMethod, order.PaymentProvider = plan.Id, 20, "alipay", model.PaymentProviderEpay
 		require.NoError(t, db.Create(&order).Error)
 	}
+	stripeOrder := model.SubscriptionOrder{UserId: member.Id, TradeNo: "sub_ref_stripe", Status: common.TopUpStatusPending,
+		PlanId: plan.Id, Money: 20, PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe}
+	require.NoError(t, db.Create(&stripeOrder).Error)
 
 	router := gin.New()
 	router.Use(middleware.RequestId())
@@ -217,6 +220,11 @@ func TestAdminCompleteSubscriptionOrderRequiresAdminAndRespectsRoleHierarchy(t *
 	_, success, message = complete(admin.Id, "sub_ref_expired")
 	assert.False(t, success)
 	assert.Equal(t, "Order is not pending payment and cannot be completed", message)
+	// Completing a Stripe order here would leave its Stripe subscription renewing every cycle.
+	_, success, message = complete(admin.Id, "sub_ref_stripe")
+	assert.False(t, success)
+	assert.Equal(t, "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.", message)
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_stripe").Status)
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_member").Status)
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_admin").Status)
 	assert.Zero(t, subscriptionsOf(member.Id))
@@ -271,6 +279,40 @@ func TestPurchaseSubscriptionWithBalanceLogsTheChargeAsMoney(t *testing.T) {
 	assert.Equal(t, "Subscription purchased with balance, plan: {{plan}}, payment amount: {{amount}}, charged to the balance: {{charged}}", other.ContentParts[0].Key)
 	assert.Equal(t, map[string]any{"plan": "Monthly", "amount": "2.00", "charged": "＄2.000000"}, other.ContentParts[0].Params)
 	assert.Equal(t, map[string]int{"charged": 1000000}, other.ContentParts[0].Quotas)
+}
+
+// The gateways check the purchase limit before payment, but checkouts started
+// together all pass that check and can all be paid. A paid order must still
+// complete: refusing it would keep the payment pending with no plan and the
+// gateway would retry the callback without end. Purchases not yet paid, such
+// as one from the balance, still stop at the limit.
+func TestPaidSubscriptionOrdersCompletePastThePurchaseLimit(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionOrder{}, &model.TopUp{}))
+	buyer := model.User{Username: "limit-buyer", AffCode: "limit-buyer", Password: "hash", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: 5000000}
+	require.NoError(t, db.Create(&buyer).Error)
+	plan := model.SubscriptionPlan{Title: "Once", PriceAmount: 2, Currency: "USD", Enabled: true, DurationUnit: "month", DurationValue: 1, TotalAmount: 100, MaxPurchasePerUser: 1}
+	require.NoError(t, db.Create(&plan).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	for _, tradeNo := range []string{"sub_ref_limit_first", "sub_ref_limit_second"} {
+		order := model.SubscriptionOrder{UserId: buyer.Id, PlanId: plan.Id, Money: 2, TradeNo: tradeNo, PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe, CreateTime: common.GetTimestamp(), Status: common.TopUpStatusPending}
+		require.NoError(t, db.Create(&order).Error)
+	}
+
+	for _, tradeNo := range []string{"sub_ref_limit_first", "sub_ref_limit_second"} {
+		require.NoError(t, model.CompleteSubscriptionOrder(tradeNo, "", model.PaymentProviderStripe, ""))
+		assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status, tradeNo)
+	}
+	var subscriptions int64
+	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", buyer.Id).Count(&subscriptions).Error)
+	assert.Equal(t, int64(2), subscriptions)
+
+	err := model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Purchase limit for this plan has been reached")
+	var stored model.User
+	require.NoError(t, db.First(&stored, buyer.Id).Error)
+	assert.Equal(t, 5000000, stored.Quota, "a refused balance purchase charges nothing")
 }
 
 func TestSaveSubscriptionPlanRejectsUnusableDuration(t *testing.T) {

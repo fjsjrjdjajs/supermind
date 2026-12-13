@@ -177,7 +177,10 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
         description={
           <>
             {t('Update your password for account:')}{' '}
-            <strong>{props.username}</strong>
+            <strong>{props.username}</strong>.{' '}
+            {t(
+              'Other devices are signed out and your personal access tokens stop working.'
+            )}
           </>
         }
         contentClassName='sm:max-w-md'

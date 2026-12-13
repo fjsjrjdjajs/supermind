@@ -144,6 +144,9 @@ type RelayInfo struct {
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
 	SubscriptionId int
+	// SubscriptionQuotaPeriod is the subscription's quota period the reservation was counted in.
+	// Refunds pass it so a reset since the reservation does not credit the new period.
+	SubscriptionQuotaPeriod int64
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).

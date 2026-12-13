@@ -100,7 +100,7 @@ func taskIsSubscription(task *model.Task) bool {
 // taken from the wallet (wallet overflow).
 func taskAdjustFunding(task *model.Task, delta int) (int64, error) {
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, task.PrivateData.SubscriptionQuotaPeriod, int64(delta))
 	}
 	if delta > 0 {
 		return 0, model.DecreaseUserQuota(task.UserId, delta, false)

@@ -20,7 +20,12 @@ import { expect, test } from 'vitest'
 
 import { CompleteStep } from '../components/complete-step'
 
-const values = { username: 'admin', password: '', confirmPassword: '' }
+const values = {
+  setup_token: '',
+  username: 'admin',
+  password: '',
+  confirmPassword: '',
+}
 
 test('the summary names the database by its product name, once', () => {
   render(

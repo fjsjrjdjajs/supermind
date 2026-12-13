@@ -87,6 +87,14 @@ func (s *BillingSession) Settle(actualQuota int) error {
 }
 
 // Refund asynchronously releases all reservations. Repeated calls are safe.
+// pendingRefunds counts the refunds Refund has started and not finished.
+var pendingRefunds sync.WaitGroup
+
+// WaitPendingRefunds blocks until every refund that Refund started in the background has finished.
+func WaitPendingRefunds() {
+	pendingRefunds.Wait()
+}
+
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
 	if s.settled || s.refunded || !s.needsRefundLocked() {
@@ -109,15 +117,18 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
+	subscriptionQuotaPeriod := s.relayInfo.SubscriptionQuotaPeriod
 	funding := s.funding
 
+	pendingRefunds.Add(1)
 	gopool.Go(func() {
+		defer pendingRefunds.Done()
 		// 1. Refund the funding source.
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
 		}
 		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
-			if _, err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
+			if _, err := model.PostConsumeUserSubscriptionDelta(subscriptionId, subscriptionQuotaPeriod, -int64(extraReserved)); err != nil {
 				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
 			}
 		}
@@ -314,7 +325,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 			funding.consumed -= delta
 		}
 	case *SubscriptionFunding:
-		if _, err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
+		if _, err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, funding.quotaPeriod, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
 		}
 	}
@@ -374,6 +385,7 @@ func (s *BillingSession) syncRelayInfo() {
 
 	if sub, ok := s.funding.(*SubscriptionFunding); ok {
 		info.SubscriptionId = sub.subscriptionId
+		info.SubscriptionQuotaPeriod = sub.quotaPeriod
 		info.SubscriptionPreConsumed = sub.preConsumed + int64(s.extraReserved)
 		info.SubscriptionPostDelta = 0
 		info.SubscriptionWalletOverflow = 0
@@ -383,6 +395,7 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionPlanTitle = sub.PlanTitle
 	} else {
 		info.SubscriptionId = 0
+		info.SubscriptionQuotaPeriod = 0
 		info.SubscriptionPreConsumed = 0
 	}
 }

@@ -374,6 +374,7 @@ func TestSecurityAccountPasswordRequiresCurrentPassword(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			user, identity := setupSecurityEnrollmentTest(t)
+			createScopedAccessToken(t, user.Id, 0, "profile:read")
 			proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopePasswordChange}, service.VerificationMethodPassword)
 			request, err := common.Marshal(map[string]string{"password": "password123", "original_password": test.original})
 			require.NoError(t, err)
@@ -383,10 +384,14 @@ func TestSecurityAccountPasswordRequiresCurrentPassword(t *testing.T) {
 			assert.Equal(t, test.success, result.Success, response.Body.String())
 			stored, err := model.GetUserById(user.Id, true)
 			require.NoError(t, err)
+			tokens, err := model.ListUserAccessTokens(user.Id)
+			require.NoError(t, err)
 			if test.success {
 				assert.True(t, common.ValidatePasswordAndHash("password123", stored.Password))
 				assert.True(t, strings.HasPrefix(stored.Password, "$argon2id$"))
+				assert.Empty(t, tokens, "a password change revokes the personal access tokens")
 			} else {
+				assert.Len(t, tokens, 1)
 				assert.Equal(t, "CURRENT_PASSWORD_INVALID", result.Code)
 				assert.Equal(t, user.Password, stored.Password)
 				repeated := securityEnrollmentRequest(http.MethodPut, "/api/user/self", string(request), proof, identity, UpdateSelf)

@@ -33,6 +33,10 @@ test('packaged backend launch uses loopback and per-user storage', async () => {
   // cannot use it, and it proves with a per-launch token that it holds the port.
   assert.equal(launch.options.env.ALLOWED_HOSTS, '127.0.0.1,localhost');
   assert.match(launch.options.env.STARTUP_READY_TOKEN, /^[0-9a-f-]{36}$/);
+  // Only the app knows the per-launch setup token, so no other local process
+  // or page can create the first administrator.
+  assert.match(launch.options.env.SETUP_TOKEN, /^[0-9a-f-]{36}$/);
+  assert.notEqual(launch.options.env.SETUP_TOKEN, launch.options.env.STARTUP_READY_TOKEN);
 });
 
 // The backend prints the ready token once it holds the port.
@@ -43,7 +47,7 @@ function listeningBackend(child, env) {
 // Starts the packaged app with a backend whose status reports serverAddress,
 // and records what the app does with Electron. runBackend plays the spawned
 // backend process.
-async function startPackagedApp(serverAddress, runBackend = listeningBackend) {
+async function startPackagedApp(serverAddress, runBackend = listeningBackend, status = {}) {
   const started = {
     requests: [], loaded: [], windows: [], opened: [], dialogs: [], switches: [], appListeners: {}, permissions: {},
   };
@@ -56,7 +60,7 @@ async function startPackagedApp(serverAddress, runBackend = listeningBackend) {
       response.setEncoding = () => {};
       process.nextTick(() => {
         respond(response);
-        response.emit('data', JSON.stringify({ success: true, data: { server_address: serverAddress } }));
+        response.emit('data', JSON.stringify({ success: true, data: { server_address: serverAddress, ...status } }));
         response.emit('end');
       });
       return { on() {}, destroy() {} };
@@ -96,6 +100,7 @@ async function startPackagedApp(serverAddress, runBackend = listeningBackend) {
     },
     child_process: {
       spawn: (binary, args, options) => {
+        started.env = options.env;
         process.nextTick(() => runBackend(child, options.env, started));
         return child;
       },
@@ -143,6 +148,18 @@ test('packaged window opens on the loopback host name of the server address', as
       assert.deepEqual(requests, ['127.0.0.1:3000/api/status']);
     });
   }
+});
+
+// The window opens the setup page with the token the app gave the backend
+// while no administrator exists, and the home page once setup is done.
+test('packaged window opens the setup link only while setup is open', async () => {
+  const pending = await startPackagedApp('http://localhost:3000', listeningBackend, { setup: false });
+  assert.deepEqual(Array.from(pending.loaded), [
+    `http://localhost:3000/setup?setup_token=${pending.env.SETUP_TOKEN}`,
+  ]);
+
+  const done = await startPackagedApp('http://localhost:3000', listeningBackend, { setup: true });
+  assert.deepEqual(Array.from(done.loaded), ['http://localhost:3000']);
 });
 
 // Another process can hold 127.0.0.1:3000 before the app starts; it answers
@@ -402,11 +419,12 @@ test('server address read failures keep the 127.0.0.1 window', async () => {
   const { port } = server.address();
   let malformed;
   try {
-    malformed = await vm.runInContext(`readServerAddress(${port})`, context);
+    malformed = await vm.runInContext(`readServerStatus(${port})`, context);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
-  const unreachable = await vm.runInContext(`readServerAddress(${port})`, context);
-  assert.deepEqual([malformed, unreachable], ['', '']);
-  assert.equal(vm.runInContext(`windowURL('${malformed}', 3000, 3000)`, context), 'http://127.0.0.1:3000');
+  const unreachable = await vm.runInContext(`readServerStatus(${port})`, context);
+  const unknown = { serverAddress: '', setupPending: false };
+  assert.deepEqual(JSON.parse(JSON.stringify([malformed, unreachable])), [unknown, unknown]);
+  assert.equal(vm.runInContext(`windowURL('${malformed.serverAddress}', 3000, 3000)`, context), 'http://127.0.0.1:3000');
 });

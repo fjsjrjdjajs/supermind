@@ -38,10 +38,11 @@ services:
 #      - DEFAULT_LANGUAGE=en  # Language for messages, emails, and notifications when the recipient specifies none. Defaults to en.
 #      - STREAMING_TIMEOUT=300  # Seconds to wait for activity on a stream (default: 120). Increase if completions are empty.
 #      - RELAY_IDLE_CONN_TIMEOUT=90  # Idle timeout in seconds for relay HTTP connections. Uses the Go standard library default if unset; 0 disables the timeout.
+#      - SETUP_TOKEN=random_string  # Required by first-run setup to create the administrator. Unset, a random token is generated at each start until setup is done, and the setup link with it is printed in the log (docker compose logs).
 #      - SESSION_SECRET=random_string  # Recommended: replace the placeholder with a random string (the placeholder itself stops startup). Unset, a new random secret is used at every start and each restart signs all users out. For multi-node deployments, set the same random secret on every node.
 #      - SESSION_COOKIE_SECURE=true  # Enables Secure refresh cookies and strict origin checks for refresh/logout. False or unset disables the checks; use only for local HTTP.
 #      - SESSION_COOKIE_TRUSTED_URL=https://example.com,https://admin.example.com  # Required when SESSION_COOKIE_SECURE=true. List exact HTTPS origins without paths or wildcards. Relay CORS is configured separately.
-#      - TRUSTED_PROXIES=172.20.0.0/16  # If unset, trusts loopback, RFC 1918 ranges, and fc00::/7 and logs a warning. An explicit list replaces these defaults; none trusts no proxies.
+#      - TRUSTED_PROXIES=172.20.0.0/16  # Set to your reverse proxy's address. If unset, trusts only loopback proxies and logs a warning, so behind a proxy container every client appears as the proxy. An explicit list replaces the default; none trusts no proxies.
 #      - USER_SESSION_ACTIVE_LIMIT=50
 #      - USER_SESSION_ISSUANCE_LIMIT=100
 #      - USER_SESSION_ISSUANCE_WINDOW_SECONDS=86400  # Must not exceed the retention period for revoked sessions.

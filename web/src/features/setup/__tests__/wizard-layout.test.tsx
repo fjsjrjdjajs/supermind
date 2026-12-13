@@ -45,7 +45,9 @@ it('moves the current-step announcement to the administrator step after Next', a
   })
   const client = new QueryClient()
   const router = createRouter({
-    routeTree: createRootRoute({ component: SetupWizard }),
+    routeTree: createRootRoute({
+      component: () => <SetupWizard setupToken='printed-token' />,
+    }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   const user = userEvent.setup()

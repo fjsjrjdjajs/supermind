@@ -190,6 +190,9 @@ func replaceBackupCodesWithAuthVersion(userId int, codes []string, identity *Aut
 		if _, err := IncrementUserAuthVersionWithTx(tx, userId); err != nil {
 			return err
 		}
+		if _, err := DeleteOtherUserAccessTokensWithTx(tx, userId, identity); err != nil {
+			return err
+		}
 		return replaceBackupCodesWithTx(tx, userId, codes)
 	}); err != nil {
 		return err
@@ -265,6 +268,9 @@ func disableTwoFAWithAuthVersion(userId int, identity *AuthSessionIdentity) erro
 			return err
 		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, userId); err != nil {
+			return err
+		}
+		if _, err := DeleteOtherUserAccessTokensWithTx(tx, userId, identity); err != nil {
 			return err
 		}
 		if err := tx.Unscoped().Where("user_id = ?", userId).Delete(&TwoFABackupCode{}).Error; err != nil {

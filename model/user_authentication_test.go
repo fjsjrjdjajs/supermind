@@ -377,6 +377,13 @@ func TestSecurityFactorMutationsAdvanceUserAuthVersion(t *testing.T) {
 	session := UserSession{SID: "factor-version-session", UserID: user.Id, Version: 1, UserAuthVersion: 1, Status: UserSessionStatusActive, ExpiresAt: time.Now().Add(time.Hour).Unix()}
 	require.NoError(t, DB.Create(&session).Error)
 	identity := AuthSessionIdentity{UserID: user.Id, SessionID: session.SID, UserAuthVersion: 1, SessionVersion: 1}
+	// A change to a second factor signs out the other sessions and revokes the
+	// user's personal access tokens, which would otherwise outlive it.
+	issueAccessToken := func(hash string) {
+		t.Helper()
+		require.NoError(t, DB.Create(&UserAccessToken{UserId: user.Id, Name: hash, TokenHash: hash}).Error)
+	}
+	issueAccessToken("before-2fa-enable")
 	authorization := &AuthFlowAuthorization{AuthSessionIdentity: identity, ProofID: 1, Scope: "2fa.setup", ContextHash: "setup-context", Method: "password"}
 	token, err := CreateTwoFAEnrollment(identity, authorization, "JBSWY3DPEHPK3PXP", []string{"ABCD-1234"}, time.Now().Add(time.Minute))
 	require.NoError(t, err)
@@ -384,13 +391,52 @@ func TestSecurityFactorMutationsAdvanceUserAuthVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, EnableTwoFAEnrollment(identity, token, code))
 	assertUserAuthVersion(t, user.Id, 2)
+	assertAccessTokenHashes(t, user.Id)
+	issueAccessToken("after-2fa-enable")
 	assert.ErrorIs(t, EnableTwoFAEnrollment(identity, token, code), ErrTwoFASetupInvalid)
 	assertUserAuthVersion(t, user.Id, 2)
+	assertAccessTokenHashes(t, user.Id, "after-2fa-enable")
 	require.NoError(t, ReplaceBackupCodesWithAuthVersion(user.Id, []string{"ABCD-1234"}))
 	assertUserAuthVersion(t, user.Id, 3)
+	assertAccessTokenHashes(t, user.Id)
+	issueAccessToken("before-2fa-disable")
 	require.NoError(t, DisableTwoFAWithAuthVersion(user.Id))
 	assertUserAuthVersion(t, user.Id, 4)
+	assertAccessTokenHashes(t, user.Id)
 
+}
+
+// The change made through a token keeps that token, as a browser change keeps
+// its own session, and revokes the user's other tokens only.
+func TestDeleteOtherUserAccessTokensKeepsTheChangingToken(t *testing.T) {
+	truncateTables(t)
+	for _, token := range []UserAccessToken{
+		{UserId: 1, Name: "caller", TokenHash: "caller"},
+		{UserId: 1, Name: "other", TokenHash: "other"},
+		{UserId: 2, Name: "someone else", TokenHash: "someone-else"},
+	} {
+		require.NoError(t, DB.Create(&token).Error)
+	}
+	var caller UserAccessToken
+	require.NoError(t, DB.Where("token_hash = ?", "caller").First(&caller).Error)
+
+	revoked, err := DeleteOtherUserAccessTokensWithTx(DB, 1, &AuthSessionIdentity{UserID: 1, SessionID: AccessTokenSessionID(caller.Id)})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, revoked)
+	assertAccessTokenHashes(t, 1, "caller")
+
+	revoked, err = DeleteOtherUserAccessTokensWithTx(DB, 1, &AuthSessionIdentity{UserID: 1, SessionID: "browser-session"})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, revoked)
+	assertAccessTokenHashes(t, 1)
+	assertAccessTokenHashes(t, 2, "someone-else")
+}
+
+func assertAccessTokenHashes(t *testing.T, userID int, expected ...string) {
+	t.Helper()
+	var hashes []string
+	require.NoError(t, DB.Model(&UserAccessToken{}).Where("user_id = ?", userID).Order("token_hash").Pluck("token_hash", &hashes).Error)
+	assert.ElementsMatch(t, expected, hashes)
 }
 
 func assertUserAuthVersion(t *testing.T, userID int, expected int64) {

@@ -90,6 +90,9 @@ func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 		setting.ModelRequestRateLimitMutex.Unlock()
 		require.NoError(t, sqlDB.Close())
 	})
+	// A failed request is refunded in the background, which reads the globals restored above.
+	// Cleanups run last-registered first, so this waits for those refunds before the restore.
+	t.Cleanup(service.WaitPendingRefunds)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}))
 	// The shared in-memory limiter outlives each database fixture. Give every
 	// user a separate quota bucket, including when the tests run with -count.
