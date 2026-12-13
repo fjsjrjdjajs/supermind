@@ -11,6 +11,10 @@ services:
     build: ${SUPERMIND_BUILD_CONTEXT:-.}
     container_name: supermind
     restart: always
+    # Longer than SHUTDOWN_TIMEOUT_SECONDS (default 120) so open streams can
+    # finish and pending quota and dashboard data are saved before Docker
+    # kills the process. Docker's own default is 10 seconds.
+    stop_grace_period: 130s
     # Matches the fixed non-root user created by Dockerfile.
     user: "10001:10001"
     command: --log-dir /app/logs
@@ -34,7 +38,7 @@ services:
 #      - DEFAULT_LANGUAGE=en  # Language for messages, emails, and notifications when the recipient specifies none. Defaults to en.
 #      - STREAMING_TIMEOUT=300  # Seconds to wait for activity on a stream (default: 120). Increase if completions are empty.
 #      - RELAY_IDLE_CONN_TIMEOUT=90  # Idle timeout in seconds for relay HTTP connections. Uses the Go standard library default if unset; 0 disables the timeout.
-#      - SESSION_SECRET=random_string  # For multi-node deployments, replace the placeholder with the same random secret on every node.
+#      - SESSION_SECRET=random_string  # Recommended. Unset, a new random secret is used at every start and each restart signs all users out. For multi-node deployments, set the same random secret on every node.
 #      - SESSION_COOKIE_SECURE=true  # Enables Secure refresh cookies and strict origin checks for refresh/logout. False or unset disables the checks; use only for local HTTP.
 #      - SESSION_COOKIE_TRUSTED_URL=https://example.com,https://admin.example.com  # Required when SESSION_COOKIE_SECURE=true. List exact HTTPS origins without paths or wildcards. Relay CORS is configured separately.
 #      - TRUSTED_PROXIES=172.20.0.0/16  # If unset, trusts loopback, RFC 1918 ranges, and fc00::/7 and logs a warning. An explicit list replaces these defaults; none trusts no proxies.
