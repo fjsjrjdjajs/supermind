@@ -52,17 +52,25 @@ const tokenCacheFenceSeconds = 10
 
 // invalidateTokenCacheForMutation is called before a token metadata mutation
 // writes to the database: it raises the fence and drops the cached hash so no
-// reader can act on (or re-publish) the pre-mutation state.
+// reader can act on (or re-publish) the pre-mutation state. A mutation does
+// not proceed when this fails: every node would keep authenticating with the
+// cached hash, so a disabled or deleted token would stay usable until the
+// hash expires while the caller is told it was revoked.
 func invalidateTokenCacheForMutation(key string) error {
 	if !common.RedisEnabled || key == "" {
 		return nil
 	}
 	ctx := context.Background()
 	err := common.RDB.Set(ctx, getTokenCacheFenceKey(key), 1, time.Duration(tokenCacheFenceSeconds)*time.Second).Err()
-	if err != nil {
-		return err
+	if err == nil {
+		err = common.RDB.Del(ctx, getTokenCacheKey(key)).Err()
 	}
-	return common.RDB.Del(ctx, getTokenCacheKey(key)).Err()
+	if err != nil {
+		// The Redis error can name the cache server; callers show this one to users.
+		common.SysError(common.LogText("failed to invalidate token cache: %v", err))
+		return common.NewMessage("The token cache is unavailable, so the token was not changed. Try again later.")
+	}
+	return nil
 }
 
 // cacheInitToken publishes database metadata when the hash is cold or fails

@@ -98,3 +98,39 @@ func TestTokenStatusUpdateKeepsConcurrentQuotaChanges(t *testing.T) {
 	assert.Equal(t, common.TokenStatusDisabled, stored.Status)
 	assert.Equal(t, 40, stored.RemainQuota, "the reservation made after the read must stay")
 }
+
+// When Redis cannot drop a token's cached hash, every node keeps
+// authenticating with it. Disabling or deleting the token then fails instead
+// of reporting a revocation that the cache would ignore until it expires.
+func TestTokenMutationsFailWhenTheCacheCannotBeInvalidated(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(token *Token) error
+	}{
+		{name: "update", mutate: func(token *Token) error { token.Status = common.TokenStatusDisabled; return token.Update() }},
+		{name: "status", mutate: func(token *Token) error { token.Status = common.TokenStatusDisabled; return token.UpdateStatus() }},
+		{name: "delete", mutate: func(token *Token) error { return token.Delete() }},
+		{name: "batch delete", mutate: func(token *Token) error {
+			_, err := BatchDeleteTokens([]int{token.Id}, token.UserId)
+			return err
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			truncateTables(t)
+			server := useUserCacheMiniRedis(t)
+			token := Token{UserId: 7, Key: "token-cache-down-key", Name: "cache-down", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+			require.NoError(t, token.Insert())
+			require.NoError(t, cacheSetTokenForTest(token))
+
+			server.SetError("READONLY replica")
+			err := test.mutate(&token)
+			server.SetError("")
+
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "READONLY", "the Redis error stays in the log")
+			stored, readErr := GetTokenByIds(token.Id, token.UserId)
+			require.NoError(t, readErr, "the token must not be deleted")
+			assert.Equal(t, common.TokenStatusEnabled, stored.Status)
+		})
+	}
+}

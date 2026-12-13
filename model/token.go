@@ -349,8 +349,8 @@ func (token *Token) Insert() error {
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (token *Token) Update() (err error) {
 	// Evict the cache entry and set a fence before writing so readers cannot restore stale snapshots.
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
+	if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+		return err
 	}
 	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
@@ -360,23 +360,23 @@ func (token *Token) Update() (err error) {
 // UpdateStatus writes only the status. Other columns of token may be a stale snapshot: a request
 // can reserve or refund remain_quota between the read and this write.
 func (token *Token) UpdateStatus() error {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
+	if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+		return err
 	}
 	return DB.Model(token).Select("status").Updates(token).Error
 }
 
 func (token *Token) SelectUpdate() (err error) {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
+	if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+		return err
 	}
 	// This can update zero values
 	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
 }
 
 func (token *Token) Delete() (err error) {
-	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before delete: %s", cacheErr.Error()))
+	if err := invalidateTokenCacheForMutation(token.Key); err != nil {
+		return err
 	}
 	return DB.Delete(token).Error
 }
@@ -455,7 +455,8 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		return 0, err
 	}
 	if err := invalidateTokensCache(tokens); err != nil {
-		common.SysLog(common.LogText("failed to invalidate token cache before batch delete: %s", err.Error()))
+		tx.Rollback()
+		return 0, err
 	}
 
 	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
