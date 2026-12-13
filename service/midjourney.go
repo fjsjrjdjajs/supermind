@@ -314,17 +314,26 @@ func ConvertSimpleChangeParams(content string) *dto.MidjourneyRequest {
 	}
 
 	action := strings.ToLower(split[1])
+	if split[0] == "" || action == "" {
+		return nil
+	}
 	changeParams := &dto.MidjourneyRequest{}
 	changeParams.TaskId = split[0]
 
-	if action[0] == 'u' {
-		changeParams.Action = "UPSCALE"
-	} else if action[0] == 'v' {
-		changeParams.Action = "VARIATION"
-	} else if action == "r" {
+	if action == "r" {
 		changeParams.Action = "REROLL"
 		return changeParams
-	} else {
+	}
+	// Upscale and variation name the image by one digit after the letter.
+	if len(action) < 2 {
+		return nil
+	}
+	switch action[0] {
+	case 'u':
+		changeParams.Action = "UPSCALE"
+	case 'v':
+		changeParams.Action = "VARIATION"
+	default:
 		return nil
 	}
 

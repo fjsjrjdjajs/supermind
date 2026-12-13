@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -471,6 +472,53 @@ func TestSearchTokensMasksKeyInResponse(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), token.Key) {
 		t.Fatalf("search response leaked raw token key: %s", recorder.Body.String())
+	}
+}
+
+// A wildcard key search tells whether a key starts with the text, so an access
+// token that may only list keys could spell one out a character at a time. It
+// may still find a key by the whole key, which it must already hold.
+func TestSearchTokensByPartOfKeyNeedsRevealScope(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	// Initialize production column quoting for the token key lookup.
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	token := seedToken(t, db, 1, "partial-key-token", "abcd1234efgh5678")
+
+	for _, tc := range []struct {
+		name        string
+		filter      string
+		patScopes   []string
+		wantMatches int
+		wantRefused bool
+	}{
+		{name: "read-only access token with a prefix", filter: "abcd12%", patScopes: []string{"api_key:read"}, wantRefused: true},
+		{name: "read-only access token with a fragment", filter: "%1234%", patScopes: []string{"api_key:read"}, wantRefused: true},
+		{name: "read-only access token with the full key", filter: "sk-" + token.Key, patScopes: []string{"api_key:read"}, wantMatches: 1},
+		{name: "access token that may reveal keys", filter: "abcd12%", patScopes: []string{"api_key:read", "api_key:reveal"}, wantMatches: 1},
+		{name: "browser session", filter: "abcd12%", wantMatches: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, recorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/search?p=1&size=10&token="+url.QueryEscape(tc.filter), nil, 1)
+			if tc.patScopes != nil {
+				ctx.Set("use_access_token", true)
+				ctx.Set("access_token_scopes", tc.patScopes)
+			}
+
+			SearchTokens(ctx)
+
+			response := decodeAPIResponse(t, recorder)
+			if tc.wantRefused {
+				require.False(t, response.Success)
+				assert.Equal(t, "Without the Reveal full keys permission, an access token can find an API key only by the full key", response.Message)
+				assert.NotContains(t, recorder.Body.String(), token.GetMaskedKey())
+				return
+			}
+			require.True(t, response.Success, response.Message)
+			var page tokenPageResponse
+			require.NoError(t, common.Unmarshal(response.Data, &page))
+			assert.Len(t, page.Items, tc.wantMatches)
+		})
 	}
 }
 

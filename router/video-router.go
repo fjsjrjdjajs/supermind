@@ -28,6 +28,7 @@ func SetVideoRouter(router *gin.Engine) {
 	videoV1Router.Use(middleware.TokenAuth(), middleware.Distribute())
 	{
 		videoV1Router.GET("/video/generations/:task_id", controller.RelayTaskFetch)
-		videoV1Router.POST("/videos/:video_id/remix", controller.RelayTask)
+		// A remix is a new submission and counts against the model request limits; polling does not.
+		videoV1Router.POST("/videos/:video_id/remix", middleware.SystemPerformanceCheck(), middleware.ModelRequestRateLimit(), controller.RelayTask)
 	}
 }

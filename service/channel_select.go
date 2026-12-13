@@ -302,6 +302,23 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 				FilterKind: kind, Channel: channel,
 			}
 		}
+		// Only an administrator's token may force a channel outside the request's group. A
+		// channel pinned for another reason, such as the task a request continues, must offer
+		// the model in the group the request is billed in, as a selected channel does.
+		if pin.Source != dto.PinSourceToken {
+			usingGroup := retry.TokenGroup
+			if usingGroup == "" {
+				usingGroup = common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			}
+			group, ok := OriginChannelGroup(c, usingGroup, modelName, channel.Id)
+			if !ok {
+				return nil, "", &ChannelSelectError{
+					StatusCode: http.StatusForbidden, Code: "origin_task_channel_not_in_group", MessageID: i18n.MsgDistributorNoAvailableChannel,
+					Params: map[string]any{"Group": usingGroup, "Model": modelName}, Channel: channel,
+				}
+			}
+			return channel, group, nil
+		}
 		return channel, "", nil
 	}
 
@@ -373,6 +390,25 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		}
 	}
 	return channel, selectGroup, nil
+}
+
+// OriginChannelGroup returns the group a request that continues an earlier task is billed in
+// on that task's channel: the request's group, or for the auto group the first of the user's
+// auto groups that offers the model on the channel, which becomes the request's auto group.
+// It reports false when no such group offers the model there, so continuing a task never
+// reaches a channel, or a price, the request could not have been routed to.
+func OriginChannelGroup(c *gin.Context, usingGroup string, modelName string, channelID int) (string, bool) {
+	if usingGroup != "auto" {
+		return usingGroup, model.IsChannelEnabledForGroupModel(usingGroup, modelName, channelID)
+	}
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	for _, group := range GetRequestAutoGroups(c, userGroup) {
+		if model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+			common.SetContextKey(c, constant.ContextKeyAutoGroup, group)
+			return group, true
+		}
+	}
+	return "", false
 }
 
 // Origin-task pins report a fixed code so task polling can tell a retired

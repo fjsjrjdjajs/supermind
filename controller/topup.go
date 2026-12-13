@@ -163,8 +163,16 @@ func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) b
 	return params["pid"] == expectedPID
 }
 
+// epayMoney is the amount of an order as it is sent to the gateway: rounded to
+// cents half away from zero, the same rounding epayPaidAmountMatches checks the
+// paid amount against. Formatting the float with strconv instead rounds 6.935
+// down to "6.93", and the callback for that payment would never match.
+func epayMoney(orderMoney float64) string {
+	return decimal.NewFromFloat(orderMoney).StringFixed(2)
+}
+
 // epayPaidAmountMatches reports whether the amount the gateway reports as paid
-// equals the order amount, which was sent to the gateway rounded to cents.
+// equals the order amount, which was sent to the gateway as epayMoney.
 // A signed callback still must not credit an underpaid order.
 func epayPaidAmountMatches(paid string, orderMoney float64) bool {
 	amount, err := decimal.NewFromString(strings.TrimSpace(paid))
@@ -361,7 +369,7 @@ func RequestEpay(c *gin.Context) {
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("TUC%d", req.Amount),
-		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
+		Money:          epayMoney(payMoney),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
@@ -508,8 +516,14 @@ func EpayNotify(c *gin.Context) {
 		// within the transaction so duplicate or concurrent callbacks are safe even across instances.
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if order := model.GetTopUpByTradeNo(verifyInfo.ServiceTradeNo); order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money) {
-			logger.LogWarn(c.Request.Context(), common.LogText("Epay callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+		// A lookup error must not skip the amount check: the gateway retries a callback answered "fail".
+		order, err := model.FindTopUpByTradeNo(verifyInfo.ServiceTradeNo)
+		if err != nil || (order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money)) {
+			if err != nil {
+				logger.LogError(c.Request.Context(), common.LogText("Epay callback failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
+			} else {
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+			}
 			if _, writeErr := c.Writer.Write([]byte("fail")); writeErr != nil {
 				logger.LogError(c.Request.Context(), common.LogText("Epay webhook failed to write response trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), writeErr.Error()))
 			}

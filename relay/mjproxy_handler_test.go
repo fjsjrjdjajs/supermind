@@ -294,3 +294,65 @@ func TestRelayMidjourneyImageHardensAnonymousProxy(t *testing.T) {
 		})
 	}
 }
+
+// A simple change names its task inside content ("<task id> U1"), not task_id.
+// It must reach only the caller's own task, on that task's channel, and a
+// malformed action must be refused rather than panic in the parser.
+func TestRelayMidjourneySimpleChangeRequiresOwnedTask(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		content         string
+		wantDescription string
+		wantUpstream    int32
+	}{
+		{name: "another user's task is not found", content: "other-task U1", wantDescription: "task_not_found"},
+		{name: "unknown task is not found", content: "missing-task U1", wantDescription: "task_not_found"},
+		{name: "action without image index is refused", content: "own-task u", wantDescription: "content_parse_failed"},
+		{name: "empty action is refused", content: "own-task ", wantDescription: "content_parse_failed"},
+		{name: "own task reaches its channel", content: "own-task U1", wantUpstream: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupMidjourneyBilling(t, 3*mjTestPrice, 10*mjTestPrice)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"billing_setting.billing_mode": `{"mj_upscale":"tiered_expr"}`,
+				"billing_setting.billing_expr": `{"mj_upscale":"tier(\"request\", fixed(0.1))"}`,
+			}))
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				upstreamCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"code":1,"description":"ok","result":"job-2"}`))
+			}))
+			defer server.Close()
+			originBaseURL := server.URL
+			require.NoError(t, model.DB.Create(&model.Channel{Id: 2, Name: "mj-origin", Key: "k2", BaseURL: &originBaseURL, Status: common.ChannelStatusEnabled}).Error)
+			require.NoError(t, model.DB.Create(&model.Midjourney{UserId: mjTestUserID, MjId: "own-task", Status: "SUCCESS", ChannelId: 2, Prompt: "mine"}).Error)
+			require.NoError(t, model.DB.Create(&model.Midjourney{UserId: mjTestUserID + 1, MjId: "other-task", Status: "SUCCESS", ChannelId: 2, Prompt: "theirs"}).Error)
+
+			// The distributor picked channel 1 for the request; only an owned task may move it to channel 2.
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			body := `{"content":` + strconv.Quote(tc.content) + `}`
+			c.Request = httptest.NewRequest(http.MethodPost, "/mj/submit/simple-change", strings.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set("base_url", server.URL+"/wrong-channel")
+			c.Set("channel_id", 1)
+			common.SetContextKey(c, constant.ContextKeyChannelId, 1)
+			common.SetContextKey(c, constant.ContextKeyOriginalModel, "mj_upscale")
+			info := &relaycommon.RelayInfo{
+				UserId: mjTestUserID, TokenId: mjTestTokenID, TokenKey: mjTestTokenKey, OriginModelName: "mj_upscale",
+				UserGroup: "default", UsingGroup: "default", StartTime: time.Now(), RelayMode: relayconstant.RelayModeMidjourneySimpleChange,
+			}
+
+			result := RelayMidjourneySubmit(c, info)
+
+			if tc.wantDescription != "" {
+				require.NotNil(t, result)
+				assert.Equal(t, tc.wantDescription, result.Description)
+			} else {
+				assert.Nil(t, result)
+				assert.Equal(t, 2, c.GetInt("channel_id"), "the action must run on the task's own channel")
+			}
+			assert.Equal(t, tc.wantUpstream, upstreamCalls.Load())
+		})
+	}
+}

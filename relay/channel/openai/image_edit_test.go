@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
@@ -105,4 +106,43 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 
 		convertAndReplay(t, c, prompt)
 	})
+}
+
+// A client's file name is copied into the upstream part's header. A name that
+// decodes to quotes or a line break must stay inside the filename parameter
+// instead of renaming the part or adding a header line.
+func TestConvertImageEditRequestKeepsFileNameInsideItsParameter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	require.NoError(t, writer.WriteField("model", "gpt-image-1"))
+	require.NoError(t, writer.WriteField("prompt", "edit"))
+	header := make(textproto.MIMEHeader)
+	// RFC 2231 encoding lets the decoded name carry `"`, `;` and CR LF.
+	header.Set("Content-Disposition", `form-data; name="image"; filename*=UTF-8''a%22%3B%20name%3D%22model%22%0D%0AX-Injected%3A%201.png`)
+	header.Set("Content-Type", "image/png")
+	part, err := writer.CreatePart(header)
+	require.NoError(t, err)
+	_, err = part.Write([]byte("fake image"))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+	c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+	require.NoError(t, c.Request.ParseMultipartForm(32<<20))
+	require.Len(t, c.Request.MultipartForm.File["image"], 1)
+	require.Contains(t, c.Request.MultipartForm.File["image"][0].Filename, "\r\n", "the client name must reach the adaptor with its line break")
+
+	converted, err := (&Adaptor{}).ConvertImageRequest(c, &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeImagesEdits}, dto.ImageRequest{Model: "gpt-image-1", Prompt: "edit"})
+	require.NoError(t, err)
+	convertedBody, ok := converted.(*bytes.Buffer)
+	require.True(t, ok)
+
+	replayed := httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(convertedBody.Bytes()))
+	replayed.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+	require.NoError(t, replayed.ParseMultipartForm(32<<20))
+	require.Equal(t, []string{"gpt-image-1"}, replayed.MultipartForm.Value["model"])
+	require.Len(t, replayed.MultipartForm.File["image"], 1)
+	require.Empty(t, replayed.MultipartForm.File["image"][0].Header.Get("X-Injected"))
 }

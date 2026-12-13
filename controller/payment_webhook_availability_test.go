@@ -539,6 +539,60 @@ func TestEpayCallbackRejectsPaidAmountThatDiffersFromOrder(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo("EPAYSUBAMOUNT").Status)
 }
 
+// Epay is sent the order amount rounded the way the callback check rounds it, so a payment of
+// exactly what the gateway asked for completes.
+func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
+	for _, money := range []float64{6.935, 1.005, 2.675, 0.125, 73} {
+		assert.True(t, epayPaidAmountMatches(epayMoney(money), money), "%v sent as %s", money, epayMoney(money))
+	}
+
+	setupEpayCallbackTest(t)
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
+	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	// Plans are cached by id, so this one must not reuse the id of a plan another test cached.
+	// strconv rounds 6.935 down to "6.93", which the callback check, rounding half up, refused.
+	require.NoError(t, db.Create(&model.SubscriptionPlan{Id: 20, Title: "Monthly", PriceAmount: 6.935, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true}).Error)
+	user := model.User{Username: "epay-subscriber", Status: common.UserStatusEnabled, AffCode: "epay-subscriber-aff"}
+	require.NoError(t, db.Create(&user).Error)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/pay", strings.NewReader(`{"plan_id":20,"payment_method":"alipay"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set("id", user.Id)
+	SubscriptionRequestEpay(ctx)
+	var response struct {
+		Data map[string]string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response), recorder.Body.String())
+	assert.Equal(t, "6.94", response.Data["money"])
+	tradeNo := response.Data["out_trade_no"]
+	require.NotEmpty(t, tradeNo, recorder.Body.String())
+
+	notify := func(money string) string {
+		params, err := epay.GenerateParamsWithError(map[string]string{
+			"pid": "epay_id", "type": "alipay", "money": money, "name": "item",
+			"out_trade_no": tradeNo, "trade_no": "gateway-" + tradeNo, "trade_status": epay.StatusTradeSuccess,
+		}, "test-key")
+		require.NoError(t, err)
+		query := url.Values{}
+		for key, value := range params {
+			query.Set(key, value)
+		}
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/epay/notify?"+query.Encode(), nil)
+		SubscriptionEpayNotify(ctx)
+		return recorder.Body.String()
+	}
+	assert.Equal(t, "fail", notify("6.93"), "less than the order amount")
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+	assert.Equal(t, "success", notify("6.94"))
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+}
+
 // fakeStripeAPI stands in for the Stripe API: it serves Checkout Session retrievals from sessions, or
 // fails every request while down. Tests that use it never reach Stripe.
 type fakeStripeAPI struct {
@@ -1254,13 +1308,22 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 	for _, tradeNo := range []string{"WAFFO-intermediate", "WAFFO-closed"} {
 		require.NoError(t, db.Create(&model.TopUp{UserId: user.Id, Amount: 10, Money: 10, TradeNo: tradeNo, PaymentMethod: model.PaymentMethodWaffo, PaymentProvider: model.PaymentProviderWaffo, Status: common.TopUpStatusPending, CreateTime: now}).Error)
 	}
+	originalMerchantID, originalCurrency := setting.WaffoMerchantId, setting.WaffoCurrency
+	t.Cleanup(func() { setting.WaffoMerchantId, setting.WaffoCurrency = originalMerchantID, originalCurrency })
+	setting.WaffoMerchantId, setting.WaffoCurrency = "merchant-1", ""
 	wh := waffocore.NewWebhookHandler(&waffoconfig.WaffoConfig{})
-	notify := func(tradeNo string, status string) string {
+	send := func(result waffocore.PaymentNotificationResult) string {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
 		c.Request = httptest.NewRequest(http.MethodPost, "/api/waffo/webhook", nil)
-		handleWaffoPayment(c, wh, &waffocore.PaymentNotificationResult{MerchantOrderID: tradeNo, OrderStatus: status})
+		handleWaffoPayment(c, wh, &result)
 		return recorder.Body.String()
+	}
+	notify := func(tradeNo string, status string) string {
+		return send(waffocore.PaymentNotificationResult{
+			MerchantOrderID: tradeNo, OrderStatus: status, OrderAmount: "10.00", OrderCurrency: "USD",
+			MerchantInfo: map[string]any{"merchantId": "merchant-1"},
+		})
 	}
 	orderState := func(tradeNo string) (string, int) {
 		topUp, err := model.FindTopUpByTradeNo(tradeNo)
@@ -1282,6 +1345,21 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 		gotStatus, gotQuota := orderState("WAFFO-intermediate")
 		assert.Equal(t, common.TopUpStatusPending, gotStatus, status)
 		assert.Zero(t, gotQuota, status)
+	}
+	// A signed success that pays another merchant, a smaller amount or another currency
+	// under this order number leaves the order pending.
+	for name, result := range map[string]waffocore.PaymentNotificationResult{
+		"other merchant":  {OrderAmount: "10.00", OrderCurrency: "USD", MerchantInfo: map[string]any{"merchantId": "merchant-2"}},
+		"no merchant":     {OrderAmount: "10.00", OrderCurrency: "USD"},
+		"smaller amount":  {OrderAmount: "0.01", OrderCurrency: "USD", MerchantInfo: map[string]any{"merchantId": "merchant-1"}},
+		"other currency":  {OrderAmount: "10.00", OrderCurrency: "IDR", MerchantInfo: map[string]any{"merchantId": "merchant-1"}},
+		"no amount given": {OrderCurrency: "USD", MerchantInfo: map[string]any{"merchantId": "merchant-1"}},
+	} {
+		result.MerchantOrderID, result.OrderStatus = "WAFFO-intermediate", waffocore.OrderStatusPaySuccess
+		assert.JSONEq(t, `{"message":"failed"}`, send(result), name)
+		gotStatus, gotQuota := orderState("WAFFO-intermediate")
+		assert.Equal(t, common.TopUpStatusPending, gotStatus, name)
+		assert.Zero(t, gotQuota, name)
 	}
 	for range 2 {
 		assert.JSONEq(t, `{"message":"success"}`, notify("WAFFO-intermediate", waffocore.OrderStatusPaySuccess))
@@ -1305,6 +1383,23 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 	gotStatus, gotQuota = orderState("WAFFO-closed")
 	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
 	assert.Equal(t, 2*orderCredit, gotQuota)
+
+	// Without a configured merchant id the notification is still bound to the order's amount
+	// and currency, and a matching payment is credited.
+	setting.WaffoMerchantId = ""
+	require.NoError(t, db.Create(&model.TopUp{UserId: user.Id, Amount: 10, Money: 10, TradeNo: "WAFFO-no-merchant", PaymentMethod: model.PaymentMethodWaffo, PaymentProvider: model.PaymentProviderWaffo, Status: common.TopUpStatusPending, CreateTime: now}).Error)
+	assert.JSONEq(t, `{"message":"failed"}`, send(waffocore.PaymentNotificationResult{
+		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "0.01", OrderCurrency: "USD",
+	}))
+	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
+	assert.Equal(t, common.TopUpStatusPending, gotStatus)
+	assert.Equal(t, 2*orderCredit, gotQuota)
+	assert.JSONEq(t, `{"message":"success"}`, send(waffocore.PaymentNotificationResult{
+		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "10.00", OrderCurrency: "USD",
+	}))
+	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
+	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
+	assert.Equal(t, 3*orderCredit, gotQuota)
 }
 
 // When the Waffo checkout cannot be started the order is marked failed, but only while it is still

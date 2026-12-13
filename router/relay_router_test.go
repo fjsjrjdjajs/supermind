@@ -221,6 +221,28 @@ func TestPlaygroundAndMidjourneyApplyModelRequestRateLimit(t *testing.T) {
 	limited = send(http.MethodPost, "/pg/chat/completions", pgAuthorization, chat)
 	assert.Equal(t, http.StatusTooManyRequests, limited.Code, limited.Body.String())
 	assert.Contains(t, limited.Body.String(), `"error"`)
+
+	// Task submissions on the generic task API and video remixes count like a
+	// plugin's native submit routes; task polling does not.
+	SetVideoRouter(engine)
+	SetTaskRouter(engine)
+	for _, submit := range []struct{ name, path string }{
+		{name: "task-api", path: "/v1/tasks/vendor"},
+		{name: "video-remix", path: "/v1/videos/missing-video/remix"},
+	} {
+		user := newUser(submit.name + "-rate-limit")
+		key := strings.ReplaceAll(submit.name, "-", "") + "ratelimitkey"
+		require.NoError(t, model.DB.Create(&model.Token{
+			UserId: user.Id, Key: key, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+		}).Error)
+		authorization := "Bearer sk-" + key
+		first = send(http.MethodPost, submit.path, authorization, `{}`)
+		require.NotEqual(t, http.StatusTooManyRequests, first.Code, first.Body.String())
+		limited = send(http.MethodPost, submit.path, authorization, `{}`)
+		assert.Equal(t, http.StatusTooManyRequests, limited.Code, submit.name+": "+limited.Body.String())
+		polled = send(http.MethodGet, "/v1/tasks/missing-task", authorization, "")
+		assert.NotEqual(t, http.StatusTooManyRequests, polled.Code, polled.Body.String())
+	}
 }
 
 var relayRouterRateLimitUsers atomic.Int64

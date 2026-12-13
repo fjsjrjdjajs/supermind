@@ -17,6 +17,7 @@ import (
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/thanhpk/randstr"
 	waffo "github.com/waffo-com/waffo-go"
 	"github.com/waffo-com/waffo-go/config"
@@ -418,6 +419,20 @@ func handleWaffoPayment(c *gin.Context, wh *core.WebhookHandler, result *core.Pa
 	LockOrder(merchantOrderId)
 	defer UnlockOrder(merchantOrderId)
 
+	// The signature proves Waffo sent the notification, not that it pays this order: a payment
+	// for another merchant, amount or currency that reuses the order number must not credit it.
+	topUp, err := model.FindTopUpByTradeNo(merchantOrderId)
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to load the order trade_no=%s client_ip=%s error=%q", merchantOrderId, c.ClientIP(), err.Error()))
+		sendWaffoWebhookResponse(c, wh, false, "order lookup failed")
+		return
+	}
+	if topUp != nil && !waffoNotificationPaysOrder(result, topUp) {
+		logger.LogWarn(c.Request.Context(), common.LogText("Waffo payment does not match the order trade_no=%s merchant_id=%q order_amount=%q order_currency=%q order_money=%.2f client_ip=%s", merchantOrderId, result.MerchantInfo["merchantId"], result.OrderAmount, result.OrderCurrency, topUp.Money, c.ClientIP()))
+		sendWaffoWebhookResponse(c, wh, false, "payment does not match the order")
+		return
+	}
+
 	if err := model.RechargeWaffo(merchantOrderId, c.ClientIP()); err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Waffo top-up processing failed trade_no=%s client_ip=%s error=%q", merchantOrderId, c.ClientIP(), err.Error()))
 		sendWaffoWebhookResponse(c, wh, false, err.Error())
@@ -426,6 +441,29 @@ func handleWaffoPayment(c *gin.Context, wh *core.WebhookHandler, result *core.Pa
 
 	logger.LogInfo(c.Request.Context(), common.LogText("Waffo top-up succeeded trade_no=%s client_ip=%s", merchantOrderId, c.ClientIP()))
 	sendWaffoWebhookResponse(c, wh, true, "")
+}
+
+// waffoNotificationPaysOrder reports whether a payment notification carries the amount and
+// currency the order was created with (see RequestWaffoPay) and, when a merchant id is
+// configured, names that merchant. The merchant id is optional in the Waffo settings, where the
+// API key alone identifies the merchant, so it can only be checked when it is set.
+func waffoNotificationPaysOrder(result *core.PaymentNotificationResult, topUp *model.TopUp) bool {
+	if setting.WaffoMerchantId != "" {
+		merchantID, _ := result.MerchantInfo["merchantId"].(string)
+		if merchantID != setting.WaffoMerchantId {
+			return false
+		}
+	}
+	currency := getWaffoCurrency()
+	if !strings.EqualFold(strings.TrimSpace(result.OrderCurrency), currency) {
+		return false
+	}
+	paid, err := decimal.NewFromString(strings.TrimSpace(result.OrderAmount))
+	if err != nil {
+		return false
+	}
+	expected, err := decimal.NewFromString(formatWaffoAmount(topUp.Money, currency))
+	return err == nil && paid.Equal(expected)
 }
 
 // sendWaffoWebhookResponse sends a signed response.

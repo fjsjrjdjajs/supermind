@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
@@ -99,7 +98,7 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
-		Money:          strconv.FormatFloat(plan.PriceAmount, 'f', 2, 64),
+		Money:          epayMoney(plan.PriceAmount),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
@@ -162,8 +161,14 @@ func SubscriptionEpayNotify(c *gin.Context) {
 	LockOrder(verifyInfo.ServiceTradeNo)
 	defer UnlockOrder(verifyInfo.ServiceTradeNo)
 
-	if order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo); order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money) {
-		logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+	// A lookup error must not skip the amount check: the gateway retries a callback answered "fail".
+	order, err := model.FindSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo)
+	if err != nil || (order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money)) {
+		if err != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Epay subscription callback failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
+		} else {
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+		}
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
 	}
@@ -221,8 +226,13 @@ func SubscriptionEpayReturn(c *gin.Context) {
 	if verifyInfo.TradeStatus == epay.StatusTradeSuccess {
 		LockOrder(verifyInfo.ServiceTradeNo)
 		defer UnlockOrder(verifyInfo.ServiceTradeNo)
-		if order := model.GetSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo); order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money) {
-			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+		order, err := model.FindSubscriptionOrderByTradeNo(verifyInfo.ServiceTradeNo)
+		if err != nil || (order != nil && !epayPaidAmountMatches(verifyInfo.Money, order.Money)) {
+			if err != nil {
+				logger.LogError(c.Request.Context(), common.LogText("Epay subscription return failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
+			} else {
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+			}
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
 			return
 		}

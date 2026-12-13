@@ -445,7 +445,9 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		midjRequest.Action = constant.MjActionBlend
 	} else if relayInfo.RelayMode == relayconstant.RelayModeMidjourneyUpload { // Upload tasks can be repeated.
 		midjRequest.Action = constant.MjActionUpload
-	} else if midjRequest.TaskId != "" { // For repeated upscale and variation requests, the remote API returns the existing result if available.
+	} else if midjRequest.TaskId != "" || relayInfo.RelayMode == relayconstant.RelayModeMidjourneySimpleChange {
+		// For repeated upscale and variation requests, the remote API returns the existing result if available.
+		// A simple change names its task inside content, not task_id, and must pass the same ownership check.
 		mjId := ""
 		switch relayInfo.RelayMode {
 		case relayconstant.RelayModeMidjourneyChange:

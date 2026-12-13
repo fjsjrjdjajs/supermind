@@ -10,6 +10,7 @@ import (
 	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/i18n"
 	"github.com/SuperMind/supermind/logger"
+	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting"
@@ -153,6 +154,14 @@ func SearchTokens(c *gin.Context) {
 	token := c.Query("token")
 	status, ok := tokenStatusQuery(c)
 	if !ok {
+		return
+	}
+
+	// A key filter with a wildcard answers whether a key starts with, or contains, the text, so
+	// repeated searches would spell out a key one character at a time. Only a caller who may
+	// reveal full keys may search by part of one.
+	if strings.Contains(token, "%") && !middleware.AccessTokenGrants(c, "api_key:reveal") {
+		common.ApiError(c, common.NewMessage("Without the Reveal full keys permission, an access token can find an API key only by the full key"))
 		return
 	}
 

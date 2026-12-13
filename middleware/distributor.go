@@ -50,9 +50,11 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, invalidRequestStatus(err), i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
 			return
 		}
-		_, pinned, _ := constraints.ResolvedPin()
-		if !pinned {
-			// Select a channel for the user
+		pin, pinned, _ := constraints.ResolvedPin()
+		// An administrator's token may force a channel and any model on it. Every other request,
+		// including one pinned to the channel of the task it continues, may only use the models
+		// its token allows.
+		if !pinned || pin.Source != taskdto.PinSourceToken {
 			// check token model mapping
 			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
 			if modelLimitEnable {
@@ -72,7 +74,8 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 			}
-
+		}
+		if !pinned {
 			if shouldSelectChannel {
 				if modelRequest.Model == "" {
 					abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorModelNameRequired))
@@ -100,6 +103,9 @@ func Distribute() func(c *gin.Context) {
 						usingGroup = playgroundRequest.Group
 					}
 					common.SetContextKey(c, constant.ContextKeyUsingGroup, usingGroup)
+					// Retries and the group rate limit read the token group: it must be the group
+					// just checked, not another "group" key of the same body.
+					common.SetContextKey(c, constant.ContextKeyTokenGroup, usingGroup)
 				}
 			}
 		}
@@ -329,6 +335,9 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	if keys.count > 1 {
 		return nil, errors.New("model must be provided once")
 	}
+	if keys.variant {
+		return nil, errors.New(`model must be written as "model"`)
+	}
 	values, err := common.ReadBodyJSONFields(storage, "model", "group")
 	if err != nil {
 		return nil, err
@@ -353,8 +362,9 @@ func getModelFromJSONBody(c *gin.Context) (*ModelRequest, error) {
 	}, nil
 }
 
-// jsonModelKeyCounter counts top-level model keys while JSON validation reads
-// the body. An escaped spelling of "model" occupies at most 32 bytes with quotes.
+// jsonModelKeyCounter counts top-level model keys, in any letter case, while JSON
+// validation reads the body. An escaped spelling of "model" occupies at most 32
+// bytes with quotes.
 type jsonModelKeyCounter struct {
 	depth        int
 	rootObject   bool
@@ -365,6 +375,7 @@ type jsonModelKeyCounter struct {
 	key          [32]byte
 	keyLen       int
 	count        int
+	variant      bool
 }
 
 func (c *jsonModelKeyCounter) Write(data []byte) (int, error) {
@@ -390,8 +401,11 @@ func (c *jsonModelKeyCounter) Write(data []byte) (int, error) {
 			c.inString = false
 			if c.isKey {
 				var key string
-				if c.keyLen <= len(c.key) && common.Unmarshal(c.key[:c.keyLen], &key) == nil && key == "model" {
+				// The request decoder matches field names case-insensitively, so "MODEL" would
+				// replace the model the request was routed and priced by.
+				if c.keyLen <= len(c.key) && common.Unmarshal(c.key[:c.keyLen], &key) == nil && strings.EqualFold(key, "model") {
 					c.count++
+					c.variant = c.variant || key != "model"
 				}
 				c.expectingKey = false
 				c.isKey = false
@@ -471,6 +485,8 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		relayMode := relayconstant.RelayModeVideoSubmit
 		c.Set("relay_mode", relayMode)
 		shouldSelectChannel = false
+		// A remix runs the model of the video it remixes, so a token's model limit applies to that model.
+		modelRequest.Model = getTaskOriginModelName(c, "video_id")
 	} else if strings.Contains(c.Request.URL.Path, "/v1/videos") {
 		//curl https://api.openai.com/v1/videos \
 		//  -H "Authorization: Bearer $OPENAI_API_KEY" \
@@ -491,7 +507,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		case http.MethodGet:
 			relayMode = relayconstant.RelayModeVideoFetchByID
 			shouldSelectChannel = false
-			modelRequest.Model = getTaskOriginModelName(c)
+			modelRequest.Model = getTaskOriginModelName(c, "task_id")
 		}
 		c.Set("relay_mode", relayMode)
 	} else if strings.Contains(c.Request.URL.Path, "/v1/video/generations") {
@@ -507,7 +523,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		case http.MethodGet:
 			relayMode = relayconstant.RelayModeVideoFetchByID
 			shouldSelectChannel = false
-			modelRequest.Model = getTaskOriginModelName(c)
+			modelRequest.Model = getTaskOriginModelName(c, "task_id")
 		}
 		if _, ok := c.Get("relay_mode"); !ok {
 			c.Set("relay_mode", relayMode)
@@ -590,7 +606,6 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		}
 		modelRequest.Model = req.Model
 		modelRequest.Group = req.Group
-		common.SetContextKey(c, constant.ContextKeyTokenGroup, modelRequest.Group)
 	}
 
 	return &modelRequest, shouldSelectChannel, nil
@@ -613,13 +628,14 @@ func TokenModelLimitAllows(limit map[string]bool, model string) bool {
 // Fix #4834: GET /v1/video/generations/:task_id and /v1/video/:task_id did not previously parse model.
 // When the token enabled its available-model restriction, modelLimitEnable incorrectly reported
 // "This token has no access to model" because modelRequest.Model was empty.
+// A video remix (/v1/videos/:video_id/remix) reads its model the same way.
 // Fill OriginModelName from the stored task so validation uses the correct model.
-func getTaskOriginModelName(c *gin.Context) string {
+func getTaskOriginModelName(c *gin.Context, taskIDParam string) string {
 	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		return ""
 	}
 
-	taskId := c.Param("task_id")
+	taskId := c.Param(taskIDParam)
 	if taskId == "" {
 		return ""
 	}

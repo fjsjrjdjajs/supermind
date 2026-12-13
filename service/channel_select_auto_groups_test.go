@@ -8,6 +8,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	"github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
@@ -126,4 +127,64 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, 2102, second.Id)
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+}
+
+// A channel pinned by the task a request continues must offer the model in the
+// group the request is billed in, as a selected channel must; only an
+// administrator's token pin may force a channel outside it.
+func TestSelectChannelForRequestKeepsOriginTaskPinInsideRequestGroup(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	const modelName = "origin-pin-group-model"
+	createChannelSelectAutoGroupsChannel(t, db, 2201, "vip", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2202, "default", modelName)
+	model.InitChannelCache()
+	gin.SetMode(gin.TestMode)
+
+	for _, tc := range []struct {
+		name           string
+		source         dto.ChannelPinSource
+		channelID      int
+		usingGroup     string
+		tokenAuto      []string
+		wantGroup      string
+		wantAutoGroup  string
+		wantRefused    bool
+		wantStatusCode int
+	}{
+		{name: "origin channel in the request group", source: dto.PinSourceOriginTask, channelID: 2202, usingGroup: "default", wantGroup: "default"},
+		{name: "origin channel only in another group", source: dto.PinSourceOriginTask, channelID: 2201, usingGroup: "default", wantRefused: true, wantStatusCode: 403},
+		{name: "auto group that offers the origin channel", source: dto.PinSourceOriginTask, channelID: 2201, usingGroup: "auto", tokenAuto: []string{"default", "vip"}, wantGroup: "vip", wantAutoGroup: "vip"},
+		{name: "auto groups that do not offer the origin channel", source: dto.PinSourceOriginTask, channelID: 2201, usingGroup: "auto", tokenAuto: []string{"default"}, wantRefused: true, wantStatusCode: 403},
+		{name: "administrator token pin outside the group", source: dto.PinSourceToken, channelID: 2201, usingGroup: "default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest("POST", "/v1/videos", nil)
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(ctx, constant.ContextKeyUsingGroup, tc.usingGroup)
+			if tc.tokenAuto != nil {
+				common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, tc.tokenAuto)
+			}
+			GetChannelConstraints(ctx).AddPin(dto.ChannelPin{ChannelId: tc.channelID, Source: tc.source, RetryMode: dto.PinRetrySameChannel})
+			retry := 0
+
+			channel, group, selectErr := SelectChannelForRequest(ctx, modelName, &RetryParam{
+				Ctx: ctx, TokenGroup: tc.usingGroup, ModelName: modelName, RequestPath: "/v1/videos", Retry: &retry,
+			})
+
+			if tc.wantRefused {
+				require.NotNil(t, selectErr)
+				assert.Equal(t, tc.wantStatusCode, selectErr.StatusCode)
+				assert.Equal(t, "origin_task_channel_not_in_group", string(selectErr.Code))
+				assert.Nil(t, channel)
+				assert.Empty(t, common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+				return
+			}
+			require.Nil(t, selectErr)
+			require.NotNil(t, channel)
+			assert.Equal(t, tc.channelID, channel.Id)
+			assert.Equal(t, tc.wantGroup, group)
+			assert.Equal(t, tc.wantAutoGroup, common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+		})
+	}
 }

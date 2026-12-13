@@ -98,6 +98,12 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	if ch.Status != common.ChannelStatusEnabled {
 		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
 	}
+	// The request is billed in its own group, so the origin channel must offer the model there:
+	// otherwise a task made in one group could be continued at another group's price, or after the
+	// user lost access to the channel.
+	if _, ok := service.OriginChannelGroup(c, info.UsingGroup, info.OriginModelName, ch.Id); !ok {
+		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task does not offer this model in your group"), "origin_task_channel_not_in_group", http.StatusForbidden)
+	}
 	info.LockedChannel = ch
 
 	if originTask.ChannelId != info.ChannelId {

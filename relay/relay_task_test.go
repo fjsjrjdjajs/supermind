@@ -841,3 +841,50 @@ export function extractUsage() { return {seconds:2}; }
 		})
 	}
 }
+
+// A remix runs on the channel of the task it continues, and is billed in the
+// request's group: that channel must offer the model in the group, or a task
+// made in one group could be continued at another group's price.
+func TestResolveOriginTaskKeepsRemixInsideRequestGroup(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		channelGroup string
+		wantCode     string
+	}{
+		{name: "origin channel offers the model in the request group", channelGroup: "default"},
+		{name: "origin channel only in another group", channelGroup: "vip", wantCode: "origin_task_channel_not_in_group"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := setupRelayChannelDB(t)
+			require.NoError(t, database.AutoMigrate(&model.Task{}, &model.Ability{}))
+			channel := &model.Channel{Id: 7, Name: "origin", Key: "k", Status: common.ChannelStatusEnabled, Group: tc.channelGroup, Models: "sora-2"}
+			require.NoError(t, database.Create(channel).Error)
+			require.NoError(t, database.Create(&model.Ability{Group: tc.channelGroup, Model: "sora-2", ChannelId: channel.Id, Enabled: true}).Error)
+			require.NoError(t, database.Create(&model.Task{
+				TaskID: "task-remix", UserId: 5, ChannelId: channel.Id, Platform: constant.TaskPlatform("sora"),
+				Properties: model.Properties{OriginModelName: "sora-2"},
+			}).Error)
+			common.MemoryCacheEnabled = true
+			model.InitChannelCache()
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos/task-remix/remix", strings.NewReader(`{}`))
+			c.Params = gin.Params{{Key: "video_id", Value: "task-remix"}}
+			info := &relaycommon.RelayInfo{UserId: 5, UserGroup: "default", UsingGroup: "default", TaskRelayInfo: &relaycommon.TaskRelayInfo{}, ChannelMeta: &relaycommon.ChannelMeta{}}
+
+			taskErr := ResolveOriginTask(c, info)
+
+			if tc.wantCode != "" {
+				require.NotNil(t, taskErr)
+				assert.Equal(t, tc.wantCode, taskErr.Code)
+				assert.Equal(t, http.StatusForbidden, taskErr.StatusCode)
+				assert.Nil(t, info.LockedChannel)
+				return
+			}
+			require.Nil(t, taskErr)
+			require.NotNil(t, info.LockedChannel)
+			assert.Equal(t, channel.Id, info.ChannelId)
+			assert.Equal(t, "sora-2", info.OriginModelName)
+		})
+	}
+}
