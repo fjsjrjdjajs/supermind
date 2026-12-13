@@ -170,9 +170,12 @@ func TestAdminCompleteSubscriptionOrderRequiresAdminAndRespectsRoleHierarchy(t *
 		{UserId: admin.Id, TradeNo: "sub_ref_admin", Status: common.TopUpStatusPending},
 		{UserId: member.Id, TradeNo: "sub_ref_expired", Status: common.TopUpStatusExpired},
 	} {
-		order.PlanId, order.Money, order.PaymentMethod, order.PaymentProvider = plan.Id, 20, model.PaymentMethodStripe, model.PaymentProviderStripe
+		order.PlanId, order.Money, order.PaymentMethod, order.PaymentProvider = plan.Id, 20, "alipay", model.PaymentProviderEpay
 		require.NoError(t, db.Create(&order).Error)
 	}
+	stripeOrder := model.SubscriptionOrder{UserId: member.Id, TradeNo: "sub_ref_stripe", Status: common.TopUpStatusPending,
+		PlanId: plan.Id, Money: 20, PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe}
+	require.NoError(t, db.Create(&stripeOrder).Error)
 
 	router := gin.New()
 	router.Use(middleware.RequestId())
@@ -217,6 +220,11 @@ func TestAdminCompleteSubscriptionOrderRequiresAdminAndRespectsRoleHierarchy(t *
 	_, success, message = complete(admin.Id, "sub_ref_expired")
 	assert.False(t, success)
 	assert.Equal(t, "Order is not pending payment and cannot be completed", message)
+	// Completing a Stripe order here would leave its Stripe subscription renewing every cycle.
+	_, success, message = complete(admin.Id, "sub_ref_stripe")
+	assert.False(t, success)
+	assert.Equal(t, "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.", message)
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_stripe").Status)
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_member").Status)
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_admin").Status)
 	assert.Zero(t, subscriptionsOf(member.Id))
