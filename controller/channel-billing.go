@@ -755,7 +755,16 @@ func updateAllChannelsBalance(ctx context.Context, report func(processed, total 
 	for range balanceUpdateConcurrency {
 		workers.Go(func() {
 			for channel := range queue {
-				updateBalanceInRun(channel)
+				func() {
+					// A balance query parses the upstream's answer outside any
+					// request, where a panic would stop the whole process.
+					defer func() {
+						if recovered := recover(); recovered != nil {
+							common.SysError(common.LogText("channel #%d balance update panicked: %v", channel.Id, recovered))
+						}
+					}()
+					updateBalanceInRun(channel)
+				}()
 				queried <- struct{}{}
 				time.Sleep(common.RequestInterval)
 			}

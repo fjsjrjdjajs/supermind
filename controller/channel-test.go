@@ -1031,7 +1031,18 @@ func runChannelTestWorkers(
 
 					result := channelTestSummary{}
 					if channel != nil && channel.Status != common.ChannelStatusManuallyDisabled {
-						result = run(ctx, channel)
+						func() {
+							// A test runs a channel's adaptor on whatever the upstream
+							// returns. Outside a request nothing else recovers its panic,
+							// which would stop the whole process.
+							defer func() {
+								if recovered := recover(); recovered != nil {
+									common.SysError(common.LogText("channel #%d test panicked: %v", channel.Id, recovered))
+									result = channelTestSummary{Tested: 1, Failed: 1}
+								}
+							}()
+							result = run(ctx, channel)
+						}()
 					}
 
 					results <- result
