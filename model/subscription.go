@@ -290,6 +290,11 @@ type UserSubscription struct {
 
 	LastResetTime int64 `json:"last_reset_time" gorm:"type:bigint;default:0"`
 	NextResetTime int64 `json:"next_reset_time" gorm:"type:bigint;default:0;index"`
+	// QuotaPeriod counts the quota periods started since the subscription
+	// began, by scheduled or administrator resets. A pre-consume record keeps
+	// the period it reserved in, so a refund after a reset does not credit
+	// the new period with quota the reset already cleared.
+	QuotaPeriod int64 `json:"-" gorm:"type:bigint;not null;default:0"`
 
 	UpgradeGroup  string `json:"upgrade_group" gorm:"type:varchar(64);default:''"`
 	PrevUserGroup string `json:"prev_user_group" gorm:"type:varchar(64);default:''"`
@@ -320,6 +325,7 @@ func (s *UserSubscription) BeforeUpdate(tx *gorm.DB) error {
 // boundaries has passed. Overuse that settlement recorded past AmountTotal is not forgiven: each
 // passed boundary's allowance pays it off, and what is left counts against the new period.
 func (s *UserSubscription) startQuotaPeriods(periods int64) {
+	s.QuotaPeriod += periods
 	if s.AmountTotal <= 0 || s.AmountUsed <= 0 {
 		s.AmountUsed = 0
 		return
@@ -1411,9 +1417,12 @@ type SubscriptionPreConsumeRecord struct {
 	UserId             int    `json:"user_id" gorm:"index"`
 	UserSubscriptionId int    `json:"user_subscription_id" gorm:"index"`
 	PreConsumed        int64  `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
-	Status             string `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
-	CreatedAt          int64  `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64  `json:"updated_at" gorm:"bigint;index"`
+	// QuotaPeriod is the subscription's quota period when the quota was
+	// reserved (UserSubscription.QuotaPeriod).
+	QuotaPeriod int64  `json:"quota_period" gorm:"type:bigint;not null;default:0"`
+	Status      string `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	CreatedAt   int64  `json:"created_at" gorm:"bigint"`
+	UpdatedAt   int64  `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
@@ -1532,6 +1541,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				UserId:             userId,
 				UserSubscriptionId: sub.Id,
 				PreConsumed:        amount,
+				QuotaPeriod:        sub.QuotaPeriod,
 				Status:             "consumed",
 			}
 			if err := tx.Create(record).Error; err != nil {
@@ -1585,6 +1595,18 @@ func RefundSubscriptionPreConsume(requestId string) error {
 			return nil
 		}
 		if record.PreConsumed > 0 {
+			var sub UserSubscription
+			if err := lockForUpdate(tx).Select("id", "quota_period").Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
+				return err
+			}
+			if sub.QuotaPeriod != record.QuotaPeriod {
+				// A reset since the reservation closed the period it was
+				// counted in; crediting it would add quota to the new period.
+				// Overuse a reset carried into the new period is not
+				// returned either: the record cannot tell its share of it.
+				record.Status = "refunded"
+				return tx.Save(&record).Error
+			}
 			var err error
 			walletDelta, userId, err = postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed, false)
 			if err != nil {

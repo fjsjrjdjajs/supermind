@@ -75,6 +75,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Run("quota_rows", testQuotaAdjustmentRows)
 			t.Run("subscription_settle_overuse", testSubscriptionSettleOveruse)
 			t.Run("subscription_expiry", testSubscriptionExpiry)
+			t.Run("subscription_refund_after_reset", testSubscriptionRefundAfterReset)
 			t.Run("aff_quota_transfer", testAffQuotaTransfer)
 			for _, mode := range []string{"direct", "batch"} {
 				t.Run(mode, func(t *testing.T) {
@@ -275,6 +276,64 @@ func testSubscriptionSettleOveruse(t *testing.T) {
 // active and the group upgraded for the next run to retry. Overuse that no
 // remaining reset period pays off is charged to the wallet when the
 // subscription expires, and so is a settlement that arrives after expiry.
+// A request that reserved quota before a reset and fails after it must not
+// credit the new period: the reset already cleared the usage the reservation
+// was counted in. Scheduled and administrator resets both start a period.
+func testSubscriptionRefundAfterReset(t *testing.T) {
+	plan := SubscriptionPlan{Id: 9703, Title: "reset refund", TotalAmount: 100, QuotaResetPeriod: SubscriptionResetCustom, QuotaResetCustomSeconds: 3600}
+	require.NoError(t, DB.Create(&plan).Error)
+	InvalidateSubscriptionPlanCache(plan.Id)
+	now := GetDBTimestamp()
+	user := createReserveTestUser(t, 0)
+	sub := UserSubscription{UserId: user.Id, PlanId: plan.Id, AmountTotal: 100, Status: "active",
+		StartTime: now - 1800, EndTime: now + 7*24*3600, LastResetTime: now - 1800, NextResetTime: now + 1800}
+	require.NoError(t, DB.Create(&sub).Error)
+	used := func() int64 {
+		t.Helper()
+		var stored UserSubscription
+		require.NoError(t, DB.First(&stored, sub.Id).Error)
+		return stored.AmountUsed
+	}
+	reserve := func(requestId string, amount int64) {
+		t.Helper()
+		_, err := PreConsumeUserSubscription(requestId, user.Id, "", 0, amount)
+		require.NoError(t, err)
+	}
+
+	reserve("reset-refund-old", 40)
+	require.EqualValues(t, 40, used())
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", sub.Id).
+		Updates(map[string]any{"last_reset_time": now - 3700, "next_reset_time": now - 100}).Error)
+	n, err := ResetDueSubscriptions(10)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Zero(t, used())
+
+	reserve("reset-refund-new", 30)
+	require.NoError(t, RefundSubscriptionPreConsume("reset-refund-old"))
+	assert.EqualValues(t, 30, used(), "the old period's reservation must not credit the new period")
+	require.NoError(t, RefundSubscriptionPreConsume("reset-refund-old"))
+	assert.EqualValues(t, 30, used())
+	var record SubscriptionPreConsumeRecord
+	require.NoError(t, DB.Where("request_id = ?", "reset-refund-old").First(&record).Error)
+	assert.Equal(t, "refunded", record.Status)
+	require.NoError(t, RefundSubscriptionPreConsume("reset-refund-new"))
+	assert.Zero(t, used(), "a reservation in the current period is refunded")
+
+	// An administrator's reset that keeps the reset schedule starts a period too.
+	reserve("admin-reset-old", 20)
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+		var locked UserSubscription
+		if err := tx.First(&locked, sub.Id).Error; err != nil {
+			return err
+		}
+		return resetUserSubscriptionTx(tx, &locked, &plan, GetDBTimestamp(), false)
+	}))
+	reserve("admin-reset-new", 10)
+	require.NoError(t, RefundSubscriptionPreConsume("admin-reset-old"))
+	assert.EqualValues(t, 10, used())
+}
+
 func testSubscriptionExpiry(t *testing.T) {
 	plan := SubscriptionPlan{Id: 9702, Title: "expiry", TotalAmount: 100, QuotaResetPeriod: SubscriptionResetCustom, QuotaResetCustomSeconds: 3600}
 	require.NoError(t, DB.Create(&plan).Error)
