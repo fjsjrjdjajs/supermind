@@ -79,3 +79,22 @@ func cacheSetTokenForTest(token Token) error {
 	_, err := cacheInitToken(token)
 	return err
 }
+
+// Turning a key on or off must not write back the remain_quota it read: a request can reserve or
+// refund quota on the key between that read and the write.
+func TestTokenStatusUpdateKeepsConcurrentQuotaChanges(t *testing.T) {
+	truncateTables(t)
+	token := Token{UserId: 7, Key: "token-status-only-key", Name: "status-only", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100}
+	require.NoError(t, token.Insert())
+	snapshot, err := GetTokenByIds(token.Id, token.UserId)
+	require.NoError(t, err)
+
+	require.NoError(t, DecreaseTokenQuota(token.Id, token.Key, 60))
+	snapshot.Status = common.TokenStatusDisabled
+	require.NoError(t, snapshot.UpdateStatus())
+
+	stored, err := GetTokenByIds(token.Id, token.UserId)
+	require.NoError(t, err)
+	assert.Equal(t, common.TokenStatusDisabled, stored.Status)
+	assert.Equal(t, 40, stored.RemainQuota, "the reservation made after the read must stay")
+}
