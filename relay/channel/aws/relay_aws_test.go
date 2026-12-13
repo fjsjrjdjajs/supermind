@@ -1096,7 +1096,7 @@ func TestHandleNovaRequestJoinsTextBlocks(t *testing.T) {
 			var response dto.OpenAITextResponse
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			require.Len(t, response.Choices, 1)
-			assert.Equal(t, test.want, response.Choices[0].Message.StringContent())
+			assert.Equal(t, test.want, response.Choices[0].StringContent())
 		})
 	}
 }
