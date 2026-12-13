@@ -241,29 +241,50 @@ func TestRedemptionCodesCannotCreditTheIssuerOrHigherRoles(t *testing.T) {
 	require.NoError(t, db.First(&credited, admin.Id).Error)
 	assert.Equal(t, 100, credited.Quota, "only root's code credited the administrator")
 
-	// The administrator re-enables a used code root issued, then raises another; neither credits them.
-	used := issue(root.Id)
-	_, err := model.Redeem(used, member.Id)
-	require.NoError(t, err)
-	raised := issue(root.Id)
-	for _, edit := range []struct{ query, body, key string }{
-		{"?status_only=1", fmt.Sprintf(`{"id":%d,"status":%d}`, codes-1, common.RedemptionCodeStatusEnabled), used},
-		{"", fmt.Sprintf(`{"id":%d,"name":"raised","quota":500}`, codes), raised},
-	} {
+	update := func(query, body string) string {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
-		ctx.Request = httptest.NewRequest(http.MethodPut, "/api/redemption/"+edit.query, strings.NewReader(edit.body))
+		ctx.Request = httptest.NewRequest(http.MethodPut, "/api/redemption/"+query, strings.NewReader(body))
 		ctx.Request.Header.Set("Content-Type", "application/json")
 		ctx.Set("id", admin.Id)
 		ctx.Set("role", common.RoleAdminUser)
 		UpdateRedemption(ctx)
-		require.Contains(t, recorder.Body.String(), `"success":true`, edit.body)
-		_, err := model.Redeem(edit.key, admin.Id)
-		assert.ErrorIs(t, err, model.ErrRedeemFailed, edit.body)
-		quota, err := model.Redeem(edit.key, member.Id)
-		assert.NoError(t, err, edit.body)
-		assert.Positive(t, quota)
+		return recorder.Body.String()
 	}
+
+	// A used code cannot be switched back on, so nobody can redeem it a second time and its
+	// redeemer and redemption time are kept.
+	used := issue(root.Id)
+	_, err := model.Redeem(used, member.Id)
+	require.NoError(t, err)
+	var usedCode model.Redemption
+	require.NoError(t, db.Where(&model.Redemption{Key: used}).First(&usedCode).Error)
+	require.Equal(t, common.RedemptionCodeStatusUsed, usedCode.Status)
+	for _, status := range []int{common.RedemptionCodeStatusEnabled, common.RedemptionCodeStatusDisabled} {
+		body := update("?status_only=1", fmt.Sprintf(`{"id":%d,"status":%d}`, usedCode.Id, status))
+		assert.Contains(t, body, `"success":false`, status)
+	}
+	var afterRefusal model.Redemption
+	require.NoError(t, db.First(&afterRefusal, usedCode.Id).Error)
+	assert.Equal(t, common.RedemptionCodeStatusUsed, afterRefusal.Status)
+	assert.Equal(t, member.Id, afterRefusal.UsedUserId)
+	assert.Equal(t, usedCode.RedeemedTime, afterRefusal.RedeemedTime)
+	assert.Equal(t, root.Id, afterRefusal.UserId, "a refused change does not make the administrator its issuer")
+	for _, redeemer := range []int{admin.Id, member.Id} {
+		_, err := model.Redeem(used, redeemer)
+		assert.ErrorIs(t, err, model.ErrRedeemFailed)
+	}
+
+	// The administrator raises a code root issued; it no longer credits them.
+	raised := issue(root.Id)
+	var raisedCode model.Redemption
+	require.NoError(t, db.Where(&model.Redemption{Key: raised}).First(&raisedCode).Error)
+	require.Contains(t, update("", fmt.Sprintf(`{"id":%d,"name":"raised","quota":500}`, raisedCode.Id)), `"success":true`)
+	_, err = model.Redeem(raised, admin.Id)
+	assert.ErrorIs(t, err, model.ErrRedeemFailed)
+	quota, err := model.Redeem(raised, member.Id)
+	assert.NoError(t, err)
+	assert.Equal(t, 500, quota)
 	require.NoError(t, db.First(&credited, admin.Id).Error)
 	assert.Equal(t, 100, credited.Quota)
 }
