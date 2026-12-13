@@ -87,6 +87,14 @@ func (s *BillingSession) Settle(actualQuota int) error {
 }
 
 // Refund asynchronously releases all reservations. Repeated calls are safe.
+// pendingRefunds counts the refunds Refund has started and not finished.
+var pendingRefunds sync.WaitGroup
+
+// WaitPendingRefunds blocks until every refund that Refund started in the background has finished.
+func WaitPendingRefunds() {
+	pendingRefunds.Wait()
+}
+
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
 	if s.settled || s.refunded || !s.needsRefundLocked() {
@@ -112,7 +120,9 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	subscriptionQuotaPeriod := s.relayInfo.SubscriptionQuotaPeriod
 	funding := s.funding
 
+	pendingRefunds.Add(1)
 	gopool.Go(func() {
+		defer pendingRefunds.Done()
 		// 1. Refund the funding source.
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
