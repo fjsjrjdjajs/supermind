@@ -285,4 +285,50 @@ func TestStripeTopUpCreditsPurchasedUnitsWhateverTheGroupRatio(t *testing.T) {
 			assert.Equal(t, 2*wantQuota, user.Quota)
 		})
 	}
+
+	// With TOKENS display the client sends a token count. Stripe sells, the order stores and the
+	// top-up credits the same whole units, and the preview shows what Stripe charges for them.
+	t.Run("tokens display", func(t *testing.T) {
+		operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+		user := model.User{Username: "stripe-tokens", Status: common.UserStatusEnabled, AffCode: "stripe-aff-tokens", Group: "default"}
+		require.NoError(t, db.Create(&user).Error)
+		requestTokens := func(handler gin.HandlerFunc, path string, tokens int64) string {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Set("id", user.Id)
+			ctx.Request = httptest.NewRequest(http.MethodPost, path,
+				strings.NewReader(fmt.Sprintf(`{"amount":%d,"payment_method":"stripe"}`, tokens)))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			handler(ctx)
+			return recorder.Body.String()
+		}
+		tokens := int64(wantQuota) + 123 // the part below one unit is not sold
+
+		assert.JSONEq(t, `{"message":"success","data":"`+stripeCharge+`"}`,
+			requestTokens(RequestStripeAmount, "/api/user/stripe/amount", tokens))
+		checkout = nil
+		assert.Contains(t, requestTokens(RequestStripePay, "/api/user/stripe/pay", tokens), "https://checkout.stripe.test/cs_ratio")
+		assert.Equal(t, strconv.Itoa(amount), checkout.Get("line_items[0][quantity]"))
+
+		var order model.TopUp
+		require.NoError(t, db.Where("user_id = ?", user.Id).First(&order).Error)
+		assert.Equal(t, int64(amount), order.Amount)
+		assert.Equal(t, stripeCharge, strconv.FormatFloat(order.Money, 'f', 2, 64))
+		settle(order.TradeNo, 1500)
+		require.NoError(t, db.First(&user, user.Id).Error)
+		assert.Equal(t, wantQuota, user.Quota)
+		var topupLog model.Log
+		require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeTopup).First(&topupLog).Error)
+		assert.Contains(t, topupLog.Content, stripeCharge, "the log shows the payment, not the unit count")
+
+		// Less than one unit, and more than the largest top-up, are refused before Stripe is asked.
+		maxTokens := int64(stripeMaxUnits+1)*int64(common.QuotaPerUnit) - 1
+		for _, refused := range []int64{int64(common.QuotaPerUnit) - 1, maxTokens + 1} {
+			checkout = nil
+			assert.Contains(t, requestTokens(RequestStripePay, "/api/user/stripe/pay", refused), `"success":false`, refused)
+			assert.Nil(t, checkout, refused)
+		}
+		assert.Equal(t, maxTokens, getStripeMaxTopup())
+		assert.Equal(t, int64(stripeMaxUnits), getStripeUnits(maxTokens))
+	})
 }

@@ -287,7 +287,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 	}
 	invalidateCommittedUserQuota(topUp.UserId)
 
-	RecordTopupLog(topUp.UserId, logger.QuotaMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"amount": topUp.Amount}, map[string]int{"quota": quota}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
+	RecordTopupLog(topUp.UserId, logger.QuotaMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"amount": fmt.Sprintf("%.2f", topUp.Money)}, map[string]int{"quota": quota}), callerIp, topUp.PaymentMethod, PaymentMethodStripe)
 
 	return nil
 }
