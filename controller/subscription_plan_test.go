@@ -273,6 +273,40 @@ func TestPurchaseSubscriptionWithBalanceLogsTheChargeAsMoney(t *testing.T) {
 	assert.Equal(t, map[string]int{"charged": 1000000}, other.ContentParts[0].Quotas)
 }
 
+// The gateways check the purchase limit before payment, but checkouts started
+// together all pass that check and can all be paid. A paid order must still
+// complete: refusing it would keep the payment pending with no plan and the
+// gateway would retry the callback without end. Purchases not yet paid, such
+// as one from the balance, still stop at the limit.
+func TestPaidSubscriptionOrdersCompletePastThePurchaseLimit(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionOrder{}, &model.TopUp{}))
+	buyer := model.User{Username: "limit-buyer", AffCode: "limit-buyer", Password: "hash", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: 5000000}
+	require.NoError(t, db.Create(&buyer).Error)
+	plan := model.SubscriptionPlan{Title: "Once", PriceAmount: 2, Currency: "USD", Enabled: true, DurationUnit: "month", DurationValue: 1, TotalAmount: 100, MaxPurchasePerUser: 1}
+	require.NoError(t, db.Create(&plan).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	for _, tradeNo := range []string{"sub_ref_limit_first", "sub_ref_limit_second"} {
+		order := model.SubscriptionOrder{UserId: buyer.Id, PlanId: plan.Id, Money: 2, TradeNo: tradeNo, PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe, CreateTime: common.GetTimestamp(), Status: common.TopUpStatusPending}
+		require.NoError(t, db.Create(&order).Error)
+	}
+
+	for _, tradeNo := range []string{"sub_ref_limit_first", "sub_ref_limit_second"} {
+		require.NoError(t, model.CompleteSubscriptionOrder(tradeNo, "", model.PaymentProviderStripe, ""))
+		assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status, tradeNo)
+	}
+	var subscriptions int64
+	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", buyer.Id).Count(&subscriptions).Error)
+	assert.Equal(t, int64(2), subscriptions)
+
+	err := model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Purchase limit for this plan has been reached")
+	var stored model.User
+	require.NoError(t, db.First(&stored, buyer.Id).Error)
+	assert.Equal(t, 5000000, stored.Quota, "a refused balance purchase charges nothing")
+}
+
 func TestSaveSubscriptionPlanRejectsUnusableDuration(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.SystemTask{}))

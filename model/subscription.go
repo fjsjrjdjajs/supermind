@@ -527,6 +527,10 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 	return target, nil
 }
 
+// subscriptionSourceOrder marks a subscription bought through a payment
+// gateway order, which the user has already paid when it is created.
+const subscriptionSourceOrder = "order"
+
 func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *SubscriptionPlan, source string) (*UserSubscription, error) {
 	if tx == nil {
 		return nil, errors.New("tx is nil")
@@ -545,7 +549,14 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 			return nil, err
 		}
 		if count >= int64(plan.MaxPurchasePerUser) {
-			return nil, common.NewMessage("Purchase limit for this plan has been reached")
+			// The gateways check the limit before payment. Orders started
+			// together can all pass that check and all be paid; refusing one
+			// here would keep the payment and give nothing for it, so a paid
+			// order still completes and the excess is logged for review.
+			if source != subscriptionSourceOrder {
+				return nil, common.NewMessage("Purchase limit for this plan has been reached")
+			}
+			common.SysLog(common.LogText("paid subscription order exceeds the purchase limit: user_id=%d plan_id=%d limit=%d existing=%d", userId, plan.Id, plan.MaxPurchasePerUser, count))
 		}
 	}
 	nowUnix := GetDBTimestamp()
@@ -648,14 +659,14 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if err != nil {
 			return err
 		}
-		// An already purchased order may complete after the plan is disabled.
-		// Lock the user row so CreateUserSubscriptionFromPlanTx checks MaxPurchasePerUser serially for
-		// concurrent orders by the same user, even across instances.
+		// An already purchased order may complete after the plan is disabled or
+		// past its purchase limit. Lock the user row so concurrent orders by the
+		// same user create their subscriptions serially, even across instances.
 		var userRow User
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", order.UserId).First(&userRow).Error; err != nil {
 			return err
 		}
-		subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, "order")
+		subscription, err := CreateUserSubscriptionFromPlanTx(tx, order.UserId, plan, subscriptionSourceOrder)
 		if err != nil {
 			return err
 		}
