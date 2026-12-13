@@ -438,9 +438,21 @@ func GetSubscriptionPlanById(id int) (*SubscriptionPlan, error) {
 	return getSubscriptionPlanByIdTx(nil, id)
 }
 
+// getSubscriptionPlanByIdTx reads a plan inside tx from the database itself.
+// Purchases and order completions decide on the plan's price, quota, limits
+// and enabled state; another node's cached copy can lag an administrator's
+// change until the cache syncs. Without tx the cache serves the read.
 func getSubscriptionPlanByIdTx(tx *gorm.DB, id int) (*SubscriptionPlan, error) {
 	if id <= 0 {
 		return nil, errors.New("invalid plan id")
+	}
+	var plan SubscriptionPlan
+	if tx != nil {
+		if err := tx.Where("id = ?", id).First(&plan).Error; err != nil {
+			return nil, err
+		}
+		plan.NormalizeDefaults()
+		return &plan, nil
 	}
 	key := subscriptionPlanCacheKey(id)
 	if key != "" {
@@ -449,12 +461,7 @@ func getSubscriptionPlanByIdTx(tx *gorm.DB, id int) (*SubscriptionPlan, error) {
 			return &cached, nil
 		}
 	}
-	var plan SubscriptionPlan
-	query := DB
-	if tx != nil {
-		query = tx
-	}
-	if err := query.Where("id = ?", id).First(&plan).Error; err != nil {
+	if err := DB.Where("id = ?", id).First(&plan).Error; err != nil {
 		return nil, err
 	}
 	plan.NormalizeDefaults()
@@ -661,7 +668,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if order.Status != common.TopUpStatusPending {
 			return ErrSubscriptionOrderStatusInvalid
 		}
-		plan, err := GetSubscriptionPlanById(order.PlanId)
+		plan, err := getSubscriptionPlanByIdTx(tx, order.PlanId)
 		if err != nil {
 			return err
 		}
