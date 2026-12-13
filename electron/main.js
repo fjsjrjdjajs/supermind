@@ -290,6 +290,27 @@ function readServerStatus(port) {
   });
 }
 
+// The backend signs sessions with SESSION_SECRET and derives CRYPTO_SECRET from it. Without one
+// it picks a random secret for each launch, so every restart would sign the user out and void
+// the links and digests made with it. Keep one secret per profile, readable by the user only.
+function backendSessionSecret(dataDir) {
+  const file = path.join(dataDir, 'session-secret');
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (saved) {
+      return saved;
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      throw err;
+    }
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const secret = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  fs.writeFileSync(file, secret + '\n', { mode: 0o600 });
+  return secret;
+}
+
 function startServer() {
   return new Promise((resolve, reject) => {
     const isDev = process.env.NODE_ENV === 'development';
@@ -345,6 +366,9 @@ function startServer() {
     }
 
     env.SQLITE_PATH = path.join(dataDir, 'supermind.db');
+    if (!process.env.SESSION_SECRET?.trim()) {
+      env.SESSION_SECRET = backendSessionSecret(dataDir);
+    }
     
     console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     console.log('📁 Your data is stored in:');
