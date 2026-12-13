@@ -15,6 +15,7 @@ import (
 
 	"github.com/SuperMind/supermind/constant"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
+	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -723,4 +724,36 @@ func TestSetEventStreamHeadersBoundsStreamWritesByBudget(t *testing.T) {
 	require.NotEmpty(t, recorder.deadlines)
 	assert.False(t, recorder.deadlines[0].Before(before.Add(streamWriteTimeout+450*time.Second)))
 	assert.Contains(t, recorder.Body.String(), "data: AAAA")
+}
+
+func TestStreamPayloadStartedIgnoresHeartbeats(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	assert.False(t, StreamPayloadStarted(c), "a response with no stream writer has not started a stream")
+
+	SetEventStreamHeaders(c)
+	require.NoError(t, PingData(c))
+	require.NoError(t, PingData(c))
+	assert.True(t, c.Writer.Written(), "heartbeats commit the response headers")
+	assert.False(t, StreamPayloadStarted(c), "heartbeats alone must still allow a retry on another channel")
+
+	require.NoError(t, StringData(c, `{"id":"1"}`))
+	assert.True(t, StreamPayloadStarted(c), "stream data reached the client, so a retry would append a second stream")
+}
+
+func TestStreamPayloadStartedThroughKeepAlive(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	stop := StartStreamKeepAlive(c, time.Hour)
+	defer stop()
+	assert.False(t, StreamPayloadStarted(c))
+
+	require.NoError(t, ClaudeData(c, dto.ClaudeResponse{Type: "message_start"}))
+	assert.True(t, StreamPayloadStarted(c), "the wrapper chain under the keepalive writer must be searched")
 }

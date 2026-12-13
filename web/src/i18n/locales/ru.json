@@ -7521,6 +7521,7 @@
     "Add funds with a redemption code": "Пополнить баланс можно кодом пополнения",
     "New": "Новая",
     "Turn off the email domain restriction before removing every allowed domain": "Чтобы удалить все разрешённые домены, сначала отключите ограничение по домену почты",
-    "Enter at least one allowed domain": "Укажите хотя бы один разрешённый домен"
+    "Enter at least one allowed domain": "Укажите хотя бы один разрешённый домен",
+    "The client already received part of the stream": "Клиент уже получил часть потока"
   }
 }
