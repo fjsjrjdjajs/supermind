@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -611,13 +612,15 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
 }
 
-// fakeStripeAPI stands in for the Stripe API: it serves Checkout Session retrievals from sessions, or
-// fails every request while down. Tests that use it never reach Stripe.
+// fakeStripeAPI stands in for the Stripe API: it serves Checkout Session retrievals from sessions,
+// records subscriptions set to end at their period end, or fails every request while down. Tests
+// that use it never reach Stripe.
 type fakeStripeAPI struct {
-	mu       sync.Mutex
-	sessions map[string]map[string]any
-	down     bool
-	calls    int
+	mu             sync.Mutex
+	sessions       map[string]map[string]any
+	renewalStopped []string
+	down           bool
+	calls          int
 }
 
 func newFakeStripeAPI(t *testing.T, apiKey string) *fakeStripeAPI {
@@ -628,6 +631,16 @@ func newFakeStripeAPI(t *testing.T, apiKey string) *fakeStripeAPI {
 		defer api.mu.Unlock()
 		api.calls++
 		w.Header().Set("Content-Type", "application/json")
+		if subscriptionId, isSubscriptionPath := strings.CutPrefix(r.URL.Path, "/v1/subscriptions/"); isSubscriptionPath && !api.down {
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer "+apiKey || r.FormValue("cancel_at_period_end") != "true" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","message":"unexpected request"}}`)
+				return
+			}
+			api.renewalStopped = append(api.renewalStopped, subscriptionId)
+			_, _ = io.WriteString(w, `{"id":"`+subscriptionId+`","object":"subscription","cancel_at_period_end":true}`)
+			return
+		}
 		id, isSessionPath := strings.CutPrefix(r.URL.Path, "/v1/checkout/sessions/")
 		object, known := api.sessions[id]
 		switch {
@@ -669,6 +682,12 @@ func (api *fakeStripeAPI) setDown(down bool) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	api.down = down
+}
+
+func (api *fakeStripeAPI) stoppedRenewals() []string {
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	return slices.Clone(api.renewalStopped)
 }
 
 func (api *fakeStripeAPI) callCount() int {
@@ -869,6 +888,33 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 	for _, personal := range []string{"payer@example.com", "Jane Payer", "1 Private Street", "SW1A 1AA"} {
 		assert.NotContains(t, logged, personal)
 	}
+}
+
+// A plan purchase pays for one plan period; the gateway does not settle renewal invoices, so the
+// Stripe subscription its checkout created must end with that period.
+func TestStripePlanPurchaseTurnsOffSubscriptionRenewal(t *testing.T) {
+	db := setupStripeWebhookTest(t)
+	api := newFakeStripeAPI(t, setting.StripeApiSecret)
+	payer := model.User{Username: "stripe-renewal", Status: common.UserStatusEnabled, AffCode: "stripe-renewal-aff"}
+	require.NoError(t, db.Create(&payer).Error)
+	plan := model.SubscriptionPlan{Title: "Renewal plan", PriceAmount: 1, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, StripePriceId: "price_plan", TotalAmount: 1000}
+	require.NoError(t, db.Create(&plan).Error)
+	model.InvalidateSubscriptionPlanCache(plan.Id)
+	require.NoError(t, db.Create(&model.SubscriptionOrder{UserId: payer.Id, PlanId: plan.Id, Money: 1, TradeNo: "sub_ref_renewal", PaymentMethod: model.PaymentMethodStripe, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending, CreateTime: time.Now().Unix()}).Error)
+
+	object := stripeTestEventObject("cs_renewal", "sub_ref_renewal", "cus_renewal", map[string]string{stripeOrderMetadataKey: "sub_ref_renewal"})
+	object["mode"], object["subscription"] = "subscription", "sub_renewal"
+	completed := stripe.EventTypeCheckoutSessionCompleted
+
+	// While renewal cannot be turned off the order stays pending and Stripe retries the event.
+	api.setDown(true)
+	assert.Equal(t, http.StatusInternalServerError, postStripeEvent(t, completed, object))
+	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo("sub_ref_renewal").Status)
+
+	api.setDown(false)
+	assert.Equal(t, http.StatusOK, postStripeEvent(t, completed, object))
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo("sub_ref_renewal").Status)
+	assert.Equal(t, []string{"sub_renewal"}, api.stoppedRenewals())
 }
 
 func TestStripeWebhookRejectsInvalidSignatures(t *testing.T) {
