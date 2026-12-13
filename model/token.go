@@ -357,6 +357,15 @@ func (token *Token) Update() (err error) {
 		"allow_user_quota_query").Updates(token).Error
 }
 
+// UpdateStatus writes only the status. Other columns of token may be a stale snapshot: a request
+// can reserve or refund remain_quota between the read and this write.
+func (token *Token) UpdateStatus() error {
+	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
+	}
+	return DB.Model(token).Select("status").Updates(token).Error
+}
+
 func (token *Token) SelectUpdate() (err error) {
 	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
 		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))

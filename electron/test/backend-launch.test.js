@@ -5,6 +5,23 @@ const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
+// An in-memory file system for the profile directory the app writes to.
+function memoryFs(files = new Map()) {
+  return {
+    files,
+    existsSync: () => true,
+    readFileSync(file) {
+      if (!files.has(file)) {
+        throw Object.assign(new Error(`ENOENT: ${file}`), { code: 'ENOENT' });
+      }
+      return files.get(file).data;
+    },
+    writeFileSync(file, data, options) {
+      files.set(file, { data, mode: options?.mode });
+    },
+  };
+}
+
 test('packaged backend launch uses loopback and per-user storage', async () => {
   const paths = { userData: '/profile/SuperMind', logs: '/profile/App Logs' };
   const stop = new Error('intercepted backend launch');
@@ -14,7 +31,7 @@ test('packaged backend launch uses loopback and per-user storage', async () => {
       app: { getPath: name => paths[name], whenReady: () => new Promise(() => {}), on() {}, commandLine: { appendSwitch() {} } },
     },
     child_process: { spawn(binary, args, options) { launch = { args, options }; throw stop; } },
-    fs: { existsSync: () => true },
+    fs: memoryFs(),
     path: path.posix,
     http: {},
   };
@@ -47,7 +64,7 @@ function listeningBackend(child, env) {
 // Starts the packaged app with a backend whose status reports serverAddress,
 // and records what the app does with Electron. runBackend plays the spawned
 // backend process.
-async function startPackagedApp(serverAddress, runBackend = listeningBackend, status = {}) {
+async function startPackagedApp(serverAddress, runBackend = listeningBackend, status = {}, launch = {}) {
   const started = {
     requests: [], loaded: [], windows: [], opened: [], dialogs: [], switches: [], appListeners: {}, permissions: {},
   };
@@ -105,13 +122,13 @@ async function startPackagedApp(serverAddress, runBackend = listeningBackend, st
         return child;
       },
     },
-    fs: { existsSync: () => true },
+    fs: launch.fs ?? memoryFs(),
     path: path.posix,
     http,
   };
   const context = vm.createContext({
     require: name => modules[name],
-    process: { env: {}, resourcesPath: '/resources', platform: 'linux' },
+    process: { env: { ...launch.env }, resourcesPath: '/resources', platform: 'linux' },
     __dirname: '/app',
     URL,
     crypto,
@@ -427,4 +444,29 @@ test('server address read failures keep the 127.0.0.1 window', async () => {
   const unknown = { serverAddress: '', setupPending: false };
   assert.deepEqual(JSON.parse(JSON.stringify([malformed, unreachable])), [unknown, unknown]);
   assert.equal(vm.runInContext(`windowURL('${malformed.serverAddress}', 3000, 3000)`, context), 'http://127.0.0.1:3000');
+});
+
+// Without its own SESSION_SECRET the backend would pick a new one on every launch and sign the
+// user out; the app keeps one per profile, readable by the user only.
+test('packaged backend keeps one session secret per profile across launches', async () => {
+  const profile = memoryFs();
+  const first = await startPackagedApp('', listeningBackend, {}, { fs: profile });
+  const second = await startPackagedApp('', listeningBackend, {}, { fs: profile });
+
+  assert.match(first.env.SESSION_SECRET, /^[0-9a-f]{64}$/);
+  assert.equal(second.env.SESSION_SECRET, first.env.SESSION_SECRET);
+  const saved = profile.files.get('/profile/data/session-secret');
+  assert.equal(saved.mode, 0o600);
+  assert.equal(saved.data.trim(), first.env.SESSION_SECRET);
+
+  const other = await startPackagedApp('', listeningBackend, {}, { fs: memoryFs() });
+  assert.notEqual(other.env.SESSION_SECRET, first.env.SESSION_SECRET);
+});
+
+test('packaged backend uses the SESSION_SECRET the user set', async () => {
+  const profile = memoryFs();
+  const started = await startPackagedApp('', listeningBackend, {}, { fs: profile, env: { SESSION_SECRET: 'set-by-user' } });
+
+  assert.equal(started.env.SESSION_SECRET, 'set-by-user');
+  assert.equal(profile.files.size, 0);
 });

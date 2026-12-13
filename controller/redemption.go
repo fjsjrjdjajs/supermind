@@ -173,6 +173,12 @@ func UpdateRedemption(c *gin.Context) {
 			common.ApiErrorT(c, "A redemption code can only be enabled or disabled")
 			return
 		}
+		// A used code stays used: re-enabling it would let it be redeemed a second time
+		// and overwrite who redeemed it and when.
+		if cleanRedemption.Status == common.RedemptionCodeStatusUsed {
+			common.ApiErrorT(c, "A used redemption code cannot be enabled or disabled")
+			return
+		}
 		cleanRedemption.Status = redemption.Status
 	}
 	// The operator who sets what a code is worth or whether it can be redeemed becomes its issuer,

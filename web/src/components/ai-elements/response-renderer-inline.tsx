@@ -59,12 +59,31 @@ export function renderTextNode(node: TextNode, fadeRun?: FadeRun): ReactNode {
   })
 }
 
+// A link opens in a new tab when it leaves the console. shouldOpenLinkInNewTab treats every
+// href that starts with "/" as local, but the browser reads "//host", "/\host" and the like
+// as another site, so resolve the href as the browser will.
+function leavesConsole(href: string): boolean {
+  if (typeof window === 'undefined') {
+    return false
+  }
+  try {
+    const url = new URL(href, window.location.href)
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.origin !== window.location.origin
+    )
+  } catch {
+    return false
+  }
+}
+
 export function renderLink(
   node: LinkNode,
   key: string,
   renderChildren: RenderChildren
 ): ReactNode {
-  const opensInNewTab = shouldOpenLinkInNewTab(node.href)
+  const opensInNewTab =
+    shouldOpenLinkInNewTab(node.href) || leavesConsole(node.href)
   const rel = opensInNewTab ? 'noreferrer noopener' : undefined
   const target = opensInNewTab ? '_blank' : undefined
 

@@ -41,6 +41,9 @@ import (
 // TEST_POSTGRES_DSN; the default is in-memory SQLite.
 func useProviderPluginDatabase(t *testing.T) *gorm.DB {
 	t.Helper()
+	// A revoke runs in the background and reads global settings; it must end
+	// before the next test changes them.
+	t.Cleanup(WaitPendingRevokes)
 	dialect := common.DatabaseType(os.Getenv("TEST_TASK_DB_DIALECT"))
 	var driver gorm.Dialector
 	switch dialect {

@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -178,8 +177,8 @@ func TestWorkerDownloadMasksSignedURL(t *testing.T) {
 		assert.NotContains(t, err.Error(), secret)
 	}
 
-	// A direct download that fails in the HTTP client keeps the query out of
-	// the error, which names the URL.
+	// A direct download that fails in the HTTP client returns a generic error and
+	// logs the cause, which names the URL, without the query values.
 	system_setting.WorkerUrl = ""
 	fetchSetting := system_setting.GetFetchSetting()
 	originalFetchSetting := *fetchSetting
@@ -192,12 +191,12 @@ func TestWorkerDownloadMasksSignedURL(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	_, err = loadFromURL(c, closed.URL+"/x.png?X-Amz-Signature=SECRETSIG123&X-Amz-Security-Token=SECRETTOKEN456")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "/x.png?X-Amz-Security-Token=***&X-Amz-Signature=***\": dial tcp")
-	var urlErr *url.Error
-	require.ErrorAs(t, err, &urlErr)
+	require.ErrorIs(t, err, ErrDownloadFailed)
+	assert.NotContains(t, err.Error(), "dial tcp")
+	assert.Contains(t, logged.String(), `/x.png?X-Amz-Security-Token=***&X-Amz-Signature=***\": dial tcp`)
 	for _, secret := range []string{"SECRETSIG123", "SECRETTOKEN456"} {
 		assert.NotContains(t, err.Error(), secret)
+		assert.NotContains(t, logged.String(), secret)
 	}
 
 	// A redirect the SSRF rules block names its target without the query.

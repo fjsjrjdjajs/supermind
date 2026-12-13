@@ -49,15 +49,16 @@ func (*StripeAdaptor) RequestAmount(c *gin.Context, req *StripePayRequest) {
 		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}))
 		return
 	}
-	if req.Amount > 10000 {
-		paymentError(c, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": 10000}))
+	if req.Amount > getStripeMaxTopup() {
+		paymentError(c, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": getStripeMaxTopup()}))
 		return
 	}
+	units := getStripeUnits(req.Amount)
 	id := c.GetInt("id")
-	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(req.Amount)) {
+	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(units)) {
 		return
 	}
-	payMoney := getStripePayMoney(float64(req.Amount))
+	payMoney := getStripePayMoney(units)
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -74,8 +75,13 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}), gin.H{"data": 10})
 		return
 	}
-	if req.Amount > 10000 {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": 10000}), gin.H{"data": 10})
+	if req.Amount > getStripeMaxTopup() {
+		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": getStripeMaxTopup()}), gin.H{"data": 10})
+		return
+	}
+	units := getStripeUnits(req.Amount)
+	if units <= 0 {
+		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Payment amount is too low"), gin.H{"data": 10})
 		return
 	}
 
@@ -95,16 +101,16 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		paymentError(c, common.NewMessage("User does not exist"))
 		return
 	}
-	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(req.Amount)) {
+	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(units)) {
 		return
 	}
-	// The Checkout Session sells req.Amount units of StripePriceId; the order records that charge.
-	chargedMoney := getStripePayMoney(float64(req.Amount))
+	// The Checkout Session sells units of StripePriceId; the order records that charge.
+	chargedMoney := getStripePayMoney(units)
 
 	reference := fmt.Sprintf("supermind-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	referenceId := "ref_" + common.ReferenceDigest([]byte(reference))
 
-	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, req.Amount, req.SuccessURL, req.CancelURL)
+	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, units, req.SuccessURL, req.CancelURL)
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
@@ -113,7 +119,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          req.Amount,
+		Amount:          units,
 		Money:           chargedMoney,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
@@ -680,14 +686,33 @@ func getStripeCreditedQuota(amount int64) decimal.Decimal {
 	return decimal.NewFromInt(amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
 }
 
-// getStripePayMoney is what Stripe charges for amount units: StripeUnitPrice per unit of
-// StripePriceId, without the group ratio or amount discount the Checkout Session does not apply.
-func getStripePayMoney(amount float64) float64 {
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		amount = amount / common.QuotaPerUnit
-	}
+// getStripePayMoney is what Stripe charges for units of StripePriceId: StripeUnitPrice per unit,
+// without the group ratio or amount discount the Checkout Session does not apply.
+func getStripePayMoney(units int64) float64 {
 	// Using float64 for monetary calculations is acceptable here due to the small amounts involved
-	return amount * setting.StripeUnitPrice
+	return float64(units) * setting.StripeUnitPrice
+}
+
+// getStripeUnits converts a requested amount to the whole units of StripePriceId the Checkout
+// Session sells, the order stores in Amount and the top-up credits. TOKENS-display clients send a
+// token count; the part below one unit is neither sold nor credited, as with Epay.
+func getStripeUnits(amount int64) int64 {
+	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
+		return amount
+	}
+	return decimal.NewFromInt(amount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
+}
+
+// stripeMaxUnits is the largest number of units one Stripe top-up sells.
+const stripeMaxUnits = 10000
+
+// getStripeMaxTopup is the largest requested amount, in the client's display unit.
+func getStripeMaxTopup() int64 {
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		// Any token count that still converts to stripeMaxUnits whole units.
+		return decimal.NewFromInt(stripeMaxUnits+1).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Ceil().IntPart() - 1
+	}
+	return stripeMaxUnits
 }
 
 func getStripeMinTopup() int64 {

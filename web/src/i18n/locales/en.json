@@ -7528,6 +7528,7 @@
     "The server prints the setup link with this token in its log at startup. SETUP_TOKEN sets it instead.": "The server prints the setup link with this token in its log at startup. SETUP_TOKEN sets it instead.",
     "Invalid setup token. Find it in the server log or in SETUP_TOKEN.": "Invalid setup token. Find it in the server log or in SETUP_TOKEN.",
     "Other devices are signed out and your personal access tokens stop working.": "Other devices are signed out and your personal access tokens stop working.",
-    "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.": "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal."
+    "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.": "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.",
+    "A used redemption code cannot be enabled or disabled": "A used redemption code cannot be enabled or disabled"
   }
 }
