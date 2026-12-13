@@ -219,7 +219,7 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 		}
 		delta := int64(quota)
 		if delta != 0 {
-			walletCharged, err := model.PostConsumeUserSubscriptionDelta(relayInfo.SubscriptionId, delta)
+			walletCharged, err := model.PostConsumeUserSubscriptionDelta(relayInfo.SubscriptionId, relayInfo.SubscriptionQuotaPeriod, delta)
 			if err != nil {
 				return result, err
 			}

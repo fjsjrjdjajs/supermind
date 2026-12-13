@@ -1244,10 +1244,13 @@ func AdminResetPlanSubscriptions(planId int, operator SubscriptionResetOperator,
 
 type SubscriptionPreConsumeResult struct {
 	UserSubscriptionId int
-	PreConsumed        int64
-	AmountTotal        int64
-	AmountUsedBefore   int64
-	AmountUsedAfter    int64
+	// QuotaPeriod is the subscription's quota period the reservation was counted in. Refunds and
+	// settlements of this request pass it to PostConsumeUserSubscriptionDelta.
+	QuotaPeriod      int64
+	PreConsumed      int64
+	AmountTotal      int64
+	AmountUsedBefore int64
+	AmountUsedAfter  int64
 }
 
 // ExpireDueSubscriptions marks expired subscriptions and handles group downgrade.
@@ -1503,6 +1506,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			returnValue.UserSubscriptionId = sub.Id
+			returnValue.QuotaPeriod = existing.QuotaPeriod
 			returnValue.PreConsumed = existing.PreConsumed
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = sub.AmountUsed
@@ -1551,6 +1555,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 						return errors.New("subscription pre-consume already refunded")
 					}
 					returnValue.UserSubscriptionId = sub.Id
+					returnValue.QuotaPeriod = dup.QuotaPeriod
 					returnValue.PreConsumed = dup.PreConsumed
 					returnValue.AmountTotal = sub.AmountTotal
 					returnValue.AmountUsedBefore = sub.AmountUsed
@@ -1564,6 +1569,7 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			returnValue.UserSubscriptionId = sub.Id
+			returnValue.QuotaPeriod = sub.QuotaPeriod
 			returnValue.PreConsumed = amount
 			returnValue.AmountTotal = sub.AmountTotal
 			returnValue.AmountUsedBefore = usedBefore
@@ -1595,20 +1601,11 @@ func RefundSubscriptionPreConsume(requestId string) error {
 			return nil
 		}
 		if record.PreConsumed > 0 {
-			var sub UserSubscription
-			if err := lockForUpdate(tx).Select("id", "quota_period").Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
-				return err
-			}
-			if sub.QuotaPeriod != record.QuotaPeriod {
-				// A reset since the reservation closed the period it was
-				// counted in; crediting it would add quota to the new period.
-				// Overuse a reset carried into the new period is not
-				// returned either: the record cannot tell its share of it.
-				record.Status = "refunded"
-				return tx.Save(&record).Error
-			}
+			// A reset since the reservation leaves the subscription unchanged
+			// (see postConsumeUserSubscriptionDeltaTx); the record is still
+			// marked refunded.
 			var err error
-			walletDelta, userId, err = postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed, false)
+			walletDelta, userId, err = postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, record.QuotaPeriod, -record.PreConsumed, false)
 			if err != nil {
 				return err
 			}
@@ -1717,18 +1714,22 @@ func GetSubscriptionPlanInfoByUserSubscriptionId(userSubscriptionId int) (*Subsc
 // A negative delta refunds and never takes AmountUsed below zero. On an expired subscription, the
 // part of a refund that removes paid overuse (charged at expiry or by a late settlement) goes back to
 // the wallet; the returned charge stays zero.
-func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) (int64, error) {
-	return updateUserSubscriptionDelta(userSubscriptionId, delta, false)
+//
+// quotaPeriod is the period the request's reservation was counted in (SubscriptionPreConsumeResult).
+// A negative delta whose period a reset has since closed changes nothing: the usage it would take
+// back was counted in that closed period, and crediting it would add quota to the new one.
+func PostConsumeUserSubscriptionDelta(userSubscriptionId int, quotaPeriod int64, delta int64) (int64, error) {
+	return updateUserSubscriptionDelta(userSubscriptionId, quotaPeriod, delta, false)
 }
 
 // ReserveUserSubscriptionDelta grows a reservation before the request is sent. It fails when the
 // subscription's remaining quota cannot cover a positive delta.
 func ReserveUserSubscriptionDelta(userSubscriptionId int, delta int64) error {
-	_, err := updateUserSubscriptionDelta(userSubscriptionId, delta, true)
+	_, err := updateUserSubscriptionDelta(userSubscriptionId, 0, delta, true)
 	return err
 }
 
-func updateUserSubscriptionDelta(userSubscriptionId int, delta int64, reserve bool) (int64, error) {
+func updateUserSubscriptionDelta(userSubscriptionId int, quotaPeriod int64, delta int64, reserve bool) (int64, error) {
 	if userSubscriptionId <= 0 {
 		return 0, errors.New("invalid userSubscriptionId")
 	}
@@ -1739,7 +1740,7 @@ func updateUserSubscriptionDelta(userSubscriptionId int, delta int64, reserve bo
 	var userId int
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var err error
-		walletDelta, userId, err = postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, delta, reserve)
+		walletDelta, userId, err = postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, quotaPeriod, delta, reserve)
 		return err
 	})
 	if err != nil {
@@ -1808,12 +1809,20 @@ func settleSubscriptionWallet(userSubscriptionId int, userId int, walletDelta in
 // wallet needs, together with the owner's id. A positive result is the part of delta beyond the plan
 // total that the wallet must pay. A negative result is paid overuse of an expired subscription that
 // this refund takes off the subscription, which the wallet gets back. With reserve set, a
-// positive delta must fit in the remaining quota; otherwise it follows PostConsumeUserSubscriptionDelta.
+// positive delta must fit in the remaining quota; otherwise it follows PostConsumeUserSubscriptionDelta,
+// including skipping a refund (negative delta) whose quotaPeriod a reset has closed.
 // It locks only the subscription row.
-func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64, reserve bool) (int64, int, error) {
+func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, quotaPeriod int64, delta int64, reserve bool) (int64, int, error) {
 	var sub UserSubscription
 	if err := lockForUpdate(tx).Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 		return 0, 0, err
+	}
+	if delta < 0 && !reserve && sub.QuotaPeriod != quotaPeriod && sub.Status != "expired" {
+		// A reset since the reservation closed the period it was counted in; crediting it would add
+		// quota to the new period. Overuse a reset carried into the new period is not returned
+		// either: nothing records the request's share of it. An expired subscription has no period
+		// left to use, and its refunds return paid overuse to the wallet below, so they still apply.
+		return 0, sub.UserId, nil
 	}
 	newUsed := max(sub.AmountUsed+delta, 0)
 	var walletDelta int64

@@ -231,14 +231,14 @@ func testSubscriptionSettleOveruse(t *testing.T) {
 	sub := UserSubscription{UserId: user.Id, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 90, AllowWalletOverflow: true, Status: "active", StartTime: now - 60, EndTime: now + 86400}
 	require.NoError(t, DB.Create(&sub).Error)
 	assert.Error(t, ReserveUserSubscriptionDelta(sub.Id, 20))
-	charged, err := PostConsumeUserSubscriptionDelta(sub.Id, 50)
+	charged, err := PostConsumeUserSubscriptionDelta(sub.Id, 0, 50)
 	require.NoError(t, err)
 	assert.EqualValues(t, 40, charged)
 	assert.Equal(t, -10, getUserQuotaFromDB(t, user.Id))
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
 	assert.EqualValues(t, 100, sub.AmountUsed)
 	// A refund on a full subscription is never refused.
-	charged, err = PostConsumeUserSubscriptionDelta(sub.Id, -5)
+	charged, err = PostConsumeUserSubscriptionDelta(sub.Id, 0, -5)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
@@ -248,7 +248,7 @@ func testSubscriptionSettleOveruse(t *testing.T) {
 	strictUser := createReserveTestUser(t, 30)
 	strict := UserSubscription{UserId: strictUser.Id, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 90, Status: "active", StartTime: now - 60, EndTime: now + 86400}
 	require.NoError(t, DB.Create(&strict).Error)
-	charged, err = PostConsumeUserSubscriptionDelta(strict.Id, 20)
+	charged, err = PostConsumeUserSubscriptionDelta(strict.Id, 0, 20)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	assert.Equal(t, 30, getUserQuotaFromDB(t, strictUser.Id))
@@ -332,6 +332,35 @@ func testSubscriptionRefundAfterReset(t *testing.T) {
 	reserve("admin-reset-new", 10)
 	require.NoError(t, RefundSubscriptionPreConsume("admin-reset-old"))
 	assert.EqualValues(t, 10, used())
+
+	// Settlement and task refunds go through PostConsumeUserSubscriptionDelta with the period of
+	// the request's reservation. A negative delta from a closed period changes nothing; one from
+	// the current period and any positive delta still apply.
+	stale, err := PreConsumeUserSubscription("delta-old", user.Id, "", 0, 50)
+	require.NoError(t, err)
+	require.EqualValues(t, 60, used())
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+		var locked UserSubscription
+		if err := tx.First(&locked, sub.Id).Error; err != nil {
+			return err
+		}
+		return resetUserSubscriptionTx(tx, &locked, &plan, GetDBTimestamp(), false)
+	}))
+	current, err := PreConsumeUserSubscription("delta-new", user.Id, "", 0, 40)
+	require.NoError(t, err)
+	require.Equal(t, stale.QuotaPeriod+1, current.QuotaPeriod)
+	charged, err := PostConsumeUserSubscriptionDelta(sub.Id, stale.QuotaPeriod, -45)
+	require.NoError(t, err)
+	assert.Zero(t, charged)
+	assert.EqualValues(t, 40, used(), "a settlement refund from the closed period must not credit the new one")
+	charged, err = PostConsumeUserSubscriptionDelta(sub.Id, stale.QuotaPeriod, 5)
+	require.NoError(t, err)
+	assert.Zero(t, charged)
+	assert.EqualValues(t, 45, used(), "a late charge from the closed period is still taken")
+	charged, err = PostConsumeUserSubscriptionDelta(sub.Id, current.QuotaPeriod, -15)
+	require.NoError(t, err)
+	assert.Zero(t, charged)
+	assert.EqualValues(t, 30, used(), "a refund in the current period is credited")
 }
 
 func testSubscriptionExpiry(t *testing.T) {
@@ -405,21 +434,21 @@ func testSubscriptionExpiry(t *testing.T) {
 	assert.EqualValues(t, 150, lagging.AmountUsed)
 
 	// A request reserved before expiry settles after it: the excess goes to the wallet.
-	charged, err := PostConsumeUserSubscriptionDelta(lagging.Id, 20)
+	charged, err := PostConsumeUserSubscriptionDelta(lagging.Id, 0, 20)
 	require.NoError(t, err)
 	assert.EqualValues(t, 20, charged)
 	assert.Equal(t, 30, getUserQuotaFromDB(t, user.Id))
-	charged, err = PostConsumeUserSubscriptionDelta(within.Id, -10)
+	charged, err = PostConsumeUserSubscriptionDelta(within.Id, 0, -10)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
-	charged, err = PostConsumeUserSubscriptionDelta(within.Id, 10)
+	charged, err = PostConsumeUserSubscriptionDelta(within.Id, 0, 10)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	assert.Equal(t, 30, getUserQuotaFromDB(t, user.Id))
 	// The late charge stays recorded as paid overuse, so a refund of all 70 paid returns all of it.
 	require.NoError(t, DB.First(&lagging, lagging.Id).Error)
 	assert.EqualValues(t, 170, lagging.AmountUsed)
-	charged, err = PostConsumeUserSubscriptionDelta(lagging.Id, -70)
+	charged, err = PostConsumeUserSubscriptionDelta(lagging.Id, 0, -70)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	assert.Equal(t, 100, getUserQuotaFromDB(t, user.Id))
@@ -442,7 +471,7 @@ func testSubscriptionExpiry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Zero(t, getUserQuotaFromDB(t, late.Id))
-	charged, err = PostConsumeUserSubscriptionDelta(lateSub.Id, 10)
+	charged, err = PostConsumeUserSubscriptionDelta(lateSub.Id, 0, 10)
 	require.NoError(t, err)
 	assert.EqualValues(t, 10, charged)
 	assert.Equal(t, -10, getUserQuotaFromDB(t, late.Id))
@@ -466,7 +495,7 @@ func testSubscriptionExpiry(t *testing.T) {
 		_, err := PreConsumeUserSubscription(reservation.requestId, inflight.Id, "", 0, reservation.amount)
 		require.NoError(t, err)
 	}
-	charged, err = PostConsumeUserSubscriptionDelta(running.Id, 50)
+	charged, err = PostConsumeUserSubscriptionDelta(running.Id, 0, 50)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", running.Id).Update("end_time", now-10).Error)
@@ -479,7 +508,7 @@ func testSubscriptionExpiry(t *testing.T) {
 	assert.Equal(t, -20, getUserQuotaFromDB(t, inflight.Id))
 	require.NoError(t, RefundSubscriptionPreConsume("expiry-inflight-b"))
 	assert.Equal(t, -20, getUserQuotaFromDB(t, inflight.Id))
-	charged, err = PostConsumeUserSubscriptionDelta(running.Id, -40)
+	charged, err = PostConsumeUserSubscriptionDelta(running.Id, 0, -40)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	assert.Equal(t, 0, getUserQuotaFromDB(t, inflight.Id))
@@ -489,7 +518,7 @@ func testSubscriptionExpiry(t *testing.T) {
 	require.NoError(t, LOG_DB.Model(&Log{}).Where("user_id = ? AND type = ?", inflight.Id, LogTypeSystem).Count(&returnLogs).Error)
 	assert.EqualValues(t, 3, returnLogs)
 	// Refunds within the plan total have nothing left to give back.
-	charged, err = PostConsumeUserSubscriptionDelta(running.Id, -30)
+	charged, err = PostConsumeUserSubscriptionDelta(running.Id, 0, -30)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	assert.Equal(t, 0, getUserQuotaFromDB(t, inflight.Id))
@@ -500,13 +529,13 @@ func testSubscriptionExpiry(t *testing.T) {
 	paid := UserSubscription{UserId: capped.Id, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 130, Status: "expired",
 		StartTime: now - 1800, EndTime: now - 10}
 	require.NoError(t, DB.Create(&paid).Error)
-	_, err = PostConsumeUserSubscriptionDelta(paid.Id, -20)
+	_, err = PostConsumeUserSubscriptionDelta(paid.Id, 0, -20)
 	require.NoError(t, err)
 	assert.Equal(t, common.MaxWalletQuota, getUserQuotaFromDB(t, capped.Id))
 	require.NoError(t, DB.First(&paid, paid.Id).Error)
 	assert.EqualValues(t, 130, paid.AmountUsed)
 	require.NoError(t, DB.Model(&User{}).Where("id = ?", capped.Id).Update("quota", 0).Error)
-	_, err = PostConsumeUserSubscriptionDelta(paid.Id, -20)
+	_, err = PostConsumeUserSubscriptionDelta(paid.Id, 0, -20)
 	require.NoError(t, err)
 	assert.Equal(t, 20, getUserQuotaFromDB(t, capped.Id))
 	require.NoError(t, DB.First(&paid, paid.Id).Error)
@@ -515,7 +544,7 @@ func testSubscriptionExpiry(t *testing.T) {
 	orphan := UserSubscription{UserId: capped.Id + 1000, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 110, Status: "expired",
 		StartTime: now - 1800, EndTime: now - 10}
 	require.NoError(t, DB.Create(&orphan).Error)
-	charged, err = PostConsumeUserSubscriptionDelta(orphan.Id, 20)
+	charged, err = PostConsumeUserSubscriptionDelta(orphan.Id, 0, 20)
 	require.NoError(t, err)
 	assert.Zero(t, charged)
 	require.NoError(t, DB.First(&orphan, orphan.Id).Error)
@@ -1182,7 +1211,7 @@ func testSubscriptionOverflowSettleLockOrder(t *testing.T) {
 	}
 	done := make(chan settled, 1)
 	go func() {
-		charged, err := PostConsumeUserSubscriptionDelta(sub.Id, 30)
+		charged, err := PostConsumeUserSubscriptionDelta(sub.Id, 0, 30)
 		done <- settled{charged, err}
 	}()
 
