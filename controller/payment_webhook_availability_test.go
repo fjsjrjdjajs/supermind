@@ -540,7 +540,7 @@ func TestEpayCallbackRejectsPaidAmountThatDiffersFromOrder(t *testing.T) {
 }
 
 // Epay is sent the order amount rounded the way the callback check rounds it, so a payment of
-// exactly what the gateway asked for completes.
+// exactly what the gateway asked for completes. A plan price is in USD and is charged at the Price rate.
 func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	for _, money := range []float64{6.935, 1.005, 2.675, 0.125, 73} {
 		assert.True(t, epayPaidAmountMatches(epayMoney(money), money), "%v sent as %s", money, epayMoney(money))
@@ -551,25 +551,43 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
 	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
 	operation_setting.EpayKey = "test-key"
+	price := operation_setting.Price
+	t.Cleanup(func() { operation_setting.Price = price })
 	// Plans are cached by id, so this one must not reuse the id of a plan another test cached.
-	// strconv rounds 6.935 down to "6.93", which the callback check, rounding half up, refused.
-	require.NoError(t, db.Create(&model.SubscriptionPlan{Id: 20, Title: "Monthly", PriceAmount: 6.935, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true}).Error)
+	// 0.95 USD at 7.3 is 6.935: strconv rounds it down to "6.93", which the callback check,
+	// rounding half up, refused.
+	require.NoError(t, db.Create(&model.SubscriptionPlan{Id: 20, Title: "Monthly", PriceAmount: 0.95, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true}).Error)
 	user := model.User{Username: "epay-subscriber", Status: common.UserStatusEnabled, AffCode: "epay-subscriber-aff"}
 	require.NoError(t, db.Create(&user).Error)
 
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/pay", strings.NewReader(`{"plan_id":20,"payment_method":"alipay"}`))
-	ctx.Request.Header.Set("Content-Type", "application/json")
-	ctx.Set("id", user.Id)
-	SubscriptionRequestEpay(ctx)
 	var response struct {
-		Data map[string]string `json:"data"`
+		Success bool              `json:"success"`
+		Message string            `json:"message"`
+		Data    map[string]string `json:"data"`
 	}
-	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response), recorder.Body.String())
+	pay := func() string {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/pay", strings.NewReader(`{"plan_id":20,"payment_method":"alipay"}`))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", user.Id)
+		SubscriptionRequestEpay(ctx)
+		response.Data = nil
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response), recorder.Body.String())
+		return recorder.Body.String()
+	}
+
+	// A rate that makes the price round to nothing must not open an order the gateway would settle for 0.
+	operation_setting.Price = 0
+	pay()
+	assert.Equal(t, "Payment amount is too low", response.Message)
+	assert.Empty(t, response.Data["out_trade_no"])
+
+	operation_setting.Price = 7.3
+	body := pay()
 	assert.Equal(t, "6.94", response.Data["money"])
 	tradeNo := response.Data["out_trade_no"]
-	require.NotEmpty(t, tradeNo, recorder.Body.String())
+	require.NotEmpty(t, tradeNo, body)
 
 	notify := func(money string) string {
 		params, err := epay.GenerateParamsWithError(map[string]string{

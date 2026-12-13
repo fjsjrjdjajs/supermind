@@ -253,6 +253,14 @@ func useScheduledChannelDatabase(t *testing.T) {
 	tables := []any{&Channel{}, &Ability{}, &SystemTask{}}
 	require.NoError(t, db.AutoMigrate(tables...))
 	previousDB, previousType, previousMemory := DB, common.MainDatabaseType(), common.MemoryCacheEnabled
+	// The channel cache outlives a test, and a cache sync keeps the round-robin index of a cached
+	// channel with the same id. Ids restart in every database, so each side starts from an empty cache.
+	clearChannelCache := func() {
+		channelSyncLock.Lock()
+		channelsIDM = map[int]*Channel{}
+		channelSyncLock.Unlock()
+	}
+	clearChannelCache()
 	DB = db
 	common.SetMainDatabaseType(dialect)
 	common.MemoryCacheEnabled = true
@@ -263,6 +271,7 @@ func useScheduledChannelDatabase(t *testing.T) {
 		common.SetMainDatabaseType(previousType)
 		common.MemoryCacheEnabled = previousMemory
 		initCol()
+		clearChannelCache()
 		InitChannelCache()
 		require.NoError(t, sqlDB.Close())
 	})

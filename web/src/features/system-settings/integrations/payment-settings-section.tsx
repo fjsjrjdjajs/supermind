@@ -834,7 +834,7 @@ export function PaymentSettingsSection({
                         </FormControl>
                         <FormDescription>
                           {t(
-                            'How much to charge for each US dollar of balance (Epay)'
+                            'How much Epay charges for each US dollar of balance or plan price'
                           )}
                         </FormDescription>
                         <FormMessage />
