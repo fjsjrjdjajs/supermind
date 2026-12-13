@@ -547,6 +547,16 @@ func RevokePluginCredentials(pluginKey, baseURL, proxy string, channelID int, co
 	revokePluginCredentialData(pluginKey, baseURL, proxy, channelID, config, credentials)
 }
 
+// pendingRevokes counts the credential revokes started in the background and
+// not finished.
+var pendingRevokes sync.WaitGroup
+
+// WaitPendingRevokes blocks until every credential revoke started in the
+// background has finished.
+func WaitPendingRevokes() {
+	pendingRevokes.Wait()
+}
+
 // revokePluginCredentialData calls the plugin's revoke for the data of each
 // credential, in the background, and only logs its failures.
 func revokePluginCredentialData(pluginKey, baseURL, proxy string, channelID int, storedConfig json.RawMessage, credentials []json.RawMessage) {
@@ -555,7 +565,9 @@ func revokePluginCredentialData(pluginKey, baseURL, proxy string, channelID int,
 		return
 	}
 	config := plugin.ChannelConfigFor(storedConfig)
+	pendingRevokes.Add(1)
 	gopool.Go(func() {
+		defer pendingRevokes.Done()
 		for _, credential := range credentials {
 			ctx, cancel := context.WithTimeout(context.Background(), pluginCredentialHookTimeout)
 			err := plugin.CallRevoke(PluginCredentialHookContext(ctx, plugin, baseURL, proxy), jsplugin.CredentialContext{BaseURL: baseURL, Credential: credential, Config: config})

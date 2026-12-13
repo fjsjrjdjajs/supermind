@@ -86,7 +86,6 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
-// Refund asynchronously releases all reservations. Repeated calls are safe.
 // pendingRefunds counts the refunds Refund has started and not finished.
 var pendingRefunds sync.WaitGroup
 
@@ -95,6 +94,7 @@ func WaitPendingRefunds() {
 	pendingRefunds.Wait()
 }
 
+// Refund asynchronously releases all reservations. Repeated calls are safe.
 func (s *BillingSession) Refund(c *gin.Context) {
 	s.mu.Lock()
 	if s.settled || s.refunded || !s.needsRefundLocked() {
