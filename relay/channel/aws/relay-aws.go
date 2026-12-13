@@ -353,6 +353,13 @@ func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) 
 		return types.NewError(errors.Wrap(err, "unmarshal nova response"), types.ErrorCodeBadResponseBody), nil
 	}
 
+	// A Nova message holds zero or more content blocks; the reply is the
+	// text of all of them. Blocks without text (tool use, reasoning) add none.
+	var text strings.Builder
+	for _, block := range novaResp.Output.Message.Content {
+		text.WriteString(block.Text)
+	}
+
 	// Build the OpenAI response.
 	response := dto.OpenAITextResponse{
 		Id:      helper.GetResponseID(c),
@@ -363,7 +370,7 @@ func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) 
 			Index: 0,
 			Message: dto.Message{
 				Role:    "assistant",
-				Content: novaResp.Output.Message.Content[0].Text,
+				Content: text.String(),
 			},
 			FinishReason: "stop",
 		}},
