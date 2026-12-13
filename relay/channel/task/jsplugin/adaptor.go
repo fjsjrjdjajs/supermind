@@ -1983,6 +1983,11 @@ func (a *TaskAdaptor) validatedCompletionUsageFacts(facts any, models ...string)
 			validated[key] = float64(common.QuotaFromFloat(number))
 		default:
 			if number, numeric := usageNumber(value); numeric {
+				// As at submit, an undeclared numeric fact is held to the largest
+				// canonical task multiplier before it can reach quota calculation.
+				if err := validateUsageNumberLimit(number, relaycommon.MaxTaskDurationSeconds); err != nil {
+					return nil, err
+				}
 				validated[key] = number
 			}
 		}

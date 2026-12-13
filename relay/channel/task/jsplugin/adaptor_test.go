@@ -1441,6 +1441,14 @@ export function extractUsageOnComplete(task, result, body) { return (body || {})
 			name:  "completion hook numeric string is discarded",
 			usage: map[string]any{"duration": "5"},
 		},
+		{
+			name:  "oversized undeclared completion fact is discarded",
+			usage: map[string]any{"frames": 1e12},
+		},
+		{
+			name:  "negative undeclared completion fact is discarded",
+			usage: map[string]any{"frames": -5},
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			adaptor, _, _ := newRequest(t, map[string]any{})
@@ -1452,6 +1460,15 @@ export function extractUsageOnComplete(task, result, body) { return (body || {})
 			assert.Zero(t, result.TotalTokens)
 		})
 	}
+
+	t.Run("undeclared completion fact within the host ceiling is kept", func(t *testing.T) {
+		adaptor, _, _ := newRequest(t, map[string]any{})
+		body, err := common.Marshal(map[string]any{"completionUsage": map[string]any{"frames": relaycommon.MaxTaskDurationSeconds}})
+		require.NoError(t, err)
+		result, err := adaptor.ParseTaskResult(&model.Task{}, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}, body)
+		require.NoError(t, err)
+		assert.EqualValues(t, relaycommon.MaxTaskDurationSeconds, result.UsageFacts["frames"])
+	})
 
 	t.Run("declared completion token unit is saturated instead of discarded", func(t *testing.T) {
 		adaptor, _, _ := newRequest(t, map[string]any{})
