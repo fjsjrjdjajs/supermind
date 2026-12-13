@@ -9,6 +9,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	"github.com/SuperMind/supermind/controller"
 	"github.com/SuperMind/supermind/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -118,10 +119,14 @@ func TestSetupRefusesRequestsFromOtherSites(t *testing.T) {
 		constant.Setup.Store(previousSetup)
 		common.OptionMap, common.GlobalApiRateLimitEnable = previousOptions, previousGlobal
 	})
+	// Every request carries the valid setup token, so a refusal below comes
+	// from the origin check and not from the token.
+	t.Setenv("SETUP_TOKEN", "router-test-setup-token")
+	controller.InitSetupToken()
 	engine := gin.New()
 	SetApiRouter(engine)
 	send := func(headers map[string]string) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(`{"username":"owner","password":"Forest7!Lake","confirmPassword":"Forest7!Lake"}`))
+		request := httptest.NewRequest(http.MethodPost, "/api/setup", strings.NewReader(`{"username":"owner","password":"Forest7!Lake","confirmPassword":"Forest7!Lake","setup_token":"router-test-setup-token"}`))
 		request.Host = "127.0.0.1:3000"
 		request.RemoteAddr = "127.0.0.1:4321"
 		for name, value := range headers {
