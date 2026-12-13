@@ -9,7 +9,6 @@ import (
 	"math"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/SuperMind/supermind/common"
 	taskdto "github.com/SuperMind/supermind/dto"
@@ -61,6 +60,10 @@ func MidjourneyErrorWithStatusCodeWrapper(code int, desc string, statusCode int)
 
 // maxRelayErrorBodyBytes bounds how much of a failed upstream response is read.
 const maxRelayErrorBodyBytes = 1 << 20
+
+// MaxRelayErrorBodyBytes is maxRelayErrorBodyBytes for readers of failed
+// upstream responses outside this package.
+const MaxRelayErrorBodyBytes = maxRelayErrorBodyBytes
 
 func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFail bool) (newApiErr *types.SuperMindError) {
 	newApiErr = types.InitOpenAIError(types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
@@ -177,15 +180,16 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 	return openaiErr
 }
 
-// TaskErrorWrapper masks the upstream addresses of the task channel in network
-// errors; see common.MaskSensitiveInfo.
+// TaskErrorWrapper masks IP addresses and the task channel's upstream addresses
+// in every error it passes on, as the main relay does for its errors: an
+// upstream or proxy error body can name them without a URL scheme ("no healthy
+// upstream 10.0.3.7:8080"); see common.MaskSensitiveInfo. The unmasked text is
+// logged.
 func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...string) *taskdto.TaskError {
 	text := err.Error()
-	lowerText := strings.ToLower(text)
-	if strings.Contains(lowerText, "post") || strings.Contains(lowerText, "dial") || strings.Contains(lowerText, "http") {
+	if masked := common.MaskSensitiveInfo(text, upstreamURLs...); masked != text {
 		common.SysLog(common.LogText("error: %s", text))
-		// text = "Upstream request failed"
-		text = common.MaskSensitiveInfo(text, upstreamURLs...)
+		text = masked
 	}
 	// Avoid exposing internal errors.
 	taskError := &taskdto.TaskError{
