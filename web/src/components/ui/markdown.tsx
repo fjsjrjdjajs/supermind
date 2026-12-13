@@ -127,9 +127,25 @@ const allowedTags = [
   'tspan',
 ]
 
+// A document has no use for form controls, and in a plugin's README they could pose as a sign-in
+// form inside the dashboard. GFM task lists keep their checkboxes, which finishRenderedHtml disables.
+const forbiddenTags = [
+  'button',
+  'datalist',
+  'dialog',
+  'fieldset',
+  'form',
+  'optgroup',
+  'option',
+  'output',
+  'select',
+  'textarea',
+]
+
 const sanitizeOptions = {
   ADD_ATTR: allowedAttributes,
   ADD_TAGS: allowedTags,
+  FORBID_TAGS: forbiddenTags,
 } as const
 
 type FlowNode = {
@@ -719,13 +735,21 @@ const markdownParser = new Marked({
 
 markdownParser.use(...markdownExtensions)
 
-function addExternalLinkAttributes(html: string, baseUrl?: string): string {
+function finishRenderedHtml(html: string, baseUrl?: string): string {
   if (typeof window === 'undefined') {
     return html
   }
 
   const template = document.createElement('template')
   template.innerHTML = html
+
+  template.content.querySelectorAll('input').forEach((input) => {
+    if (input.getAttribute('type')?.toLowerCase() === 'checkbox') {
+      input.setAttribute('disabled', '')
+    } else {
+      input.remove()
+    }
+  })
 
   template.content.querySelectorAll('a[href]').forEach((link) => {
     if (baseUrl) {
@@ -758,7 +782,7 @@ function renderMarkdown(
   })
   const html = DOMPurify.sanitize(parsedHtml, sanitizeOptions)
 
-  return addExternalLinkAttributes(html, baseUrl)
+  return finishRenderedHtml(html, baseUrl)
 }
 
 export function Markdown(props: MarkdownProps) {
@@ -798,6 +822,9 @@ export function Markdown(props: MarkdownProps) {
         '[&_.markdown-sequence-note-text]:fill-foreground [&_.markdown-sequence-note-text]:text-xs',
         '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
         '[overflow-wrap:anywhere]',
+        // Inline styles stay for math and diagrams; paint containment keeps a fixed or absolute
+        // element from covering the page outside the document.
+        '[contain:paint]',
         props.className
       )}
       dangerouslySetInnerHTML={{ __html: html }}
