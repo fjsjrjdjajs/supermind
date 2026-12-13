@@ -11,6 +11,8 @@ import (
 
 // ValidateRequestURL prevents plugins from directing a channel credential to
 // hosts other than the configured base URL or an administrator-approved host.
+// A request is http or https, and is https whenever the base URL is: a plugin
+// must not send the credential of an https channel in clear text.
 func ValidateRequestURL(requestURL, baseURL string, allowedHosts []string) error {
 	request, err := url.Parse(requestURL)
 	if err != nil || request.Scheme == "" || request.Host == "" {
@@ -19,6 +21,13 @@ func ValidateRequestURL(requestURL, baseURL string, allowedHosts []string) error
 	base, err := url.Parse(baseURL)
 	if err != nil || base.Host == "" {
 		return fmt.Errorf("channel base URL is invalid")
+	}
+	scheme := strings.ToLower(request.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("plugin request URL scheme %q is not allowed", request.Scheme)
+	}
+	if strings.EqualFold(base.Scheme, "https") && scheme != "https" {
+		return fmt.Errorf("plugin request URL must use https like the channel base URL")
 	}
 	if canonicalHost(request) == canonicalHost(base) || hostAllowed(request, allowedHosts) {
 		return nil
