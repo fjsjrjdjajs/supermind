@@ -531,3 +531,29 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 		})
 	}
 }
+
+// Another node's cached plan can lag an administrator's change until the
+// cache syncs. A purchase decides on the plan as the database holds it.
+func TestPurchaseSubscriptionWithBalanceReadsThePlanFromTheDatabase(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 301, 100_000_000)
+	plan := insertSubscriptionPlanForPaymentGuardTest(t, 301)
+	InvalidateSubscriptionPlanCache(plan.Id)
+	cached, err := GetSubscriptionPlanById(plan.Id)
+	require.NoError(t, err)
+	require.True(t, cached.Enabled)
+	t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
+
+	// Disabled on another node: the row changes, this node's cache does not.
+	require.NoError(t, DB.Model(&SubscriptionPlan{}).Where("id = ?", plan.Id).Update("enabled", false).Error)
+	stale, err := GetSubscriptionPlanById(plan.Id)
+	require.NoError(t, err)
+	require.True(t, stale.Enabled, "the fixture needs a stale cached plan")
+
+	err = PurchaseSubscriptionWithBalance(301, plan.Id)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not enabled")
+	var count int64
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 301).Count(&count).Error)
+	assert.Zero(t, count)
+}
