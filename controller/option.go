@@ -151,8 +151,14 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "The Classic frontend has been removed. The theme can only be set to default")
 			return
 		}
-	case "GroupRatio":
+	case "GroupRatio", "group_ratio_setting.group_ratio":
 		err = ratio_setting.CheckGroupRatio(option.Value.(string))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	case "GroupGroupRatio", "group_ratio_setting.group_group_ratio":
+		err = ratio_setting.CheckGroupGroupRatio(option.Value.(string))
 		if err != nil {
 			common.ApiError(c, err)
 			return
