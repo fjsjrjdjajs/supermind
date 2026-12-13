@@ -262,10 +262,23 @@ func updateConfigFromMap(config any, configMap map[string]string) error {
 			}
 			field.Set(fresh.Elem())
 		case reflect.Slice, reflect.Struct:
-			err := json.Unmarshal([]byte(strValue), field.Addr().Interface())
-			if err != nil {
+			// A type with its own UnmarshalJSON replaces its value under its own lock.
+			if _, ok := field.Addr().Interface().(json.Unmarshaler); ok {
+				if err := json.Unmarshal([]byte(strValue), field.Addr().Interface()); err != nil {
+					continue
+				}
+				break
+			}
+			// Decoding in place would reuse the old slice array and the maps inside its
+			// elements, writing into memory that requests read without a lock: the options
+			// sync re-applies every setting each tick, and a map written while a request
+			// iterates it is a fatal error. It would also keep map keys and omitempty fields
+			// that the new value no longer has. Decode into a fresh value and swap it in.
+			fresh := reflect.New(field.Type())
+			if err := json.Unmarshal([]byte(strValue), fresh.Interface()); err != nil {
 				continue
 			}
+			field.Set(fresh.Elem())
 		}
 	}
 
