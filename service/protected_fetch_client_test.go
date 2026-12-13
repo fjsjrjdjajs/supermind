@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/setting/system_setting"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -426,5 +428,42 @@ func TestDoDownloadRequestStopsWhenContextEnds(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the download did not stop when its context ended")
+	}
+}
+
+// A refused or failed download tells the caller, and through relay errors the API client, only
+// that the URL was refused or could not be fetched: the cause can name the private address a host
+// name resolved to or the server's DNS resolver, and stays in the system log.
+func TestDoDownloadRequestHidesInternalAddressesFromTheCaller(t *testing.T) {
+	fetchSetting := system_setting.GetFetchSetting()
+	originalFetchSetting := *fetchSetting
+	t.Cleanup(func() {
+		*fetchSetting = originalFetchSetting
+		InitHttpClient()
+	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("internal"))
+	}))
+	t.Cleanup(server.Close)
+	port := server.URL[strings.LastIndex(server.URL, ":")+1:]
+	fetchSetting.EnableSSRFProtection = true
+	fetchSetting.AllowPrivateIp = false
+	fetchSetting.ApplyIPFilterForDomain = true
+	fetchSetting.AllowedPorts = []string{port}
+	InitHttpClient()
+
+	for _, target := range []string{
+		"http://localhost:" + port + "/a.png", // a host name that resolves to a loopback address
+		server.URL + "/a.png",                 // a private address literal
+		"http://unresolvable.invalid:" + port + "/a.png",
+	} {
+		resp, err := DoDownloadRequest(context.Background(), target, "test")
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, ErrDownloadURLNotAllowed, target)
+		assert.NotContains(t, err.Error(), "127.0.0.1", target)
+		assert.NotContains(t, err.Error(), "resolves to", target)
+		assert.NotContains(t, err.Error(), "lookup", target)
 	}
 }

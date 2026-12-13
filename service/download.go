@@ -36,7 +36,7 @@ func DoWorkerRequest(ctx context.Context, req *WorkerRequest) (*http.Response, e
 	// Validate the target URL to prevent SSRF.
 	fetchSetting := system_setting.GetFetchSetting()
 	if err := common.ValidateURLWithFetchSetting(req.URL, fetchSetting.EnableSSRFProtection, fetchSetting.AllowPrivateIp, fetchSetting.DomainFilterMode, fetchSetting.IpFilterMode, fetchSetting.DomainList, fetchSetting.IpList, fetchSetting.AllowedPorts, fetchSetting.ApplyIPFilterForDomain); err != nil {
-		return nil, fmt.Errorf("request reject: %v", err)
+		return nil, downloadFailure(ctx, req.URL, err, ErrDownloadURLNotAllowed)
 	}
 
 	workerUrl := system_setting.WorkerUrl
@@ -71,7 +71,7 @@ func DoDownloadRequest(ctx context.Context, originUrl string, reason ...string) 
 	} else {
 		// Validate the target URL before fetching it directly.
 		if err := ValidateSSRFProtectedFetchURL(originUrl); err != nil {
-			return nil, fmt.Errorf("request reject: %v", err)
+			return nil, downloadFailure(ctx, originUrl, err, ErrDownloadURLNotAllowed)
 		}
 
 		common.SysLog(common.LogText("downloading from origin: %s, reason: %s", common.MaskSensitiveInfo(originUrl), strings.Join(reason, ", ")))
@@ -80,11 +80,31 @@ func DoDownloadRequest(ctx context.Context, originUrl string, reason ...string) 
 			return nil, err
 		}
 		resp, err = GetSSRFProtectedHTTPClient().Do(req)
-		// The client's error names the URL, whose query can carry signed credentials.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			urlErr.URL = common.MaskSensitiveInfo(urlErr.URL)
+		if err != nil {
+			// The client's error names the URL, whose query can carry signed credentials.
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				urlErr.URL = common.MaskSensitiveInfo(urlErr.URL)
+			}
+			return nil, downloadFailure(ctx, originUrl, err, ErrDownloadFailed)
 		}
-		return resp, err
+		return resp, nil
 	}
+}
+
+// ErrDownloadURLNotAllowed and ErrDownloadFailed are what a caller, and through relay errors the
+// API client, learns when a user-supplied URL is refused or cannot be fetched. The underlying error
+// can name the private address a host name resolved to or the server's DNS resolver, so it is
+// written to the system log only.
+var (
+	ErrDownloadURLNotAllowed = errors.New("the file URL is not allowed")
+	ErrDownloadFailed        = errors.New("the file URL could not be fetched")
+)
+
+func downloadFailure(ctx context.Context, originUrl string, cause error, public error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	common.SysLog(common.LogText("download from origin failed url=%s error=%q", common.MaskSensitiveInfo(originUrl), cause.Error()))
+	return public
 }
