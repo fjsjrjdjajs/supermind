@@ -96,7 +96,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
       )}
     >
       {showFirstToken && (
-        <div className='flex items-baseline gap-1.5'>
+        <div className='flex flex-wrap items-baseline gap-x-1.5'>
           {indicator === 'dot' && (
             <span
               aria-hidden
@@ -114,7 +114,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
           </span>
         </div>
       )}
-      <div className='flex items-baseline gap-1.5'>
+      <div className='flex flex-wrap items-baseline gap-x-1.5'>
         {indicator === 'dot' && (
           <span
             aria-hidden
@@ -182,6 +182,11 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
           value: formatNumber(Math.round(props.tokensPerSecond), locale),
         })
       : '—'
+  // Keep the unit whole: a narrow column breaks between the number and the
+  // unit, never inside "tokens/s".
+  const unitStart = tpsLabel.lastIndexOf(' ')
+  const tpsValue = unitStart > 0 ? tpsLabel.slice(0, unitStart) : tpsLabel
+  const tpsUnit = unitStart > 0 ? tpsLabel.slice(unitStart + 1) : ''
   let streamLabel = props.isStream ? t('Stream') : t('Non-stream')
   if (props.isTask) {
     streamLabel = props.isSyncTask ? t('Sync') : t('Async')
@@ -190,7 +195,7 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-col items-start justify-center gap-0.5 text-xs leading-tight whitespace-nowrap',
+        'flex shrink-0 flex-col items-start justify-center gap-0.5 text-xs leading-tight',
         props.compact && 'flex-row flex-wrap items-center gap-1.5',
         props.className
       )}
@@ -229,8 +234,8 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
       </span>
       {(!props.compact ||
         (props.isStream && props.tokensPerSecond != null)) && (
-        <span className='text-subtle-foreground px-0.5 tabular-nums'>
-          {tpsLabel}
+        <span className='text-subtle-foreground px-0.5'>
+          {tpsValue} <span className='whitespace-nowrap'>{tpsUnit}</span>
         </span>
       )}
     </div>

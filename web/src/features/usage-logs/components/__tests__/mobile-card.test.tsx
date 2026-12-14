@@ -173,7 +173,7 @@ it.each([false, true])(
     const button = screen.getByRole('button', { name: `Model: ${longName}` })
     const modelText = within(button).getByText(longName)
     expect(modelText).toHaveClass(
-      'line-clamp-2',
+      'line-clamp-3',
       'leading-5',
       '[overflow-wrap:anywhere]'
     )
@@ -219,10 +219,13 @@ it('respects hidden columns and omits admin fields in the self view', () => {
 
 it('keeps input, output and cache quantities readable without empty metric cells', () => {
   renderLogs()
-  expect(screen.getByText('Input')).toBeVisible()
-  expect(screen.getByText('Output')).toBeVisible()
-  expect(screen.getByText(/300/)).toBeVisible()
-  expect(screen.getByText('Cache ↑ 200')).toBeVisible()
+  // The desktop cost cell also carries a compact token line; the card hides it
+  // with CSS and shows this labelled row instead, so scope the checks to it.
+  const tokens = screen.getByText('Input').parentElement as HTMLElement
+  expect(within(tokens).getByText('Input')).toBeVisible()
+  expect(within(tokens).getByText('Output')).toBeVisible()
+  expect(within(tokens).getByText(/300/)).toBeVisible()
+  expect(within(tokens).getByText('Cache ↑ 200')).toBeVisible()
 })
 
 it('shows the established empty state when no logs exist', () => {

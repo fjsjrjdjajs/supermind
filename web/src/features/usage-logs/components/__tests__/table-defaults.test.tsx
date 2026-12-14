@@ -23,7 +23,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -128,35 +134,15 @@ test.each([
   {
     reader: 'a client',
     role: ROLE.USER,
-    headers: [
-      'Time',
-      'Model',
-      'Tokens',
-      'Cost',
-      'Timing',
-      'Stream',
-      'API key',
-      'Details',
-    ],
+    headers: ['Time', 'Model', 'Cost', 'Timing', 'API key', 'Details'],
   },
   {
     reader: 'an admin',
     role: ROLE.ADMIN,
-    headers: [
-      'Time',
-      'Model',
-      'Tokens',
-      'Cost',
-      'Timing',
-      'Stream',
-      'Channel',
-      'User',
-      'API key',
-      'Details',
-    ],
+    headers: ['Time', 'Model', 'Cost', 'Timing', 'Channel', 'User', 'Details'],
   },
 ])(
-  'puts the cost right after the model and tokens for $reader, before who sent the request and where it went',
+  'puts the cost, with its tokens, right after the model for $reader, before who sent the request and where it went',
   async ({ role, headers }) => {
     await renderLogs(role)
 
@@ -184,3 +170,21 @@ test.each([
     expect(requests.map(pageSizeOf)).toEqual(requests.map(() => expected))
   }
 )
+
+test('keeps the merged details: tokens under the cost and the API key under the admin user', async () => {
+  await renderLogs(ROLE.ADMIN)
+
+  const row = screen.getAllByRole('row')[1]
+  const cells = within(row).getAllByRole('cell')
+  const headers = screen
+    .getAllByRole('columnheader')
+    .map((header) => header.textContent?.trim())
+  const cost = cells[headers.indexOf('Cost')]
+  const user = cells[headers.indexOf('User')]
+
+  expect(within(cost).getByText('$0.01')).toBeVisible()
+  expect(within(cost).getByText('120')).toBeVisible()
+  expect(within(cost).getByText('/ 30')).toBeVisible()
+  expect(within(user).getByText('tester')).toBeVisible()
+  expect(within(user).getByText('default')).toBeVisible()
+})

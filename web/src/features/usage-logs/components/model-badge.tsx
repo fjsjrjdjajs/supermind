@@ -78,7 +78,7 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
         <span
           className={
             props.wrapText
-              ? 'line-clamp-2 leading-5 [overflow-wrap:anywhere]'
+              ? 'line-clamp-3 leading-5 [overflow-wrap:anywhere]'
               : 'whitespace-nowrap'
           }
         >
