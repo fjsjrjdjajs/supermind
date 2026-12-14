@@ -138,7 +138,8 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       cell: function CodeCell({ row }) {
         const redemption = row.original
         const key = redemption.key
-        const maskedKey = `${key.slice(0, 8)}${'*'.repeat(16)}${key.slice(-8)}`
+        // Same short mask as API keys; the full code stays one click away.
+        const maskedKey = `${key.slice(0, 8)}…${key.slice(-8)}`
 
         return (
           <MaskedValueDisplay

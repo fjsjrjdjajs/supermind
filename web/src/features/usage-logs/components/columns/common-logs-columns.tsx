@@ -377,7 +377,7 @@ export function useCommonLogsColumns(
           const requestPlugins = parseLogOther(log.other)?.request_plugins
 
           return (
-            <div className='flex w-fit max-w-52 min-w-26 flex-col gap-0.5'>
+            <div className='flex w-fit max-w-52 min-w-28 flex-col gap-0.5'>
               <ModelBadge
                 modelName={modelInfo.name}
                 actualModel={modelInfo.actualModel}
@@ -550,7 +550,7 @@ export function useCommonLogsColumns(
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger
-                    render={<div className='flex max-w-22 flex-col gap-0.5' />}
+                    render={<div className='flex max-w-28 flex-col gap-0.5' />}
                   >
                     <div className='relative inline-flex w-fit items-center gap-1'>
                       <StatusBadge
@@ -627,7 +627,7 @@ export function useCommonLogsColumns(
                       )}
                     </div>
                     {log.channel_name && (
-                      <span className='text-muted-foreground truncate [font-family:var(--font-body)] !text-xs'>
+                      <span className='text-muted-foreground line-clamp-3 [font-family:var(--font-body)] !text-xs leading-4 break-words'>
                         {channelName}
                       </span>
                     )}
@@ -750,7 +750,7 @@ export function useCommonLogsColumns(
         const groupRatio = getGroupRatio(other)
 
         return (
-          <div className='flex max-w-26 flex-col gap-0.5'>
+          <div className='flex max-w-32 flex-col gap-1'>
             <TooltipProvider delay={300}>
               <Tooltip>
                 <TooltipTrigger render={<div className='max-w-full' />}>
@@ -760,10 +760,14 @@ export function useCommonLogsColumns(
                     copyText={sensitiveVisible ? log.token_name : undefined}
                     size='sm'
                     showDot={false}
-                    className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
-                  />
+                    className='border-border/60 bg-muted/30 text-foreground h-auto min-h-6 max-w-full items-start gap-1.5 rounded-md border px-2 py-0.5 [font-family:var(--font-body)] whitespace-normal [&>svg]:mt-0.5'
+                  >
+                    <span className='line-clamp-3 min-w-0 leading-5 break-words'>
+                      {displayName}
+                    </span>
+                  </StatusBadge>
                 </TooltipTrigger>
-                {sensitiveVisible && tokenName.length > 10 && (
+                {sensitiveVisible && tokenName.length > 24 && (
                   <TooltipContent side='top' className='max-w-xs break-all'>
                     {tokenName}
                   </TooltipContent>
@@ -835,7 +839,7 @@ export function useCommonLogsColumns(
           detailPreview = (
             <span
               className={cn(
-                'truncate leading-snug group-hover:underline',
+                'line-clamp-3 leading-snug break-words group-hover:underline',
                 primaryTextClass
               )}
             >
@@ -849,7 +853,7 @@ export function useCommonLogsColumns(
           )
         } else if (log.content) {
           detailPreview = (
-            <span className='text-muted-foreground truncate group-hover:underline'>
+            <span className='text-muted-foreground line-clamp-3 break-words group-hover:underline'>
               {renderLogContent(other, t) ?? log.content}
             </span>
           )
@@ -859,7 +863,7 @@ export function useCommonLogsColumns(
           <>
             <button
               type='button'
-              className='group focus-ring flex max-w-20 items-center gap-1 rounded-sm text-left text-xs'
+              className='group focus-ring flex max-w-32 min-w-22 items-center gap-1 rounded-sm text-left text-xs'
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >

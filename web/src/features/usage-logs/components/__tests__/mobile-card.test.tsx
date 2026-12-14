@@ -173,7 +173,7 @@ it.each([false, true])(
     const button = screen.getByRole('button', { name: `Model: ${longName}` })
     const modelText = within(button).getByText(longName)
     expect(modelText).toHaveClass(
-      'line-clamp-2',
+      'line-clamp-3',
       'leading-5',
       '[overflow-wrap:anywhere]'
     )

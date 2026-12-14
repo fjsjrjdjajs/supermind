@@ -20,10 +20,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  DataTableSelectAllCheckbox,
-  TruncatedCell,
-} from '@/components/data-table'
+import { DataTableSelectAllCheckbox } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMediaQuery } from '@/hooks'
@@ -106,9 +103,12 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         accessorKey: 'name',
         header: t('Name'),
         cell: ({ row }) => (
-          <TruncatedCell className='w-max max-w-28' tabIndex={0}>
+          <span
+            className='line-clamp-2 max-w-36 min-w-20 break-words'
+            title={row.getValue('name')}
+          >
             {row.getValue('name')}
-          </TruncatedCell>
+          </span>
         ),
         size: 180,
         meta: { mobileTitle: true },
