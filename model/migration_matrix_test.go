@@ -3,6 +3,7 @@ package model
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
@@ -69,14 +70,35 @@ func TestMigrationMatrix(t *testing.T) {
 			plan := SubscriptionPlan{Title: "legacy", PriceAmount: 12.345678}
 			require.NoError(t, DB.Create(&plan).Error)
 			require.NoError(t, DB.Exec("ALTER TABLE setups ADD COLUMN version varchar(50) NOT NULL DEFAULT 'legacy'").Error)
+			// Columns released narrower than the names they hold: tasks.group (50) under the
+			// 64-character users.group, and model names (64, 128) under abilities' 255.
+			// MySQL and PostgreSQL are shared between runs, so drop this test's rows first.
+			longGroup := strings.Repeat("g", 64)
+			longModel := "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/" + strings.Repeat("m", 186)
+			require.Len(t, longModel, 255)
+			deleteWideRows := func() {
+				require.NoError(t, DB.Where("task_id IN ?", []string{"legacy-task", "long-group-task"}).Delete(&Task{}).Error)
+				require.NoError(t, DB.Where("model_name = ?", longModel).Delete(&QuotaData{}).Error)
+				require.NoError(t, DB.Where("model_name = ?", longModel).Delete(&PerfMetric{}).Error)
+			}
+			deleteWideRows()
+			t.Cleanup(deleteWideRows)
 			if test.dbType == common.DatabaseTypeMySQL {
 				require.NoError(t, DB.Exec("ALTER TABLE subscription_plans MODIFY COLUMN price_amount double NOT NULL DEFAULT 0").Error)
 				require.NoError(t, DB.Exec("ALTER TABLE tokens MODIFY COLUMN model_limits varchar(1024) NOT NULL DEFAULT ''").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE tasks MODIFY COLUMN `group` varchar(50)").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE quota_data MODIFY COLUMN model_name varchar(64) DEFAULT ''").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE perf_metrics MODIFY COLUMN model_name varchar(128)").Error)
 			}
 			if test.dbType == common.DatabaseTypePostgreSQL {
 				require.NoError(t, DB.Exec("ALTER TABLE subscription_plans ALTER COLUMN price_amount TYPE double precision USING price_amount::double precision").Error)
 				require.NoError(t, DB.Exec("ALTER TABLE tokens ALTER COLUMN model_limits TYPE varchar(1024)").Error)
+				require.NoError(t, DB.Exec(`ALTER TABLE tasks ALTER COLUMN "group" TYPE varchar(50)`).Error)
+				require.NoError(t, DB.Exec("ALTER TABLE quota_data ALTER COLUMN model_name TYPE varchar(64)").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE perf_metrics ALTER COLUMN model_name TYPE varchar(128)").Error)
 			}
+			legacyTask := Task{TaskID: "legacy-task", Group: "default", UserId: 1}
+			require.NoError(t, DB.Create(&legacyTask).Error)
 			require.NoError(t, migrateDB())
 			var saved Setup
 			require.NoError(t, DB.First(&saved, setup.ID).Error)
@@ -85,6 +107,12 @@ func TestMigrationMatrix(t *testing.T) {
 			var savedPlan SubscriptionPlan
 			require.NoError(t, DB.First(&savedPlan, plan.Id).Error)
 			require.Equal(t, plan.PriceAmount, savedPlan.PriceAmount)
+			var savedTask Task
+			require.NoError(t, DB.First(&savedTask, legacyTask.ID).Error)
+			require.Equal(t, "default", savedTask.Group)
+			require.NoError(t, DB.Create(&Task{TaskID: "long-group-task", Group: longGroup, UserId: 1}).Error)
+			require.NoError(t, DB.Create(&QuotaData{UserID: 1, Username: "user", ModelName: longModel, CreatedAt: 3600}).Error)
+			require.NoError(t, DB.Create(&PerfMetric{ModelName: longModel, Group: longGroup, BucketTs: 3600}).Error)
 			require.NoError(t, migrateDB())
 		})
 	}
