@@ -599,7 +599,7 @@ func TestTaskMediaResponseHeaderTimeoutDoesNotTruncateBody(t *testing.T) {
 		client := &http.Client{Transport: taskMediaTestTransport(func(req *http.Request) (*http.Response, error) {
 			reader, writer := io.Pipe()
 			go func() {
-				defer writer.Close()
+				defer func() { assert.NoError(t, writer.Close()) }()
 				select {
 				case <-req.Context().Done():
 					_ = writer.CloseWithError(req.Context().Err())
@@ -613,7 +613,7 @@ func TestTaskMediaResponseHeaderTimeoutDoesNotTruncateBody(t *testing.T) {
 		require.NoError(t, err)
 		response, err := doTaskMediaRequest(client, request, 20*time.Millisecond)
 		require.NoError(t, err)
-		defer response.Body.Close()
+		defer func() { assert.NoError(t, response.Body.Close()) }()
 		body, err := io.ReadAll(response.Body)
 		require.NoError(t, err)
 		assert.Equal(t, "complete-body", string(body))

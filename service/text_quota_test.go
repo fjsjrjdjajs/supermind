@@ -219,24 +219,10 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 					}
 				}
 				if tc.refund {
-					refunded := make(chan struct{}, 1)
-					const callback = "fixed_billing_refund_observed"
-					require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register(callback, func(tx *gorm.DB) {
-						if tx.Statement.Table == "tokens" && tx.Error == nil {
-							select {
-							case refunded <- struct{}{}:
-							default:
-							}
-						}
-					}))
-					t.Cleanup(func() { require.NoError(t, db.Callback().Update().Remove(callback)) })
 					info.Billing.Refund(ctx)
 					info.Billing.Refund(ctx)
-					select {
-					case <-refunded:
-					case <-time.After(5 * time.Second):
-						t.Fatal("refund did not finish")
-					}
+					// The refund still invalidates the token cache after the SQL commit.
+					WaitPendingRefunds()
 				} else {
 					info.UpdateImageCount(int64(tc.actualImages))
 					if tc.tool {
