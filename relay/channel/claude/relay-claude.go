@@ -255,7 +255,26 @@ func recordClaudeServerToolUse(info *relaycommon.RelayInfo, serverToolUse *dto.C
 	}
 }
 
+// PartialStreamUsage returns the usage of a stream that failed after part of
+// it reached the client, so the delivered output is charged instead of the
+// whole reservation being refunded. It returns nil when nothing was delivered,
+// which leaves the request free to be retried and refunded.
+func PartialStreamUsage(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) *dto.Usage {
+	if !helper.StreamPayloadStarted(c) {
+		return nil
+	}
+	finalizeStreamUsage(c, info, claudeInfo)
+	return claudeInfo.Usage
+}
+
 func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
+	finalizeStreamUsage(c, info, claudeInfo)
+	sendStreamFinalResponse(c, info, claudeInfo)
+}
+
+// finalizeStreamUsage completes the usage the stream reported, estimating the
+// parts the upstream left out.
+func finalizeStreamUsage(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
 	// Claude input_tokens excludes cache reads and writes, so a fully cached
 	// prompt reports zero input; the prompt is uncounted only when the total
 	// with cache is zero as well. Zero output is uncounted only when content
@@ -284,7 +303,9 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 		claudeInfo.Usage.UsageSemantic = "anthropic"
 	}
 	relayconvert.FinalizeClaudeStreamBillingUsage(claudeInfo)
+}
 
+func sendStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
 	switch info.RelayFormat {
 	case types.RelayFormatClaude:
 		//
@@ -332,7 +353,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	})
 	info.StreamStatus.RequireTerminal()
 	if err != nil {
-		return nil, err
+		return PartialStreamUsage(c, info, claudeInfo), err
 	}
 
 	HandleStreamFinalResponse(c, info, claudeInfo)

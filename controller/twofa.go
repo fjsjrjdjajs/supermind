@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/i18n"
+	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/service"
@@ -55,7 +57,9 @@ func Enable2FA(c *gin.Context) {
 		return
 	}
 	recordUserSecurityAudit(c, identity.UserID, "user.2fa_enable", nil)
-	common.ApiSuccess(c, authRotationData(bundle))
+	data := authRotationData(bundle)
+	data["notification_warning"] = notifyTwoFAChange(c, identity.UserID, i18n.MsgSecurityEventTwoFAEnabled)
+	common.ApiSuccess(c, data)
 }
 
 // Disable2FA disables two-factor authentication.
@@ -78,7 +82,9 @@ func Disable2FA(c *gin.Context) {
 	// Audit the operation.
 	recordUserSecurityAudit(c, userId, "user.2fa_disable_self", nil)
 
-	common.ApiSuccessT(c, "Two-factor authentication disabled", authRotationData(bundle))
+	data := authRotationData(bundle)
+	data["notification_warning"] = notifyTwoFAChange(c, userId, i18n.MsgSecurityEventTwoFADisabled)
+	common.ApiSuccessT(c, "Two-factor authentication disabled", data)
 }
 
 // Get2FAStatus returns the user's two-factor authentication status.
@@ -149,6 +155,7 @@ func RegenerateBackupCodes(c *gin.Context) {
 
 	data := authRotationData(bundle)
 	data["backup_codes"] = backupCodes
+	data["notification_warning"] = notifyTwoFAChange(c, userId, i18n.MsgSecurityEventBackupCodesReplaced)
 	common.ApiSuccessT(c, "Backup codes regenerated successfully", data)
 }
 
@@ -221,5 +228,23 @@ func AdminDisable2FA(c *gin.Context) {
 		"verification_method": authorization.Method,
 	})
 
-	common.ApiSuccessT(c, "Two-factor authentication reset", nil)
+	common.ApiSuccessT(c, "Two-factor authentication reset", gin.H{
+		"notification_warning": notifyTwoFAChange(c, userId, i18n.MsgSecurityEventTwoFADisabled),
+	})
+}
+
+// notifyTwoFAChange mails the account owner that their second factor changed,
+// so a change they did not make does not go unnoticed (OWASP ASVS 5.0 6.3.7).
+// It reports whether the notice could not be sent.
+func notifyTwoFAChange(c *gin.Context, userID int, eventKey string) bool {
+	user, err := model.GetUserById(userID, false)
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("load user %d for the security notice: %s", userID, err.Error()))
+		return true
+	}
+	if err := service.NotifyAccountSecurityChange(service.AccountMailLanguage(c, userID), user.Email, eventKey); err != nil {
+		logger.LogWarn(c.Request.Context(), common.LogText("security notice for user %d not sent: %s", userID, err.Error()))
+		return true
+	}
+	return false
 }

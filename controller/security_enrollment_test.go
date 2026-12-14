@@ -358,6 +358,8 @@ func decodeSecurityEnrollmentResponse(t *testing.T, response *httptest.ResponseR
 // makes logs out every browser session and leaves the token usable.
 func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 	user, _ := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("email", "owner@example.com").Error)
+	mailbox := newSecurityMailbox(t)
 	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
 	browser, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "browser")
 	require.NoError(t, err)
@@ -382,7 +384,9 @@ func TestSecurityEnrollmentAccessTokenStepUpDisablesTwoFA(t *testing.T) {
 	response = accessTokenRequest(router, http.MethodPost, "/api/user/2fa/disable", raw, proof.ProofToken, `{}`)
 	body = decodeSecurityEnrollmentResponse(t, response)
 	require.True(t, body.Success, body.Message)
-	assert.JSONEq(t, `{}`, string(body.Data), "a token-initiated change issues no browser session")
+	assert.JSONEq(t, `{"notification_warning":false}`, string(body.Data), "a token-initiated change issues no browser session")
+	// The owner is told that the second factor was turned off (OWASP ASVS 5.0 6.3.7).
+	assert.Contains(t, mailbox.received("owner@example.com"), "Two-factor authentication disabled")
 
 	twoFA, err := model.GetTwoFAByUserId(user.Id)
 	require.NoError(t, err)
@@ -880,6 +884,8 @@ func TestSecurityEnrollmentVerifyRequiresDedicatedFlowForInteractiveMethods(t *t
 
 func TestSecurityEnrollmentTwoFAFlowAndSessionRotation(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("email", "owner@example.com").Error)
+	mailbox := newSecurityMailbox(t)
 	other, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "other-device")
 	require.NoError(t, err)
 	var proof string
@@ -929,6 +935,7 @@ func TestSecurityEnrollmentTwoFAFlowAndSessionRotation(t *testing.T) {
 	enabled, err := model.GetTwoFAByUserId(user.Id)
 	require.NoError(t, err)
 	assert.True(t, enabled.IsEnabled)
+	assert.Contains(t, mailbox.received("owner@example.com"), "Two-factor authentication enabled")
 	var logs []model.AuditLog
 	require.NoError(t, model.LOG_DB.Find(&logs).Error)
 	require.NotEmpty(t, logs)

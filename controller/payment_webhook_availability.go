@@ -40,7 +40,13 @@ func isWaffoTopUpEnabled() bool {
 	return isWaffoWebhookConfigured()
 }
 
+// isWaffoWebhookConfigured also requires the merchant id: a notification is
+// checked against it, because the signature alone does not show which merchant
+// was paid.
 func isWaffoWebhookConfigured() bool {
+	if strings.TrimSpace(setting.WaffoMerchantId) == "" {
+		return false
+	}
 	if setting.WaffoSandbox {
 		return strings.TrimSpace(setting.WaffoSandboxApiKey) != "" &&
 			strings.TrimSpace(setting.WaffoSandboxPrivateKey) != "" &&

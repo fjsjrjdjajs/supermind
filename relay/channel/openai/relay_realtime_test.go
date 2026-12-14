@@ -144,6 +144,9 @@ func TestRealtimeUsageMeterCountsFailedReservationOnce(t *testing.T) {
 		// Upstream usage replaces the locally counted usage of the period.
 		{name: "upstream usage", usage: &reported, want: reported},
 		{name: "local usage", want: counted},
+		// A total left out by the upstream is the sum of input and output, so
+		// the session is not settled at zero.
+		{name: "upstream usage without a total", usage: &dto.RealtimeUsage{InputTokens: 400, OutputTokens: 600}, want: reported},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -257,7 +257,9 @@ func (m *realtimeUsageMeter) serverEvent(c *gin.Context, info *relaycommon.Relay
 	switch event.Type {
 	case dto.RealtimeEventTypeResponseDone:
 		if realtimeUsage := event.Response.Usage; realtimeUsage != nil {
-			m.upstream.TotalTokens += realtimeUsage.TotalTokens
+			// Some compatible upstreams report input and output without a
+			// total, and a zero total settles the session at zero.
+			m.upstream.TotalTokens += max(realtimeUsage.TotalTokens, realtimeUsage.InputTokens+realtimeUsage.OutputTokens)
 			m.upstream.InputTokens += realtimeUsage.InputTokens
 			m.upstream.OutputTokens += realtimeUsage.OutputTokens
 			m.upstream.InputTokenDetails.AudioTokens += realtimeUsage.InputTokenDetails.AudioTokens
