@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  centeredColumnClassName,
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
@@ -244,6 +245,7 @@ export function UsersTable() {
       )}
       skeletonKeyPrefix='users-skeleton'
       applyHeaderSize
+      getColumnClassName={centeredColumnClassName}
       toolbarProps={{
         collapsibleOnMobile: true,
         searchPlaceholder: t('Search by username, name, or email'),
