@@ -86,7 +86,9 @@ func TestWaffoWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 	originalSandboxAPIKey := setting.WaffoSandboxApiKey
 	originalSandboxPrivateKey := setting.WaffoSandboxPrivateKey
 	originalSandboxPublicCert := setting.WaffoSandboxPublicCert
+	originalMerchantID := setting.WaffoMerchantId
 	t.Cleanup(func() {
+		setting.WaffoMerchantId = originalMerchantID
 		setting.WaffoEnabled = originalEnabled
 		setting.WaffoSandbox = originalSandbox
 		setting.WaffoApiKey = originalAPIKey
@@ -99,6 +101,7 @@ func TestWaffoWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 
 	setting.WaffoEnabled = true
 	setting.WaffoSandbox = false
+	setting.WaffoMerchantId = "merchant-1"
 	setting.WaffoApiKey = ""
 	setting.WaffoPrivateKey = "private"
 	setting.WaffoPublicCert = "public"
@@ -106,6 +109,11 @@ func TestWaffoWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 
 	setting.WaffoApiKey = "api"
 	require.True(t, isWaffoWebhookEnabled())
+
+	// The merchant id is what binds a signed notification to this merchant.
+	setting.WaffoMerchantId = " "
+	require.False(t, isWaffoWebhookEnabled())
+	setting.WaffoMerchantId = "merchant-1"
 
 	setting.WaffoEnabled = false
 	require.False(t, isWaffoWebhookEnabled())
@@ -1336,14 +1344,16 @@ func TestWaffoWebhooksDoNotLogPayloads(t *testing.T) {
 	require.NoError(t, err)
 
 	previous := []any{setting.WaffoEnabled, setting.WaffoSandbox, setting.WaffoApiKey, setting.WaffoPrivateKey, setting.WaffoPublicCert,
-		setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey, setting.WaffoPancakeProductID}
+		setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey, setting.WaffoPancakeProductID, setting.WaffoMerchantId}
 	t.Cleanup(func() {
 		setting.WaffoEnabled, setting.WaffoSandbox = previous[0].(bool), previous[1].(bool)
 		setting.WaffoApiKey, setting.WaffoPrivateKey, setting.WaffoPublicCert = previous[2].(string), previous[3].(string), previous[4].(string)
 		setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey, setting.WaffoPancakeProductID = previous[5].(string), previous[6].(string), previous[7].(string)
+		setting.WaffoMerchantId = previous[8].(string)
 	})
 	setting.WaffoEnabled, setting.WaffoSandbox = true, false
 	setting.WaffoApiKey = "api"
+	setting.WaffoMerchantId = "merchant"
 	setting.WaffoPrivateKey = base64.StdEncoding.EncodeToString(privateDER)
 	setting.WaffoPublicCert = base64.StdEncoding.EncodeToString(publicDER)
 	setting.WaffoPancakeMerchantID = "merchant"
@@ -1473,22 +1483,21 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
 	assert.Equal(t, 2*orderCredit, gotQuota)
 
-	// Without a configured merchant id the notification is still bound to the order's amount
-	// and currency, and a matching payment is credited.
+	// Without a configured merchant id nothing ties a signed notification to this merchant, so
+	// even a payment with the order's amount and currency leaves the order pending.
 	setting.WaffoMerchantId = ""
 	require.NoError(t, db.Create(&model.TopUp{UserId: user.Id, Amount: 10, Money: 10, TradeNo: "WAFFO-no-merchant", PaymentMethod: model.PaymentMethodWaffo, PaymentProvider: model.PaymentProviderWaffo, Status: common.TopUpStatusPending, CreateTime: now}).Error)
-	assert.JSONEq(t, `{"message":"failed"}`, send(waffocore.PaymentNotificationResult{
-		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "0.01", OrderCurrency: "USD",
-	}))
-	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
-	assert.Equal(t, common.TopUpStatusPending, gotStatus)
-	assert.Equal(t, 2*orderCredit, gotQuota)
-	assert.JSONEq(t, `{"message":"success"}`, send(waffocore.PaymentNotificationResult{
-		MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "10.00", OrderCurrency: "USD",
-	}))
-	gotStatus, gotQuota = orderState("WAFFO-no-merchant")
-	assert.Equal(t, common.TopUpStatusSuccess, gotStatus)
-	assert.Equal(t, 3*orderCredit, gotQuota)
+	for name, merchantInfo := range map[string]map[string]any{
+		"another merchant": {"merchantId": "merchant-2"},
+		"no merchant":      nil,
+	} {
+		assert.JSONEq(t, `{"message":"failed"}`, send(waffocore.PaymentNotificationResult{
+			MerchantOrderID: "WAFFO-no-merchant", OrderStatus: waffocore.OrderStatusPaySuccess, OrderAmount: "10.00", OrderCurrency: "USD", MerchantInfo: merchantInfo,
+		}), name)
+		gotStatus, gotQuota = orderState("WAFFO-no-merchant")
+		assert.Equal(t, common.TopUpStatusPending, gotStatus, name)
+		assert.Equal(t, 2*orderCredit, gotQuota, name)
+	}
 }
 
 // When the Waffo checkout cannot be started the order is marked failed, but only while it is still

@@ -443,16 +443,15 @@ func handleWaffoPayment(c *gin.Context, wh *core.WebhookHandler, result *core.Pa
 	sendWaffoWebhookResponse(c, wh, true, "")
 }
 
-// waffoNotificationPaysOrder reports whether a payment notification carries the amount and
-// currency the order was created with (see RequestWaffoPay) and, when a merchant id is
-// configured, names that merchant. The merchant id is optional in the Waffo settings, where the
-// API key alone identifies the merchant, so it can only be checked when it is set.
+// waffoNotificationPaysOrder reports whether a payment notification names the configured
+// merchant and carries the amount and currency the order was created with (see
+// RequestWaffoPay). The merchant id is required: without it a signed notification for another
+// merchant's payment that reuses this order number would credit the order.
 func waffoNotificationPaysOrder(result *core.PaymentNotificationResult, topUp *model.TopUp) bool {
-	if setting.WaffoMerchantId != "" {
-		merchantID, _ := result.MerchantInfo["merchantId"].(string)
-		if merchantID != setting.WaffoMerchantId {
-			return false
-		}
+	configuredMerchantID := strings.TrimSpace(setting.WaffoMerchantId)
+	merchantID, _ := result.MerchantInfo["merchantId"].(string)
+	if configuredMerchantID == "" || merchantID != configuredMerchantID {
+		return false
 	}
 	currency := getWaffoCurrency()
 	if !strings.EqualFold(strings.TrimSpace(result.OrderCurrency), currency) {
