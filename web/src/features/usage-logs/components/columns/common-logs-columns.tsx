@@ -327,11 +327,25 @@ export function useCommonLogsColumns(
           const log = row.original
           const timestamp = row.getValue('created_at') as number
           const config = getLogTypeConfig(log.type)
+          // The date and the time may part onto two lines when the table is
+          // tight, but neither breaks inside itself.
+          const [datePart, timePart] = formatTimestampToDate(timestamp).split(
+            ' ',
+            2
+          )
 
           return (
             <div className='flex min-w-0 flex-col gap-0.5'>
-              <span className='truncate font-mono text-xs tabular-nums'>
-                {formatTimestampToDate(timestamp)}
+              <span className='font-mono text-xs'>
+                <span className='inline-block tabular-nums'>{datePart}</span>
+                {timePart ? (
+                  <>
+                    {' '}
+                    <span className='inline-block tabular-nums'>
+                      {timePart}
+                    </span>
+                  </>
+                ) : null}
               </span>
               <StatusBadge
                 label={t(config.label)}
@@ -363,11 +377,12 @@ export function useCommonLogsColumns(
           const requestPlugins = parseLogOther(log.other)?.request_plugins
 
           return (
-            <div className='flex w-fit flex-col gap-0.5'>
+            <div className='flex w-fit max-w-52 min-w-26 flex-col gap-0.5'>
               <ModelBadge
                 modelName={modelInfo.name}
                 actualModel={modelInfo.actualModel}
                 responseModel={modelInfo.responseModel}
+                wrapText
               />
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
@@ -402,9 +417,13 @@ export function useCommonLogsColumns(
 
           return (
             <div className='flex flex-col gap-0.5'>
-              <span className='font-mono text-xs font-medium tabular-nums'>
-                {formatNumber(promptTokens, locale)} /{' '}
-                {formatNumber(completionTokens, locale)}
+              <span className='font-mono text-xs font-medium'>
+                <span className='tabular-nums'>
+                  {formatNumber(promptTokens, locale)}
+                </span>{' '}
+                <span className='tabular-nums'>
+                  / {formatNumber(completionTokens, locale)}
+                </span>
               </span>
               {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
                 <div className='text-2xs flex items-center gap-1'>
@@ -531,9 +550,7 @@ export function useCommonLogsColumns(
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger
-                    render={
-                      <div className='flex max-w-[160px] flex-col gap-0.5' />
-                    }
+                    render={<div className='flex max-w-22 flex-col gap-0.5' />}
                   >
                     <div className='relative inline-flex w-fit items-center gap-1'>
                       <StatusBadge
@@ -733,7 +750,7 @@ export function useCommonLogsColumns(
         const groupRatio = getGroupRatio(other)
 
         return (
-          <div className='flex max-w-[200px] flex-col gap-0.5'>
+          <div className='flex max-w-26 flex-col gap-0.5'>
             <TooltipProvider delay={300}>
               <Tooltip>
                 <TooltipTrigger render={<div className='max-w-full' />}>
@@ -746,7 +763,7 @@ export function useCommonLogsColumns(
                     className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
                   />
                 </TooltipTrigger>
-                {sensitiveVisible && tokenName.length > 16 && (
+                {sensitiveVisible && tokenName.length > 10 && (
                   <TooltipContent side='top' className='max-w-xs break-all'>
                     {tokenName}
                   </TooltipContent>
@@ -842,7 +859,7 @@ export function useCommonLogsColumns(
           <>
             <button
               type='button'
-              className='group focus-ring flex max-w-[200px] items-center gap-1 rounded-sm text-left text-xs'
+              className='group focus-ring flex max-w-20 items-center gap-1 rounded-sm text-left text-xs'
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >
