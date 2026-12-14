@@ -245,3 +245,59 @@ func TestPlategaInputs(t *testing.T) {
 		assert.Equal(t, int64(-1), plategaKopecks([]byte(s)))
 	}
 }
+
+type plategaTestBody struct {
+	io.Reader
+	closed bool
+	err    error
+}
+
+func (b *plategaTestBody) Close() error { b.closed = true; return b.err }
+
+func TestPlategaHTTPResponses(t *testing.T) {
+	old := plategaHTTP
+	t.Cleanup(func() { plategaHTTP = old })
+	for _, tc := range []struct {
+		name     string
+		post     bool
+		code     int
+		data     string
+		closeErr error
+		ok       bool
+	}{
+		{"created", true, 201, "{}", nil, true},
+		{"replay", true, 200, "{}", nil, true},
+		{"transactions", false, 200, "{}", nil, true},
+		{"wrong status for GET", false, 201, "{}", nil, false},
+		{"conflict", true, 409, "{}", nil, false},
+		{"malformed", true, 201, "{", nil, false},
+		{"over limit", false, 200, strings.Repeat(" ", 128<<10) + "{}", nil, false},
+		{"close failed", true, 201, "{}", io.ErrUnexpectedEOF, false},
+		{"redirect", true, 307, "{}", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := &plategaTestBody{Reader: strings.NewReader(tc.data), err: tc.closeErr}
+			client := *old
+			calls := 0
+			client.Transport = plategaTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				assert.Equal(t, "api.payplatform.cc", r.URL.Host)
+				h := http.Header{}
+				if tc.code == 307 {
+					h.Set("Location", "https://checkout.example/path")
+				}
+				return &http.Response{StatusCode: tc.code, Header: h, Body: body}, nil
+			})
+			plategaHTTP = &client
+			var input any
+			if tc.post {
+				input = gin.H{}
+			}
+			var output gin.H
+			err := (plategaConfig{}).request(t.Context(), "", "", input, &output)
+			require.Equal(t, tc.ok, err == nil)
+			require.True(t, body.closed)
+			require.Equal(t, 1, calls)
+		})
+	}
+}

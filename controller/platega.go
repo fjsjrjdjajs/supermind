@@ -175,13 +175,15 @@ func (cfg plategaConfig) request(ctx context.Context, path, key string, body, ou
 	if err != nil {
 		return errPlategaAPI
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 && !(method == http.MethodPost && res.StatusCode == 201) {
+	created := method == http.MethodPost && res.StatusCode == http.StatusCreated
+	if res.StatusCode != http.StatusOK && !created {
+		_ = res.Body.Close()
 		return errPlategaAPI
 	}
 	const limit = 128 << 10
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(raw) > limit || common.Unmarshal(raw, output) != nil {
+	closeErr := res.Body.Close()
+	if err != nil || closeErr != nil || len(raw) > limit || common.Unmarshal(raw, output) != nil {
 		return errPlategaAPI
 	}
 	return nil
