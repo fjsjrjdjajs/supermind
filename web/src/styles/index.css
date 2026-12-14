@@ -22,6 +22,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 @import './fonts.css';
 @import './theme.css';
 
+/* On landscape phones a fixed title, toolbar and pager can consume the
+   entire height. Let them scroll together with the rows in that case. */
+@custom-variant short-table-page {
+  @media (max-height: 40rem) {
+    &:has([data-slot='data-table-page']) {
+      @slot;
+    }
+  }
+}
+
 @layer base {
   :root {
     /* Mobile browser toolbars change dvh; 50% positioning and vh still use
@@ -37,7 +47,44 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   }
 }
 
+/* On shorter desktops the command button sits beside the brand. */
+@media (max-height: 48rem) {
+  [data-slot='sidebar'][data-state='expanded'] .sidebar-search {
+    position: absolute;
+    inset-inline-end: 0;
+    @apply size-8 px-2 [&>kbd]:hidden [&>span]:hidden;
+  }
+
+  [data-slot='sidebar'][data-state='expanded'] .sidebar-brand-row {
+    padding-inline-end: 3rem;
+  }
+}
+
 @layer components {
+  /* Only the menu participates in the height calculation. Search, branding,
+     the workspace back link and the account take their natural height. */
+  .sidebar-navigation {
+    --nav-min-row: 1.875rem;
+    --nav-gap: clamp(2px, 5cqh - 35px, 10px);
+    --nav-row: clamp(
+      var(--nav-min-row),
+      (
+          100cqh - var(--nav-labels) * 1.5rem - var(--nav-gaps) *
+            var(--nav-gap) - 1px
+        ) /
+        var(--nav-items),
+      2rem
+    );
+    gap: var(--nav-gap);
+  }
+
+  @media (min-width: 48rem) {
+    .sidebar-navigation {
+      --nav-min-row: 1.5rem;
+      --nav-gap: clamp(2px, 5cqh - 28px, 10px);
+    }
+  }
+
   .json-code-editor-textarea {
     overflow: auto !important;
     scrollbar-gutter: stable;
@@ -528,5 +575,109 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 @media (prefers-reduced-motion: reduce) {
   .auto-group-flow-border {
     display: none;
+  }
+}
+
+/* When even the minimum column widths exceed the pane, let the fields
+   occupy multiple lines. A header with controls becomes a compact toolbar. */
+table[data-layout='stacked'] {
+  display: block;
+  width: 100%;
+  min-width: 0 !important;
+
+  > colgroup {
+    display: none;
+  }
+
+  > :is(thead, tbody, tfoot) {
+    display: block;
+  }
+
+  > :is(thead, tbody, tfoot) > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    height: auto;
+    padding: 0.25rem;
+  }
+
+  > thead > tr > th,
+  > tbody > tr > td {
+    position: static;
+    width: auto !important;
+    min-width: 0;
+    max-width: 100%;
+    box-shadow: none;
+    background: transparent;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  > thead > tr > th {
+    position: relative;
+    height: auto;
+  }
+
+  > thead > tr > th[data-column-id='select'] {
+    display: flex;
+    align-items: center;
+    padding-inline: 0.5rem;
+
+    [role='checkbox'] {
+      translate: none;
+    }
+  }
+
+  > thead
+    > tr
+    > th:not(
+      :has(
+        button,
+        input,
+        a,
+        select,
+        [tabindex],
+        [role='checkbox'],
+        [role='separator']
+      )
+    ) {
+    @apply sr-only;
+    width: 1px !important;
+    inset-inline-start: 0;
+  }
+
+  > tbody > tr > td {
+    flex: 1 1 clamp(7.5rem, var(--field-width, 8rem), 20rem);
+    padding: 0.375rem 0.5rem;
+    align-self: flex-start;
+  }
+
+  > tbody > tr > td:is([data-column-id='select'], [data-column-id='actions']) {
+    flex: none;
+    align-self: center;
+  }
+
+  > tbody > tr > td[data-column-id='id'] {
+    flex: 0 0 max-content;
+  }
+
+  > tbody > tr > td[data-column-id='actions'] {
+    margin-inline-start: auto;
+  }
+
+  > tbody > tr > td[colspan]:not([colspan='1']) {
+    flex-basis: 100%;
+  }
+
+  > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    /* The column header already names the cell for assistive technology. */
+    content: attr(data-label) / '';
+    display: block;
+    margin-bottom: 0.25rem;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+    line-height: 1rem;
+    font-weight: 500;
   }
 }

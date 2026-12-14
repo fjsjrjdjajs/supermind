@@ -48,6 +48,18 @@ test('the skip link targets the single focusable workspace landmark', () => {
   ).toBeVisible()
 })
 
+test('allows the whole table page to scroll when landscape controls would fill the screen', () => {
+  render(
+    <SectionPageLayout fixedContent>
+      <SectionPageLayout.Title>Users</SectionPageLayout.Title>
+      <SectionPageLayout.Content>Rows</SectionPageLayout.Content>
+    </SectionPageLayout>
+  )
+  const content = screen.getByText('Rows')
+  expect(content).toHaveClass('short-table-page:flex-none')
+  expect(content.parentElement).toHaveClass('short-table-page:overflow-y-auto')
+})
+
 test('a badge beside the page title is not part of the page heading', () => {
   render(
     <SectionPageLayout>

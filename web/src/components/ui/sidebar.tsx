@@ -389,7 +389,7 @@ function SidebarContent({ className, ...props }: React.ComponentProps<'div'>) {
       data-slot='sidebar-content'
       data-sidebar='content'
       className={cn(
-        'flex min-h-0 flex-1 flex-col gap-0 overflow-auto group-data-[collapsible=icon]:overflow-hidden',
+        'flex min-h-0 flex-1 flex-col gap-0 overflow-auto',
         className
       )}
       {...props}
@@ -493,7 +493,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<'li'>) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  'peer/menu-button group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm text-muted-foreground transition-[width,height,padding,color,background-color] duration-(--motion-feedback) focus-ring group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-muted hover:text-foreground focus-visible:-outline-offset-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:bg-brand-subtle data-active:font-medium data-active:text-foreground data-active:hover:bg-brand-subtle [&_svg]:text-subtle-foreground hover:[&_svg]:text-muted-foreground data-active:[&_svg]:text-signal [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
+  'peer/menu-button group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm text-muted-foreground transition-[width,height,padding,color,background-color] duration-(--motion-feedback) focus-ring group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:h-[var(--nav-row,2rem)]! group-data-[collapsible=icon]:w-8! group-data-[collapsible=icon]:px-2! group-data-[collapsible=icon]:py-0! hover:bg-muted hover:text-foreground focus-visible:-outline-offset-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:bg-brand-subtle data-active:font-medium data-active:text-foreground data-active:hover:bg-brand-subtle [&_svg]:text-subtle-foreground hover:[&_svg]:text-muted-foreground data-active:[&_svg]:text-signal [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
   {
     variants: {
       variant: {
@@ -502,7 +502,7 @@ const sidebarMenuButtonVariants = cva(
           'bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:shadow-[0_0_0_1px_var(--muted)]',
       },
       size: {
-        default: 'h-8 text-sm',
+        default: 'h-[var(--nav-row,2rem)] py-0 text-sm',
         sm: 'h-7 text-xs',
         lg: 'h-12 text-sm group-data-[collapsible=icon]:p-0!',
       },

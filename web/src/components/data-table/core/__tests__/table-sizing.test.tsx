@@ -21,7 +21,7 @@ import {
   useReactTable,
 } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import { DataTableView } from '../data-table-view'
 
@@ -82,4 +82,55 @@ it('keeps declared widths and their floor where the user resizes columns', () =>
 it('leaves an empty resizable table without a floor', () => {
   render(<Fixture resizable empty />)
   expect(screen.getByRole('table').style.minWidth).toBe('')
+})
+
+it('reflows an overflowing table with labeled cells, keeping the same controls on resize', () => {
+  let resize = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resize = callback
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+  )
+  try {
+    render(<Fixture />)
+    const table = screen.getByRole('table')
+    const panel = table.parentElement as HTMLElement
+    let width = 480
+    Object.defineProperty(panel, 'clientWidth', { get: () => width })
+    Object.defineProperty(table, 'scrollWidth', {
+      value: 660,
+      configurable: true,
+    })
+    const sort = screen.getByRole('button', { name: 'Name' })
+    sort.focus()
+
+    resize()
+    expect(table).toHaveAttribute('data-layout', 'stacked')
+    expect(screen.getByText('first').closest('td')).toHaveAttribute(
+      'data-label',
+      'Note'
+    )
+    expect(screen.getByText('edit')).toBeVisible()
+
+    // A height-only notification from reflow must not undo the layout.
+    Object.defineProperty(table, 'scrollWidth', {
+      value: 480,
+      configurable: true,
+    })
+    resize()
+    expect(table).toHaveAttribute('data-layout', 'stacked')
+
+    width = 800
+    resize()
+    expect(table).not.toHaveAttribute('data-layout')
+    expect(sort).toHaveFocus()
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

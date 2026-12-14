@@ -249,6 +249,21 @@ describe('notifications a user receives', () => {
     }
   )
 
+  it('keeps delivery fields beside the notification preferences when space allows', () => {
+    renderNotificationTab(ROLE.ADMIN, { notify_type: 'email' })
+    const method = screen.getByText('Notification Method')
+    const grid = method.closest('.grid')
+    expect(grid).toHaveClass(
+      'grid-cols-1',
+      '@3xl/notifications:grid-cols-[2fr_3fr]'
+    )
+    expect(grid).toContainElement(
+      screen.getByRole('switch', { name: 'Channel notifications' })
+    )
+    fireEvent.click(screen.getByText('Webhook'))
+    expect(grid).toContainElement(screen.getByLabelText('Webhook URL'))
+  })
+
   it('a user on a site with reminders off sees one line instead of notification settings', () => {
     renderNotificationTab(ROLE.USER, { notify_type: 'email' }, false)
     expect(

@@ -31,6 +31,8 @@ type DataTableMobileFilterPanelProps = {
   children: ReactNode
   actions: ReactNode
   compact?: boolean
+  defaultOpen?: boolean
+  toggleLabel?: string
   className?: string
 }
 
@@ -38,7 +40,7 @@ export function DataTableMobileFilterPanel(
   props: DataTableMobileFilterPanelProps
 ) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(props.defaultOpen ?? true)
 
   return (
     <Collapsible
@@ -61,18 +63,20 @@ export function DataTableMobileFilterPanel(
         )}
       >
         <CollapsibleTrigger
-          aria-label={open ? t('Collapse') : t('Expand')}
+          aria-label={props.toggleLabel ?? (open ? t('Collapse') : t('Expand'))}
           render={
             <Button
               variant='ghost'
-              size='icon'
+              size={props.toggleLabel ? 'sm' : 'icon'}
               className={cn(
                 'text-muted-foreground hover:text-foreground',
-                props.compact ? 'size-9' : 'mr-auto size-7'
+                props.compact ? 'size-9' : 'mr-auto size-7',
+                props.toggleLabel && 'h-9 w-auto gap-1 px-2'
               )}
             />
           }
         >
+          {props.toggleLabel}
           <CaretDownIcon
             aria-hidden='true'
             className={cn(

@@ -89,7 +89,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
   return (
     <PageFooterProvider container={footerContainer}>
       <Main>
-        <div className='mx-auto flex min-h-0 w-full max-w-[96rem] flex-1 flex-col'>
+        <div className='short-table-page:overflow-y-auto mx-auto flex min-h-0 w-full max-w-[96rem] flex-1 flex-col'>
           <div className='shrink-0 px-4 pt-4 pb-1 sm:px-6 sm:pt-5'>
             {breadcrumb != null && (
               <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
@@ -128,7 +128,7 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
           <div
             className={
               props.fixedContent
-                ? 'min-h-0 flex-1 overflow-hidden px-4 pt-3 pb-4 sm:px-6 sm:pb-5'
+                ? 'short-table-page:flex-none short-table-page:overflow-visible min-h-0 flex-1 overflow-hidden px-4 pt-3 pb-4 sm:px-6 sm:pb-5'
                 : 'min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4 sm:px-6 sm:pb-5'
             }
           >

@@ -55,10 +55,10 @@ export function ProfileHeader({
 
   if (loading) {
     return (
-      <Card className='gap-0 py-0'>
-        <CardContent className='p-4 sm:p-5'>
+      <Card className='gap-0 py-0 @3xl/profile:flex-row @3xl/profile:items-center'>
+        <CardContent className='min-w-0 flex-1 px-4 py-3'>
           <div className='flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left'>
-            <Skeleton className='size-12 rounded-lg sm:size-14' />
+            <Skeleton className='size-11 rounded-lg' />
             <div className='space-y-3'>
               <div className='flex flex-col items-center gap-2 sm:flex-row sm:justify-start'>
                 <Skeleton className='h-8 w-48' />
@@ -86,10 +86,10 @@ export function ProfileHeader({
   const roleLabel = getRoleLabel(profile.role)
 
   return (
-    <Card className='gap-0 py-0'>
-      <CardContent className='p-4 sm:p-5'>
+    <Card className='gap-0 py-0 @3xl/profile:flex-row @3xl/profile:items-center'>
+      <CardContent className='min-w-0 flex-1 px-4 py-3'>
         <div className='flex items-center gap-3 text-left sm:gap-4'>
-          <Avatar className='size-12 rounded-lg text-sm sm:size-14 sm:text-base'>
+          <Avatar className='size-11 rounded-lg text-sm'>
             <AvatarFallback
               className='rounded-lg font-semibold text-white'
               style={avatarFallbackStyle}
@@ -144,8 +144,8 @@ export function ProfileHeader({
 function WalletLink() {
   const { t } = useTranslation()
   return (
-    <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-4 py-3 sm:px-5'>
-      <p className='text-muted-foreground text-sm'>
+    <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-4 py-3 @3xl/profile:max-w-1/2 @3xl/profile:flex-nowrap @3xl/profile:border-0'>
+      <p className='text-muted-foreground text-ui'>
         {t('Your balance, spend and top-ups are in the wallet.')}
       </p>
       <Link to='/wallet' className={buttonVariants({ variant: 'outline' })}>

@@ -58,18 +58,18 @@ export function DataTableColumnHeader<TData, TValue>({
             <Button
               variant='ghost'
               size='sm'
-              className='data-popup-open:bg-accent -ms-3 h-8'
+              className='data-popup-open:bg-accent -ms-1 h-auto min-h-7 shrink gap-1 px-1 py-1 text-start whitespace-normal'
             />
           }
         >
           <span>{title}</span>
           {column.getIsSorted() === 'desc' && (
-            <ArrowDownIcon className='ms-2 size-4' />
+            <ArrowDownIcon className='size-3.5' />
           )}
           {column.getIsSorted() === 'asc' && (
-            <ArrowUpIcon className='ms-2 size-4' />
+            <ArrowUpIcon className='size-3.5' />
           )}
-          {!column.getIsSorted() && <CaretSortIcon className='ms-2 size-4' />}
+          {!column.getIsSorted() && <CaretSortIcon className='size-3.5' />}
         </DropdownMenuTrigger>
         <DropdownMenuContent align='start'>
           <DropdownMenuItem onClick={() => column.toggleSorting(false)}>

@@ -58,7 +58,10 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
           ratioLabel={group ? undefined : t('Inherited')}
           type='text'
           className='px-0'
-          containerClassName={cn('gap-3', isMobile && 'w-full justify-between')}
+          containerClassName={cn(
+            isMobile ? 'w-full justify-between' : 'flex-col items-start gap-1',
+            !group && '@max-[70rem]/table:[&>span:first-child]:sr-only'
+          )}
         />
       </TruncatedCell>
     )

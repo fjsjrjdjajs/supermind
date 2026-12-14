@@ -353,7 +353,13 @@ test('mobile view controls stay available with the filter panel collapsed', asyn
   }))
   await mount('card', false)
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  const filters = screen.getByRole('button', { name: 'Filters' })
+  expect(filters).toHaveAttribute('aria-expanded', 'false')
+  await user.click(filters)
+  expect(
+    screen.getByPlaceholderText('Search by name, ID, or key')
+  ).toBeVisible()
+  await user.click(filters)
   expect(
     screen.queryByPlaceholderText('Search by name, ID, or key')
   ).not.toBeInTheDocument()
