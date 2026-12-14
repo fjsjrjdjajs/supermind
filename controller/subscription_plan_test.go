@@ -324,6 +324,7 @@ func TestSaveSubscriptionPlanRejectsUnusableDuration(t *testing.T) {
 		name, plan, message string
 	}{
 		{"custom without seconds", `{"title":"Custom","duration_unit":"custom","custom_seconds":0}`, "Custom duration must be greater than 0 seconds"},
+		{"overflowing duration", `{"title":"Too long","duration_unit":"custom","custom_seconds":9223372036854775807}`, "Invalid parameters"},
 		{"unknown unit", `{"title":"Weekly","duration_unit":"week","duration_value":1}`, "Invalid duration unit"},
 		{"custom with seconds", `{"title":"Custom","duration_unit":"custom","custom_seconds":3600}`, ""},
 		{"month", `{"title":"Monthly","duration_unit":"month","duration_value":1}`, ""},

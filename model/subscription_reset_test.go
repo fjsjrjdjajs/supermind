@@ -311,3 +311,69 @@ func TestAdminResetPlanSubscriptionsRespectsOperatorRoleDatabaseMatrix(t *testin
 		})
 	}
 }
+
+func TestPlanCalendarExpiry(t *testing.T) {
+	loc := time.FixedZone("UTC+5", 5*3600)
+	for _, tc := range []struct {
+		start, unit, want string
+	}{
+		{"2025-01-31", SubscriptionDurationMonth, "2025-02-28"},
+		{"2024-01-30", SubscriptionDurationMonth, "2024-02-29"},
+		{"2024-02-29", SubscriptionDurationYear, "2025-02-28"},
+		{"2025-12-15", SubscriptionDurationMonth, "2026-01-15"},
+	} {
+		t.Run(tc.start, func(t *testing.T) {
+			start, err := time.ParseInLocation(time.DateTime, tc.start+" 02:15:30", loc)
+			require.NoError(t, err)
+			end, err := calcPlanEndTime(start, &SubscriptionPlan{DurationUnit: tc.unit, DurationValue: 1})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want+" 02:15:30", time.Unix(end, 0).In(loc).Format(time.DateTime))
+		})
+	}
+}
+
+func TestLongSubscriptionIntervals(t *testing.T) {
+	start := time.Unix(1700000000, 0)
+	const seconds = 10000000000
+	plan := &SubscriptionPlan{DurationUnit: SubscriptionDurationCustom, CustomSeconds: seconds,
+		QuotaResetPeriod: SubscriptionResetCustom, QuotaResetCustomSeconds: seconds}
+	end, err := calcPlanEndTime(start, plan)
+	require.NoError(t, err)
+	assert.Equal(t, start.Unix()+seconds, end)
+	assert.Equal(t, start.Unix()+seconds, calcNextResetTime(start, plan, 0))
+}
+
+func TestCustomQuotaCatchUpKeepsPeriodAnchorAndExcessUsage(t *testing.T) {
+	truncateTables(t)
+	const start = 1700000000
+	plan := &SubscriptionPlan{QuotaResetPeriod: SubscriptionResetCustom, QuotaResetCustomSeconds: 60}
+	sub := &UserSubscription{UserId: 101, PlanId: 9101, AmountTotal: 100, AmountUsed: 350,
+		StartTime: start, EndTime: start + 1000, NextResetTime: start + 60, Status: "active"}
+	seedSubscriptionResetSub(t, sub)
+	require.NoError(t, maybeResetUserSubscriptionWithPlanTx(DB, sub, plan, start+190))
+	got := getSubscriptionResetSub(t, sub.Id)
+	assert.EqualValues(t, 50, got.AmountUsed)
+	assert.EqualValues(t, start+180, got.LastResetTime)
+	assert.EqualValues(t, start+240, got.NextResetTime)
+	require.NoError(t, maybeResetUserSubscriptionWithPlanTx(DB, &got, plan, start+240))
+	assert.Zero(t, got.AmountUsed)
+	assert.EqualValues(t, start+300, got.NextResetTime)
+}
+
+func TestPlanFixedExpiry(t *testing.T) {
+	start := time.Unix(1700000000, 0)
+	for _, tc := range []struct {
+		unit    string
+		value   int
+		seconds int64
+	}{
+		{SubscriptionDurationDay, 120000, 10368000000},
+		{SubscriptionDurationHour, 3000000, 10800000000},
+	} {
+		t.Run(tc.unit, func(t *testing.T) {
+			end, err := calcPlanEndTime(start, &SubscriptionPlan{DurationUnit: tc.unit, DurationValue: tc.value})
+			require.NoError(t, err)
+			assert.Equal(t, start.Unix()+tc.seconds, end)
+		})
+	}
+}
