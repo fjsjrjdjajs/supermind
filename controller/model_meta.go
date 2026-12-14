@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/service/authz"
 
@@ -228,7 +229,7 @@ func DeleteModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if removePricing && c.GetInt("role") != common.RoleRootUser {
+	if removePricing && !canManagePricing(c) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
 		return
 	}
@@ -256,7 +257,7 @@ func BatchDeleteModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if request.RemovePricing && c.GetInt("role") != common.RoleRootUser {
+	if request.RemovePricing && !canManagePricing(c) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
 		return
 	}
@@ -357,4 +358,11 @@ func enrichModels(models []*model.Model) error {
 		}
 	}
 	return nil
+}
+
+// canManagePricing reports whether the caller may change model pricing: only the root user,
+// and through an access token only one that carries option:write, as for every other
+// pricing change.
+func canManagePricing(c *gin.Context) bool {
+	return c.GetInt("role") == common.RoleRootUser && middleware.AccessTokenGrants(c, "option:write")
 }

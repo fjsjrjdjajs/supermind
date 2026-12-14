@@ -2103,6 +2103,27 @@ export function parseTaskResult() { return {}; }`,
 	require.NoError(t, common.Unmarshal([]byte(body), &read))
 	assert.Equal(t, instances, read.Data.Instances)
 
+	// A root access token without option:read sees the instances it can bind, not their configs.
+	for scopes, wantConfigs := range map[string]bool{"task_plugin:bind": false, "option:read": true} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/request_plugin/instances", nil)
+		c.Set("role", common.RoleRootUser)
+		c.Set("use_access_token", true)
+		c.Set("access_token_scopes", []string{scopes})
+		GetRequestPluginInstances(c)
+		var scoped struct {
+			Data struct {
+				Instances []request_plugin_setting.Instance `json:"instances"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &scoped))
+		require.Len(t, scoped.Data.Instances, len(instances), scopes)
+		for _, instance := range scoped.Data.Instances {
+			assert.Equal(t, wantConfigs, len(instance.Config) > 0 && string(instance.Config) != "null", scopes)
+		}
+	}
+
 	// The general settings API cannot skip the checks.
 	code, body = call(UpdateOption, http.MethodPut, `{"key":"request_plugin_setting.instances","value":"[]"}`)
 	assert.Equal(t, http.StatusOK, code)

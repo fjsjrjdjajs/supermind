@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/pkg/jsplugin"
 	"github.com/SuperMind/supermind/relay/helper"
@@ -44,8 +45,9 @@ func GetRequestPluginInstances(c *gin.Context) {
 		instances = []request_plugin_setting.Instance{}
 	}
 	// Binding an instance to a channel needs no config, and a config may
-	// hold the key of a service the root user set up.
-	if c.GetInt("role") < common.RoleRootUser {
+	// hold the key of a service the root user set up. An access token sees the
+	// configs only with option:read, which serves the same values.
+	if c.GetInt("role") < common.RoleRootUser || !middleware.AccessTokenGrants(c, "option:read") {
 		bindable := make([]request_plugin_setting.Instance, len(instances))
 		for i, instance := range instances {
 			instance.Config = nil
