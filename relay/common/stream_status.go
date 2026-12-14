@@ -1,6 +1,8 @@
 package common
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -79,9 +81,22 @@ func (s *StreamStatus) SetEndReason(reason StreamEndReason, err error) {
 		return
 	}
 	s.endOnce.Do(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.EndReason = reason
 		s.EndError = err
 	})
+}
+
+// ConfirmDeliveredCompletion reconciles a disconnect during the last flush.
+// Call only after the handler reported Done and all stream workers joined.
+func (s *StreamStatus) ConfirmDeliveredCompletion() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.response == ResponseOutcomeCompleted && s.EndReason == StreamEndReasonClientGone &&
+		errors.Is(s.EndError, context.Canceled) && s.ErrorCount == 0 {
+		s.EndReason, s.EndError = StreamEndReasonDone, nil
+	}
 }
 
 func (s *StreamStatus) RecordError(msg string) {
@@ -210,6 +225,8 @@ func (s *StreamStatus) IsNormalEnd() bool {
 	if s == nil {
 		return true
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.EndReason == StreamEndReasonDone ||
 		s.EndReason == StreamEndReasonEOF ||
 		s.EndReason == StreamEndReasonHandlerStop
@@ -219,15 +236,17 @@ func (s *StreamStatus) Summary() string {
 	if s == nil {
 		return "StreamStatus<nil>"
 	}
-	b := &strings.Builder{}
-	fmt.Fprintf(b, "reason=%s", s.EndReason)
-	if s.EndError != nil {
-		fmt.Fprintf(b, " end_error=%q", s.EndError.Error())
-	}
 	s.mu.Lock()
-	if s.ErrorCount > 0 {
-		fmt.Fprintf(b, " soft_errors=%d", s.ErrorCount)
-	}
+	reason, err, count := s.EndReason, s.EndError, s.ErrorCount
 	s.mu.Unlock()
+
+	b := &strings.Builder{}
+	fmt.Fprintf(b, "reason=%s", reason)
+	if err != nil {
+		fmt.Fprintf(b, " end_error=%q", err.Error())
+	}
+	if count > 0 {
+		fmt.Fprintf(b, " soft_errors=%d", count)
+	}
 	return b.String()
 }

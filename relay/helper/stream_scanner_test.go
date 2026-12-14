@@ -620,8 +620,7 @@ func TestStreamScannerHandler_StreamStatus_MultipleErrorsPerChunk(t *testing.T) 
 func TestStreamScannerHandler_StreamStatus_ErrorThenStop(t *testing.T) {
 	t.Parallel()
 
-	// Use a large body without [DONE] to avoid race between scanner's [DONE]
-	// and handler's Stop on the sync.Once EndReason.
+	// A handler stop must also interrupt a reader with more events pending.
 	var b strings.Builder
 	for i := range 100 {
 		fmt.Fprintf(&b, "data: {\"id\":%d}\n", i)
@@ -756,4 +755,120 @@ func TestStreamPayloadStartedThroughKeepAlive(t *testing.T) {
 
 	require.NoError(t, ClaudeData(c, dto.ClaudeResponse{Type: "message_start"}))
 	assert.True(t, StreamPayloadStarted(c), "the wrapper chain under the keepalive writer must be searched")
+}
+
+type signaledStreamBody struct {
+	io.ReadCloser
+	closed chan struct{}
+}
+
+func (b *signaledStreamBody) Close() error {
+	defer close(b.closed)
+	return b.ReadCloser.Close()
+}
+
+func TestStreamScannerHandler_InvalidTimeout(t *testing.T) {
+	old := constant.StreamingTimeout
+	t.Cleanup(func() { constant.StreamingTimeout = old })
+	for _, seconds := range []int{0, -1} {
+		t.Run(fmt.Sprint(seconds), func(t *testing.T) {
+			constant.StreamingTimeout = seconds
+			c, resp, info := setupStreamTest(t, strings.NewReader("data: ok\n\ndata: [DONE]\n"))
+			var got []string
+			require.NotPanics(t, func() {
+				StreamScannerHandler(c, resp, info, func(data string, _ *StreamResult) { got = append(got, data) })
+			})
+			assert.Equal(t, []string{"ok"}, got)
+			assert.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+		})
+	}
+}
+
+func TestStreamScannerHandler_BufferedFailure(t *testing.T) {
+	for _, end := range []string{"", "data: [DONE]\n"} {
+		for _, fail := range []string{"stop", "panic"} {
+			t.Run(fmt.Sprintf("%s/done=%t", fail, end != ""), func(t *testing.T) {
+				c, resp, info := setupStreamTest(t, strings.NewReader("data: last\n\n"+end))
+				body := &signaledStreamBody{resp.Body, make(chan struct{})}
+				resp.Body = body
+				StreamScannerHandler(c, resp, info, func(_ string, sr *StreamResult) {
+					// Force the upstream reader to finish before the final write fails.
+					<-body.closed
+					if fail == "panic" {
+						panic("callback failed")
+					}
+					sr.Stop(io.ErrClosedPipe)
+				})
+				if fail == "panic" {
+					assert.Equal(t, relaycommon.StreamEndReasonPanic, info.StreamStatus.EndReason)
+					assert.ErrorContains(t, info.StreamStatus.EndError, "callback failed")
+				} else {
+					assert.Equal(t, relaycommon.StreamEndReasonHandlerStop, info.StreamStatus.EndReason)
+					assert.ErrorIs(t, info.StreamStatus.EndError, io.ErrClosedPipe)
+				}
+			})
+		}
+	}
+}
+
+func TestStreamScannerHandler_BufferedCancel(t *testing.T) {
+	c, resp, info := setupStreamTest(t, nil)
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	c.Request = c.Request.WithContext(ctx)
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	body := &signaledStreamBody{pr, make(chan struct{})}
+	resp.Body = body
+	started := make(chan struct{})
+	done := make(chan struct{})
+	var seen []string
+	go func() {
+		defer close(done)
+		StreamScannerHandler(c, resp, info, func(data string, _ *StreamResult) {
+			seen = append(seen, data)
+			if data == "first" {
+				close(started)
+				<-body.closed
+			}
+		})
+	}()
+	_, err := io.WriteString(pw, "data: first\n")
+	require.NoError(t, err)
+	<-started
+	_, err = io.WriteString(pw, "data: queued\n")
+	require.NoError(t, err)
+	// The next read can start only once the scanner queued the second event.
+	_, err = io.WriteString(pw, ": comment\n")
+	require.NoError(t, err)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream did not stop on cancellation")
+	}
+	assert.Equal(t, []string{"first"}, seen)
+	assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+}
+
+type failedPingWriter struct{ *httptest.ResponseRecorder }
+
+func (failedPingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestStreamScannerHandler_PingWriteFailure(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	enabled, seconds := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
+	t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = enabled, seconds })
+	c, _ := gin.CreateTestContext(failedPingWriter{httptest.NewRecorder()})
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+	pr, pw := io.Pipe()
+	defer func() { _ = pw.Close() }()
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+	StreamScannerHandler(c, &http.Response{Body: pr}, info, func(string, *StreamResult) {})
+	assert.NoError(t, ctx.Err(), "a failed heartbeat must interrupt the blocked upstream read without waiting for client cancellation")
+	assert.Equal(t, relaycommon.StreamEndReasonPingFail, info.StreamStatus.EndReason)
+	assert.ErrorIs(t, info.StreamStatus.EndError, io.ErrClosedPipe)
 }
