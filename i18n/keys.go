@@ -106,6 +106,9 @@ const (
 	MsgSecurityEventEmailConfirmed       = "email.security_event.email_confirmed"
 	MsgSecurityEventLoginLinked          = "email.security_event.login_linked"
 	MsgSecurityEventLoginUnlinked        = "email.security_event.login_unlinked"
+	MsgSecurityEventTwoFAEnabled         = "email.security_event.twofa_enabled"
+	MsgSecurityEventTwoFADisabled        = "email.security_event.twofa_disabled"
+	MsgSecurityEventBackupCodesReplaced  = "email.security_event.backup_codes_replaced"
 )
 
 // Low-quota notices, in the recipient's saved language

@@ -305,6 +305,13 @@ func (mailbox *securityMailbox) receive(connection net.Conn) {
 	}
 }
 
+// received returns every message delivered to receiver, joined.
+func (mailbox *securityMailbox) received(receiver string) string {
+	mailbox.mutex.Lock()
+	defer mailbox.mutex.Unlock()
+	return strings.Join(mailbox.mail[receiver], "\n")
+}
+
 func (mailbox *securityMailbox) code(t *testing.T, receiver string) string {
 	t.Helper()
 	mailbox.mutex.Lock()

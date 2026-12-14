@@ -81,6 +81,9 @@ email.security_event.email_changed: "Email address changed"
 email.security_event.email_confirmed: "Email address confirmed"
 email.security_event.login_linked: "Login account linked: {{.Provider}}"
 email.security_event.login_unlinked: "Login account unlinked"
+email.security_event.twofa_enabled: "Two-factor authentication enabled"
+email.security_event.twofa_disabled: "Two-factor authentication disabled"
+email.security_event.backup_codes_replaced: "Two-factor backup codes replaced"
 
 # Low-quota notices
 notify.quota_low_title: "Your quota is running low"
