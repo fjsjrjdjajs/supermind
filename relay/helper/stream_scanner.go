@@ -3,7 +3,6 @@ package helper
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -163,6 +162,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx, cancel := context.WithCancel(context.Background())
 
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
+	if streamingTimeout <= 0 {
+		streamingTimeout = 300 * time.Second
+	}
 
 	var (
 		stopChan    = make(chan bool, 3) // Buffer stop signals to avoid blocking.
@@ -170,6 +172,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		ticker      = time.NewTicker(streamingTimeout)
 		pingTicker  *time.Ticker
 		writeMutex  sync.Mutex     // Mutex to protect concurrent writes
+		pingFailed  bool           // Protected by writeMutex.
 		wg          sync.WaitGroup // Wait for all goroutines to exit.
 		cleanupOnce sync.Once
 		stopOnce    sync.Once
@@ -249,11 +252,18 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					func() {
 						writeMutex.Lock()
 						defer writeMutex.Unlock()
-						err = PingData(c)
+						if ctx.Err() == nil && c.Request.Context().Err() == nil {
+							err = PingData(c)
+							pingFailed = err != nil
+						}
 					}()
 					if err != nil {
 						logger.LogError(c, common.LogText("ping data error: %s", err.Error()))
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+						stop()
+						return
+					}
+					if ctx.Err() != nil || c.Request.Context().Err() != nil {
 						return
 					}
 					logger.LogDebug(c, "ping data sent")
@@ -290,6 +300,15 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			func() {
 				writeMutex.Lock()
 				defer writeMutex.Unlock()
+				// Drain buffered data on EOF, but check for a disconnect
+				// after any in-flight heartbeat releases the writer.
+				if pingFailed {
+					return
+				}
+				if err := c.Request.Context().Err(); err != nil {
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
+					return
+				}
 				dataHandler(data, sr)
 			}()
 			if sr.IsStopped() {
@@ -298,7 +317,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		}
 	})
 
-	// Scanner goroutine with improved error handling
+	// A normal read end is provisional until the last queued callback
+	// succeeds. Only the scanner writes this, and cleanup joins it.
+	var readEnd relaycommon.StreamEndReason
 	wg.Add(1)
 	common.RelayCtxGo(ctx, func() {
 		defer func() {
@@ -346,7 +367,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					return
 				}
 			} else {
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
+				readEnd = relaycommon.StreamEndReasonDone
 				logger.LogDebug(c, "received [DONE], stopping scanner")
 				return
 			}
@@ -357,13 +378,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		if ctx.Err() != nil {
 			return
 		}
-		if err := scanner.Err(); err != nil {
-			if err != io.EOF {
-				logger.LogError(c, common.LogText("scanner error: %s", err.Error()))
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
-			}
+		if err := scanner.Err(); err != nil && err != io.EOF {
+			logger.LogError(c, common.LogText("scanner error: %s", err.Error()))
+			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
+			return
 		}
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+		readEnd = relaycommon.StreamEndReasonEOF
 	})
 
 	// Wait for completion or timeout.
@@ -371,7 +391,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	case <-ticker.C:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
 	case <-stopChan:
-		// EndReason already set by the goroutine that triggered stopChan
+		// The reader or a handler finished. Join both before reporting success.
 	case <-c.Request.Context().Done():
 		// On disconnect, immediately close the upstream body to unblock the scanner and stop generation.
 		// This avoids spending upstream tokens on an abandoned request.
@@ -379,14 +399,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	}
 
 	cleanup()
-	// All stream goroutines have joined. Done from a successfully delivered
-	// protocol completion can now correct a cancellation that won while its
-	// callback was still running. Bare EOF and failed writes never qualify.
-	if sr.done && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) &&
-		info.StreamStatus.EndReason == relaycommon.StreamEndReasonClientGone &&
-		errors.Is(info.StreamStatus.EndError, context.Canceled) && !info.StreamStatus.HasErrors() {
-		info.StreamStatus.EndReason = relaycommon.StreamEndReasonDone
-		info.StreamStatus.EndError = nil
+	if readEnd != relaycommon.StreamEndReasonNone {
+		info.StreamStatus.SetEndReason(readEnd, nil)
+	}
+	if sr.done {
+		info.StreamStatus.ConfirmDeliveredCompletion()
 	}
 	if info.StreamStatus.IsNormalEnd() && !info.StreamStatus.HasErrors() {
 		logger.LogInfo(c, common.LogText("stream ended: %s", info.StreamStatus.Summary()))

@@ -180,3 +180,24 @@ func TestStreamStatus_Summary_NilSafe(t *testing.T) {
 	var s *StreamStatus
 	assert.Equal(t, "StreamStatus<nil>", s.Summary())
 }
+
+func TestStreamStatus_ConcurrentReaders(t *testing.T) {
+	s := NewStreamStatus()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Go(func() { <-start; s.SetEndReason(StreamEndReasonScannerErr, fmt.Errorf("read failed")) })
+	wg.Go(func() {
+		<-start
+		snapshot := s.OutcomeSnapshot()
+		assert.Contains(t, []StreamEndReason{StreamEndReasonNone, StreamEndReasonScannerErr}, snapshot.EndReason)
+	})
+	wg.Go(func() {
+		<-start
+		summary := s.Summary()
+		assert.Contains(t, []string{"reason=", `reason=scanner_error end_error="read failed"`}, summary)
+	})
+	wg.Go(func() { <-start; assert.False(t, s.IsNormalEnd()) })
+	close(start)
+	wg.Wait()
+	assert.Equal(t, StreamEndReasonScannerErr, s.OutcomeSnapshot().EndReason)
+}
