@@ -351,6 +351,24 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 	assertEpayCallbacksVerifyBeforeSettlement(t, cases)
 }
 
+// An administrator turns Epay off by clearing its payment methods and keeps the keys. A
+// correctly signed success callback then completes neither a top-up nor a subscription.
+func TestDisabledEpayCompletesNoOrderFromASignedCallback(t *testing.T) {
+	setupEpayCallbackTest(t)
+	paymentSetting := operation_setting.GetPaymentSetting()
+	paymentSetting.EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	operation_setting.PayMethods = nil
+	require.False(t, isEpayWebhookEnabled())
+
+	params := map[string]string{
+		"pid": "epay_id", "type": "alipay", "money": "1.00", "name": "item", "out_trade_no": "order",
+		"trade_status": epay.StatusTradeSuccess, "sign_type": "MD5",
+		"sign": epay.MD5String("money=1.00&name=item&out_trade_no=order&pid=epay_id&trade_status="+epay.StatusTradeSuccess+"&type=alipay", "test-key"),
+	}
+	assertEpayCallbacksVerifyBeforeSettlement(t, []epayCallbackCase{{name: "signed success while disabled", params: params}})
+}
+
 func TestEpayRSAModeSignsOrdersAndVerifiesCallbacks(t *testing.T) {
 	setupEpayCallbackTest(t)
 	paymentSetting := operation_setting.GetPaymentSetting()
