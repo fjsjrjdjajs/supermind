@@ -15,8 +15,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import dayjs from 'dayjs'
-
 import { getPeriodStart } from '@/lib/time'
 
 import type { QuotaDataItem } from '../types'
@@ -119,9 +117,13 @@ export function relativeChange(
  * first, since a day starts at local midnight.
  */
 export function nextWindowTick(now: number): number {
+  // Reconstructing a local hour during a fall-back can select the earlier
+  // occurrence. Work forward from the actual instant instead.
+  const local = new Date(now * 1000)
+  const elapsed = local.getMinutes() * 60 + local.getSeconds()
   return Math.min(
     Math.floor(now / HOUR_SECONDS) * HOUR_SECONDS + HOUR_SECONDS,
-    dayjs.unix(now).startOf('hour').add(1, 'hour').unix()
+    Math.floor(now) + HOUR_SECONDS - elapsed
   )
 }
 

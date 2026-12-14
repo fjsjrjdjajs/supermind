@@ -132,25 +132,84 @@ export function dashboardChartLook(colors: DashboardChartColors) {
   }
 }
 
-/**
- * The chart label of the period that holds the present, if the data reaches
- * it: that period is still filling up, so a short bar or a fall there is not
- * a drop. Hour and day labels name the period; a week label starts at its
- * first record, so the week is open for seven days from there.
- */
-function periodInProgress(
-  times: Map<string, number>,
-  granularity: TimeGranularity
-): string | undefined {
-  const last = [...times].sort((a, b) => a[1] - b[1]).at(-1)
-  if (!last) return undefined
-  const [label, start] = last
+// Keep period identity separate from the display label. A local hour can
+// occur twice, and MM-DD repeats when a report spans multiple years.
+function chartTimeline(
+  data: QuotaDataItem[],
+  granularity: TimeGranularity,
+  minimumPoints: number,
+  window?: { start: number; end: number }
+) {
+  const first =
+    window?.start ??
+    data.reduce(
+      (earliest, row) => Math.min(earliest, Number(row.created_at)),
+      Infinity
+    )
+  // Weeks run from the first day of the window (or the first observation).
+  const anchor = dayjs.unix(first).startOf('day')
+  const bucketStart = (timestamp: number) => {
+    if (granularity === 'hour') return Math.floor(timestamp / 3600) * 3600
+    const day = dayjs.unix(timestamp).startOf('day')
+    if (granularity === 'day') return day.unix()
+    return anchor.add(day.diff(anchor, 'week'), 'week').unix()
+  }
+
+  const rowStarts = data.map((row) => bucketStart(Number(row.created_at)))
+  const starts = new Set(rowStarts)
+  if (window) {
+    for (
+      let bucket = dayjs.unix(bucketStart(window.start));
+      bucket.unix() <= window.end;
+      bucket = bucket.add(1, granularity)
+    ) {
+      starts.add(bucket.unix())
+    }
+  }
+
+  let ordered = [...starts].sort((a, b) => a - b)
+  const last = ordered.at(-1) ?? first
+  if (!window && ordered.length < minimumPoints) {
+    const padded = Array.from({ length: minimumPoints }, (_, i) =>
+      dayjs
+        .unix(last)
+        .subtract(minimumPoints - 1 - i, granularity)
+        .unix()
+    )
+    // Keep sparse observations outside the short padded window.
+    if (ordered.every((start) => padded.includes(start))) ordered = padded
+  }
+
+  const labels = new Map<number, string>()
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const start of ordered) {
+    const label = formatChartTime(start, granularity)
+    if (seen.has(label)) repeated.add(label)
+    seen.add(label)
+    labels.set(start, label)
+  }
+  for (const [start, label] of labels) {
+    if (!repeated.has(label)) continue
+    const date = dayjs.unix(start)
+    labels.set(
+      start,
+      granularity === 'hour'
+        ? date.format('YYYY-MM-DD HH:mm Z')
+        : date.format('YYYY-') + label
+    )
+  }
   const now = Date.now() / 1000
-  const open =
-    granularity === 'week'
-      ? now < start + 7 * 86400
-      : formatChartTime(now, granularity) === label
-  return open ? label : undefined
+  return {
+    times: [...labels.values()],
+    rowLabels: rowStarts.map(
+      (start) => labels.get(start) ?? formatChartTime(start, granularity)
+    ),
+    openPeriod:
+      now >= last && now < dayjs.unix(last).add(1, granularity).unix()
+        ? labels.get(last)
+        : undefined,
+  }
 }
 
 /**
@@ -371,15 +430,14 @@ export function processChartData(
     string,
     { quota: number; count: number; tokens: number }
   >()
-  const timeTimestamps = new Map<string, number>()
+  const {
+    times: chartTimes,
+    rowLabels,
+    openPeriod,
+  } = chartTimeline(data, timeGranularity, MAX_CHART_TREND_POINTS, window)
 
-  data.forEach((item) => {
-    const timestamp = Number(item.created_at)
-    const timeKey = formatChartTime(timestamp, timeGranularity)
-    timeTimestamps.set(
-      timeKey,
-      Math.min(timeTimestamps.get(timeKey) ?? timestamp, timestamp)
-    )
+  data.forEach((item, index) => {
+    const timeKey = rowLabels[index]
     const model = item.model_name || 'Unknown'
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
@@ -411,27 +469,7 @@ export function processChartData(
     })
   })
 
-  if (window) {
-    const unit = timeGranularity
-    const last = dayjs.unix(window.end)
-    // Step from the window's own start: an hourly window starts on the UTC
-    // hour, which is not a local hour in every time zone.
-    for (
-      let bucket = dayjs.unix(window.start);
-      !bucket.isAfter(last);
-      bucket = bucket.add(1, unit)
-    ) {
-      const timeKey = formatChartTime(bucket.unix(), timeGranularity)
-      if (!timeTimestamps.has(timeKey)) {
-        timeTimestamps.set(timeKey, bucket.unix())
-      }
-    }
-  }
-
   const allModels = [...modelTotalsMap.keys()]
-  const sortedTimes = [...timeTimestamps]
-    .sort((a, b) => a[1] - b[1])
-    .map(([time]) => time)
   const sortedModels = [...allModels].sort()
   // The model that spent the most leads in the accent; the rest step down
   // through the neutral in rank order.
@@ -445,33 +483,6 @@ export function processChartData(
   const otherTooltipColor = look.other
   const modelColor = look.colorFor(modelColorDomain, otherLabel)
 
-  // Pad time points if too few (default 7 points)
-  const MAX_TREND_POINTS = MAX_CHART_TREND_POINTS
-  const fillTimePoints = (times: string[]) => {
-    if (times.length >= MAX_TREND_POINTS) return times
-    const lastTime = Math.max(
-      ...data.map((item) => Number(item.created_at) || 0)
-    )
-    let intervalSec = 3600
-    if (timeGranularity === 'week') {
-      intervalSec = 604800
-    } else if (timeGranularity === 'day') {
-      intervalSec = 86400
-    }
-    const padded = Array.from({ length: MAX_TREND_POINTS }, (_, i) =>
-      formatChartTime(
-        lastTime - (MAX_TREND_POINTS - 1 - i) * intervalSec,
-        timeGranularity
-      )
-    )
-    // Preserve sparse historical measurements outside the short padded window.
-    return times.every((time) => padded.includes(time)) ? padded : times
-  }
-  const chartTimes = window ? sortedTimes : fillTimePoints(sortedTimes)
-
-  // The open period is drawn hatched (bars) or dashed (lines) and named so
-  // in the tooltip.
-  const openPeriod = periodInProgress(timeTimestamps, timeGranularity)
   const isInProgress = (datum: Record<string, unknown>) =>
     openPeriod !== undefined && datum?.Time === openPeriod
   const periodTitle = {
@@ -972,12 +983,14 @@ export function processUserChartData(
       : {}
 
   const timeUserMap = new Map<string, Map<string, number>>()
-  const timeTimestamps = new Map<string, number>()
+  const {
+    times: sortedTimePoints,
+    rowLabels,
+    openPeriod,
+  } = chartTimeline(data, timeGranularity, 0)
 
-  data.forEach((item) => {
-    const ts = Number(item.created_at)
-    const timeKey = formatChartTime(ts, timeGranularity)
-    timeTimestamps.set(timeKey, Math.min(timeTimestamps.get(timeKey) ?? ts, ts))
+  data.forEach((item, index) => {
+    const timeKey = rowLabels[index]
     const user = item.username || 'unknown'
     if (!topUserSet.has(user)) return
     let map = timeUserMap.get(timeKey)
@@ -988,10 +1001,6 @@ export function processUserChartData(
     map.set(user, (map.get(user) || 0) + (Number(item.quota) || 0))
   })
 
-  const openPeriod = periodInProgress(timeTimestamps, timeGranularity)
-  const sortedTimePoints = [...timeTimestamps]
-    .sort((a, b) => a[1] - b[1])
-    .map(([time]) => time)
   const trendValues: Array<{
     Time: string
     User: string

@@ -18,8 +18,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import type { ColumnFiltersState, OnChangeFn } from '@tanstack/react-table'
 import * as React from 'react'
 
-import { useDebounce } from '@/hooks/use-debounce'
-
 type UseDebouncedColumnFilterOptions = {
   columnFilters: ColumnFiltersState
   columnId: string
@@ -38,9 +36,8 @@ export function useDebouncedColumnFilter({
       | string
       | undefined) ?? ''
   const [inputValue, setInputValue] = React.useState(value)
-  const [pendingValue, setPendingValue] = React.useState(value)
+  const [pendingValue, setPendingValue] = React.useState<string | null>(null)
   const isComposingRef = React.useRef(false)
-  const debouncedValue = useDebounce(pendingValue, delay)
   const onColumnFiltersChangeRef = React.useRef(onColumnFiltersChange)
   onColumnFiltersChangeRef.current = onColumnFiltersChange
 
@@ -51,19 +48,23 @@ export function useDebouncedColumnFilter({
       setInputValue(value)
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPendingValue(value)
-  }, [value])
+    setPendingValue(null)
+  }, [columnId, value])
 
+  // Only edits made in this field schedule a write. A URL change or a reset
+  // cancels the previous timer instead of writing its stale value back.
   React.useEffect(() => {
-    if (debouncedValue === value) return
-
-    onColumnFiltersChangeRef.current((previous) => {
-      const filters = previous.filter((filter) => filter.id !== columnId)
-      return debouncedValue
-        ? [...filters, { id: columnId, value: debouncedValue }]
-        : filters
-    })
-  }, [columnId, debouncedValue, value])
+    if (pendingValue === null || pendingValue === value) return
+    const timer = setTimeout(() => {
+      onColumnFiltersChangeRef.current((previous) => {
+        const filters = previous.filter((filter) => filter.id !== columnId)
+        return pendingValue
+          ? [...filters, { id: columnId, value: pendingValue }]
+          : filters
+      })
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [columnId, delay, pendingValue, value])
 
   const updateInputValue = React.useCallback((nextValue: string) => {
     setInputValue(nextValue)
@@ -82,6 +83,7 @@ export function useDebouncedColumnFilter({
 
   const handleCompositionStart = React.useCallback(() => {
     isComposingRef.current = true
+    setPendingValue(null)
   }, [])
 
   const handleCompositionEnd = React.useCallback(

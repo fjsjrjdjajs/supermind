@@ -163,3 +163,16 @@ describe('in a time zone half an hour off UTC', () => {
     )
   })
 })
+
+it('schedules a future refresh during the second 1 AM after clocks move back', () => {
+  const zone = process.env.TZ
+  process.env.TZ = 'America/New_York'
+  try {
+    expect(nextWindowTick(Date.parse('2025-11-02T06:15Z') / 1000)).toBe(
+      Date.parse('2025-11-02T07:00Z') / 1000
+    )
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+})
