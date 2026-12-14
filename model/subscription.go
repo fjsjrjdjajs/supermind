@@ -462,7 +462,8 @@ func calcNextResetTime(base time.Time, plan *SubscriptionPlan, endUnix int64) in
 	default:
 		return 0
 	}
-	if endUnix > 0 && next.Unix() > endUnix {
+	// A period can start only while the subscription is active.
+	if endUnix > 0 && next.Unix() >= endUnix {
 		return 0
 	}
 	return next.Unix()
@@ -1489,7 +1490,7 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		return nil
 	}
 	period := NormalizeResetPeriod(plan.QuotaResetPeriod)
-	if period == SubscriptionResetNever {
+	if period == SubscriptionResetNever && sub.NextResetTime == 0 {
 		return nil
 	}
 	baseUnix := sub.LastResetTime
@@ -1504,7 +1505,7 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	if period == SubscriptionResetCustom && next > 0 && next <= now {
 		until := now
 		if sub.EndTime > 0 {
-			until = min(until, sub.EndTime)
+			until = min(until, sub.EndTime-1)
 		}
 		periods = (until - baseUnix) / plan.QuotaResetCustomSeconds
 		base = time.Unix(baseUnix+periods*plan.QuotaResetCustomSeconds, 0)
@@ -1516,9 +1517,13 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		next = calcNextResetTime(base, plan, sub.EndTime)
 	}
 	if periods == 0 {
-		if sub.NextResetTime == 0 && next > 0 {
+		// Editing a plan can postpone or disable an already scheduled
+		// reset. Retire the due entry without granting a new allowance.
+		if sub.NextResetTime != next {
 			sub.NextResetTime = next
-			sub.LastResetTime = base.Unix()
+			if next > 0 {
+				sub.LastResetTime = base.Unix()
+			}
 			return tx.Save(sub).Error
 		}
 		return nil
@@ -1700,7 +1705,7 @@ func ResetDueSubscriptions(limit int) (int, error) {
 		err = DB.Transaction(func(tx *gorm.DB) error {
 			var locked UserSubscription
 			if err := lockForUpdate(tx).
-				Where("id = ? AND next_reset_time > 0 AND next_reset_time <= ?", subCopy.Id, now).
+				Where("id = ? AND status = ? AND next_reset_time > 0 AND next_reset_time <= ?", subCopy.Id, "active", now).
 				First(&locked).Error; err != nil {
 				return nil
 			}

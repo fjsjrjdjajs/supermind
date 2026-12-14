@@ -377,3 +377,41 @@ func TestPlanFixedExpiry(t *testing.T) {
 		})
 	}
 }
+
+func TestResetDueSubscriptionsRetiresStaleScheduleAfterPlanEdit(t *testing.T) {
+	for _, tc := range []struct {
+		name, period         string
+		interval, nextOffset int64
+	}{
+		{"disabled", SubscriptionResetNever, 0, 0},
+		{"longer interval", SubscriptionResetCustom, 7200, 3500},
+		{"next reset beyond expiry", SubscriptionResetCustom, 86400, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncateTables(t)
+			now := GetDBTimestamp()
+			plan := &SubscriptionPlan{Id: 9511, Title: "Edited", QuotaResetPeriod: tc.period, QuotaResetCustomSeconds: tc.interval}
+			seedSubscriptionResetPlan(t, plan)
+			InvalidateSubscriptionPlanCache(plan.Id)
+			t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
+			sub := &UserSubscription{UserId: 101, PlanId: plan.Id, Status: "active", StartTime: now - 7200,
+				LastResetTime: now - 3700, NextResetTime: now - 100, EndTime: now + 7200, AmountTotal: 100, AmountUsed: 80, QuotaPeriod: 2}
+			seedSubscriptionResetSub(t, sub)
+
+			_, err := ResetDueSubscriptions(1)
+			require.NoError(t, err)
+			got := getSubscriptionResetSub(t, sub.Id)
+			assert.Equal(t, sub.AmountUsed, got.AmountUsed)
+			assert.Equal(t, sub.QuotaPeriod, got.QuotaPeriod)
+			assert.Equal(t, sub.LastResetTime, got.LastResetTime)
+			if tc.nextOffset == 0 {
+				assert.Zero(t, got.NextResetTime)
+			} else {
+				assert.Equal(t, now+tc.nextOffset, got.NextResetTime)
+			}
+			n, err := ResetDueSubscriptions(1)
+			require.NoError(t, err)
+			assert.Zero(t, n, "the maintenance loop must finish after processing a full batch")
+		})
+	}
+}

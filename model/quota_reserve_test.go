@@ -416,6 +416,21 @@ func testSubscriptionExpiry(t *testing.T) {
 	assert.Zero(t, n)
 	assert.Equal(t, -30, getUserQuotaFromDB(t, upgraded.Id))
 
+	// Expiry itself cannot start another allowance, even if a stored
+	// schedule still points to that boundary.
+	for _, hours := range []int64{1, 2} {
+		owner := createReserveTestUser(t, 100)
+		end := now - 10
+		start := end - hours*3600
+		sub := UserSubscription{UserId: owner.Id, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 100*hours + 30,
+			Status: "active", StartTime: start, LastResetTime: start, NextResetTime: start + 3600, EndTime: end}
+		require.NoError(t, DB.Create(&sub).Error)
+		n, err := ExpireDueSubscriptions(10)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		assert.Equal(t, 70, getUserQuotaFromDB(t, owner.Id), "a %d-hour subscription owes 30 at expiry", hours)
+	}
+
 	// A reset boundary passed before the end but was not applied yet: its allowance pays off
 	// 100 of the 250 used, leaving 50 of overuse. A subscription within its total costs nothing.
 	user := createReserveTestUser(t, 100)
