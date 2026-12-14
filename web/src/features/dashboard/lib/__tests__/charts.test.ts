@@ -500,3 +500,99 @@ describe('a fixed window', () => {
     ])
   })
 })
+
+describe('calendar boundaries in dashboard series', () => {
+  const zone = process.env.TZ
+  afterEach(() => {
+    vi.useRealTimers()
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+
+  const row = (time: string, quota: number): QuotaDataItem => ({
+    created_at: Date.parse(time) / 1000,
+    username: 'alice',
+    model_name: 'model-a',
+    quota,
+    count: quota,
+  })
+  type Point = { Time: string; rawQuota: number }
+
+  test('groups seven calendar days into a week across the spring clock change', () => {
+    process.env.TZ = 'America/New_York'
+    const rows = [
+      row('2025-03-15T04:00Z', 4),
+      row('2025-03-08T05:00Z', 1),
+      row('2025-03-14T20:00Z', 2),
+    ]
+    const model = processChartData(rows, 'week')
+    const user = processUserChartData(rows, 'week')
+    for (const spec of [
+      model.spec_line,
+      model.spec_area,
+      user.spec_user_trend,
+    ]) {
+      const values: Point[] = spec.data[0].values
+      expect(
+        values.filter((v) => v.rawQuota).map((v) => [v.Time, v.rawQuota])
+      ).toEqual([
+        ['03-08 - 03-14', 3],
+        ['03-15 - 03-21', 4],
+      ])
+    }
+  })
+
+  test('keeps both occurrences of a repeated hour in a 24-hour window', () => {
+    process.env.TZ = 'America/New_York'
+    const rows = [row('2025-11-02T05:00Z', 3), row('2025-11-02T06:00Z', 5)]
+    const model = processChartData(
+      rows,
+      'hour',
+      undefined,
+      undefined,
+      undefined,
+      {
+        start: Date.parse('2025-11-01T07:00Z') / 1000,
+        end: Date.parse('2025-11-02T06:30Z') / 1000,
+      }
+    )
+    const points: Point[] = model.spec_line.data[0].values
+    expect(new Set(points.map((v) => v.Time)).size).toBe(24)
+    expect(points.slice(-2).map((v) => v.rawQuota)).toEqual([3, 5])
+    const users: Point[] = processUserChartData(rows, 'hour').spec_user_trend
+      .data[0].values
+    expect(users.map((v) => v.rawQuota)).toEqual([3, 5])
+  })
+
+  test('pads by local days even when the previous day only had 23 hours', () => {
+    process.env.TZ = 'America/New_York'
+    const model = processChartData([row('2025-03-10T04:00Z', 1)], 'day')
+    const points: Point[] = model.spec_line.data[0].values
+    expect(points.slice(-3).map((v) => v.Time)).toEqual([
+      '03-08',
+      '03-09',
+      '03-10',
+    ])
+  })
+
+  test('does not merge the same calendar date in two years', () => {
+    const rows = [row('2025-06-01T12:00', 3), row('2026-06-01T12:00', 4)]
+    const points: Point[] = processUserChartData(rows, 'day').spec_user_trend
+      .data[0].values
+    expect(points.map((v) => v.rawQuota)).toEqual([3, 4])
+    expect(points[0].Time).not.toEqual(points[1].Time)
+  })
+
+  test('keeps the UTC hour open after local minutes roll over in India', () => {
+    process.env.TZ = 'Asia/Kolkata'
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2025-06-01T10:40Z'))
+    const model = processChartData([row('2025-06-01T10:00Z', 1)], 'hour')
+    const bar = model.spec_line as {
+      bar: { style: { texture: (point: Point) => unknown } }
+    }
+    expect(bar.bar.style.texture(model.spec_line.data[0].values.at(-1))).toBe(
+      'bias-rl'
+    )
+  })
+})
