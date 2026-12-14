@@ -29,18 +29,21 @@ const PLAN_DURATION_UNITS: Record<string, CountUnit> = {
   hour: 'hour',
 }
 
-/** A custom period in its largest whole unit: "2 days", "5 hours". */
+const PERIOD_UNITS = [
+  ['day', 86400],
+  ['hour', 3600],
+  ['minute', 60],
+  ['second', 1],
+] as const
+
 function formatSeconds(seconds: number, locale?: string): string {
-  if (seconds >= 86400) {
-    return formatUnitCount(Math.floor(seconds / 86400), 'day', locale)
+  const parts: string[] = []
+  for (const [unit, size] of PERIOD_UNITS) {
+    const count = Math.floor(seconds / size)
+    if (count > 0) parts.push(formatUnitCount(count, unit, locale))
+    seconds %= size
   }
-  if (seconds >= 3600) {
-    return formatUnitCount(Math.floor(seconds / 3600), 'hour', locale)
-  }
-  if (seconds >= 60) {
-    return formatUnitCount(Math.floor(seconds / 60), 'minute', locale)
-  }
-  return formatUnitCount(seconds, 'second', locale)
+  return parts.length ? parts.join(' ') : formatUnitCount(0, 'second', locale)
 }
 
 export function formatDuration(

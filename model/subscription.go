@@ -358,6 +358,12 @@ type SubscriptionResetResult struct {
 	AffectedUserIds []int  `json:"-"`
 }
 
+// ValidateDuration checks the same expiry calculation used when issuing a subscription.
+func (plan *SubscriptionPlan) ValidateDuration() error {
+	_, err := calcPlanEndTime(time.Now(), plan)
+	return err
+}
+
 func calcPlanEndTime(start time.Time, plan *SubscriptionPlan) (int64, error) {
 	if plan == nil {
 		return 0, errors.New("plan is nil")
@@ -365,23 +371,47 @@ func calcPlanEndTime(start time.Time, plan *SubscriptionPlan) (int64, error) {
 	if plan.DurationValue <= 0 && plan.DurationUnit != SubscriptionDurationCustom {
 		return 0, errors.New("duration_value must be > 0")
 	}
+	// Keep expiry representable as a four-digit calendar year. Work in
+	// Unix seconds: time.Duration overflows at about 292 years.
+	const maxUnix = 253402300799 // 9999-12-31 23:59:59 UTC
+	var end int64
 	switch plan.DurationUnit {
-	case SubscriptionDurationYear:
-		return start.AddDate(plan.DurationValue, 0, 0).Unix(), nil
-	case SubscriptionDurationMonth:
-		return start.AddDate(0, plan.DurationValue, 0).Unix(), nil
-	case SubscriptionDurationDay:
-		return start.Add(time.Duration(plan.DurationValue) * 24 * time.Hour).Unix(), nil
-	case SubscriptionDurationHour:
-		return start.Add(time.Duration(plan.DurationValue) * time.Hour).Unix(), nil
+	case SubscriptionDurationYear, SubscriptionDurationMonth:
+		if plan.DurationValue > 9999*12 {
+			return 0, errors.New("subscription expiry out of range")
+		}
+		months := plan.DurationValue
+		if plan.DurationUnit == SubscriptionDurationYear {
+			months *= 12
+		}
+		// AddDate normalizes February 31 into March. Move back to the
+		// last day of the intended month when the original day is absent.
+		expiry := start.AddDate(0, months, 0)
+		if expiry.Day() < start.Day() {
+			expiry = expiry.AddDate(0, 0, -expiry.Day())
+		}
+		end = expiry.Unix()
+	case SubscriptionDurationDay, SubscriptionDurationHour:
+		unit := int64(3600)
+		if plan.DurationUnit == SubscriptionDurationDay {
+			unit *= 24
+		}
+		if int64(plan.DurationValue) > maxUnix/unit {
+			return 0, errors.New("subscription expiry out of range")
+		}
+		end = start.Unix() + int64(plan.DurationValue)*unit
 	case SubscriptionDurationCustom:
 		if plan.CustomSeconds <= 0 {
 			return 0, errors.New("custom_seconds must be > 0")
 		}
-		return start.Add(time.Duration(plan.CustomSeconds) * time.Second).Unix(), nil
+		end = start.Unix() + plan.CustomSeconds
 	default:
 		return 0, fmt.Errorf("invalid duration_unit: %s", plan.DurationUnit)
 	}
+	if end <= start.Unix() || end > maxUnix {
+		return 0, errors.New("subscription expiry out of range")
+	}
+	return end, nil
 }
 
 func NormalizeResetPeriod(period string) string {
@@ -424,7 +454,11 @@ func calcNextResetTime(base time.Time, plan *SubscriptionPlan, endUnix int64) in
 		if plan.QuotaResetCustomSeconds <= 0 {
 			return 0
 		}
-		next = base.Add(time.Duration(plan.QuotaResetCustomSeconds) * time.Second)
+		nextUnix := base.Unix() + plan.QuotaResetCustomSeconds
+		if nextUnix <= base.Unix() {
+			return 0
+		}
+		next = time.Unix(nextUnix, 0)
 	default:
 		return 0
 	}
@@ -1454,7 +1488,8 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	if sub.NextResetTime > 0 && sub.NextResetTime > now {
 		return nil
 	}
-	if NormalizeResetPeriod(plan.QuotaResetPeriod) == SubscriptionResetNever {
+	period := NormalizeResetPeriod(plan.QuotaResetPeriod)
+	if period == SubscriptionResetNever {
 		return nil
 	}
 	baseUnix := sub.LastResetTime
@@ -1464,6 +1499,17 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 	base := time.Unix(baseUnix, 0)
 	next := calcNextResetTime(base, plan, sub.EndTime)
 	var periods int64
+	// Fixed intervals can skip missed resets without iterating once per
+	// interval. Calendar boundaries still depend on the local timezone.
+	if period == SubscriptionResetCustom && next > 0 && next <= now {
+		until := now
+		if sub.EndTime > 0 {
+			until = min(until, sub.EndTime)
+		}
+		periods = (until - baseUnix) / plan.QuotaResetCustomSeconds
+		base = time.Unix(baseUnix+periods*plan.QuotaResetCustomSeconds, 0)
+		next = calcNextResetTime(base, plan, sub.EndTime)
+	}
 	for next > 0 && next <= now {
 		periods++
 		base = time.Unix(next, 0)

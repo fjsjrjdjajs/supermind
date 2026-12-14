@@ -141,15 +141,17 @@ type AdminUpsertSubscriptionPlanRequest struct {
 func subscriptionPlanDurationError(plan *model.SubscriptionPlan) string {
 	switch plan.DurationUnit {
 	case model.SubscriptionDurationYear, model.SubscriptionDurationMonth, model.SubscriptionDurationDay, model.SubscriptionDurationHour:
-		return ""
 	case model.SubscriptionDurationCustom:
 		if plan.CustomSeconds <= 0 {
 			return "Custom duration must be greater than 0 seconds"
 		}
-		return ""
 	default:
 		return "Invalid duration unit"
 	}
+	if plan.ValidateDuration() != nil {
+		return "Invalid parameters"
+	}
+	return ""
 }
 
 func AdminCreateSubscriptionPlan(c *gin.Context) {

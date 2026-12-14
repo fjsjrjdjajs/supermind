@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
@@ -587,37 +588,53 @@ func TestProxyTaskMediaPassesThroughUnsatisfiedRange(t *testing.T) {
 	assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
 }
 
-func TestTaskMediaResponseHeaderTimeoutDoesNotTruncateBody(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "video/mp4")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		time.Sleep(75 * time.Millisecond)
-		_, _ = w.Write([]byte("complete-body"))
-	}))
-	defer upstream.Close()
+type taskMediaTestTransport func(*http.Request) (*http.Response, error)
 
-	request, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
-	require.NoError(t, err)
-	response, err := doTaskMediaRequest(upstream.Client(), request, 20*time.Millisecond)
-	require.NoError(t, err)
-	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(response.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "complete-body", string(body))
+func (transport taskMediaTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
+func TestTaskMediaResponseHeaderTimeoutDoesNotTruncateBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: taskMediaTestTransport(func(req *http.Request) (*http.Response, error) {
+			reader, writer := io.Pipe()
+			go func() {
+				defer writer.Close()
+				select {
+				case <-req.Context().Done():
+					_ = writer.CloseWithError(req.Context().Err())
+				case <-time.After(75 * time.Millisecond):
+					_, _ = io.WriteString(writer, "complete-body")
+				}
+			}()
+			return &http.Response{StatusCode: http.StatusOK, Body: reader, Request: req}, nil
+		})}
+		request, err := http.NewRequest(http.MethodGet, "https://media.example/video", nil)
+		require.NoError(t, err)
+		response, err := doTaskMediaRequest(client, request, 20*time.Millisecond)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		assert.Equal(t, "complete-body", string(body))
+	})
 }
 
 func TestTaskMediaResponseHeaderTimeoutCancelsBeforeHeaders(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(75 * time.Millisecond)
-		_, _ = w.Write([]byte("late"))
-	}))
-	defer upstream.Close()
-
-	request, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
-	require.NoError(t, err)
-	_, err = doTaskMediaRequest(upstream.Client(), request, 10*time.Millisecond)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: taskMediaTestTransport(func(req *http.Request) (*http.Response, error) {
+			select {
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			case <-time.After(75 * time.Millisecond):
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}
+		})}
+		request, err := http.NewRequest(http.MethodGet, "https://media.example/video", nil)
+		require.NoError(t, err)
+		_, err = doTaskMediaRequest(client, request, 10*time.Millisecond)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
 }
 
 // A descriptor with a content path reads the artifact out of a long-running
