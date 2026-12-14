@@ -1559,3 +1559,54 @@ func TestBillingSessionRefusalShowsBalanceOnlyWhereAllowed(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionReservationGrowthRequiresOriginalActivePeriod(t *testing.T) {
+	for _, state := range []string{"unchanged", "reset", "cancelled", "past end time"} {
+		t.Run(state, func(t *testing.T) {
+			truncate(t)
+			const userID, tokenID, planID = 1581, 1582, 9681
+			const tokenKey = "subscription-growth"
+			seedUser(t, userID, 100)
+			seedToken(t, tokenID, userID, tokenKey, 100)
+			plan := model.SubscriptionPlan{Id: planID, Title: "Growth", TotalAmount: 100}
+			require.NoError(t, model.DB.Create(&plan).Error)
+			model.InvalidateSubscriptionPlanCache(planID)
+			t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(planID) })
+			now := model.GetDBTimestamp()
+			sub := model.UserSubscription{UserId: userID, PlanId: planID, AmountTotal: 100, QuotaPeriod: 3,
+				Status: "active", StartTime: now - 300, EndTime: now + 3600}
+			require.NoError(t, model.DB.Create(&sub).Error)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{UserId: userID, TokenId: tokenID, TokenKey: tokenKey, RequestId: "growth", OriginModelName: "test-model"}
+			info.UserSetting.BillingPreference = "subscription_only"
+			session, apiErr := NewBillingSession(c, info, 10)
+			require.Nil(t, apiErr)
+			require.EqualValues(t, 10, getSubscriptionUsed(t, sub.Id))
+
+			switch state {
+			case "reset":
+				_, err := model.AdminResetUserSubscriptionsByPlan(userID, planID, false)
+				require.NoError(t, err)
+			case "cancelled":
+				require.NoError(t, model.DB.Model(&sub).Update("status", "cancelled").Error)
+			case "past end time":
+				require.NoError(t, model.DB.Model(&sub).Update("end_time", now-1).Error)
+			}
+			err := session.ReserveBeforeSubmit(25)
+			if state == "unchanged" {
+				assert.NoError(t, err)
+				assert.EqualValues(t, 25, getSubscriptionUsed(t, sub.Id))
+				assert.Equal(t, 75, getTokenRemainQuota(t, tokenID))
+			} else {
+				assert.Error(t, err)
+				assert.Equal(t, 10, session.GetPreConsumedQuota())
+				assert.Equal(t, 90, getTokenRemainQuota(t, tokenID))
+			}
+			session.Refund(c)
+			WaitPendingRefunds()
+			assert.Zero(t, getSubscriptionUsed(t, sub.Id))
+			assert.Equal(t, 100, getTokenRemainQuota(t, tokenID))
+		})
+	}
+}

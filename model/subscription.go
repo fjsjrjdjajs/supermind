@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -1550,12 +1551,26 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 	returnValue := &SubscriptionPreConsumeResult{}
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Serialize reservations for this user before looking up the request.
+		// A concurrent retry must see the first commit even if it used the
+		// last available quota or changed which subscription would be chosen.
+		var subs []UserSubscription
+		if err := lockForUpdate(tx).
+			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+			Order("end_time asc, id asc").
+			Find(&subs).Error; err != nil {
+			return err
+		}
+
 		var existing SubscriptionPreConsumeRecord
 		query := tx.Where("request_id = ?", requestId).Limit(1).Find(&existing)
 		if query.Error != nil {
 			return query.Error
 		}
 		if query.RowsAffected > 0 {
+			if existing.UserId != userId || existing.PreConsumed != amount {
+				return errors.New("subscription reservation does not match the original request")
+			}
 			if existing.Status == "refunded" {
 				return errors.New("subscription pre-consume already refunded")
 			}
@@ -1572,13 +1587,6 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 			return nil
 		}
 
-		var subs []UserSubscription
-		if err := lockForUpdate(tx).
-			Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
-			Order("end_time asc, id asc").
-			Find(&subs).Error; err != nil {
-			return errors.New("no active subscription")
-		}
 		if len(subs) == 0 {
 			return errors.New("no active subscription")
 		}
@@ -1592,6 +1600,9 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				return err
 			}
 			usedBefore := sub.AmountUsed
+			if usedBefore > math.MaxInt64-amount {
+				continue
+			}
 			if sub.AmountTotal > 0 {
 				remain := sub.AmountTotal - usedBefore
 				if remain < amount {
@@ -1607,19 +1618,6 @@ func PreConsumeUserSubscription(requestId string, userId int, modelName string, 
 				Status:             "consumed",
 			}
 			if err := tx.Create(record).Error; err != nil {
-				var dup SubscriptionPreConsumeRecord
-				if err2 := tx.Where("request_id = ?", requestId).First(&dup).Error; err2 == nil {
-					if dup.Status == "refunded" {
-						return errors.New("subscription pre-consume already refunded")
-					}
-					returnValue.UserSubscriptionId = sub.Id
-					returnValue.QuotaPeriod = dup.QuotaPeriod
-					returnValue.PreConsumed = dup.PreConsumed
-					returnValue.AmountTotal = sub.AmountTotal
-					returnValue.AmountUsedBefore = sub.AmountUsed
-					returnValue.AmountUsedAfter = sub.AmountUsed
-					return nil
-				}
 				return err
 			}
 			sub.AmountUsed += amount
@@ -1780,10 +1778,13 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, quotaPeriod int64,
 	return updateUserSubscriptionDelta(userSubscriptionId, quotaPeriod, delta, false)
 }
 
-// ReserveUserSubscriptionDelta grows a reservation before the request is sent. It fails when the
-// subscription's remaining quota cannot cover a positive delta.
-func ReserveUserSubscriptionDelta(userSubscriptionId int, delta int64) error {
-	_, err := updateUserSubscriptionDelta(userSubscriptionId, 0, delta, true)
+// ReserveUserSubscriptionDelta grows a reservation only in its original active period.
+// A later refund uses the original period and cannot undo a charge in a newer one.
+func ReserveUserSubscriptionDelta(userSubscriptionId int, quotaPeriod, delta int64) error {
+	if delta < 0 {
+		return errors.New("subscription reservation cannot decrease")
+	}
+	_, err := updateUserSubscriptionDelta(userSubscriptionId, quotaPeriod, delta, true)
 	return err
 }
 
@@ -1874,6 +1875,12 @@ func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, quo
 	var sub UserSubscription
 	if err := lockForUpdate(tx).Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 		return 0, 0, err
+	}
+	if reserve && (sub.Status != "active" || sub.QuotaPeriod != quotaPeriod || sub.EndTime <= getDBTimestamp(tx)) {
+		return 0, 0, errors.New("subscription reservation period is no longer active")
+	}
+	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+		return 0, 0, errors.New("subscription usage exceeds the supported range")
 	}
 	if delta < 0 && !reserve && sub.QuotaPeriod != quotaPeriod && sub.Status != "expired" {
 		// A reset since the reservation closed the period it was counted in; crediting it would add

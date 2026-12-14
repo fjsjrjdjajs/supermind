@@ -77,6 +77,9 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Run("subscription_expiry", testSubscriptionExpiry)
 			t.Run("subscription_refund_after_reset", testSubscriptionRefundAfterReset)
 			t.Run("aff_quota_transfer", testAffQuotaTransfer)
+			t.Run("usage_overflow", testSubscriptionUsageOverflow)
+			t.Run("reservation_retry", testSubscriptionReservationRetry)
+			t.Run("subscription_lookup_error", testSubscriptionLookupError)
 			for _, mode := range []string{"direct", "batch"} {
 				t.Run(mode, func(t *testing.T) {
 					resetBatchUpdateTestState(t)
@@ -230,7 +233,7 @@ func testSubscriptionSettleOveruse(t *testing.T) {
 	user := createReserveTestUser(t, 30)
 	sub := UserSubscription{UserId: user.Id, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 90, AllowWalletOverflow: true, Status: "active", StartTime: now - 60, EndTime: now + 86400}
 	require.NoError(t, DB.Create(&sub).Error)
-	assert.Error(t, ReserveUserSubscriptionDelta(sub.Id, 20))
+	assert.Error(t, ReserveUserSubscriptionDelta(sub.Id, sub.QuotaPeriod, 20))
 	charged, err := PostConsumeUserSubscriptionDelta(sub.Id, 0, 50)
 	require.NoError(t, err)
 	assert.EqualValues(t, 40, charged)
@@ -974,6 +977,7 @@ func TestConcurrentBillingWritesDatabaseMatrix(t *testing.T) {
 			t.Run("one task status update wins", testConcurrentTaskStatusUpdate)
 			t.Run("an order is credited once", testConcurrentRecharge)
 			t.Run("subscription reservations stop at the total", testConcurrentSubscriptionPreConsume)
+			t.Run("identical subscription retries share one reservation", testConcurrentSubscriptionRetry)
 			t.Run("overflow settlement releases the subscription before the wallet", testSubscriptionOverflowSettleLockOrder)
 			t.Run("subscription expiry locks the user row before the subscriptions", testSubscriptionExpiryLockOrder)
 			t.Run("admin subscription changes lock the user row before the subscription", testAdminSubscriptionLockOrder)
@@ -1249,4 +1253,111 @@ func testSubscriptionOverflowSettleLockOrder(t *testing.T) {
 		t.Fatal("settlement did not finish after the user row was released")
 	}
 	assert.Equal(t, 980, getUserQuotaFromDB(t, user.Id))
+}
+
+func testSubscriptionUsageOverflow(t *testing.T) {
+	for i, operation := range []string{"initial reservation", "extra reservation", "settlement"} {
+		t.Run(operation, func(t *testing.T) {
+			user := createReserveTestUser(t, 100)
+			plan := SubscriptionPlan{Id: 9791 + i, Title: "Unlimited"}
+			require.NoError(t, DB.Create(&plan).Error)
+			InvalidateSubscriptionPlanCache(plan.Id)
+			t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
+			now := GetDBTimestamp()
+			sub := UserSubscription{UserId: user.Id, PlanId: plan.Id, AmountUsed: math.MaxInt64 - 10,
+				Status: "active", StartTime: now - 60, EndTime: now + 3600}
+			require.NoError(t, DB.Create(&sub).Error)
+			switch operation {
+			case "initial reservation":
+				_, err := PreConsumeUserSubscription("overflow", user.Id, "m", 0, 11)
+				assert.Error(t, err)
+				var records int64
+				require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", "overflow").Count(&records).Error)
+				assert.Zero(t, records)
+			case "extra reservation":
+				assert.Error(t, ReserveUserSubscriptionDelta(sub.Id, sub.QuotaPeriod, 11))
+			case "settlement":
+				_, err := PostConsumeUserSubscriptionDelta(sub.Id, 0, 11)
+				assert.Error(t, err)
+			}
+			require.NoError(t, DB.First(&sub, sub.Id).Error)
+			assert.EqualValues(t, math.MaxInt64-10, sub.AmountUsed)
+			assert.Equal(t, 100, getUserQuotaFromDB(t, user.Id))
+		})
+	}
+}
+
+func testSubscriptionReservationRetry(t *testing.T) {
+	plan := SubscriptionPlan{Id: 9794, Title: "Retry", TotalAmount: 100}
+	require.NoError(t, DB.Create(&plan).Error)
+	InvalidateSubscriptionPlanCache(plan.Id)
+	t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
+	now := GetDBTimestamp()
+	user := createReserveTestUser(t, 100)
+	other := createReserveTestUser(t, 100)
+	for _, id := range []int{user.Id, other.Id} {
+		sub := UserSubscription{UserId: id, PlanId: plan.Id, AmountTotal: 100, Status: "active", StartTime: now - 60, EndTime: now + 3600}
+		require.NoError(t, DB.Create(&sub).Error)
+	}
+	const requestID = "subscription-retry"
+	first, err := PreConsumeUserSubscription(requestID, user.Id, "m", 0, 100)
+	require.NoError(t, err)
+	retry, err := PreConsumeUserSubscription(requestID, user.Id, "m", 0, 100)
+	require.NoError(t, err)
+	assert.Equal(t, first.UserSubscriptionId, retry.UserSubscriptionId)
+	assert.EqualValues(t, 100, retry.AmountUsedAfter)
+
+	_, err = PreConsumeUserSubscription(requestID, user.Id, "m", 0, 50)
+	assert.Error(t, err, "a different amount cannot reuse the reservation")
+	_, err = PreConsumeUserSubscription(requestID, other.Id, "m", 0, 100)
+	assert.Error(t, err, "another account cannot reuse the reservation")
+	require.NoError(t, RefundSubscriptionPreConsume(requestID))
+	require.NoError(t, RefundSubscriptionPreConsume(requestID))
+	_, err = PreConsumeUserSubscription(requestID, user.Id, "m", 0, 100)
+	assert.Error(t, err)
+	var subs []UserSubscription
+	require.NoError(t, DB.Where("plan_id = ?", plan.Id).Find(&subs).Error)
+	require.Len(t, subs, 2)
+	for _, sub := range subs {
+		assert.Zero(t, sub.AmountUsed)
+	}
+}
+
+func testSubscriptionLookupError(t *testing.T) {
+	// Billing may fall back to the wallet for quota exhaustion, but a failed
+	// lookup does not establish whether the subscription can pay.
+	lookupErr := errors.New("subscription lookup failed")
+	const callback = "test:subscription_lookup"
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]UserSubscription); ok {
+			_ = tx.AddError(lookupErr)
+		}
+	}))
+	t.Cleanup(func() { assert.NoError(t, DB.Callback().Query().Remove(callback)) })
+	_, err := PreConsumeUserSubscription("failed-lookup", 101, "m", 0, 1)
+	assert.ErrorIs(t, err, lookupErr)
+}
+
+func testConcurrentSubscriptionRetry(t *testing.T) {
+	plan := SubscriptionPlan{Title: "Concurrent retries", TotalAmount: 100, QuotaResetPeriod: SubscriptionResetNever}
+	require.NoError(t, DB.Create(&plan).Error)
+	InvalidateSubscriptionPlanCache(plan.Id)
+	t.Cleanup(func() { InvalidateSubscriptionPlanCache(plan.Id) })
+	now := GetDBTimestamp()
+	sub := UserSubscription{UserId: 991, PlanId: plan.Id, AmountTotal: 100, Status: "active", StartTime: now - 60, EndTime: now + 3600}
+	require.NoError(t, DB.Create(&sub).Error)
+	const attempts = 8
+	accepted := raceConcurrently(t, attempts, func(int) (bool, error) {
+		res, err := PreConsumeUserSubscription("shared-reservation", sub.UserId, "model", 0, 100)
+		if err != nil {
+			return false, err
+		}
+		return res.UserSubscriptionId == sub.Id && res.PreConsumed == 100, nil
+	})
+	assert.Equal(t, attempts, accepted)
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.EqualValues(t, 100, sub.AmountUsed)
+	require.NoError(t, RefundSubscriptionPreConsume("shared-reservation"))
+	require.NoError(t, DB.First(&sub, sub.Id).Error)
+	assert.Zero(t, sub.AmountUsed)
 }
