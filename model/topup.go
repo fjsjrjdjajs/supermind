@@ -153,7 +153,10 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 	return DB.Transaction(func(tx *gorm.DB) error {
 		topUp := &TopUp{}
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
-			return ErrTopUpNotFound
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTopUpNotFound
+			}
+			return err
 		}
 		if expectedPaymentProvider != "" && topUp.PaymentProvider != expectedPaymentProvider {
 			return ErrPaymentMethodMismatch
@@ -369,6 +372,13 @@ func GetAllTopUps(pageInfo *common.PageInfo) (topups []*TopUp, total int64, err 
 // on a large table cannot cause a denial of service.
 const searchTopUpCountHardLimit = 10000
 
+// Limit the rows entering COUNT, since LIMIT on the aggregate itself only
+// limits its single result row. Keep the original query for pagination.
+func countTopUpMatches(tx, query *gorm.DB, total *int64) error {
+	matches := query.Session(&gorm.Session{}).Select("id").Limit(searchTopUpCountHardLimit)
+	return tx.Table("(?) AS topup_matches", matches).Count(total).Error
+}
+
 // SearchUserTopUps searches a user's top-ups by order number.
 func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
 	tx := DB.Begin()
@@ -391,7 +401,7 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 		query = query.Where("trade_no LIKE ? ESCAPE '!'", pattern)
 	}
 
-	if err = query.Limit(searchTopUpCountHardLimit).Count(&total).Error; err != nil {
+	if err = countTopUpMatches(tx, query, &total); err != nil {
 		tx.Rollback()
 		common.SysError(common.LogText("failed to count search topups: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to search top-up records")
@@ -431,7 +441,7 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 		query = query.Where("trade_no LIKE ? ESCAPE '!'", pattern)
 	}
 
-	if err = query.Limit(searchTopUpCountHardLimit).Count(&total).Error; err != nil {
+	if err = countTopUpMatches(tx, query, &total); err != nil {
 		tx.Rollback()
 		common.SysError(common.LogText("failed to count search topups: %s", err.Error()))
 		return nil, 0, common.NewMessage("Failed to search top-up records")
@@ -516,7 +526,8 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		return nil
 	})
 
-	if err != nil {
+	// A repeated completion has no credit to invalidate or audit.
+	if err != nil || quotaToAdd == 0 {
 		return err
 	}
 

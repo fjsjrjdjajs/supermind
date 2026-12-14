@@ -795,6 +795,14 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 }
 
 func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) error {
+	return ClosePendingSubscriptionOrder(tradeNo, expectedPaymentProvider, common.TopUpStatusExpired)
+}
+
+// ClosePendingSubscriptionOrder ends an unpaid order without changing an already settled order.
+func ClosePendingSubscriptionOrder(tradeNo, expectedPaymentProvider, targetStatus string) error {
+	if targetStatus != common.TopUpStatusExpired && targetStatus != common.TopUpStatusFailed {
+		return ErrSubscriptionOrderStatusInvalid
+	}
 	if tradeNo == "" {
 		return errors.New("tradeNo is empty")
 	}
@@ -805,7 +813,10 @@ func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) err
 	return DB.Transaction(func(tx *gorm.DB) error {
 		var order SubscriptionOrder
 		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(&order).Error; err != nil {
-			return ErrSubscriptionOrderNotFound
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrSubscriptionOrderNotFound
+			}
+			return err
 		}
 		if expectedPaymentProvider != "" && order.PaymentProvider != expectedPaymentProvider {
 			return ErrPaymentMethodMismatch
@@ -813,7 +824,7 @@ func ExpireSubscriptionOrder(tradeNo string, expectedPaymentProvider string) err
 		if order.Status != common.TopUpStatusPending {
 			return nil
 		}
-		order.Status = common.TopUpStatusExpired
+		order.Status = targetStatus
 		order.CompleteTime = common.GetTimestamp()
 		return tx.Save(&order).Error
 	})

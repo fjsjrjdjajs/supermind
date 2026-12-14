@@ -557,3 +557,17 @@ func TestPurchaseSubscriptionWithBalanceReadsThePlanFromTheDatabase(t *testing.T
 	require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 301).Count(&count).Error)
 	assert.Zero(t, count)
 }
+
+func TestManualCompletionRetryDoesNotLogAnotherCredit(t *testing.T) {
+	truncateTables(t)
+	user := insertUserForPaymentGuardTest(t, 508, 0)
+	order := createEpayTestOrder(t, user.Id, "manual-log-retry", PaymentProviderEpay, common.TopUpStatusPending)
+	const ip = "192.0.2.58"
+	for range 2 {
+		require.NoError(t, ManualCompleteTopUp(order.TradeNo, ip))
+	}
+	var entries []Log
+	require.NoError(t, LOG_DB.Where("type = ? AND ip = ?", LogTypeTopup, ip).Find(&entries).Error)
+	require.Len(t, entries, 1)
+	assert.Equal(t, user.Id, entries[0].UserId)
+}

@@ -399,8 +399,11 @@ func handleWaffoPayment(c *gin.Context, wh *core.WebhookHandler, result *core.Pa
 		if result.MerchantOrderID != "" {
 			if err := model.UpdatePendingTopUpStatus(result.MerchantOrderID, model.PaymentProviderWaffo, common.TopUpStatusFailed); err != nil &&
 				!errors.Is(err, model.ErrTopUpNotFound) &&
-				!errors.Is(err, model.ErrTopUpStatusInvalid) {
+				!errors.Is(err, model.ErrTopUpStatusInvalid) &&
+				!errors.Is(err, model.ErrPaymentMethodMismatch) {
 				logger.LogError(c.Request.Context(), common.LogText("Waffo failed to mark order as failed trade_no=%s error=%q", result.MerchantOrderID, err.Error()))
+				sendWaffoWebhookResponse(c, wh, false, "order update failed")
+				return
 			}
 		}
 		sendWaffoWebhookResponse(c, wh, true, "")
