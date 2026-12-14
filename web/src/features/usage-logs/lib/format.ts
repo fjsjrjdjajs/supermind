@@ -646,3 +646,11 @@ export function renderAuditContent(
   const params = { ...op.params }
   return t(template, params)
 }
+
+/** A ratio without trailing zeros, such as 1, 0.5 or 1.2345. */
+export function formatRatioCompact(ratio: number | undefined): string {
+  if (ratio == null || !Number.isFinite(ratio)) return '-'
+  return ratio % 1 === 0
+    ? String(ratio)
+    : ratio.toFixed(4).replace(/\.?0+$/, '')
+}
