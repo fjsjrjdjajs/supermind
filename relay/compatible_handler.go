@@ -171,6 +171,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
 	if newApiErr != nil {
+		settleDeliveredStream(c, info, usage)
 		// Reset the status code.
 		service.ResetStatusCode(newApiErr, statusCodeMappingStr)
 		return newApiErr
@@ -190,6 +191,21 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 // A handler that answered the client without upstream usage reports a nil
 // *dto.Usage: settlement bills that answer on the estimate, so it is returned
 // as nil, not as a failed attempt that would be refunded and sent again.
+// settleDeliveredStream charges for a stream that failed after output reached
+// the client. The request cannot be retried then, and the deferred failure
+// refund would otherwise return the whole reservation for output the user
+// received. A settled billing session is never refunded.
+func settleDeliveredStream(c *gin.Context, info *relaycommon.RelayInfo, usage any) {
+	if !helper.StreamPayloadStarted(c) {
+		return
+	}
+	relayUsage, ok := usage.(*dto.Usage)
+	if !ok || relayUsage == nil {
+		return
+	}
+	service.PostTextConsumeQuota(c, info, relayUsage, nil)
+}
+
 func adaptorUsage(usage any) (*dto.Usage, *types.SuperMindError) {
 	relayUsage, ok := usage.(*dto.Usage)
 	if !ok {

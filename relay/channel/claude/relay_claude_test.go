@@ -3,10 +3,12 @@ package claude
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -502,4 +504,49 @@ func TestClaudeResponsePassesInputTransformationsThrough(t *testing.T) {
 		transformations + `,"usage":{"input_tokens":5,"output_tokens":1}}}`
 	require.Nil(t, HandleStreamResponseData(c, info, &ClaudeResponseInfo{Usage: &dto.Usage{}}, event))
 	assert.Contains(t, w.Body.String(), "data: "+event+"\n")
+}
+
+// A stream that fails after output reached the client returns the usage of what
+// was delivered, so it is charged rather than refunded in full. A stream that
+// fails before any output returns no usage, so it can still be retried and
+// refunded.
+func TestClaudeStreamErrorReturnsUsageOnlyAfterOutputWasDelivered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const start = `data: {"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-8","usage":{"input_tokens":1000,"output_tokens":1}}}` + "\n\n"
+	const text = `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello there, this is delivered output"}}` + "\n\n"
+	const overloaded = `data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}` + "\n\n"
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+	for _, tc := range []struct {
+		name      string
+		body      string
+		wantUsage bool
+	}{
+		{name: "error after output", body: start + text + overloaded, wantUsage: true},
+		{name: "error before output", body: overloaded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info := &relaycommon.RelayInfo{
+				RelayFormat: types.RelayFormatClaude, IsStream: true, DisablePing: true, StartTime: time.Now(),
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-4-8"},
+			}
+			info.SetEstimatePromptTokens(1000)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(tc.body))}
+			usage, apiErr := ClaudeStreamHandler(c, resp, info)
+			require.NotNil(t, apiErr)
+			if !tc.wantUsage {
+				assert.Nil(t, usage)
+				return
+			}
+			require.NotNil(t, usage)
+			assert.Equal(t, 1000, usage.PromptTokens)
+			assert.Greater(t, usage.CompletionTokens, 1, "the delivered text is counted")
+			canonical, ok := usage.BillingUsage.CanonicalUsage()
+			require.True(t, ok)
+			assert.Equal(t, usage.CompletionTokens, canonical.CompletionTokens)
+		})
+	}
 }
