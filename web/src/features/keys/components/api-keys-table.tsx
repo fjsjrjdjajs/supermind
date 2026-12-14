@@ -27,6 +27,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  centeredColumnClassName,
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
@@ -389,6 +390,7 @@ export function ApiKeysTable() {
       )}
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
+      getColumnClassName={centeredColumnClassName}
       // Statuses and limits are short words: shown whole, the column takes
       // their width instead of cutting «Срок истёк» to «Срок…» when the table
       // sizes its columns by content. A badge in a capped cell (the group,

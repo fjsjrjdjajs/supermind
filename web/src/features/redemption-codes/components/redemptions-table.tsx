@@ -21,6 +21,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  centeredColumnClassName,
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
@@ -174,6 +175,7 @@ export function RedemptionsTable() {
       )}
       skeletonKeyPrefix='redemptions-skeleton'
       applyHeaderSize
+      getColumnClassName={centeredColumnClassName}
       toolbarProps={{
         searchPlaceholder: t('Search by name or ID'),
         searchDebounceMs: 500,
