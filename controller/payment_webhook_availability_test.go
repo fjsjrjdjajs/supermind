@@ -1050,6 +1050,12 @@ func TestStripeExpiryAndFailureEventsOnlyEndOrdersFromTheirOwnSession(t *testing
 	paid := model.GetTopUpByTradeNo("ref_paid")
 	assert.Equal(t, common.TopUpStatusSuccess, paid.Status)
 	assert.EqualValues(t, 1234, paid.CompleteTime)
+	require.NoError(t, db.Create(&model.SubscriptionOrder{UserId: payer.Id, PlanId: plan.Id, TradeNo: "sub_paid", PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusSuccess, CompleteTime: 1234}).Error)
+	assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionAsyncPaymentFailed, event("sub_paid", "complete", map[string]string{stripeOrderMetadataKey: "sub_paid"})))
+	paidSubscription := model.GetSubscriptionOrderByTradeNo("sub_paid")
+	require.NotNil(t, paidSubscription)
+	assert.Equal(t, common.TopUpStatusSuccess, paidSubscription.Status)
+	assert.EqualValues(t, 1234, paidSubscription.CompleteTime)
 	assert.Zero(t, api.callCount())
 }
 
@@ -1467,6 +1473,9 @@ func TestWaffoPaymentNotificationSettlesOnlyOnFinalStatuses(t *testing.T) {
 		assert.Equal(t, orderCredit, gotQuota)
 	}
 
+	require.NoError(t, db.Migrator().RenameTable("top_ups", "top_ups_offline"))
+	assert.JSONEq(t, `{"message":"failed"}`, notify("WAFFO-closed", waffocore.OrderStatusOrderClose))
+	require.NoError(t, db.Migrator().RenameTable("top_ups_offline", "top_ups"))
 	assert.JSONEq(t, `{"message":"success"}`, notify("WAFFO-closed", waffocore.OrderStatusOrderClose))
 	gotStatus, gotQuota := orderState("WAFFO-closed")
 	assert.Equal(t, common.TopUpStatusFailed, gotStatus)
@@ -1548,4 +1557,43 @@ func TestWaffoTopUpCreationFailureDoesNotReopenSettledOrder(t *testing.T) {
 		require.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Model(&model.TopUp{}).Where("id = ?", topUp.Id).Update("status", common.TopUpStatusSuccess).Error)
 	}))
 	assert.Equal(t, common.TopUpStatusSuccess, requestPay().Status)
+}
+
+func TestStripeUnpaidOrdersRetryAfterDatabaseFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		event               stripe.EventType
+		sessionStatus, want string
+	}{
+		{"expired", stripe.EventTypeCheckoutSessionExpired, "expired", common.TopUpStatusExpired},
+		{"failed", stripe.EventTypeCheckoutSessionAsyncPaymentFailed, "complete", common.TopUpStatusFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupStripeWebhookTest(t)
+			for _, subscription := range []bool{true, false} {
+				tradeNo := "topup_" + tc.name
+				table := "top_ups"
+				if subscription {
+					tradeNo = "subscription_" + tc.name
+					table = "subscription_orders"
+					require.NoError(t, db.Create(&model.SubscriptionOrder{TradeNo: tradeNo, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending}).Error)
+				} else {
+					require.NoError(t, db.Create(&model.TopUp{TradeNo: tradeNo, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending}).Error)
+				}
+				event := stripeTestEventObject("cs_"+tradeNo, tradeNo, "cus_test", map[string]string{stripeOrderMetadataKey: tradeNo})
+				event["status"], event["payment_status"] = tc.sessionStatus, "unpaid"
+				require.NoError(t, db.Migrator().RenameTable(table, table+"_offline"))
+				assert.Equal(t, http.StatusInternalServerError, postStripeEvent(t, tc.event, event), tradeNo)
+				require.NoError(t, db.Migrator().RenameTable(table+"_offline", table))
+				for range 2 {
+					assert.Equal(t, http.StatusOK, postStripeEvent(t, tc.event, event), tradeNo)
+				}
+				if subscription {
+					assert.Equal(t, tc.want, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+				} else {
+					assert.Equal(t, tc.want, model.GetTopUpByTradeNo(tradeNo).Status)
+				}
+			}
+		})
+	}
 }

@@ -202,16 +202,16 @@ func StripeWebhook(c *gin.Context) {
 	case stripe.EventTypeCheckoutSessionCompleted:
 		processErr = sessionCompleted(ctx, event, callerIp)
 	case stripe.EventTypeCheckoutSessionExpired:
-		sessionExpired(ctx, event)
+		processErr = closeUnpaidStripeOrder(ctx, event, common.TopUpStatusExpired)
 	case stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded:
 		processErr = sessionAsyncPaymentSucceeded(ctx, event, callerIp)
 	case stripe.EventTypeCheckoutSessionAsyncPaymentFailed:
-		sessionAsyncPaymentFailed(ctx, event, callerIp)
+		processErr = closeUnpaidStripeOrder(ctx, event, common.TopUpStatusFailed)
 	default:
 		logger.LogInfo(ctx, common.LogText("Stripe webhook ignored event event_type=%s client_ip=%s", string(event.Type), callerIp))
 	}
 
-	// A paid order that failed to settle must not be acknowledged, so Stripe retries the event.
+	// Ask Stripe to retry when we could not persist the order transition.
 	if processErr != nil {
 		c.AbortWithStatus(http.StatusInternalServerError)
 		return
@@ -247,44 +247,34 @@ func sessionAsyncPaymentSucceeded(ctx context.Context, event stripe.Event, calle
 	return fulfillOrder(ctx, event, referenceId, customerId, callerIp)
 }
 
-// sessionAsyncPaymentFailed marks orders as failed when delayed payment methods
-// ultimately fail (e.g. bank transfer not received, SEPA rejected).
-func sessionAsyncPaymentFailed(ctx context.Context, event stripe.Event, callerIp string) {
-	referenceId := event.GetObjectValue("client_reference_id")
-	logger.LogWarn(ctx, common.LogText("Stripe async payment failed trade_no=%s client_ip=%s", referenceId, callerIp))
-
-	if len(referenceId) == 0 {
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed event missing order number client_ip=%s", callerIp))
-		return
+// closeUnpaidStripeOrder handles expired checkouts and failed delayed payments.
+// As with successful payments, check subscription orders before wallet top-ups.
+func closeUnpaidStripeOrder(ctx context.Context, event stripe.Event, targetStatus string) error {
+	tradeNo := event.GetObjectValue("client_reference_id")
+	if targetStatus == common.TopUpStatusExpired && event.GetObjectValue("status") != "expired" {
+		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired has unexpected status, ignored trade_no=%s", tradeNo))
+		return nil
 	}
-	// Only the session the gateway created for the order may fail it. Another session naming the order
-	// must not end it while the order's own payment may still arrive; an unpaid order stays pending.
-	if !stripeEventBindsOrder(event, referenceId) {
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed event ignored: session was not created for this order trade_no=%s client_ip=%s", referenceId, callerIp))
-		return
+	if tradeNo == "" || !stripeEventBindsOrder(event, tradeNo) {
+		logger.LogWarn(ctx, common.LogText("Stripe event ignored because the session does not match the order trade_no=%s event_type=%s", tradeNo, event.Type))
+		return nil
 	}
 
-	LockOrder(referenceId)
-	defer UnlockOrder(referenceId)
-
-	// The status changes under the order's row lock, and only from pending: LockOrder holds one
-	// process only, so a success fulfilled on another node in the meantime must not be overwritten.
-	err := model.UpdatePendingTopUpStatus(referenceId, model.PaymentProviderStripe, common.TopUpStatusFailed)
+	LockOrder(tradeNo)
+	defer UnlockOrder(tradeNo)
+	err := model.ClosePendingSubscriptionOrder(tradeNo, model.PaymentProviderStripe, targetStatus)
+	if errors.Is(err, model.ErrSubscriptionOrderNotFound) {
+		err = model.UpdatePendingTopUpStatus(tradeNo, model.PaymentProviderStripe, targetStatus)
+	}
 	switch {
-	case errors.Is(err, model.ErrTopUpNotFound):
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed but local order not found trade_no=%s client_ip=%s", referenceId, callerIp))
-		return
-	case errors.Is(err, model.ErrPaymentMethodMismatch):
-		logger.LogWarn(ctx, common.LogText("Stripe async payment failed but order payment gateway mismatch trade_no=%s client_ip=%s", referenceId, callerIp))
-		return
-	case errors.Is(err, model.ErrTopUpStatusInvalid):
-		logger.LogInfo(ctx, common.LogText("Stripe async payment failed but order not pending, ignored trade_no=%s client_ip=%s", referenceId, callerIp))
-		return
+	case errors.Is(err, model.ErrTopUpNotFound), errors.Is(err, model.ErrPaymentMethodMismatch), errors.Is(err, model.ErrTopUpStatusInvalid):
+		logger.LogInfo(ctx, common.LogText("Stripe order update ignored trade_no=%s event_type=%s error=%q", tradeNo, event.Type, err.Error()))
+		return nil
 	case err != nil:
-		logger.LogError(ctx, common.LogText("Stripe failed to mark top-up order as failed trade_no=%s client_ip=%s error=%q", referenceId, callerIp, err.Error()))
-		return
+		logger.LogError(ctx, common.LogText("Stripe order update failed trade_no=%s event_type=%s error=%q", tradeNo, event.Type, err.Error()))
+		return err
 	}
-	logger.LogInfo(ctx, common.LogText("Stripe top-up order marked as failed trade_no=%s client_ip=%s", referenceId, callerIp))
+	return nil
 }
 
 // stripeOrderMetadataKey names the Checkout Session metadata entry that binds a session to the
@@ -571,48 +561,6 @@ func AdminVerifyStripePayment(c *gin.Context) {
 	}
 	logger.LogInfo(ctx, common.LogText("Stripe payment verified by administrator trade_no=%s session_id=%s admin_id=%d", req.TradeNo, req.SessionId, c.GetInt("id")))
 	common.ApiSuccess(c, nil)
-}
-
-func sessionExpired(ctx context.Context, event stripe.Event) {
-	referenceId := event.GetObjectValue("client_reference_id")
-	status := event.GetObjectValue("status")
-	if status != "expired" {
-		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired has unexpected status, ignored trade_no=%s status=%s", referenceId, status))
-		return
-	}
-
-	if len(referenceId) == 0 {
-		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired missing order number"))
-		return
-	}
-	// As in sessionAsyncPaymentFailed, only the order's own session may expire it.
-	if !stripeEventBindsOrder(event, referenceId) {
-		logger.LogWarn(ctx, common.LogText("Stripe checkout.expired ignored: session was not created for this order trade_no=%s", referenceId))
-		return
-	}
-
-	// Subscription order expiration
-	LockOrder(referenceId)
-	defer UnlockOrder(referenceId)
-	if err := model.ExpireSubscriptionOrder(referenceId, model.PaymentProviderStripe); err == nil {
-		logger.LogInfo(ctx, common.LogText("Stripe subscription order expired trade_no=%s", referenceId))
-		return
-	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
-		logger.LogError(ctx, common.LogText("Stripe subscription order expiry processing failed trade_no=%s error=%q", referenceId, err.Error()))
-		return
-	}
-
-	err := model.UpdatePendingTopUpStatus(referenceId, model.PaymentProviderStripe, common.TopUpStatusExpired)
-	if errors.Is(err, model.ErrTopUpNotFound) {
-		logger.LogWarn(ctx, common.LogText("Stripe top-up order not found, cannot mark as expired trade_no=%s", referenceId))
-		return
-	}
-	if err != nil {
-		logger.LogError(ctx, common.LogText("Stripe top-up order expiry processing failed trade_no=%s error=%q", referenceId, err.Error()))
-		return
-	}
-
-	logger.LogInfo(ctx, common.LogText("Stripe top-up order expired trade_no=%s", referenceId))
 }
 
 // genStripeLink generates a Stripe Checkout session URL for payment.
