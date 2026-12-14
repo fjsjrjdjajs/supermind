@@ -3156,7 +3156,6 @@
     "Input": "Input",
     "Input length": "Input length",
     "Input mode": "Input mode",
-    "Input pre-consume multiplier": "Input pre-consume multiplier",
     "Input price": "Input price",
     "Input Price: High to Low": "Input Price: High to Low",
     "Input Price: Low to High": "Input Price: Low to High",
@@ -5267,7 +5266,6 @@
     "Resend request failed": "Resend request failed",
     "Resend sender address is not configured or invalid": "Resend sender address is not configured or invalid",
     "Reserve requested images; settle returned images.": "Reserve requested images; settle returned images.",
-    "Reserve the estimated input cost multiplied by this value, without estimating output tokens. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.": "Reserve the estimated input cost multiplied by this value, without estimating output tokens. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.",
     "Reserved for viewing complete channel keys after secure verification.": "Reserved for viewing complete channel keys after secure verification.",
     "Reset": "Reset",
     "Reset {{count}} active subscriptions": "Reset {{count}} active subscriptions",
@@ -7530,6 +7528,10 @@
     "Other devices are signed out and your personal access tokens stop working.": "Other devices are signed out and your personal access tokens stop working.",
     "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.": "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.",
     "A used redemption code cannot be enabled or disabled": "A used redemption code cannot be enabled or disabled",
-    "The token cache is unavailable, so the token was not changed. Try again later.": "The token cache is unavailable, so the token was not changed. Try again later."
+    "The token cache is unavailable, so the token was not changed. Try again later.": "The token cache is unavailable, so the token was not changed. Try again later.",
+    "Pre-consume multiplier": "Pre-consume multiplier",
+    "Reserve the estimated input and reserved output cost multiplied by this value. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.": "Reserve the estimated input and reserved output cost multiplied by this value. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.",
+    "Reserved output tokens": "Reserved output tokens",
+    "Output tokens reserved for a request that sets no output limit; a request that sets one reserves that limit. Defaults to 4096. Set to 0 to reserve no output, which lets parallel requests spend past the balance.": "Output tokens reserved for a request that sets no output limit; a request that sets one reserves that limit. Defaults to 4096. Set to 0 to reserve no output, which lets parallel requests spend past the balance."
   }
 }

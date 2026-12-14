@@ -306,21 +306,27 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 		"group_ratio_setting.group_ratio": `{"default":1,"free":0}`,
 	}))
 
+	// p*3 + c*15 at the test QuotaPerUnit: 1000 input tokens reserve 1500 and
+	// every 100 output tokens 750. The context tier follows the input alone.
 	cases := []struct {
-		name       string
-		group      string
-		prompt     int
-		maxTokens  int
-		multiplier float64
-		expected   int
+		name          string
+		group         string
+		prompt        int
+		maxTokens     int
+		defaultOutput int
+		multiplier    float64
+		expected      int
 	}{
-		{"default uses only input", "default", 1000, 0, 1, 1500},
-		{"explicit output limit does not increase reservation", "default", 1000, 100, 1, 1500},
-		{"fraction below one", "default", 1000, 0, 0.5, 750},
-		{"fraction above one preserves context tier", "default", 1000, 0, 2.5, 3750},
-		{"small input has no token floor", "default", 100, 0, 1, 150},
-		{"zero input", "default", 0, 100, 1, 0},
-		{"free group", "free", 1000, 0, 2.5, 0},
+		{"no output reserve when the default is zero", "default", 1000, 0, 0, 1, 1500},
+		{"explicit output limit is reserved", "default", 1000, 100, 0, 1, 2250},
+		{"default output reserved without a limit", "default", 1000, 0, 100, 1, 2250},
+		{"explicit output limit replaces the default", "default", 1000, 200, 100, 1, 3000},
+		{"output reserve keeps the input context tier", "default", 1000, 1000, 0, 1, 9000},
+		{"fraction below one", "default", 1000, 0, 0, 0.5, 750},
+		{"fraction above one preserves context tier", "default", 1000, 0, 0, 2.5, 3750},
+		{"small input has no token floor", "default", 100, 0, 0, 1, 150},
+		{"zero input still reserves output", "default", 0, 100, 0, 1, 750},
+		{"free group", "free", 1000, 0, 100, 2.5, 0},
 	}
 
 	for _, tc := range cases {
@@ -344,6 +350,8 @@ func TestModelPriceHelperTieredInputPreConsumeMultiplier(t *testing.T) {
 			}
 
 			operation_setting.GetQuotaSetting().PreConsumeMultiplier = tc.multiplier
+			operation_setting.GetQuotaSetting().PreConsumeCompletionTokens = tc.defaultOutput
+			info.SetRequestMaxOutputTokens(tc.maxTokens)
 			priceData, err := ModelPriceHelper(ctx, info, tc.prompt)
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, priceData.QuotaToPreConsume)

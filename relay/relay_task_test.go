@@ -613,10 +613,10 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 		taskErr, taskExpr string
 		taskQuota         int
 	}{
-		{name: "token expression is the chat price", relay: chatRoute, expr: tokenExpr, chatQuota: 1000, taskErr: notConfigured},
+		{name: "token expression is the chat price", relay: chatRoute, expr: tokenExpr, chatQuota: 1400, taskErr: notConfigured},
 		{name: "constant expression is the chat price", relay: chatRoute, expr: `tier("flat", 0.04)`, taskErr: notConfigured},
 		{name: "usage expression prices tasks only", relay: chatRoute, expr: usageExpr, chatErr: "task usage expression", taskExpr: usageExpr, taskQuota: 300000},
-		{name: "plugin price splits a chat price", relay: chatRoute, expr: tokenExpr, override: usageExpr, chatQuota: 1000, taskExpr: usageExpr, taskQuota: 300000},
+		{name: "plugin price splits a chat price", relay: chatRoute, expr: tokenExpr, override: usageExpr, chatQuota: 1400, taskExpr: usageExpr, taskQuota: 300000},
 		{name: "plugin price reading token counts is rejected", expr: usageExpr, override: `tier("tokens", p * 2 + u("seconds"))`, taskErr: notConfigured},
 		{name: "task model token expression no longer bills zero", expr: tokenExpr, taskErr: notConfigured},
 		// image_count is the chat request's image count: a task would read 1.
@@ -659,6 +659,8 @@ func TestRelayTaskSubmitPricesModelsAPluginAlsoRelays(t *testing.T) {
 					OriginModelName: "declared-model", UserGroup: "default", UsingGroup: "default", RelayFormat: kittypes.RelayFormatOpenAI,
 					Request: &kitdto.GeneralOpenAIRequest{Model: "declared-model"}, BillingRequestInput: &billingexpr.RequestInput{},
 				}
+				// 1000 input and 100 reserved output tokens.
+				chat.SetRequestMaxOutputTokens(100)
 				chatPrice, err := helper.ModelPriceHelper(chatContext, chat, 1000)
 				if tc.chatErr != "" {
 					require.ErrorContains(t, err, tc.chatErr)
