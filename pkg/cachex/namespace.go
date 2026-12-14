@@ -29,10 +29,9 @@ func (n Namespace) FullKey(key string) string {
 	return p + strings.TrimLeft(key, ":")
 }
 
+// Redis SCAN MATCH treats the prefix as a glob, unlike strings.HasPrefix.
+var redisGlobEscape = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`)
+
 func (n Namespace) MatchPattern() string {
-	p := n.prefix()
-	if p == "" {
-		return "*"
-	}
-	return p + "*"
+	return redisGlobEscape.Replace(n.prefix()) + "*"
 }

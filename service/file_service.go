@@ -91,19 +91,10 @@ func LoadFileSource(c *gin.Context, source types.FileSource, reason ...string) (
 		logger.LogDebug(c, "LoadFileSource starting for: %s", source.GetIdentifier())
 	}
 
-	// 1. Check the source's internal cache first.
-	if source.HasCache() {
-		if c != nil {
-			registerSourceForCleanup(c, source)
-		}
-		return source.GetCache(), nil
-	}
-
-	// 2. Serialize concurrent loads.
+	// Cache reads and cleanup registration share the source's load lock.
 	source.Mu().Lock()
 	defer source.Mu().Unlock()
 
-	// 3. Check the cache again after acquiring the lock.
 	if source.HasCache() {
 		if c != nil {
 			registerSourceForCleanup(c, source)
@@ -111,7 +102,7 @@ func LoadFileSource(c *gin.Context, source types.FileSource, reason ...string) (
 		return source.GetCache(), nil
 	}
 
-	// 4. Load by source type, checking the request-context cache for URLs.
+	// Load by source type, checking the request-context cache for URLs.
 	var cachedData *types.CachedFileData
 	var contextKey string
 	var err error
@@ -150,19 +141,23 @@ func LoadFileSource(c *gin.Context, source types.FileSource, reason ...string) (
 		return nil, err
 	}
 
-	// 5. Cache the result.
+	// Cache the result.
 	source.SetCache(cachedData)
 	if contextKey != "" && c != nil {
 		c.Set(contextKey, cachedData)
 	}
 
-	// 6. Register the source for cleanup at the end of the request.
+	// Register the source for cleanup at the end of the request.
 	if c != nil {
 		registerSourceForCleanup(c, source)
 	}
 
 	return cachedData, nil
 }
+
+// Gin guards individual Get and Set calls, but not a read-modify-write
+// of the cleanup list by concurrent loaders of different sources.
+var fileCleanupMu sync.Mutex
 
 // registerSourceForCleanup registers a FileSource for cleanup when the request ends.
 func registerSourceForCleanup(c *gin.Context, source types.FileSource) {
@@ -171,6 +166,8 @@ func registerSourceForCleanup(c *gin.Context, source types.FileSource) {
 	}
 
 	key := string(constant.ContextKeyFileSourcesToCleanup)
+	fileCleanupMu.Lock()
+	defer fileCleanupMu.Unlock()
 	var sources []types.FileSource
 	if existing, exists := c.Get(key); exists {
 		sources = existing.([]types.FileSource)
@@ -264,7 +261,7 @@ func loadFromURL(c *gin.Context, url string, reason ...string) (*types.CachedFil
 			cachedData = types.NewDiskCachedData(diskPath, mimeType, int64(len(fileBytes)))
 			cachedData.DiskSize = base64Size
 			cachedData.OnClose = func(size int64) {
-				common.DecrementDiskFiles(size)
+				common.ReleaseDiskCacheFile(diskPath, size)
 			}
 			common.IncrementDiskFiles(base64Size)
 			if common.DebugEnabled {
@@ -421,7 +418,7 @@ func loadFromBase64(base64String string, providedMimeType string) (*types.Cached
 			cachedData = types.NewDiskCachedData(diskPath, mimeType, int64(len(decodedData)))
 			cachedData.DiskSize = base64Size
 			cachedData.OnClose = func(size int64) {
-				common.DecrementDiskFiles(size)
+				common.ReleaseDiskCacheFile(diskPath, size)
 			}
 			common.IncrementDiskFiles(base64Size)
 		}
@@ -468,9 +465,8 @@ func GetImageConfig(c *gin.Context, source types.FileSource) (image.Config, stri
 		return image.Config{}, "", err
 	}
 
-	cachedData.ImageConfig = &config
-	cachedData.ImageFormat = format
-
+	// A generic attachment can be shared by several sources. Keep the
+	// published metadata immutable when decoding it as an image on demand.
 	return config, format, nil
 }
 

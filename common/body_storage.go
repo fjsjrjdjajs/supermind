@@ -161,14 +161,14 @@ func newDiskStorage(data []byte, cachePath string) (*diskStorage, error) {
 	n, err := file.Write(data)
 	if err != nil {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return nil, fmt.Errorf("failed to write to temp file: %w", err)
 	}
 
 	// Rewind the file.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return nil, fmt.Errorf("failed to seek temp file: %w", err)
 	}
 
@@ -193,20 +193,20 @@ func newDiskStorageFromReader(reader io.Reader, maxBytes int64, cachePath string
 	written, err := io.Copy(file, io.LimitReader(reader, maxBytes+1))
 	if err != nil {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return nil, fmt.Errorf("failed to write to temp file: %w", err)
 	}
 
 	if written > maxBytes {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return nil, ErrRequestBodyTooLarge
 	}
 
 	// Rewind the file.
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return nil, fmt.Errorf("failed to seek temp file: %w", err)
 	}
 
@@ -243,7 +243,7 @@ func (d *diskStorage) Close() error {
 	if atomic.CompareAndSwapInt32(&d.closed, 0, 1) {
 		_ = d.file.Close()
 		_ = os.Remove(d.filePath)
-		DecrementDiskFiles(d.size)
+		ReleaseDiskCacheFile(d.filePath, d.size)
 	}
 	return nil
 }
