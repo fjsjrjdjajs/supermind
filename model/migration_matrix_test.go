@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,6 +115,59 @@ func TestMigrationMatrix(t *testing.T) {
 			require.NoError(t, DB.Create(&QuotaData{UserID: 1, Username: "user", ModelName: longModel, CreatedAt: 3600}).Error)
 			require.NoError(t, DB.Create(&PerfMetric{ModelName: longModel, Group: longGroup, BucketTs: 3600}).Error)
 			require.NoError(t, migrateDB())
+		})
+	}
+}
+
+func TestDatabasePoolLimits(t *testing.T) {
+	oldDB, oldLogDB := DB, LOG_DB
+	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+	oldMaster, oldSQLite := common.IsMasterNode, common.SQLitePath
+	t.Cleanup(func() {
+		DB, LOG_DB = oldDB, oldLogDB
+		common.IsMasterNode, common.SQLitePath = oldMaster, oldSQLite
+		common.SetDatabaseTypes(oldMain, oldLog)
+		initCol()
+	})
+	common.IsMasterNode = false
+	common.SQLitePath = filepath.Join(t.TempDir(), "pool.db")
+	for _, tc := range []struct {
+		name, dsn, open, idle string
+		wantOpen, wantIdle    int
+	}{
+		{"sqlite", "local", "", "", 1000, 11},
+		{"mysql", os.Getenv("TEST_MYSQL_DSN"), "", "", 1000, 11},
+		{"postgres", os.Getenv("TEST_POSTGRES_DSN"), "", "", 40, 10},
+		{"postgres_override", os.Getenv("TEST_POSTGRES_DSN"), "15", "2", 15, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.dsn == "" {
+				t.Skip("database DSN is not configured")
+			}
+			t.Setenv("SQL_DSN", tc.dsn)
+			t.Setenv("LOG_SQL_DSN", tc.dsn)
+			t.Setenv("SQL_MAX_OPEN_CONNS", tc.open)
+			t.Setenv("SQL_MAX_IDLE_CONNS", tc.idle)
+			require.NoError(t, InitDB())
+			t.Cleanup(func() { require.NoError(t, closeDB(DB)) })
+			require.NoError(t, InitLogDB())
+			t.Cleanup(func() { require.NoError(t, closeDB(LOG_DB)) })
+			for _, db := range []*gorm.DB{DB, LOG_DB} {
+				pool, err := db.DB()
+				require.NoError(t, err)
+				require.Equal(t, tc.wantOpen, pool.Stats().MaxOpenConnections)
+				// Hold one more connection than PostgreSQL should keep idle.
+				var conns []*sql.Conn
+				for range 11 {
+					conn, err := pool.Conn(t.Context())
+					require.NoError(t, err)
+					conns = append(conns, conn)
+				}
+				for _, conn := range conns {
+					require.NoError(t, conn.Close())
+				}
+				require.Equal(t, tc.wantIdle, pool.Stats().Idle)
+			}
 		})
 	}
 }
