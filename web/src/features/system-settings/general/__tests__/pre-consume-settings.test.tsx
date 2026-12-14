@@ -49,6 +49,7 @@ function Fixture() {
               enable_free_model_pre_consume: true,
               trust_quota_usd: 10,
               pre_consume_multiplier: 1,
+              pre_consume_completion_tokens: 4096,
             },
           }}
         />
@@ -71,7 +72,7 @@ async function renderSettings() {
     </QueryClientProvider>
   )
   return screen.findByRole('spinbutton', {
-    name: 'Input pre-consume multiplier',
+    name: 'Pre-consume multiplier',
   })
 }
 
@@ -156,6 +157,36 @@ test.each(['', '-1'])(
     await renderSettings()
     const input = screen.getByRole('spinbutton', {
       name: 'Wallet pre-consume bypass threshold (USD)',
+    })
+    fireEvent.change(input, { target: { value } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    expect(api.put).not.toHaveBeenCalled()
+  }
+)
+
+test('reserved output tokens save as a whole number', async () => {
+  await renderSettings()
+  const input = screen.getByRole('spinbutton', {
+    name: 'Reserved output tokens',
+  })
+  expect(input).toHaveValue(4096)
+  fireEvent.change(input, { target: { value: '8192' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'quota_setting.pre_consume_completion_tokens',
+      value: 8192,
+    })
+  )
+})
+
+test.each(['-1', '1.5', '1000001'])(
+  'invalid reserved output tokens "%s" prevents saving',
+  async (value) => {
+    await renderSettings()
+    const input = screen.getByRole('spinbutton', {
+      name: 'Reserved output tokens',
     })
     fireEvent.change(input, { target: { value } })
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))

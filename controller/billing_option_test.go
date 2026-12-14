@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/i18n"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
 	"github.com/SuperMind/supermind/pkg/jsplugin"
@@ -324,8 +325,9 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
 			require.NoError(t, db.AutoMigrate(&model.Token{}))
 			for key, value := range map[string]string{
-				"quota_setting.trust_quota_usd":        "10.5",
-				"quota_setting.pre_consume_multiplier": "1.5",
+				"quota_setting.trust_quota_usd":               "10.5",
+				"quota_setting.pre_consume_multiplier":        "1.5",
+				"quota_setting.pre_consume_completion_tokens": "2048",
 			} {
 				var response struct{ Success bool }
 				modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{Key: key, Value: value}, &response)
@@ -343,15 +345,19 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 			for range 2 {
 				operation_setting.GetQuotaSetting().TrustQuotaUSD = 10
 				operation_setting.GetQuotaSetting().PreConsumeMultiplier = 1
+				operation_setting.GetQuotaSetting().PreConsumeCompletionTokens = 4096
 				require.NoError(t, config.GlobalConfig.LoadFromDB(stored))
 				assert.Equal(t, 10.5, operation_setting.GetQuotaSetting().TrustQuotaUSD)
 				assert.Equal(t, 1.5, operation_setting.GetQuotaSetting().PreConsumeMultiplier)
+				assert.Equal(t, 2048, operation_setting.GetQuotaSetting().PreConsumeCompletionTokens)
 			}
 			for _, tc := range []struct{ key, value string }{
 				{"trust_quota_usd", "-1"}, {"trust_quota_usd", "NaN"}, {"trust_quota_usd", "+Inf"},
 				{"pre_consume_multiplier", "0"}, {"pre_consume_multiplier", "-0.5"},
 				{"pre_consume_multiplier", "NaN"}, {"pre_consume_multiplier", "Inf"},
 				{"pre_consume_multiplier", "1e309"}, {"pre_consume_multiplier", ""},
+				{"pre_consume_completion_tokens", "-1"}, {"pre_consume_completion_tokens", "1.5"},
+				{"pre_consume_completion_tokens", "1000001"}, {"pre_consume_completion_tokens", ""},
 			} {
 				key := "quota_setting." + tc.key
 				var response struct{ Success bool }
@@ -366,28 +372,36 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 				"billing_setting.billing_expr":    `{"policy-model":"tier(\"base\", p * 3 + c * 15)"}`,
 				"group_ratio_setting.group_ratio": `{"default":1}`,
 			}))
+			// p*3 + c*15 at QuotaPerUnit 500000: 1000 input tokens cost 1500 and
+			// every 100 output tokens 750. Settlement bills 1000 in and 100 out.
 			cases := []struct {
 				name                  string
 				threshold, multiplier float64
 				wallet, token         int
 				force, unlimited      bool
+				defaultOutput         int
+				requestOutput         int
 				wantHeld              int
 			}{
-				{"above threshold", 10, 1, 5500000, 5500000, false, false, 0},
-				{"custom threshold", 20, 1, 5500000, 5500000, false, false, 1500},
-				{"zero disables bypass", 0, 1, 5500000, 5500000, false, false, 1500},
-				{"wallet equals threshold", 10, 1, 5000000, 5500000, false, false, 1500},
-				{"token equals threshold", 10, 1, 5500000, 5000000, false, false, 1500},
-				{"fractional threshold", 10.5, 1, 5250001, 5250001, false, false, 0},
-				{"unlimited token", 10, 1, 5500000, 0, false, true, 0},
-				{"forced reservation", 10, 1, 5500000, 5500000, true, false, 1500},
-				{"half input cost", 0, 0.5, 100000, 100000, false, false, 750},
-				{"fractional multiple refunds excess", 0, 2.5, 100000, 100000, false, false, 3750},
+				{"above threshold", 10, 1, 5500000, 5500000, false, false, 0, 0, 0},
+				{"custom threshold", 20, 1, 5500000, 5500000, false, false, 0, 0, 1500},
+				{"zero disables bypass", 0, 1, 5500000, 5500000, false, false, 0, 0, 1500},
+				{"wallet equals threshold", 10, 1, 5000000, 5500000, false, false, 0, 0, 1500},
+				{"token equals threshold", 10, 1, 5500000, 5000000, false, false, 0, 0, 1500},
+				{"fractional threshold", 10.5, 1, 5250001, 5250001, false, false, 0, 0, 0},
+				{"unlimited token", 10, 1, 5500000, 0, false, true, 0, 0, 0},
+				{"forced reservation", 10, 1, 5500000, 5500000, true, false, 0, 0, 1500},
+				{"half input cost", 0, 0.5, 100000, 100000, false, false, 0, 0, 750},
+				{"fractional multiple refunds excess", 0, 2.5, 100000, 100000, false, false, 0, 0, 3750},
+				{"default output reserved", 0, 1, 100000, 100000, false, false, 100, 0, 2250},
+				{"request output limit replaces default", 0, 1, 100000, 100000, false, false, 100, 200, 3000},
+				{"multiplier covers output", 0, 2, 100000, 100000, false, false, 100, 0, 4500},
 			}
 			for i, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
 					require.NoError(t, model.UpdateOption("quota_setting.trust_quota_usd", strconv.FormatFloat(tc.threshold, 'f', -1, 64)))
 					require.NoError(t, model.UpdateOption("quota_setting.pre_consume_multiplier", strconv.FormatFloat(tc.multiplier, 'f', -1, 64)))
+					require.NoError(t, model.UpdateOption("quota_setting.pre_consume_completion_tokens", strconv.Itoa(tc.defaultOutput)))
 					user := model.User{Username: fmt.Sprintf("policy-user-%d", i), Quota: tc.wallet, Group: "default", AffCode: fmt.Sprintf("policy-aff-%d", i)}
 					require.NoError(t, db.Create(&user).Error)
 					token := model.Token{UserId: user.Id, Key: fmt.Sprintf("policy-token-%d", i), RemainQuota: tc.token, UnlimitedQuota: tc.unlimited}
@@ -397,6 +411,7 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 					ctx.Set("token_quota", tc.token)
 					info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, TokenUnlimited: tc.unlimited, ForcePreConsume: tc.force, OriginModelName: "policy-model", UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
 					info.UserSetting.BillingPreference = "wallet_only"
+					info.SetRequestMaxOutputTokens(tc.requestOutput)
 					price, err := helper.ModelPriceHelper(ctx, info, 1000)
 					require.NoError(t, err)
 					require.Nil(t, service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info))
@@ -419,6 +434,34 @@ func TestPreConsumePolicyDatabaseMatrix(t *testing.T) {
 					}
 				})
 			}
+
+			// Parallel requests each hold their output reservation, so the
+			// wallet admits only as many as it can pay for in full.
+			t.Run("held reservations cap parallel requests", func(t *testing.T) {
+				require.NoError(t, i18n.Init())
+				require.NoError(t, model.UpdateOption("quota_setting.trust_quota_usd", "0"))
+				require.NoError(t, model.UpdateOption("quota_setting.pre_consume_multiplier", "1"))
+				require.NoError(t, model.UpdateOption("quota_setting.pre_consume_completion_tokens", "100"))
+				user := model.User{Username: "policy-parallel", Quota: 5000, Group: "default", AffCode: "policy-parallel-aff"}
+				require.NoError(t, db.Create(&user).Error)
+				token := model.Token{UserId: user.Id, Key: "policy-parallel-token", UnlimitedQuota: true}
+				require.NoError(t, db.Create(&token).Error)
+				admitted := 0
+				for range 4 {
+					ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+					ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+					info := &relaycommon.RelayInfo{UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, TokenUnlimited: true, OriginModelName: "policy-model", UserGroup: "default", UsingGroup: "default", BillingRequestInput: &billingexpr.RequestInput{}}
+					info.UserSetting.BillingPreference = "wallet_only"
+					price, err := helper.ModelPriceHelper(ctx, info, 1000)
+					require.NoError(t, err)
+					if service.PreConsumeBilling(ctx, price.QuotaToPreConsume, info) == nil {
+						admitted++
+					}
+				}
+				assert.Equal(t, 2, admitted, "a 5000 wallet pays for two reservations of 2250")
+				require.NoError(t, db.First(&user, user.Id).Error)
+				assert.Equal(t, 500, user.Quota)
+			})
 		})
 	}
 }

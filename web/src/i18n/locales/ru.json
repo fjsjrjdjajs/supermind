@@ -3156,7 +3156,6 @@
     "Input": "Ввод",
     "Input length": "Длина ввода",
     "Input mode": "Режим ввода",
-    "Input pre-consume multiplier": "Множитель предсписания за ввод",
     "Input price": "Цена входа",
     "Input Price: High to Low": "Цена ввода: от высокой к низкой",
     "Input Price: Low to High": "Цена ввода: от низкой к высокой",
@@ -5267,7 +5266,6 @@
     "Resend request failed": "Не удалось выполнить запрос к Resend",
     "Resend sender address is not configured or invalid": "Адрес отправителя Resend не задан или недействителен",
     "Reserve requested images; settle returned images.": "Резервирование по запрошенному количеству, расчёт — по полученному.",
-    "Reserve the estimated input cost multiplied by this value, without estimating output tokens. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.": "Резервируется оценочная стоимость ввода, умноженная на это значение, без оценки выходных токенов. По умолчанию 1; допустимы положительные дроби, например 0,5 и 1,5. Итоговая плата зависит от фактического использования. Тарифы за запрос и за задачу не меняются.",
     "Reserved for viewing complete channel keys after secure verification.": "Зарезервировано для просмотра полных ключей каналов после безопасной проверки.",
     "Reset": "Сброс",
     "Reset {{count}} active subscriptions": "Сброшено активных подписок: {{count}}",
@@ -7530,6 +7528,10 @@
     "Other devices are signed out and your personal access tokens stop working.": "Другие устройства выйдут из аккаунта, а ваши персональные токены доступа перестанут работать.",
     "Complete Stripe plan orders through Stripe payment verification with the Checkout Session ID. It also turns off the Stripe subscription's renewal.": "Заказы тарифов Stripe завершаются через проверку оплаты Stripe по ID сессии Checkout. Она же отключает продление подписки в Stripe.",
     "A used redemption code cannot be enabled or disabled": "Использованный код пополнения нельзя включить или отключить",
-    "The token cache is unavailable, so the token was not changed. Try again later.": "Кэш токенов недоступен, поэтому токен не изменён. Повторите попытку позже."
+    "The token cache is unavailable, so the token was not changed. Try again later.": "Кэш токенов недоступен, поэтому токен не изменён. Повторите попытку позже.",
+    "Pre-consume multiplier": "Множитель предсписания",
+    "Reserve the estimated input and reserved output cost multiplied by this value. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.": "Резервируется оценочная стоимость ввода и зарезервированного вывода, умноженная на это значение. По умолчанию 1; допустимы положительные дроби, например 0,5 и 1,5. Итоговая плата зависит от фактического использования. Тарифы за запрос и за задачу не меняются.",
+    "Reserved output tokens": "Резерв выходных токенов",
+    "Output tokens reserved for a request that sets no output limit; a request that sets one reserves that limit. Defaults to 4096. Set to 0 to reserve no output, which lets parallel requests spend past the balance.": "Сколько выходных токенов резервировать для запроса без лимита вывода; запрос с лимитом резервирует свой лимит. По умолчанию 4096. Значение 0 отключает резерв вывода, и параллельные запросы смогут уйти за пределы баланса."
   }
 }

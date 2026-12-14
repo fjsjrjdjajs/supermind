@@ -68,6 +68,15 @@ const quotaSchema = z.object({
     pre_consume_multiplier: z.coerce
       .number({ error: () => i18next.t('Please enter a valid number') })
       .positive({ error: () => i18next.t('Must be greater than 0') }),
+    pre_consume_completion_tokens: z.coerce
+      .number({ error: () => i18next.t('Please enter a valid number') })
+      .int({ error: () => i18next.t('Enter a whole number') })
+      .min(0, {
+        error: () => i18next.t('Must be greater than or equal to 0'),
+      })
+      .max(1000000, {
+        error: () => i18next.t('Must be at most {{max}}', { max: 1000000 }),
+      }),
   }),
 })
 
@@ -185,7 +194,7 @@ export function QuotaSettingsSection({
               name='quota_setting.pre_consume_multiplier'
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{t('Input pre-consume multiplier')}</FormLabel>
+                  <FormLabel>{t('Pre-consume multiplier')}</FormLabel>
                   <FormControl>
                     <Input
                       type='number'
@@ -200,7 +209,36 @@ export function QuotaSettingsSection({
                   </FormControl>
                   <FormDescription>
                     {t(
-                      'Reserve the estimated input cost multiplied by this value, without estimating output tokens. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.'
+                      'Reserve the estimated input and reserved output cost multiplied by this value. Defaults to 1; positive decimals such as 0.5 and 1.5 are supported. Final charges use actual usage. Per-request and task prices are unaffected.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name='quota_setting.pre_consume_completion_tokens'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Reserved output tokens')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type='number'
+                      min={0}
+                      max={1000000}
+                      step={1}
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      name={field.name}
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Output tokens reserved for a request that sets no output limit; a request that sets one reserves that limit. Defaults to 4096. Set to 0 to reserve no output, which lets parallel requests spend past the balance.'
                     )}
                   </FormDescription>
                   <FormMessage />

@@ -79,6 +79,8 @@ type ChannelMeta struct {
 type TokenCountMeta struct {
 	//promptTokens int
 	estimatePromptTokens int
+	// requestMaxOutputTokens is the output limit the client set, or zero.
+	requestMaxOutputTokens int
 }
 
 type RelayInfo struct {
@@ -945,6 +947,21 @@ func (info *RelayInfo) GetEstimatePromptTokens() int {
 		return 0
 	}
 	return info.estimatePromptTokens
+}
+
+// SetRequestMaxOutputTokens records the client's output limit for the reservation.
+func (info *RelayInfo) SetRequestMaxOutputTokens(maxTokens int) {
+	if info == nil {
+		return
+	}
+	info.requestMaxOutputTokens = max(maxTokens, 0)
+}
+
+func (info *RelayInfo) GetRequestMaxOutputTokens() int {
+	if info == nil {
+		return 0
+	}
+	return info.requestMaxOutputTokens
 }
 
 // ---------------------------------------------------------------------------
