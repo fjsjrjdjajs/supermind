@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,8 +37,25 @@ func EnsureDiskCacheDir() error {
 	return os.MkdirAll(dir, 0750)
 }
 
+// A slow upload or a retry can outlive the cleanup grace period. Protect
+// each path from creation through the last use by this process.
+var activeDiskCacheFiles sync.Map
+
+func discardDiskCacheFile(path string) {
+	_ = os.Remove(path)
+	activeDiskCacheFiles.Delete(path)
+}
+
+// ReleaseDiskCacheFile ends ownership of a previously counted file.
+func ReleaseDiskCacheFile(path string, size int64) {
+	if _, owned := activeDiskCacheFiles.LoadAndDelete(path); owned {
+		DecrementDiskFiles(size)
+	}
+}
+
 // CreateDiskCacheFile creates a disk cache file for the specified cache type (body or file).
-// It returns the path and the open file.
+// It returns the path and the open file. Discard failed writes and call
+// ReleaseDiskCacheFile after removing a successfully cached file.
 func CreateDiskCacheFile(cacheType DiskCacheType) (string, *os.File, error) {
 	if err := EnsureDiskCacheDir(); err != nil {
 		return "", nil, fmt.Errorf("failed to create cache directory: %w", err)
@@ -53,6 +71,7 @@ func CreateDiskCacheFile(cacheType DiskCacheType) (string, *os.File, error) {
 		return "", nil, fmt.Errorf("failed to create cache file: %w", err)
 	}
 
+	activeDiskCacheFiles.Store(filePath, struct{}{})
 	return filePath, file, nil
 }
 
@@ -66,12 +85,12 @@ func WriteDiskCacheFile(cacheType DiskCacheType, data []byte) (string, error) {
 	_, err = file.Write(data)
 	if err != nil {
 		_ = file.Close()
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return "", fmt.Errorf("failed to write cache file: %w", err)
 	}
 
 	if err := file.Close(); err != nil {
-		_ = os.Remove(filePath)
+		discardDiskCacheFile(filePath)
 		return "", fmt.Errorf("failed to close cache file: %w", err)
 	}
 
@@ -83,8 +102,7 @@ func WriteDiskCacheFileString(cacheType DiskCacheType, data string) (string, err
 	return WriteDiskCacheFile(cacheType, []byte(data))
 }
 
-// CleanupOldDiskCacheFiles removes cache files older than maxAge.
-// It only deletes files; their original sizes are unavailable for updating statistics.
+// CleanupOldDiskCacheFiles removes inactive cache files older than maxAge.
 func CleanupOldDiskCacheFiles(maxAge time.Duration) error {
 	dir := GetDiskCacheDir()
 
@@ -96,6 +114,7 @@ func CleanupOldDiskCacheFiles(maxAge time.Duration) error {
 		return err
 	}
 
+	var firstErr error
 	now := time.Now()
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -105,15 +124,16 @@ func CleanupOldDiskCacheFiles(maxAge time.Duration) error {
 		if err != nil {
 			continue
 		}
-		if now.Sub(info.ModTime()) > maxAge {
-			// Background cleanup does not know the original base64Size. The on-disk size is
-			// accurate as long as the file stores the base64 data itself.
-			if err := os.Remove(filepath.Join(dir, entry.Name())); err == nil {
-				DecrementDiskFiles(info.Size())
-			}
+		path := filepath.Join(dir, entry.Name())
+		if _, active := activeDiskCacheFiles.Load(path); active || now.Sub(info.ModTime()) <= maxAge {
+			continue
+		}
+		// Abandoned files were never counted by the current process.
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) && firstErr == nil {
+			firstErr = err
 		}
 	}
-	return nil
+	return firstErr
 }
 
 // ShouldUseDiskCache reports whether the data should be cached on disk.

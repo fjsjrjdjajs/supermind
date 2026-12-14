@@ -179,7 +179,7 @@ func (c *HybridCache[V]) DeleteByPrefix(prefix string) (int, error) {
 	}
 
 	if c.redisOn() {
-		match := fullPrefix + "*"
+		match := redisGlobEscape.Replace(fullPrefix) + "*"
 		keys, err := c.scanKeys(match)
 		if err != nil {
 			return 0, err
@@ -236,6 +236,11 @@ func (c *HybridCache[V]) DeleteMany(keys []string) (map[string]bool, error) {
 		if k == "" {
 			continue
 		}
+		// SCAN may repeat a key, and raw and qualified keys can coincide.
+		if _, seen := res[k]; seen {
+			continue
+		}
+		res[k] = false
 		fullKeys = append(fullKeys, k)
 	}
 	if len(fullKeys) == 0 {
@@ -254,6 +259,7 @@ func (c *HybridCache[V]) DeleteMany(keys []string) (map[string]bool, error) {
 		}
 		_, err := pipe.Exec(ctx)
 		if err != nil && !errors.Is(err, redis.Nil) {
+			clear(res)
 			return res, err
 		}
 		for i, cmd := range cmds {

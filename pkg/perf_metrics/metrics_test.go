@@ -378,3 +378,42 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 		})
 	}
 }
+
+func TestBucketPublishesWholeSamples(t *testing.T) {
+	const count = 10000
+	sample := Sample{Success: true, LatencyMs: 7, HasTtft: true, TtftMs: 2, OutputTokens: 3, GenerationMs: 5}
+	expected := func(n int64) counters {
+		return counters{requestCount: n, successCount: n, totalLatencyMs: 7 * n, ttftCount: n, ttftSumMs: 2 * n, outputTokens: 3 * n, generationMs: 5 * n}
+	}
+	for _, op := range []string{"snapshot", "drain"} {
+		t.Run(op, func(t *testing.T) {
+			var bucket atomicBucket
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for range count {
+					bucket.add(sample)
+				}
+			}()
+			t.Cleanup(func() { <-done })
+			var drained int64
+			for range count {
+				var got counters
+				if op == "snapshot" {
+					got = bucket.snapshot()
+				} else {
+					got = bucket.drain()
+					drained += got.requestCount
+				}
+				if got != expected(got.requestCount) {
+					require.Equal(t, expected(got.requestCount), got)
+				}
+			}
+			<-done
+			remaining := bucket.drain()
+			assert.Equal(t, expected(count-drained), remaining)
+			bucket.addCounters(remaining)
+			assert.Equal(t, remaining, bucket.snapshot())
+		})
+	}
+}

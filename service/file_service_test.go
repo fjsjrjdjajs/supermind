@@ -9,7 +9,10 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -282,4 +285,94 @@ func TestParseHEIFDimensionsRejectsOversizedBoxes(t *testing.T) {
 			assert.False(t, ok)
 		}, "extended size %d", extended)
 	}
+}
+
+func TestConcurrentFileSourceLoads(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, MaxSizeMB: 16, Path: t.TempDir()})
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	t.Cleanup(func() { CleanupFileSources(c) })
+	const count = 64
+	shared := types.NewBase64FileSource("YWJj", "text/plain")
+	var results [count]*types.CachedFileData
+	var errs [count]error
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range count {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = LoadFileSource(c, shared)
+			if errs[i] == nil {
+				_, errs[i] = LoadFileSource(c, types.NewBase64FileSource(fmt.Sprintf("%04d", i), "text/plain"))
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i := range count {
+		require.NoError(t, errs[i])
+		require.NotNil(t, results[i])
+		assert.Same(t, results[0], results[i])
+	}
+	files, err := os.ReadDir(common.GetDiskCacheDir())
+	require.NoError(t, err)
+	require.Len(t, files, count+1)
+	CleanupFileSources(c)
+	files, err = os.ReadDir(common.GetDiskCacheDir())
+	require.NoError(t, err)
+	assert.Empty(t, files)
+}
+
+func TestConcurrentImageMetadataFromGenericAttachment(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	t.Cleanup(func() { CleanupFileSources(c) })
+	const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+	a := types.NewBase64FileSource(gif, "application/octet-stream")
+	b := types.NewBase64FileSource(gif, "application/octet-stream")
+	first, err := LoadFileSource(c, a)
+	require.NoError(t, err)
+	second, err := LoadFileSource(c, b)
+	require.NoError(t, err)
+	require.Same(t, first, second)
+	var wg sync.WaitGroup
+	for _, src := range []types.FileSource{a, b} {
+		wg.Go(func() {
+			cfg, format, err := GetImageConfig(c, src)
+			assert.NoError(t, err)
+			assert.Equal(t, "gif", format)
+			assert.Equal(t, 1, cfg.Width)
+			assert.Equal(t, 1, cfg.Height)
+		})
+	}
+	wg.Wait()
+}
+
+func TestDiskAttachmentSurvivesCleanupUntilRequestEnds(t *testing.T) {
+	previous := common.GetDiskCacheConfig()
+	t.Cleanup(func() { common.SetDiskCacheConfig(previous) })
+	common.SetDiskCacheConfig(common.DiskCacheConfig{Enabled: true, MaxSizeMB: 16, Path: t.TempDir()})
+	before := common.GetDiskCacheStats()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	t.Cleanup(func() { CleanupFileSources(c) })
+	source := types.NewBase64FileSource("YWJj", "text/plain")
+	cache, err := LoadFileSource(c, source)
+	require.NoError(t, err)
+	require.True(t, cache.IsDisk())
+	dir := common.GetDiskCacheDir()
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	path := filepath.Join(dir, files[0].Name())
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, common.CleanupOldDiskCacheFiles(10*time.Minute))
+	data, err := cache.GetBase64Data()
+	require.NoError(t, err)
+	assert.Equal(t, "YWJj", data)
+	CleanupFileSources(c)
+	assert.NoFileExists(t, path)
+	after := common.GetDiskCacheStats()
+	assert.Equal(t, before.ActiveDiskFiles, after.ActiveDiskFiles)
+	assert.Equal(t, before.CurrentDiskUsageBytes, after.CurrentDiskUsageBytes)
 }

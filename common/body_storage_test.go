@@ -7,8 +7,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/relaykit/dto"
@@ -278,4 +281,36 @@ func BenchmarkMultipartBodyStorage(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestDiskCacheCleanupOnlyRemovesAbandonedFiles(t *testing.T) {
+	previous := GetDiskCacheConfig()
+	t.Cleanup(func() { SetDiskCacheConfig(previous) })
+	SetDiskCacheConfig(DiskCacheConfig{Enabled: true, MaxSizeMB: 16, Path: t.TempDir()})
+	before := GetDiskCacheStats()
+	payload := []byte("request awaiting retry")
+	body, err := CreateBodyStorageFromReader(bytes.NewReader(payload), int64(len(payload)), 1024)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, body.Close()) })
+	require.True(t, body.IsDisk())
+	stale := filepath.Join(GetDiskCacheDir(), "body-stale-1.tmp")
+	require.NoError(t, os.WriteFile(stale, []byte("old"), 0600))
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(stale, old, old))
+	require.NoError(t, CleanupOldDiskCacheFiles(10*time.Minute))
+	assert.NoFileExists(t, stale)
+	active := GetDiskCacheStats()
+	assert.Equal(t, before.ActiveDiskFiles+1, active.ActiveDiskFiles)
+	assert.Equal(t, before.CurrentDiskUsageBytes+int64(len(payload)), active.CurrentDiskUsageBytes)
+
+	require.NoError(t, os.Chtimes(body.(*diskStorage).filePath, old, old))
+	require.NoError(t, CleanupOldDiskCacheFiles(10*time.Minute))
+	r, err := body.NewReader()
+	require.NoError(t, err)
+	got, err := io.ReadAll(r)
+	require.NoError(t, r.Close())
+	require.NoError(t, err)
+	assert.Equal(t, payload, got)
+	require.NoError(t, body.Close())
+	assert.Equal(t, before.CurrentDiskUsageBytes, GetDiskCacheStats().CurrentDiskUsageBytes)
 }
