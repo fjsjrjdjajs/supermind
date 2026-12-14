@@ -64,6 +64,7 @@ import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
 import { CreemProductsVisualEditor } from './creem-products-visual-editor'
 import { PaymentMethodsVisualEditor } from './payment-methods-visual-editor'
+import { PlategaSettings } from './platega-settings'
 import {
   formatJsonForEditor,
   getJsonError,
@@ -217,6 +218,7 @@ export function PaymentSettingsSection({
   waffoPancakeProvisionedProductID,
 }: PaymentSettingsSectionProps) {
   const { t } = useTranslation()
+  const [plategaOpen, setPlategaOpen] = React.useState(false)
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
   const initialFormValues = React.useMemo<PaymentFormValues>(
@@ -783,24 +785,35 @@ export function PaymentSettingsSection({
     <SettingsSection title={t('Payment Gateway')}>
       <Form {...form}>
         <SettingsForm
-          onSubmit={form.handleSubmit(onSubmit)}
+          onSubmit={
+            plategaOpen
+              ? (e) => e.preventDefault()
+              : form.handleSubmit(onSubmit)
+          }
           className='gap-y-8'
           data-no-autosubmit='true'
         >
-          <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
-            saveLabel='Save all settings'
-          />
-          <Tabs defaultValue='general' className='min-w-0'>
+          {!plategaOpen && (
+            <SettingsPageFormActions
+              onSave={form.handleSubmit(onSubmit)}
+              isSaving={updateOption.isPending || isSubmitting}
+              saveLabel='Save all settings'
+            />
+          )}
+          <Tabs
+            onValueChange={(tab) => setPlategaOpen(tab === 'platega')}
+            defaultValue='general'
+            className='min-w-0'
+          >
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              <TabsList className='grid min-w-[51rem] grid-cols-7'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
                 <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
                 <TabsTrigger value='waffo'>Waffo</TabsTrigger>
+                <TabsTrigger value='platega'>Platega</TabsTrigger>
               </TabsList>
             </div>
 
@@ -1635,6 +1648,9 @@ export function PaymentSettingsSection({
                 payMethods={waffoPayMethods}
                 onPayMethodsChange={setWaffoPayMethods}
               />
+            </TabsContent>
+            <TabsContent value='platega' className={paymentTabContentClassName}>
+              {plategaOpen && <PlategaSettings />}
             </TabsContent>
           </Tabs>
         </SettingsForm>

@@ -158,6 +158,15 @@ export function Wallet(props: WalletProps) {
   // Price the starting amount with the default payment type.
   const startingAmountPricedRef = useRef(false)
   useEffect(() => {
+    if (
+      topupInfo?.platega &&
+      !topupInfo.enable_online_topup &&
+      !topupInfo.enable_stripe_topup &&
+      !topupInfo.enable_waffo_topup &&
+      !topupInfo.enable_waffo_pancake_topup
+    ) {
+      return
+    }
     if (topupInfo && !startingAmountPricedRef.current) {
       startingAmountPricedRef.current = true
       calculatePaymentAmount(

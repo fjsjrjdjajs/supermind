@@ -93,6 +93,10 @@ func UpdateOption(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
+	if strings.EqualFold(option.Key, plategaOption) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	// The request plugin API validates each instance config.
 	if option.Key == request_plugin_setting.InstancesOption {
 		common.ApiErrorT(c, "Request plugin instances cannot be changed through the general settings API")

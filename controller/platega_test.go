@@ -1,0 +1,247 @@
+package controller
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/model"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type plategaTransport func(*http.Request) (*http.Response, error)
+
+func (f plategaTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPlategaDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("no test database")
+			}
+			t.Setenv("CRYPTO_SECRET", common.CryptoSecret)
+			db := modelManagementDB(t, dialect, dsn)
+			require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.PlategaOrder{}, &model.PlategaAdjustment{}, &model.Log{}, &model.SystemTask{}))
+			user := model.User{Username: "platega", Quota: 23}
+			require.NoError(t, db.Create(&user).Error)
+			merchant, secret, link, payment := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+			cfg := plategaConfig{Merchant: merchant, Secret: secret, Rate: "100", Minimum: 50, Enabled: true}
+			var body []byte
+			var trade string
+			var attempts int
+			status := "CONFIRMED"
+			remoteAmount := 500
+			client := *plategaHTTP
+			client.Transport = plategaTransport(func(r *http.Request) (*http.Response, error) {
+				assert.Equal(t, "https", r.URL.Scheme)
+				assert.Equal(t, "api.payplatform.cc", r.URL.Host)
+				assert.Equal(t, merchant, r.Header.Get("X-MerchantId"))
+				assert.Equal(t, secret, r.Header.Get("X-Secret"))
+				var out any
+				if r.Method == "POST" {
+					attempts++
+					assert.Equal(t, "/v2/payment-links", r.URL.Path)
+					raw, err := io.ReadAll(r.Body)
+					assert.NoError(t, err)
+					var data gin.H
+					assert.NoError(t, common.Unmarshal(raw, &data))
+					assert.Equal(t, "500.00", data["minAmount"])
+					assert.Equal(t, data["minAmount"], data["maxAmount"])
+					assert.Equal(t, float64(1), data["usageMode"])
+					assert.Equal(t, float64(0), data["paymentMode"])
+					assert.Equal(t, "RUB", data["currency"])
+					assert.NotContains(t, data, "paymentMethod")
+					assert.Equal(t, data["orderId"], data["payload"])
+					assert.Equal(t, r.Header.Get("Idempotency-Key"), data["payload"])
+					if attempts == 1 {
+						body = raw
+						trade = r.Header.Get("Idempotency-Key")
+						assert.NotNil(t, model.GetTopUpByTradeNo(trade))
+						return nil, io.ErrUnexpectedEOF
+					}
+					assert.Equal(t, body, raw)
+					out = gin.H{"id": link, "url": "https://checkout.example/pay"}
+				} else {
+					assert.Equal(t, "/v2/payment-links/"+link+"/transactions", r.URL.Path)
+					out = gin.H{"items": []gin.H{{"paymentLinkId": link, "id": payment, "status": status, "amount": remoteAmount, "currency": "RUB"}}, "totalCount": 1}
+				}
+				raw, err := common.Marshal(out)
+				assert.NoError(t, err)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+			})
+			old := plategaHTTP
+			plategaHTTP = &client
+			t.Cleanup(func() { plategaHTTP = old })
+			call := func(h gin.HandlerFunc, data any, id int, key string) *httptest.ResponseRecorder {
+				raw, err := common.Marshal(data)
+				assert.NoError(t, err)
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Set("id", id)
+				c.Request = httptest.NewRequest("POST", "/", bytes.NewReader(raw))
+				c.Request.Header.Set("X-MerchantId", merchant)
+				c.Request.Header.Set("X-Secret", key)
+				h(c)
+				c.Writer.WriteHeaderNow()
+				return w
+			}
+			request := func(h gin.HandlerFunc, data any, id int, success bool) {
+				w := call(h, data, id, "")
+				require.NotContains(t, w.Body.String(), secret)
+				var r struct {
+					Success bool `json:"success"`
+				}
+				require.NoError(t, common.Unmarshal(w.Body.Bytes(), &r))
+				require.Equal(t, success, r.Success, w.Body.String())
+			}
+			request(SavePlatega, cfg, user.Id, true)
+			require.NotContains(t, common.OptionMap[plategaOption], secret)
+			require.Equal(t, secret, plategaSettings().Secret)
+			originalKey := common.CryptoSecret
+			common.CryptoSecret = uuid.NewString()
+			wrongKey := plategaSettings()
+			common.CryptoSecret = originalKey
+			require.False(t, wrongKey.Enabled)
+			require.Empty(t, wrongKey.Secret)
+			request(GetOptions, nil, user.Id, true)
+			request(UpdateOption, gin.H{"key": plategaOption, "value": ""}, user.Id, false)
+			request(GetTopUpInfo, nil, user.Id, true)
+			pay := gin.H{"request_id": uuid.NewString(), "rate": "100", "rubles": 49}
+			request(RequestPlategaPay, pay, user.Id, false)
+			pay["rubles"] = 500
+			request(RequestPlategaPay, pay, user.Id, false)
+			request(RequestPlategaPay, pay, user.Id, true)
+			request(RequestPlategaPay, pay, user.Id, true)
+			pay["rubles"] = 501
+			request(RequestPlategaPay, pay, user.Id, false)
+			require.Equal(t, 2, attempts)
+			require.ErrorIs(t, model.ManualCompleteTopUp(trade, ""), model.ErrPaymentMethodMismatch)
+			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id+1, false)
+			cfg.Secret = ""
+			cfg.Rate = "50"
+			cfg.Enabled = false
+			request(SavePlatega, cfg, user.Id, true)
+			request(RequestPlategaPay, pay, user.Id, false)
+			event := gin.H{"id": payment, "paymentLinkId": link, "payload": trade, "status": status, "amount": 500, "currency": "RUB"}
+			hook := func() int { return call(PlategaWebhook, event, 0, secret).Code }
+			balance := func(want int, state string) {
+				var got model.User
+				require.NoError(t, db.First(&got, user.Id).Error)
+				require.Equal(t, want, got.Quota)
+				require.Equal(t, state, model.GetTopUpByTradeNo(trade).Status)
+			}
+			require.Equal(t, 401, call(PlategaWebhook, event, 0, "").Code)
+			event["amount"] = 500.001
+			require.Equal(t, 400, hook())
+			event["amount"] = 500
+			event["currency"] = "USD"
+			require.Equal(t, 400, hook())
+			event["currency"] = "RUB"
+			event["id"] = uuid.NewString()
+			require.Equal(t, 503, hook())
+			event["id"] = payment
+			remoteAmount = 501
+			require.Equal(t, 503, hook())
+			remoteAmount = 500
+			balance(23, "pending")
+			status = "CANCELED"
+			event["status"] = status
+			require.Equal(t, 200, hook())
+			balance(23, "failed")
+			status = "CONFIRMED"
+			event["status"] = status
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Add(1)
+				go func() { defer wg.Done(); assert.Contains(t, []int{200, 503}, hook()) }()
+			}
+			wg.Wait()
+			require.Equal(t, 200, hook())
+			credit := int(common.QuotaPerUnit * 5)
+			balance(credit+23, "success")
+			status = "DISPUTED"
+			event["status"] = status
+			require.Equal(t, 200, hook())
+			balance(credit+23, "disputed")
+			status = "CONFIRMED"
+			event["status"] = status
+			require.Equal(t, 200, hook())
+			balance(credit+23, "success")
+			status = "PARTIALLY_REFUNDED"
+			event["status"] = status
+			event["refundId"] = uuid.NewString()
+			event["refundStatus"] = "Declined"
+			event["refundedAmount"] = 100
+			require.Equal(t, 200, hook())
+			balance(credit+23, "success")
+			event["refundId"] = uuid.NewString()
+			event["refundStatus"] = "Succeeded"
+			require.Equal(t, 200, hook())
+			require.Equal(t, 200, hook())
+			balance(credit*4/5+23, "partially_refunded")
+			event["refundId"] = uuid.NewString()
+			event["refundedAmount"] = 300
+			require.Equal(t, 200, hook())
+			event["refundedAmount"] = 100
+			require.Equal(t, 200, hook())
+			balance(credit*2/5+23, "partially_refunded")
+			status = "CHARGEBACKED"
+			event["status"] = status
+			delete(event, "refundId")
+			delete(event, "refundedAmount")
+			delete(event, "refundStatus")
+			require.Equal(t, 200, hook())
+			require.Equal(t, 200, hook())
+			balance(23, "refunded")
+			status = "CONFIRMED"
+			event["status"] = status
+			require.Equal(t, 200, hook())
+			balance(23, "refunded")
+
+			// Lost callback: an owner-initiated check alone must verify and credit once.
+			trade = "SM-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			link, payment = uuid.NewString(), uuid.NewString()
+			order := &model.PlategaOrder{TradeNo: trade, MerchantID: merchant, Kopecks: 50000, ExpiresAt: common.GetTimestamp() + 60}
+			top := &model.TopUp{UserId: user.Id, Amount: 123, Money: 500, TradeNo: trade, PaymentMethod: model.PaymentMethodPlatega, PaymentProvider: model.PaymentProviderPlatega, Status: common.TopUpStatusPending}
+			require.NoError(t, model.ReservePlatega(order, top))
+			require.NoError(t, model.SavePlategaLink(trade, link, "https://checkout.example/recover"))
+			status = "PENDING"
+			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
+			balance(23, "pending")
+			status = "CONFIRMED"
+			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
+			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
+			balance(146, "success")
+		})
+	}
+}
+
+func TestPlategaInputs(t *testing.T) {
+	cfg := plategaConfig{Rate: "100.25", Minimum: 1}
+	for _, amount := range []int64{-1, 0, plategaMaxRUB + 1} {
+		_, err := cfg.quota(amount)
+		require.Error(t, err)
+	}
+	for _, rate := range []string{"0", "-1", "1e9", "1.0000001", ""} {
+		cfg.Rate = rate
+		_, err := cfg.quota(50)
+		require.Error(t, err)
+	}
+	for _, s := range []string{"https://user@site.test", "http://site.test", "javascript:alert(1)", "https:///", "//host"} {
+		assert.False(t, plategaHTTPS(s))
+	}
+	assert.Equal(t, int64(1234), plategaKopecks([]byte("12.3400")))
+	for _, s := range []string{"0.001", "1e2", "-10", "null", "12.341", "1e100000"} {
+		assert.Equal(t, int64(-1), plategaKopecks([]byte(s)))
+	}
+}

@@ -328,6 +328,7 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&PlategaOrder{}, &PlategaAdjustment{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

@@ -47,7 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -56,6 +56,7 @@ import {
   getPaymentMethodName,
   formatTimestamp,
 } from '../../lib/billing'
+import { PlategaCheck } from '../platega-payment'
 
 interface BillingHistoryDialogProps {
   open: boolean
@@ -81,6 +82,7 @@ export function BillingHistoryDialog({
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    refresh,
   } = useBillingHistory()
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
@@ -173,6 +175,10 @@ export function BillingHistoryDialog({
               <div className='space-y-3'>
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
+                  const platega = record.payment_provider === 'platega'
+                  const formatAmount = platega
+                    ? formatQuotaWithCurrency
+                    : formatCurrencyFromUSD
                   return (
                     <div
                       key={record.id}
@@ -227,7 +233,7 @@ export function BillingHistoryDialog({
                             {t('Amount')}
                           </Label>
                           <div className='text-sm font-semibold'>
-                            {formatCurrencyFromUSD(record.amount, {
+                            {formatAmount(record.amount, {
                               digitsLarge: 2,
                               digitsSmall: 2,
                               abbreviate: false,
@@ -240,12 +246,21 @@ export function BillingHistoryDialog({
                           </Label>
                           <div className='text-destructive text-sm font-semibold'>
                             {formatNumber(record.money)}
+                            {platega && ' ₽'}
                           </div>
                         </div>
                       </div>
 
                       {/* Admin Actions */}
-                      {isAdmin && record.status === 'pending' && (
+                      {platega && !isAdmin && record.status === 'pending' && (
+                        <div className='mt-4 flex justify-end'>
+                          <PlategaCheck
+                            trade={record.trade_no}
+                            refresh={refresh}
+                          />
+                        </div>
+                      )}
+                      {isAdmin && !platega && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>
                           <Button
                             size='sm'

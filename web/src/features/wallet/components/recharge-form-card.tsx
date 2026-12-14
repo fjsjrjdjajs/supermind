@@ -61,6 +61,7 @@ import type {
   WaffoPayMethod,
 } from '../types'
 import { CreemProductsSection } from './creem-products-section'
+import { PlategaPayment } from './platega-payment'
 
 const sectionLabel =
   'text-subtle-foreground text-2xs font-medium tracking-[0.08em] uppercase'
@@ -145,7 +146,8 @@ export function RechargeFormCard({
     topupInfo?.enable_stripe_topup ||
     enableWaffoTopup ||
     enableWaffoPancakeTopup
-  const hasAnyTopup = hasConfigurableTopup || enableCreemTopup
+  const hasAnyTopup =
+    hasConfigurableTopup || enableCreemTopup || !!topupInfo?.platega
   const hasStandardPaymentMethods =
     Array.isArray(topupInfo?.pay_methods) && topupInfo.pay_methods.length > 0
   const hasWaffoPaymentMethods =
@@ -173,6 +175,7 @@ export function RechargeFormCard({
         ) : null}
       </CardHeader>
       <CardContent className='flex flex-col gap-5'>
+        {topupInfo?.platega && <PlategaPayment settings={topupInfo.platega} />}
         {/* Online Topup Section */}
         {hasAnyTopup ? (
           <div className='flex flex-col gap-5'>

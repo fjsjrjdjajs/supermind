@@ -115,6 +115,9 @@ func GetTopUpInfo(c *gin.Context) {
 		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
 		"topup_link":              common.TopUpLink,
 	}
+	if cfg := plategaSettings(); cfg.ready() {
+		data["platega"] = gin.H{"rate": cfg.Rate, "minimum": cfg.Minimum, "maximum": plategaMaxRUB}
+	}
 	common.ApiSuccess(c, data)
 }
 
