@@ -106,7 +106,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         accessorKey: 'name',
         header: t('Name'),
         cell: ({ row }) => (
-          <TruncatedCell className='w-max max-w-36' tabIndex={0}>
+          <TruncatedCell className='w-max max-w-28' tabIndex={0}>
             {row.getValue('name')}
           </TruncatedCell>
         ),

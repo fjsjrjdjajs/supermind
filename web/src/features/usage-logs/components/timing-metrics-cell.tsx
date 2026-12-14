@@ -190,7 +190,7 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
   return (
     <div
       className={cn(
-        'flex shrink-0 flex-col items-start justify-center gap-0.5 text-xs leading-tight',
+        'flex shrink-0 flex-col items-start justify-center gap-0.5 text-xs leading-tight whitespace-nowrap',
         props.compact && 'flex-row flex-wrap items-center gap-1.5',
         props.className
       )}

@@ -40,6 +40,9 @@ function Table({
       className={cn(
         'w-full caption-bottom text-ui tabular-nums [font-family:var(--font-body)] [&_td]:text-ui [&_td]:font-normal [&_th]:text-xs [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-size:inherit] [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-weight:inherit]',
         '[&_:is(td,th)_[data-table-text=secondary]]:text-xs [&_[data-table-text=secondary]]:font-normal',
+        // A number, amount or duration never breaks inside itself; a tight
+        // table wraps between values instead.
+        '[&_td_.tabular-nums]:whitespace-nowrap',
         className
       )}
       {...props}
@@ -109,7 +112,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
     <th
       data-slot='table-head'
       className={cn(
-        'text-muted-foreground h-8 px-2 py-1 text-left @max-[75rem]/table:px-1.5 align-middle font-medium text-balance [&:has([role=checkbox])]:pr-0.5',
+        'text-muted-foreground h-8 px-2 py-1 text-left @max-[75rem]/table:px-1.5 @max-[64rem]/table:px-1 align-middle font-medium text-balance [&:has([role=checkbox])]:pr-0.5',
         className
       )}
       {...props}
@@ -122,7 +125,7 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
     <td
       data-slot='table-cell'
       className={cn(
-        'px-2 py-1 align-middle @max-[75rem]/table:px-1.5 [&:has([role=checkbox])]:pr-0.5',
+        'px-2 py-1 align-middle @max-[75rem]/table:px-1.5 @max-[64rem]/table:px-1 [&:has([role=checkbox])]:pr-0.5',
         className
       )}
       {...props}
