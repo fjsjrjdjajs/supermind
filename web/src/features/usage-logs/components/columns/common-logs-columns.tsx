@@ -306,7 +306,7 @@ export function useCommonLogsColumns(
           )
 
           return (
-            <div className='flex min-w-0 flex-col gap-0.5'>
+            <div className='mx-auto flex w-fit min-w-0 flex-col items-center gap-0.5 text-center'>
               <span className='font-mono text-xs'>
                 <span className='inline-block tabular-nums'>{datePart}</span>
                 {timePart ? (
@@ -348,7 +348,7 @@ export function useCommonLogsColumns(
           const requestPlugins = parseLogOther(log.other)?.request_plugins
 
           return (
-            <div className='flex w-fit max-w-52 min-w-28 flex-col gap-0.5'>
+            <div className='mx-auto flex w-fit max-w-52 min-w-28 flex-col items-center gap-0.5 text-center'>
               <ModelBadge
                 modelName={modelInfo.name}
                 actualModel={modelInfo.actualModel}
@@ -373,7 +373,7 @@ export function useCommonLogsColumns(
           const quota = row.getValue('quota') as number
           const other = parseLogOther(log.other)
           return (
-            <div className='flex flex-col items-start gap-1'>
+            <div className='mx-auto flex w-fit flex-col items-center gap-1 text-center'>
               <LogCostDisplay
                 quota={quota}
                 other={other}
@@ -401,7 +401,7 @@ export function useCommonLogsColumns(
               : null
 
           return (
-            <div className='flex flex-col items-start gap-1'>
+            <div className='mx-auto flex w-fit flex-col items-center gap-1 text-center'>
               <StreamTpsCell
                 compact
                 isStream={log.is_stream}
@@ -417,6 +417,7 @@ export function useCommonLogsColumns(
                 isStream={log.is_stream}
                 indicator='dot'
                 compact
+                className='justify-center [&>div]:justify-center'
               />
             </div>
           )
@@ -465,7 +466,9 @@ export function useCommonLogsColumns(
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger
-                    render={<div className='flex max-w-28 flex-col gap-0.5' />}
+                    render={
+                      <div className='mx-auto flex max-w-28 flex-col items-center gap-0.5 text-center' />
+                    }
                   >
                     <div className='relative inline-flex w-fit items-center gap-1'>
                       <StatusBadge
@@ -602,11 +605,11 @@ export function useCommonLogsColumns(
             if (!log.username && !showKey) return null
 
             return (
-              <div className='flex flex-col items-start gap-1'>
+              <div className='mx-auto flex w-fit flex-col items-center gap-1 text-center'>
                 {log.username && (
                   <button
                     type='button'
-                    className='focus-ring flex items-center gap-1.5 rounded-sm text-left'
+                    className='focus-ring flex items-center gap-1.5 rounded-sm'
                     onClick={(e) => {
                       e.stopPropagation()
                       setSelectedUserId(log.user_id)
@@ -733,7 +736,7 @@ export function useCommonLogsColumns(
           <>
             <button
               type='button'
-              className='group focus-ring flex max-w-32 min-w-22 items-center gap-1 rounded-sm text-left text-xs'
+              className='group focus-ring mx-auto flex max-w-32 min-w-22 items-center justify-center gap-1 rounded-sm text-center text-xs'
               onClick={() => setDialogOpen(true)}
               title={t('Click to view full details')}
             >

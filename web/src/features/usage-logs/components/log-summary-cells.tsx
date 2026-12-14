@@ -116,19 +116,23 @@ export function LogApiKeySummary(props: { log: UsageLog }) {
   const groupRatio = getGroupRatio(other)
 
   return (
-    <div className='flex max-w-40 flex-col gap-0.5'>
+    <div className='flex max-w-40 flex-col items-center gap-0.5 text-center'>
       <TooltipProvider delay={300}>
         <Tooltip>
           <TooltipTrigger render={<div className='max-w-full' />}>
             <StatusBadge
               label={displayName}
-              icon={KeyIcon}
               copyText={sensitiveVisible ? log.token_name : undefined}
               size='sm'
               showDot={false}
-              className='text-muted-foreground h-auto max-w-full items-start gap-1 border-0 bg-transparent px-0 py-0 [font-family:var(--font-body)] text-xs whitespace-normal [&>svg]:mt-px [&>svg]:size-3.5'
+              className='text-muted-foreground h-auto max-w-full justify-center border-0 bg-transparent px-0 py-0 [font-family:var(--font-body)] text-xs whitespace-normal'
             >
+              {/* The icon flows with the name, so a wrapped name stays centred with it. */}
               <span className='line-clamp-2 min-w-0 leading-4 break-words'>
+                <KeyIcon
+                  aria-hidden
+                  className='mr-1 inline size-3.5 align-[-2px]'
+                />
                 {displayName}
               </span>
             </StatusBadge>

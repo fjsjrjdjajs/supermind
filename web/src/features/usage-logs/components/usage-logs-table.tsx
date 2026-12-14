@@ -26,6 +26,7 @@ import {
   DataTableRow,
   useDataTable,
   useRowEntrance,
+  type DataTableColumnClassName,
 } from '@/components/data-table'
 import {
   getAdminPlans,
@@ -89,8 +90,15 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const getColumnClassName = useCallback(
-    () => (logCategory === 'common' ? 'py-2' : 'py-3.5'),
+  // Common logs centre every column under its centred header, so the stacked
+  // cells (cost over tokens, user over key) read as one even grid.
+  const getColumnClassName = useCallback<DataTableColumnClassName>(
+    (_columnId, kind) => {
+      if (logCategory !== 'common') {
+        return kind === 'cell' ? 'py-3.5' : undefined
+      }
+      return kind === 'cell' ? 'py-2 text-center' : 'text-center'
+    },
     [logCategory]
   )
   const {
@@ -264,6 +272,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       emptyDescription={emptyDescription}
       skeletonKeyPrefix='usage-log-skeleton'
       applyHeaderSize
+      getColumnClassName={getColumnClassName}
       tableClassName={cn(
         '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
       )}
