@@ -152,6 +152,18 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 	return db, common.DatabaseTypeSQLite, err
 }
 
+func configureDatabasePool(db *sql.DB, dbType common.DatabaseType) {
+	maxOpen, maxIdle := 1000, 100
+	if dbType == common.DatabaseTypePostgreSQL {
+		// PostgreSQL defaults to 100 connections. Leave room for a separate
+		// log pool on the same server, health checks and maintenance.
+		maxOpen, maxIdle = 40, 10
+	}
+	db.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", maxOpen))
+	db.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", maxIdle))
+	db.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
+}
+
 func InitDB() (err error) {
 	db, dbType, err := chooseDB("SQL_DSN", false)
 	if err == nil {
@@ -177,9 +189,7 @@ func InitDB() (err error) {
 		if err != nil {
 			return err
 		}
-		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
-		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
+		configureDatabasePool(sqlDB, dbType)
 
 		if !common.IsMasterNode {
 			// Only the master node migrates.
@@ -222,9 +232,7 @@ func InitLogDB() (err error) {
 		if err != nil {
 			return err
 		}
-		sqlDB.SetMaxIdleConns(common.GetEnvOrDefault("SQL_MAX_IDLE_CONNS", 100))
-		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
-		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
+		configureDatabasePool(sqlDB, dbType)
 
 		if !common.IsMasterNode {
 			return nil
