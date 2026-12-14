@@ -108,3 +108,20 @@ func CheckGroupRatio(jsonStr string) error {
 	}
 	return nil
 }
+
+// CheckGroupGroupRatio validates the per-user-group ratios for each group in
+// use. A negative ratio would turn a charge into a credit.
+func CheckGroupGroupRatio(jsonStr string) error {
+	checkGroupGroupRatio := make(map[string]map[string]float64)
+	if err := json.Unmarshal([]byte(jsonStr), &checkGroupGroupRatio); err != nil {
+		return err
+	}
+	for userGroup, ratios := range checkGroupGroupRatio {
+		for usingGroup, ratio := range ratios {
+			if ratio < 0 {
+				return errors.New("group ratio must be not less than 0: " + userGroup + " -> " + usingGroup)
+			}
+		}
+	}
+	return nil
+}

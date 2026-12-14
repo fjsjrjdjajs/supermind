@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -437,5 +439,37 @@ func TestPreConsumeMultiplierRejectsInvalidRuntimeAndOverflow(t *testing.T) {
 		_, err := helper.ModelPriceHelper(ctx, info, 1000)
 		require.Error(t, err)
 		assert.Nil(t, info.Billing)
+	}
+}
+
+// A negative group ratio would turn a charge into a credit, whichever key
+// carries it: the legacy option names or the group_ratio_setting fields.
+func TestUpdateOptionRejectsNegativeGroupRatios(t *testing.T) {
+	for _, test := range []struct{ key, value string }{
+		{key: "GroupRatio", value: `{"vip":-0.5}`},
+		{key: "group_ratio_setting.group_ratio", value: `{"vip":-0.5}`},
+		{key: "GroupGroupRatio", value: `{"default":{"vip":-0.5}}`},
+		{key: "group_ratio_setting.group_group_ratio", value: `{"default":{"vip":-0.5}}`},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			body, err := common.Marshal(map[string]string{"key": test.key, "value": test.value})
+			require.NoError(t, err)
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/api/option/", bytes.NewReader(body))
+
+			UpdateOption(ctx)
+
+			var payload struct {
+				Success bool   `json:"success"`
+				Message string `json:"message"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+			assert.False(t, payload.Success)
+			assert.Contains(t, payload.Message, "vip")
+			ratio, ok := ratio_setting.GetGroupGroupRatio("default", "vip")
+			assert.False(t, ok && ratio < 0, "negative ratio was applied")
+			assert.GreaterOrEqual(t, ratio_setting.GetGroupRatio("vip"), 0.0)
+		})
 	}
 }

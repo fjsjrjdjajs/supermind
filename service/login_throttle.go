@@ -142,12 +142,19 @@ type LoginAttempt struct {
 	once         sync.Once
 }
 
+// loginFailureKeyPrefix carries a Redis hash tag. One reservation script
+// touches the identifier and account counters together, and sharded Redis
+// refuses a script whose keys hash to different slots (CROSSSLOT); the
+// failure would leave sign-in unthrottled, since a reservation error admits
+// the attempt. Sharded Redis hashes only the text inside the first brace pair.
+const loginFailureKeyPrefix = "{loginFailure}:"
+
 // loginFailureKeys are the counters an attempt counts against: the
 // case-folded identifier, and the account it resolves when it names one.
 func loginFailureKeys(userID int, identifier string) []string {
-	keys := []string{"loginFailure:name:" + strings.ToLower(strings.TrimSpace(identifier))}
+	keys := []string{loginFailureKeyPrefix + "name:" + strings.ToLower(strings.TrimSpace(identifier))}
 	if userID > 0 {
-		keys = append(keys, "loginFailure:user:"+strconv.Itoa(userID))
+		keys = append(keys, loginFailureKeyPrefix+"user:"+strconv.Itoa(userID))
 	}
 	return keys
 }
@@ -163,7 +170,7 @@ func BeginLoginAttempt(userID int, identifier string) (*LoginAttempt, int64) {
 // BeginDeviceLoginAttempt reserves a password check for a client whose device
 // cookie LoginDevice accepted. It counts only against that device.
 func BeginDeviceLoginAttempt(device string) (*LoginAttempt, int64) {
-	return beginLoginAttempt([]string{"loginFailure:device:" + device})
+	return beginLoginAttempt([]string{loginFailureKeyPrefix + "device:" + device})
 }
 
 func beginLoginAttempt(keys []string) (*LoginAttempt, int64) {

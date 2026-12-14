@@ -239,8 +239,26 @@ func (redemption *Redemption) UpdateDetails() error {
 }
 
 // UpdateStatus saves the issuer and status of a code an administrator enabled or disabled.
+// The write applies only while the code is unused: the caller read the code before this
+// write, and a redemption in between must not be undone by writing back a status.
 func (redemption *Redemption) UpdateStatus() error {
-	return DB.Model(redemption).Select("user_id", "status").Updates(redemption).Error
+	result := DB.Model(redemption).Where("status <> ?", common.RedemptionCodeStatusUsed).
+		Select("user_id", "status").Updates(redemption)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// MySQL counts only changed rows, so no rows can also mean the values were already set.
+	var current Redemption
+	if err := DB.Select("status").Where("id = ?", redemption.Id).First(&current).Error; err != nil {
+		return err
+	}
+	if current.Status == common.RedemptionCodeStatusUsed {
+		return common.NewMessage("A used redemption code cannot be enabled or disabled")
+	}
+	return nil
 }
 
 func (redemption *Redemption) Delete() error {

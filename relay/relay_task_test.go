@@ -751,6 +751,48 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 	}
 }
 
+// An upstream error body can name internal addresses. The task error shown to
+// the caller masks them whatever words the body uses.
+func TestRelayTaskSubmitMasksUpstreamAddressesInErrorBody(t *testing.T) {
+	service.InitHttpClient()
+	const source = `
+export const meta = {apiVersion:1,key:"status-echo",name:"Status Echo",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{model: ctx.model}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) { return {taskId: response.body.id}; }
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+`
+	saveBillingConfig(t)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+		"billing_setting.billing_expr": `{"declared-model":"tier(\"flat\", 3)"}`,
+	}))
+	var upstreamHost string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":"no healthy backend 10.1.2.3:8080 behind ` + upstreamHost + `"}`))
+	}))
+	defer server.Close()
+	upstreamHost = strings.TrimPrefix(server.URL, "http://")
+
+	c, info := newTaskSubmitContext(t, "declared-model", "")
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	c.Set("group", "default")
+	info.UserGroup, info.UsingGroup = "default", "default"
+	info.OriginModelName = "declared-model"
+	info.Billing = &imageReservation{limit: 1 << 30}
+	pinMappingOrderPlugin(t, c, source)
+
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.NotNil(t, taskErr)
+	assert.Nil(t, result)
+	assert.Equal(t, http.StatusBadGateway, taskErr.StatusCode)
+	assert.Contains(t, taskErr.Message, "no healthy backend")
+	assert.NotContains(t, taskErr.Message, "10.1.2.3")
+	assert.NotContains(t, taskErr.Message, upstreamHost)
+}
+
 // A retry prices the plugin it lands on from scratch and holds that price
 // before the upstream sees the request. Plugin A fails upstream on the first
 // attempt; the retry runs on plugin B, pinned the way
@@ -887,4 +929,16 @@ func TestResolveOriginTaskKeepsRemixInsideRequestGroup(t *testing.T) {
 			assert.Equal(t, "sora-2", info.OriginModelName)
 		})
 	}
+}
+
+// A relay mode with no fetch builder is a client error, not a nil call.
+func TestRelayTaskFetchRejectsUnknownRelayMode(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/video/generations/task-1", nil)
+
+	var taskErr *dto.TaskError
+	require.NotPanics(t, func() { taskErr = RelayTaskFetch(c, -1) })
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "invalid_relay_mode", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }

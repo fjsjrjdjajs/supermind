@@ -1,6 +1,8 @@
 package model
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -300,6 +302,9 @@ func migrateDB() error {
 	if err := migrateOptionPrimaryKey(DB); err != nil {
 		return fmt.Errorf("migrate options primary key: %w", err)
 	}
+	if err := migrateWidenVarcharColumns(DB); err != nil {
+		return err
+	}
 
 	err := DB.AutoMigrate(
 		&Channel{},
@@ -593,6 +598,72 @@ func migrateTokenModelLimitsToText() error {
 			return fmt.Errorf("failed to migrate %s.%s to text: %w", tableName, columnName, err)
 		}
 		common.SysLog(common.LogText("Successfully migrated %s.%s to text", tableName, columnName))
+	}
+	return nil
+}
+
+// varcharWidening names a varchar column that an older schema created narrower
+// than the values the application now stores in it.
+type varcharWidening struct {
+	table  string
+	column string
+	width  int
+	// mysqlSuffix keeps the rest of the column definition that MODIFY COLUMN
+	// would otherwise drop.
+	mysqlSuffix string
+}
+
+var varcharWidenings = []varcharWidening{
+	// Group names are up to 64 characters (users.group); tasks.group was 50.
+	{table: "tasks", column: "group", width: 64},
+	// Model names such as Bedrock inference profile ARNs exceed 64 and 128 characters.
+	{table: "quota_data", column: "model_name", width: 255, mysqlSuffix: " DEFAULT ''"},
+	{table: "perf_metrics", column: "model_name", width: 255},
+}
+
+// migrateWidenVarcharColumns widens the varchar columns listed in
+// varcharWidenings on existing MySQL and PostgreSQL tables. AutoMigrate does not
+// change the length of these columns, and a value longer than the column fails
+// the insert on PostgreSQL and strict MySQL. It never narrows a column and is
+// safe to run repeatedly. SQLite does not enforce varchar lengths.
+func migrateWidenVarcharColumns(db *gorm.DB) error {
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		return nil
+	}
+	for _, w := range varcharWidenings {
+		if !db.Migrator().HasTable(w.table) {
+			continue
+		}
+		var length sql.NullInt64
+		var query string
+		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+			query = `SELECT character_maximum_length FROM information_schema.columns
+				WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`
+		} else if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			query = `SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.columns
+				WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`
+		} else {
+			return nil
+		}
+		if err := db.Raw(query, w.table, w.column).Row().Scan(&length); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return fmt.Errorf("inspect %s.%s length: %w", w.table, w.column, err)
+		}
+		if !length.Valid || length.Int64 >= int64(w.width) {
+			continue
+		}
+		var alterSQL string
+		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+			alterSQL = fmt.Sprintf(`ALTER TABLE %q ALTER COLUMN %q TYPE varchar(%d)`, w.table, w.column, w.width)
+		} else {
+			alterSQL = fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `%s` varchar(%d)%s", w.table, w.column, w.width, w.mysqlSuffix)
+		}
+		if err := db.Exec(alterSQL).Error; err != nil {
+			return fmt.Errorf("widen %s.%s to varchar(%d): %w", w.table, w.column, w.width, err)
+		}
+		common.SysLog(common.LogText("Widened %s.%s from varchar(%d) to varchar(%d)", w.table, w.column, length.Int64, w.width))
 	}
 	return nil
 }

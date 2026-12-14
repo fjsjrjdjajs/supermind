@@ -1586,3 +1586,23 @@ func TestModelIconAndTagsAreBoundedToTheirColumns(t *testing.T) {
 		})
 	}
 }
+
+// Removing a model's pricing is a pricing change. A root access token needs
+// option:write for it, as for every other pricing change; model:write is not enough.
+func TestRemovingModelPricingNeedsTheOptionWriteScope(t *testing.T) {
+	for _, single := range []bool{false, true} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/models/delete?remove_pricing=true", strings.NewReader(`{"model_ids":[1],"remove_pricing":true}`))
+		c.Set("role", common.RoleRootUser)
+		c.Set("use_access_token", true)
+		c.Set("access_token_scopes", []string{"model:write"})
+		if single {
+			c.Params = gin.Params{{Key: "id", Value: "1"}}
+			DeleteModelMeta(c)
+		} else {
+			BatchDeleteModelMeta(c)
+		}
+		assert.Equal(t, http.StatusForbidden, recorder.Code, "single=%t", single)
+	}
+}

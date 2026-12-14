@@ -247,3 +247,27 @@ func TestEditingARedemptionCodeCannotUndoItsRedemption(t *testing.T) {
 	require.NoError(t, DB.First(&user, userId).Error)
 	assert.Equal(t, 500, user.Quota)
 }
+
+// An administrator's enable or disable is read before it is written. A
+// redemption in between must not be undone by writing back the status, or the
+// used code could be redeemed a second time.
+func TestRedemptionStatusWriteKeepsACodeRedeemedSinceTheRead(t *testing.T) {
+	userId, key := setupRedeemFixture(t, 500)
+	var snapshot Redemption
+	require.NoError(t, DB.First(&snapshot, "name = ?", "redeem-test").Error)
+
+	// Setting the status it already has is not an error.
+	snapshot.Status = common.RedemptionCodeStatusEnabled
+	require.NoError(t, snapshot.UpdateStatus())
+
+	_, err := Redeem(key, userId)
+	require.NoError(t, err)
+	snapshot.Status = common.RedemptionCodeStatusEnabled
+	require.Error(t, snapshot.UpdateStatus())
+
+	_, err = Redeem(key, userId)
+	require.Error(t, err)
+	var user User
+	require.NoError(t, DB.First(&user, "id = ?", userId).Error)
+	assert.Equal(t, 500, user.Quota)
+}

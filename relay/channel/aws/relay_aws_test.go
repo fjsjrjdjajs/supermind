@@ -1056,3 +1056,47 @@ func TestAWSApiKeyTypeInvokesThroughSDKWithBearerToken(t *testing.T) {
 		})
 	}
 }
+
+// A Nova reply with no content blocks (a refusal or a tool-only turn) is an
+// empty message, not a panic; a reply with several text blocks keeps them all.
+func TestHandleNovaRequestJoinsTextBlocks(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{name: "no content blocks", content: `[]`, want: ""},
+		{name: "several text blocks", content: `[{"text":"Hello, "},{"toolUse":{"name":"x"}},{"text":"world"}]`, want: "Hello, world"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := `{"output":{"message":{"role":"assistant","content":` + test.content + `}},"usage":{"inputTokens":3,"outputTokens":2,"totalTokens":5}}`
+			client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Status:     "200 OK",
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+					Request:    request,
+				}, nil
+			}))
+			adaptor := &Adaptor{AwsClient: client, AwsReq: &bedrockruntime.InvokeModelInput{
+				ModelId:     aws.String("amazon.nova-lite-v1:0"),
+				Body:        []byte(`{}`),
+				ContentType: aws.String("application/json"),
+			}}
+			recorder := httptest.NewRecorder()
+			c := newAwsTestContext(recorder, context.Background())
+
+			var handlerErr *relaytypes.SuperMindError
+			var usage *dto.Usage
+			require.NotPanics(t, func() { handlerErr, usage = handleNovaRequest(c, newAwsTestRelayInfo(), adaptor) })
+			require.Nil(t, handlerErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, 5, usage.TotalTokens)
+			var response dto.OpenAITextResponse
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			require.Len(t, response.Choices, 1)
+			assert.Equal(t, test.want, response.Choices[0].StringContent())
+		})
+	}
+}

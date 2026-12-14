@@ -351,6 +351,24 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 	assertEpayCallbacksVerifyBeforeSettlement(t, cases)
 }
 
+// An administrator turns Epay off by clearing its payment methods and keeps the keys. A
+// correctly signed success callback then completes neither a top-up nor a subscription.
+func TestDisabledEpayCompletesNoOrderFromASignedCallback(t *testing.T) {
+	setupEpayCallbackTest(t)
+	paymentSetting := operation_setting.GetPaymentSetting()
+	paymentSetting.EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	operation_setting.PayMethods = nil
+	require.False(t, isEpayWebhookEnabled())
+
+	params := map[string]string{
+		"pid": "epay_id", "type": "alipay", "money": "1.00", "name": "item", "out_trade_no": "order",
+		"trade_status": epay.StatusTradeSuccess, "sign_type": "MD5",
+		"sign": epay.MD5String("money=1.00&name=item&out_trade_no=order&pid=epay_id&trade_status="+epay.StatusTradeSuccess+"&type=alipay", "test-key"),
+	}
+	assertEpayCallbacksVerifyBeforeSettlement(t, []epayCallbackCase{{name: "signed success while disabled", params: params}})
+}
+
 func TestEpayRSAModeSignsOrdersAndVerifiesCallbacks(t *testing.T) {
 	setupEpayCallbackTest(t)
 	paymentSetting := operation_setting.GetPaymentSetting()
@@ -1017,6 +1035,13 @@ func TestStripeExpiryAndFailureEventsOnlyEndOrdersFromTheirOwnSession(t *testing
 	assert.Equal(t, common.TopUpStatusFailed, model.GetTopUpByTradeNo("ref_wait").Status)
 	assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionExpired, event("sub_ref_wait", "expired", map[string]string{stripeOrderMetadataKey: "sub_ref_wait"})))
 	assert.Equal(t, common.TopUpStatusExpired, model.GetSubscriptionOrderByTradeNo("sub_ref_wait").Status)
+
+	// A failure that arrives after the order was paid leaves it paid, and leaves its other fields as they are.
+	require.NoError(t, db.Create(&model.TopUp{UserId: payer.Id, Amount: 10, Money: 10, TradeNo: "ref_paid", PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusSuccess, CreateTime: time.Now().Unix(), CompleteTime: 1234}).Error)
+	assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionAsyncPaymentFailed, event("ref_paid", "complete", map[string]string{stripeOrderMetadataKey: "ref_paid"})))
+	paid := model.GetTopUpByTradeNo("ref_paid")
+	assert.Equal(t, common.TopUpStatusSuccess, paid.Status)
+	assert.EqualValues(t, 1234, paid.CompleteTime)
 	assert.Zero(t, api.callCount())
 }
 

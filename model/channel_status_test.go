@@ -568,3 +568,67 @@ func TestInitChannelCacheSkipsGroupsWithoutAbilities(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, selected)
 }
+
+// Abilities left behind by deleting disabled channels would come back to life
+// when their tag is enabled, listing the deleted channel's models as available.
+func TestDeleteDisabledChannelRemovesAbilitiesDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(filepath.Join(t.TempDir(), "channel-delete.db"))
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "channel_delete_test_"}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			previousDB, previousType := DB, common.MainDatabaseType()
+			DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				initCol()
+				assert.NoError(t, db.Migrator().DropTable(&Ability{}, &Channel{}, &SystemTask{}))
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &SystemTask{}))
+
+			tag := "delete-tag"
+			priority, weight := int64(0), uint(1)
+			disabled := Channel{Name: "disabled", Status: common.ChannelStatusEnabled, Models: "gone-model", Group: "default", Tag: &tag, Priority: &priority, Weight: &weight}
+			kept := Channel{Name: "kept", Status: common.ChannelStatusEnabled, Models: "kept-model", Group: "default", Priority: &priority, Weight: &weight}
+			for _, channel := range []*Channel{&disabled, &kept} {
+				require.NoError(t, db.Create(channel).Error)
+				require.NoError(t, channel.AddAbilities(db))
+			}
+			require.NoError(t, DisableChannelByTag(tag))
+
+			deleted, err := DeleteDisabledChannel()
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, deleted)
+			var orphans int64
+			require.NoError(t, db.Model(&Ability{}).Where("channel_id = ?", disabled.Id).Count(&orphans).Error)
+			assert.Zero(t, orphans)
+
+			require.NoError(t, EnableChannelByTag(tag))
+			var enabledModels []string
+			require.NoError(t, db.Model(&Ability{}).Where("enabled = ?", true).Distinct("model").Pluck("model", &enabledModels).Error)
+			assert.ElementsMatch(t, []string{"kept-model"}, enabledModels)
+		})
+	}
+}

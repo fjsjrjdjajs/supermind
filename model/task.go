@@ -55,7 +55,7 @@ type Task struct {
 	TaskID     string                `json:"task_id" gorm:"type:varchar(191);index"` // Third-party identifier, such as a song or task ID; not always present.
 	Platform   constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // Task platform.
 	UserId     int                   `json:"user_id" gorm:"index"`
-	Group      string                `json:"group" gorm:"type:varchar(50)"` // Group used for billing adjustments.
+	Group      string                `json:"group" gorm:"type:varchar(64)"` // Group used for billing adjustments; as wide as users.group.
 	ChannelId  int                   `json:"channel_id" gorm:"index"`
 	Quota      int                   `json:"quota"`
 	Action     string                `json:"action" gorm:"type:varchar(40);index"` // Task type, such as song, lyrics, or description-mode.

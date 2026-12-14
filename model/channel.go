@@ -1145,12 +1145,35 @@ func updateChannelUsedQuota(id int, quota int) error {
 	return err
 }
 
+// DeleteDisabledChannel deletes every disabled channel together with its abilities.
+// Abilities left behind would come back to life when their tag is enabled, listing
+// the deleted channel's models as available.
 func DeleteDisabledChannel() (int64, error) {
-	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
-	if result.Error == nil {
-		BumpSyncTopic(SyncTopicChannels)
+	var deleted int64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var ids []int
+		if err := lockForUpdate(tx).Model(&Channel{}).
+			Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).
+			Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		for _, chunk := range lo.Chunk(ids, 200) {
+			result := tx.Where("id in (?)", chunk).Delete(&Channel{})
+			if result.Error != nil {
+				return result.Error
+			}
+			deleted += result.RowsAffected
+			if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
 	}
-	return result.RowsAffected, result.Error
+	BumpSyncTopic(SyncTopicChannels)
+	return deleted, nil
 }
 
 func GetPaginatedChannelTags(query *gorm.DB, offset int, limit int) ([]*string, error) {
