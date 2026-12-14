@@ -130,7 +130,7 @@ export function NotificationTab({
   const tokensOnly = getCurrencyDisplay().meta.kind === 'tokens'
 
   return (
-    <div className='space-y-4 sm:space-y-6'>
+    <div className='@container/notifications space-y-4'>
       {!quotaRemindEnabled && !isAdmin && (
         <p className='text-muted-foreground text-sm'>
           {t('No notifications are available to you right now')}
@@ -138,93 +138,101 @@ export function NotificationTab({
       )}
 
       {(quotaRemindEnabled || isAdmin) && (
-        <>
-          {/* Notification Type */}
-          <div className='space-y-2.5'>
-            <Label>{t('Notification Method')}</Label>
-            <ToggleGroup
-              value={[notifyType]}
-              onValueChange={(value) => {
-                const nextValue = value.find((item) => item !== notifyType)
-                if (nextValue) {
-                  updateField('notify_type', nextValue as NotifyType)
-                }
-              }}
-              aria-label={t('Notification Method')}
-              variant='outline'
-              size='lg'
-              spacing={2}
-              className='grid w-full grid-cols-2 gap-2 sm:gap-3'
-            >
-              {NOTIFICATION_METHODS.map((method) => {
-                const Icon = NOTIFICATION_ICONS[method.value]
-                return (
-                  <ToggleGroupItem
-                    key={method.value}
-                    value={method.value}
-                    className='h-auto min-h-14 w-full flex-col gap-1.5 px-3 py-3 sm:min-h-16'
-                  >
-                    <Icon className='size-4 sm:h-5 sm:w-5' />
-                    <span className='max-w-full truncate text-xs font-medium sm:text-sm'>
-                      {t(method.label)}
-                    </span>
-                  </ToggleGroupItem>
-                )
-              })}
-            </ToggleGroup>
-          </div>
-
-          {/* Email Settings */}
-          {notifyType === 'email' && (
-            <div className='space-y-1.5'>
-              <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
-              <Input
-                id='notifyEmail'
-                type='email'
-                className='h-9'
-                value={settings.notification_email}
-                onChange={(e) =>
-                  updateField('notification_email', e.target.value)
-                }
-                placeholder={t('Leave empty to use account email')}
-              />
-            </div>
-          )}
-
-          {/* Webhook Settings */}
-          {notifyType === 'webhook' && (
-            <>
-              <div className='space-y-1.5'>
-                <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
-                <Input
-                  id='webhookUrl'
-                  type='url'
-                  className='h-9'
-                  value={settings.webhook_url}
-                  onChange={(e) => updateField('webhook_url', e.target.value)}
-                  placeholder={t('https://example.com/webhook')}
-                />
-              </div>
-              <div className='space-y-1.5'>
-                <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
-                <PasswordInput
-                  id='webhookSecret'
-                  value={settings.webhook_secret}
-                  onChange={(e) =>
-                    updateField('webhook_secret', e.target.value)
+        <div className='grid grid-cols-1 items-start gap-4 @3xl/notifications:grid-cols-[2fr_3fr] @3xl/notifications:gap-6'>
+          <div className='min-w-0 space-y-4'>
+            {/* Notification Type */}
+            <div className='space-y-2.5'>
+              <Label className='font-semibold'>
+                {t('Notification Method')}
+              </Label>
+              <ToggleGroup
+                value={[notifyType]}
+                onValueChange={(value) => {
+                  const nextValue = value.find((item) => item !== notifyType)
+                  if (nextValue) {
+                    updateField('notify_type', nextValue as NotifyType)
                   }
-                  placeholder={t('Enter secret key')}
-                />
-              </div>
-            </>
-          )}
+                }}
+                aria-label={t('Notification Method')}
+                variant='outline'
+                spacing={0}
+                className='grid w-full grid-cols-2 items-stretch'
+              >
+                {NOTIFICATION_METHODS.map((method) => {
+                  const Icon = NOTIFICATION_ICONS[method.value]
+                  return (
+                    <ToggleGroupItem
+                      key={method.value}
+                      value={method.value}
+                      className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal h-auto min-h-9 w-full min-w-0 gap-1.5 py-1 whitespace-normal @max-sm/notifications:flex-col @max-sm/notifications:py-2'
+                    >
+                      <Icon className='size-4' />
+                      <span className='text-ui min-w-0 font-medium'>
+                        {t(method.label)}
+                      </span>
+                    </ToggleGroupItem>
+                  )
+                })}
+              </ToggleGroup>
+            </div>
 
+            {/* Email Settings */}
+            {notifyType === 'email' && (
+              <div className='space-y-1.5'>
+                <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
+                <Input
+                  id='notifyEmail'
+                  type='email'
+                  className='h-9'
+                  value={settings.notification_email}
+                  onChange={(e) =>
+                    updateField('notification_email', e.target.value)
+                  }
+                  aria-describedby='notifyEmail-hint'
+                />
+                <p
+                  id='notifyEmail-hint'
+                  className='text-muted-foreground text-xs'
+                >
+                  {t('Leave empty to use account email')}
+                </p>
+              </div>
+            )}
+
+            {/* Webhook Settings */}
+            {notifyType === 'webhook' && (
+              <>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
+                  <Input
+                    id='webhookUrl'
+                    type='url'
+                    className='h-9'
+                    value={settings.webhook_url}
+                    onChange={(e) => updateField('webhook_url', e.target.value)}
+                    placeholder={t('https://example.com/webhook')}
+                  />
+                </div>
+                <div className='space-y-1.5'>
+                  <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
+                  <PasswordInput
+                    id='webhookSecret'
+                    value={settings.webhook_secret}
+                    onChange={(e) =>
+                      updateField('webhook_secret', e.target.value)
+                    }
+                    placeholder={t('Enter secret key')}
+                  />
+                </div>
+              </>
+            )}
+          </div>
           {/* Notifications to receive */}
-          <div className='space-y-2.5'>
+          <div className='min-w-0 space-y-2.5 @3xl/notifications:border-s @3xl/notifications:ps-6'>
             <h4 className='text-ui font-semibold'>
               {t('Notifications to receive')}
             </h4>
-            <SettingsControlGroup>
+            <SettingsControlGroup className='space-y-0 rounded-none border-0 bg-transparent p-0 [&_p]:max-w-none'>
               {quotaRemindEnabled && (
                 <>
                   <SettingsSwitchField
@@ -239,7 +247,7 @@ export function NotificationTab({
                     }
                   />
                   {quotaWarningEnabled && (
-                    <SettingsControlChildren className='space-y-1.5 pb-1'>
+                    <SettingsControlChildren className='mx-0 mb-3 grid items-center gap-x-3 gap-y-1 border-0 pl-0 @3xl/notifications:grid-cols-[1fr_minmax(6rem,9rem)] @3xl/notifications:[&>p]:col-span-full'>
                       <Label htmlFor='threshold'>
                         {t('Reminder threshold')} ({getCurrencyLabel()})
                       </Label>
@@ -276,6 +284,7 @@ export function NotificationTab({
               {isAdmin && (
                 <>
                   <SettingsSwitchField
+                    className='border-t py-3 first:border-t-0'
                     controlId='channelNotify'
                     label={t('Channel notifications')}
                     description={t(
@@ -287,6 +296,7 @@ export function NotificationTab({
                     }
                   />
                   <SettingsSwitchField
+                    className='border-t pt-3 pb-0'
                     controlId='upstreamModelUpdateNotify'
                     label={t('Upstream Model Updates')}
                     description={t(
@@ -304,11 +314,11 @@ export function NotificationTab({
               )}
             </SettingsControlGroup>
           </div>
-        </>
+        </div>
       )}
 
       {/* Save Button */}
-      <div className='flex justify-end'>
+      <div className='flex justify-end border-t pt-3'>
         <Button onClick={handleSave} disabled={loading}>
           {loading && <CircleNotchIcon className='mr-2 size-4 animate-spin' />}
           {loading ? t('Saving...') : t('Save Settings')}

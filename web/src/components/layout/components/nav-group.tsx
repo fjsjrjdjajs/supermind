@@ -93,11 +93,13 @@ export function NavGroup({ id, title, items }: NavGroupProps) {
       // The icon-only sidebar hides the label and shows every entry, so the
       // label leaves the tab order there.
       disabled={isIconOnly}
-      render={<SidebarGroup className='px-2 pt-3 pb-1.5 first:pt-2' />}
+      render={
+        <SidebarGroup className='px-2 py-0 group-data-[collapsible=icon]:px-1.5' />
+      }
     >
       {!repeatsOnlyEntry && (
         <SidebarGroupLabel
-          className='group/group-label hover:text-muted-foreground mb-1 h-6 w-full justify-between'
+          className='group/group-label hover:text-muted-foreground h-6 w-full justify-between group-data-[collapsible=icon]:mt-0 group-data-[collapsible=icon]:h-0'
           tabIndex={isIconOnly ? -1 : undefined}
           render={<CollapsibleTrigger />}
         >
@@ -119,7 +121,7 @@ export function NavGroup({ id, title, items }: NavGroupProps) {
         </SidebarGroupLabel>
       )}
       <CollapsibleContent className='CollapsibleContent'>
-        <SidebarMenu className='gap-0.5'>
+        <SidebarMenu className='gap-0'>
           {items.map((item) => {
             const key = `${item.title}-${item.url || item.type}`
 
@@ -172,7 +174,7 @@ function ActiveIndicator() {
       transition={
         shouldReduce ? MOTION_TRANSITION.none : MOTION_TRANSITION.indicator
       }
-      className='bg-brand pointer-events-none absolute inset-y-2 start-0 w-0.5 rounded-full'
+      className='bg-brand pointer-events-none absolute inset-y-1.5 start-0 w-0.5 rounded-full'
     />
   )
 }

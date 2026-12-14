@@ -47,10 +47,7 @@ export { DataTableRowActionMenu } from './row-action-menu'
 
 export function DataTableView<TData>(props: DataTableViewProps<TData>) {
   const rows = props.rows ?? props.table.getRowModel().rows
-  const colSpan = React.useMemo(
-    () => props.table.getVisibleLeafColumns().length,
-    [props.table]
-  )
+  const colSpan = props.table.getVisibleLeafColumns().length
   const columnClassName = useResolvedColumnClassName(
     props.table,
     props.getColumnClassName,
@@ -61,7 +58,7 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
     <div
       data-slot='data-table-frame'
       className={cn(
-        'bg-card min-w-0 max-w-full overflow-hidden rounded-lg border',
+        '@container/table bg-card min-w-0 max-w-full overflow-hidden rounded-lg border',
         props.containerClassName
       )}
       {...props.containerProps}

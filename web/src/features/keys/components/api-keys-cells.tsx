@@ -86,8 +86,8 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
   return (
     <div className='flex max-w-full min-w-0 items-center'>
       <Popover open={popoverOpen} onOpenChange={handlePopoverOpen}>
-        <PopoverTrigger render={<MaskedValueTrigger />}>
-          <span className='truncate'>{maskedKey}</span>
+        <PopoverTrigger render={<MaskedValueTrigger className='shrink' />}>
+          <span className='truncate'>{maskedKey.replace(/\*{4,}/, '…')}</span>
         </PopoverTrigger>
         <PopoverContent
           className='w-auto max-w-[min(90vw,28rem)]'
@@ -108,7 +108,7 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
                 value={resolvedFullKey || maskedKey}
                 autoFocus
                 onFocus={(e) => e.target.select()}
-                className='bg-muted/50 focus-field w-full min-w-[280px] rounded-md border px-3 py-2 font-mono text-xs'
+                className='bg-muted/50 focus-field w-full min-w-0 rounded-md border px-3 py-2 font-mono text-xs'
               />
             )}
           </div>
@@ -151,7 +151,7 @@ export function ModelLimitsCell(props: ApiKeyRestrictionProps) {
       items={models}
       label={t('{{count}} models', { count: models.length })}
       title={t('Models')}
-      emptyLabel={t('Unlimited')}
+      emptyLabel={props.detailsTrigger === 'click' ? t('Unlimited') : t('All')}
       detailsTrigger={props.detailsTrigger}
     />
   )
@@ -169,7 +169,9 @@ export function IpRestrictionsCell(props: ApiKeyRestrictionProps) {
       items={ips}
       label={t('{{count}} IP(s)', { count: ips.length })}
       title={t('IP Restriction')}
-      emptyLabel={t('No restriction')}
+      emptyLabel={
+        props.detailsTrigger === 'click' ? t('No restriction') : t('No')
+      }
       detailsTrigger={props.detailsTrigger}
     />
   )
@@ -191,14 +193,7 @@ function ApiKeyRestrictionCell(props: {
         </span>
       )
     }
-    return (
-      <StatusBadge
-        label={props.emptyLabel}
-        variant='neutral'
-        copyable={false}
-        className='-ml-1.5'
-      />
-    )
+    return <span className='text-muted-foreground'>{props.emptyLabel}</span>
   }
 
   const details = (

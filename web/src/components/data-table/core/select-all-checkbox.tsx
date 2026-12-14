@@ -31,13 +31,21 @@ export function DataTableSelectAllCheckbox<TData>(props: {
   const { t } = useTranslation()
   const { table } = props
   return (
-    <Checkbox
-      checked={table.getIsAllPageRowsSelected()}
-      indeterminate={table.getIsSomePageRowsSelected()}
-      disabled={table.getRowModel().rows.length === 0}
-      onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-      aria-label={t('Select all')}
-      className={props.className}
-    />
+    <>
+      <Checkbox
+        checked={table.getIsAllPageRowsSelected()}
+        indeterminate={table.getIsSomePageRowsSelected()}
+        disabled={table.getRowModel().rows.length === 0}
+        onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
+        aria-label={t('Select all')}
+        className={props.className}
+      />
+      <span
+        aria-hidden='true'
+        className='ms-2 hidden in-data-[layout=stacked]:inline'
+      >
+        {t('Select all')}
+      </span>
+    </>
   )
 }

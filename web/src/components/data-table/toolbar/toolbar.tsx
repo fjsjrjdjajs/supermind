@@ -354,6 +354,8 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     return (
       <DataTableMobileFilterPanel
         compact
+        toggleLabel={t('Filters')}
+        defaultOpen={isFiltered || Boolean(props.hasExpandedActiveFilters)}
         className={props.className}
         actions={
           <>

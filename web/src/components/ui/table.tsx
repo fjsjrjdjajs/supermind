@@ -21,17 +21,25 @@ import * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
+import { useTableLayout } from './use-table-layout'
+
 function Table({
   className,
   withContainer = true,
+  ref,
   ...props
 }: React.ComponentProps<'table'> & { withContainer?: boolean }) {
+  const tableRef = useTableLayout(props.children)
+  React.useImperativeHandle(ref, () => tableRef.current as HTMLTableElement, [
+    tableRef,
+  ])
   const table = (
     <table
+      ref={tableRef}
       data-slot='table'
       className={cn(
-        'w-full caption-bottom text-sm tabular-nums [font-family:var(--font-body)] [&_td]:text-sm [&_td]:font-normal [&_th]:text-xs [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-size:inherit] [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-weight:inherit]',
-        '[&_[data-table-text=secondary]]:text-xs [&_[data-table-text=secondary]]:font-normal',
+        'w-full caption-bottom text-ui tabular-nums [font-family:var(--font-body)] [&_td]:text-ui [&_td]:font-normal [&_th]:text-xs [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-size:inherit] [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-weight:inherit]',
+        '[&_:is(td,th)_[data-table-text=secondary]]:text-xs [&_[data-table-text=secondary]]:font-normal',
         className
       )}
       {...props}
@@ -64,7 +72,7 @@ function TableBody({ className, ...props }: React.ComponentProps<'tbody'>) {
   return (
     <tbody
       data-slot='table-body'
-      className={cn('[&>tr]:h-11 [&_tr:last-child]:border-0', className)}
+      className={cn('[&>tr]:h-10 [&_tr:last-child]:border-0', className)}
       {...props}
     />
   )
@@ -96,16 +104,12 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
   )
 }
 
-// A plain header label wraps rather than widen its column past what the cells
-// need: on a narrow screen a long Russian label such as «Информация о
-// приглашении» otherwise made the whole table scroll. Sortable headers keep
-// their one-line button.
 function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
   return (
     <th
       data-slot='table-head'
       className={cn(
-        'text-muted-foreground h-9 px-3 py-1.5 text-left align-middle font-medium text-balance [&:has([role=checkbox])]:pr-0',
+        'text-muted-foreground h-8 px-2 py-1 text-left @max-[75rem]/table:px-1.5 align-middle font-medium text-balance [&:has([role=checkbox])]:pr-0.5',
         className
       )}
       {...props}
@@ -118,7 +122,7 @@ function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
     <td
       data-slot='table-cell'
       className={cn(
-        'px-3 py-1.5 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0',
+        'px-2 py-1 align-middle @max-[75rem]/table:px-1.5 [&:has([role=checkbox])]:pr-0.5',
         className
       )}
       {...props}

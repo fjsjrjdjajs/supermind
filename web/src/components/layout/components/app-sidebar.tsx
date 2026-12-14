@@ -21,6 +21,7 @@ import {
   motion,
   useReducedMotion,
 } from 'motion/react'
+import type { CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ProfileDropdown } from '@/components/profile-dropdown'
@@ -31,6 +32,7 @@ import {
   SidebarFooter,
   SidebarHeader,
   SidebarRail,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
@@ -58,6 +60,18 @@ import { SystemBrand } from './system-brand'
  */
 export function AppSidebar() {
   const { key, view, navGroups } = useSidebarView()
+  const { state, isMobile } = useSidebar()
+  const rail = !isMobile && state === 'collapsed'
+  // Budget for every group open so folding one never moves the other links
+  // by resizing them. The icon rail has no section captions.
+  const navigationSize = {
+    '--nav-items': Math.max(
+      1,
+      navGroups.reduce((count, group) => count + group.items.length, 0)
+    ),
+    '--nav-labels': rail ? 0 : navGroups.length,
+    '--nav-gaps': Math.max(0, navGroups.length - 1),
+  } as CSSProperties
   const shouldReduce = useReducedMotion()
   const { t } = useTranslation()
 
@@ -66,16 +80,16 @@ export function AppSidebar() {
       {/* A navigation landmark, so assistive technology can reach the sidebar
           directly and its content is not left outside every landmark. */}
       <nav aria-label={t('Sidebar')} className='flex min-h-0 flex-1 flex-col'>
-        <SidebarHeader className='gap-0 p-0'>
+        <SidebarHeader className='relative gap-0 p-0'>
           {/* As tall as the app header, so one hairline runs across both. */}
-          <div className='flex h-(--app-header-height) shrink-0 items-center border-b px-2'>
+          <div className='sidebar-brand-row flex h-(--app-header-height) shrink-0 items-center border-b px-2'>
             <SystemBrand />
           </div>
-          <Search className='mx-2 mt-2 hidden w-auto min-w-0 px-2.5 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
+          <Search className='sidebar-search mx-2 mt-2 hidden w-auto min-w-0 px-2.5 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
           {view && <SidebarViewHeader view={view} />}
         </SidebarHeader>
 
-        <SidebarContent className='py-1.5'>
+        <SidebarContent className='[container-type:size] py-1'>
           <AnimatePresence mode='wait' initial={false}>
             <motion.div
               key={key}
@@ -87,7 +101,8 @@ export function AppSidebar() {
                 shouldReduce ? undefined : MOTION_VARIANTS.sidebarSlide.exit
               }
               transition={MOTION_TRANSITION.fast}
-              className='flex flex-col'
+              className='sidebar-navigation flex shrink-0 flex-col'
+              style={navigationSize}
             >
               {/* Scoped per view, so the active marker glides within a
                   view and never flies across a view switch. */}
@@ -102,7 +117,7 @@ export function AppSidebar() {
 
         {/* The account, with language and theme in its menu, sits at the
             foot, so the header is left to the page. */}
-        <SidebarFooter className='border-t p-2'>
+        <SidebarFooter className='border-t px-2 py-1'>
           <ProfileDropdown variant='sidebar' />
         </SidebarFooter>
 

@@ -317,7 +317,7 @@ async function renderUsersList(emptyInvitation = false) {
 it('sends balance sorting to the server and keeps invitation details on two lines', async () => {
   const get = await renderUsersList()
   expect(
-    screen.getByRole('columnheader', { name: 'User Group' })
+    screen.getByRole('columnheader', { name: 'Group' })
   ).toBeInTheDocument()
   await userEvent.click(
     screen.getByRole('button', { name: 'Available Balance' })

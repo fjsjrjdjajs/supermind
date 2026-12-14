@@ -15,6 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import {
+  CalendarPlusIcon,
+  ClockCounterClockwiseIcon,
+} from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -35,6 +39,7 @@ interface TimestampCellProps {
   now?: number
   format?: 'relative' | 'absolute'
   locale?: string
+  short?: boolean
   justNowLabel: string
   className?: string
 }
@@ -64,7 +69,7 @@ export function TimestampCell(props: TimestampCellProps) {
         props.timestamp,
         'seconds',
         props.locale,
-        'long',
+        props.short ? 'short' : 'long',
         now
       )
   const [relativePrefix, relativeNumber, relativeSuffix] = relativeTime.split(
@@ -97,6 +102,30 @@ export function TimestampCell(props: TimestampCellProps) {
   )
 }
 
+// Only compact the labels inside a narrow table. Cards and wide tables
+// keep the words, and both layouts expose the same names to screen readers.
+function ActivityLabel({
+  label,
+  created,
+}: {
+  label: string
+  created?: boolean
+}) {
+  const Icon = created ? CalendarPlusIcon : ClockCounterClockwiseIcon
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<span tabIndex={0} />}
+        className='text-muted-foreground flex min-h-6 items-center rounded-md @max-[86rem]/table:justify-center'
+      >
+        <span className='@max-[86rem]/table:sr-only'>{label}</span>
+        <Icon className='hidden size-3.5 @max-[86rem]/table:block' />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 export function ActivityTimeCell(props: {
   createdAt: number
   lastAt: number
@@ -116,20 +145,15 @@ export function ActivityTimeCell(props: {
         'grid min-w-0 gap-y-1 text-xs font-normal',
         props.layout === 'columns'
           ? 'grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3'
-          : 'grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 in-data-[slot=table-cell]:grid-cols-[auto_max-content]',
-        // In a table cell the times are shown whole: the column takes their
-        // width rather than cut «7 дней назад» to «7 …».
-        // Stacked relative times are focusable targets under 24 px high. WCAG
-        // 2.5.8 wants their centres 24 px apart: one line (16 to 19 px) plus
-        // 8 px keeps that; the 4 px gap left them 1 to 4 px short.
-        props.layout !== 'columns' && props.format !== 'absolute' && 'gap-y-2'
+          : 'grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0 in-data-[slot=table-cell]:grid-cols-[max-content_max-content]'
       )}
     >
-      <span className='text-muted-foreground'>{t('Created')}</span>
+      <ActivityLabel created label={t('Created')} />
       <TimestampCell
         timestamp={props.createdAt}
         now={props.now}
         format={props.format}
+        short={props.layout !== 'columns'}
         locale={locale}
         justNowLabel={t('Just now')}
         className={cn(
@@ -137,11 +161,12 @@ export function ActivityTimeCell(props: {
           props.layout === 'columns' && 'whitespace-normal'
         )}
       />
-      <span className='text-muted-foreground'>{props.lastLabel}</span>
+      <ActivityLabel label={props.lastLabel} />
       <TimestampCell
         timestamp={props.lastAt}
         now={props.now}
         format={props.format}
+        short={props.layout !== 'columns'}
         locale={locale}
         justNowLabel={t('Just now')}
         className={cn(

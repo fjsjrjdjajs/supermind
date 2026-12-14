@@ -111,3 +111,10 @@ test('puts the account at the foot of the sidebar', async () => {
     within(footer).getByTestId('profile-dropdown-sidebar')
   ).toBeInTheDocument()
 })
+
+test('sizes navigation to the space between search and account and keeps short rails reachable', () => {
+  renderSidebar()
+  const menu = document.querySelector('[data-slot=sidebar-content]')
+  expect(menu).toHaveClass('[container-type:size]', 'overflow-auto')
+  expect(menu).not.toHaveClass('group-data-[collapsible=icon]:overflow-hidden')
+})

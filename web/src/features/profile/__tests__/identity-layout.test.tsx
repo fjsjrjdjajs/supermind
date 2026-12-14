@@ -115,3 +115,12 @@ it('offers no wallet link when the wallet is hidden from the user', async () => 
     screen.queryByText('Your balance, spend and top-ups are in the wallet.')
   ).not.toBeInTheDocument()
 })
+
+it('shares the identity row with the wallet on wide panels and stacks them on phones', async () => {
+  await renderHeader({ showWalletLink: true })
+  const card = screen
+    .getByRole('link', { name: 'Wallet' })
+    .closest('[data-slot=card]')
+  expect(card).toContainElement(screen.getByText('@ops'))
+  expect(card).toHaveClass('flex-col', '@3xl/profile:flex-row')
+})

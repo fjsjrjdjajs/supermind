@@ -89,7 +89,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           return (
             <TableId
               value={row.getValue('id') as number}
-              className='w-[60px] [font-family:inherit] text-sm'
+              className='[font-family:inherit]'
             />
           )
         },
@@ -105,9 +105,9 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const remark = row.original.remark
 
           return (
-            <div className='flex min-w-[160px] flex-col gap-1'>
-              <div className='flex items-center gap-2'>
-                <LongText className='max-w-[140px] text-sm font-normal'>
+            <div className='flex min-w-0 flex-col gap-1'>
+              <div className='flex flex-wrap items-center gap-1.5'>
+                <LongText className='max-w-36 text-sm font-normal @max-[75rem]/table:max-w-28'>
                   {username}
                 </LongText>
                 {remark && (
@@ -132,7 +132,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
               {displayName && displayName !== username && (
                 <div
                   data-table-text='secondary'
-                  className='text-muted-foreground max-w-[180px] text-xs font-normal'
+                  className='text-muted-foreground max-w-44 text-xs font-normal @max-[75rem]/table:max-w-28'
                 >
                   <LongText>{displayName}</LongText>
                 </div>
@@ -200,7 +200,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
       },
       {
         accessorKey: 'group',
-        header: t('User Group'),
+        header: t('Group'),
         cell: ({ row }) => {
           const group = row.getValue('group') as string
           return (
@@ -259,7 +259,22 @@ export function useUsersColumns(): ColumnDef<User>[] {
             return null
           }
 
-          return <span className='text-sm'>{t(roleConfig.labelKey)}</span>
+          const label = t(roleConfig.labelKey)
+          const Icon = roleConfig.icon
+          return (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span tabIndex={0} />}
+                className='inline-flex min-h-6 items-center'
+              >
+                <Icon className='text-muted-foreground hidden size-4 in-data-[layout=stacked]:hidden! @max-[70rem]/table:block' />
+                <span className='wrap-anywhere in-data-[layout=stacked]:not-sr-only! @max-[70rem]/table:sr-only'>
+                  {label}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+          )
         },
         filterFn: (row, id, value) => {
           return value.includes(String(row.getValue(id)))
@@ -270,7 +285,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
       },
       {
         id: 'invite_info',
-        header: t('Invite Info'),
+        header: t('Invites'),
         cell: ({ row }) => {
           const user = row.original
           const affCount = user.aff_count || 0
@@ -284,7 +299,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           return (
             <div
               data-table-text='secondary'
-              className='min-w-0 space-y-1 text-xs font-normal'
+              className='max-w-48 min-w-0 space-y-1 text-xs font-normal @max-[75rem]/table:max-w-28'
             >
               {(affCount > 0 || affHistoryQuota !== 0) && (
                 <LongText>
