@@ -15,12 +15,22 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import {
+  PlugsConnectedIcon,
+  SlidersHorizontalIcon,
+  WarningCircleIcon,
+  CheckCircleIcon,
+} from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import { PasswordInput } from '@/components/password-input'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -30,6 +40,11 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { SettingsPageFormActions } from '../components/settings-page-context'
+import {
+  PlategaCalculator,
+  PlategaRates,
+  type RateHistory,
+} from './platega-rates'
 
 type Settings = {
   auto_rate: boolean
@@ -56,6 +71,18 @@ export function PlategaSettings() {
     queryFn: async ({ signal }) =>
       requireServerSuccess(
         (await api.get<{ data: Settings }>(path, { signal })).data
+      ).data,
+  })
+  const history = useQuery<RateHistory>({
+    queryKey: ['platega-rate-history'],
+    staleTime: 60000,
+    refetchInterval: (q) =>
+      q.state.data?.rates?.length && !q.state.data.cached ? 300000 : 60000,
+    retry: false,
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(
+        (await api.get<{ data: RateHistory }>(`${path}?view=rates`, { signal }))
+          .data
       ).data,
   })
   const values = { ...query.data, ...draft }
@@ -90,15 +117,35 @@ export function PlategaSettings() {
       </p>
     )
   }
+  const reference =
+    history.data?.rates?.at(-1)?.rate ||
+    (values.cbr_valid ? values.cbr?.rate : undefined)
+  const manual = values.rate?.trim().replace(',', '.')
+  const validRate =
+    manual && /^\d{1,6}(\.\d{1,6})?$/.test(manual) && Number(manual) > 0
+      ? manual
+      : undefined
+  const activeAuto = query.data.enabled && query.data.auto_rate
+  const paused = activeAuto && !query.data.cbr_valid
+  let preview = validRate
+  let previewOnly = false
+  if (values.auto_rate && activeAuto && values.cbr_valid) {
+    preview = values.cbr?.rate
+  } else if (values.auto_rate || !manual) {
+    preview = reference
+    previewOnly = true
+  }
+  const callback = `${window.location.origin}/api/platega/webhook`
+  const secure = window.location.protocol === 'https:'
   let rateStatus = t(
     'The rate will be checked when you enable Platega and save.'
   )
-  if (values.cbr_valid && values.cbr) {
+  if (activeAuto && values.cbr_valid && values.cbr) {
     rateStatus = t('Bank of Russia rate on {{date}} · 1 USD = {{rate}} ₽', {
       date: values.cbr.date,
       rate: values.cbr.rate,
     })
-  } else if (query.data.auto_rate && query.data.enabled) {
+  } else if (paused) {
     rateStatus = t('New payments are paused until the rate is available.')
   }
   return (
@@ -108,114 +155,207 @@ export function PlategaSettings() {
         isSaving={save.isPending}
         saveLabel='Save Platega settings'
       />
-      <div className='flex items-center justify-between gap-3'>
-        <Label htmlFor='platega-enable'>
-          {t('Enable Platega wallet payments')}
-        </Label>
-        <Switch
-          id='platega-enable'
-          checked={values.enabled}
-          onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+      <div className='grid min-w-0 gap-4 @4xl/settings:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
+        <PlategaRates
+          history={history.data}
+          loading={history.isFetching}
+          retry={() => void history.refetch()}
+          fallback={values.cbr_valid ? values.cbr : undefined}
         />
-      </div>
-      <div className='grid gap-4 md:grid-cols-2'>
-        <div className='flex flex-col gap-2'>
-          <Label htmlFor='platega-merchant'>{t('Merchant ID')}</Label>
-          <Input
-            id='platega-merchant'
-            autoComplete='off'
-            placeholder='UUID'
-            value={values.merchant_id}
-            onChange={(e) =>
-              setDraft({ ...draft, merchant_id: e.target.value })
-            }
-          />
-        </div>
-        <div className='flex flex-col gap-2'>
-          <Label htmlFor='platega-key'>{t('Platega API key')}</Label>
-          <PasswordInput
-            id='platega-key'
-            autoComplete='new-password'
-            placeholder={
-              values.configured
-                ? t('Leave blank to keep the current key')
-                : 'X-Secret'
-            }
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-          />
-        </div>
-      </div>
-      <div className='flex items-center justify-between gap-3'>
-        <Label htmlFor='platega-auto'>
-          {t('Use the Bank of Russia USD rate')}
-        </Label>
-        <Switch
-          id='platega-auto'
-          checked={values.auto_rate ?? false}
-          onCheckedChange={(auto_rate) => setDraft({ ...draft, auto_rate })}
+        <PlategaCalculator
+          rate={preview}
+          minimum={values.minimum ?? 1}
+          reference={reference}
+          previewOnly={previewOnly}
+          edited={
+            values.rate !== query.data.rate ||
+            values.auto_rate !== query.data.auto_rate ||
+            values.minimum !== query.data.minimum
+          }
         />
-      </div>
-      {values.auto_rate && (
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Checked hourly. After 24 hours without a successful check, new Platega payments pause. Existing orders keep their price.'
-          )}
-        </p>
-      )}
-      <div className='grid gap-4 md:grid-cols-2'>
-        {values.auto_rate ? (
-          <p role='status' className='text-sm'>
-            {rateStatus}
-            {!!values.cbr?.checked_at && (
-              <span className='text-muted-foreground block'>
-                {t('Last successful check · {{time}}', {
-                  time: formatTimestamp(values.cbr.checked_at),
-                })}
-              </span>
+        <Card className='min-w-0 gap-4 px-5 py-5'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h3 className='text-title flex items-center gap-2 font-semibold'>
+              <PlugsConnectedIcon className='text-signal size-5' />
+              {t('Store connection')}
+            </h3>
+            {values.enabled !== query.data.enabled && (
+              <Badge tone='warning'>{t('Unsaved changes')}</Badge>
             )}
-          </p>
-        ) : (
-          <div className='flex flex-col gap-2'>
-            <Label htmlFor='platega-rate'>
-              {t('RUB per USD of wallet balance')}
+            {values.enabled === query.data.enabled && paused && (
+              <Badge tone='warning'>{t('Payments paused')}</Badge>
+            )}
+            {values.enabled === query.data.enabled && !paused && (
+              <Badge tone={query.data.enabled ? 'success' : 'neutral'}>
+                {query.data.enabled
+                  ? t('Payments enabled')
+                  : t('Payments disabled')}
+              </Badge>
+            )}
+          </div>
+          <div className='flex items-center justify-between gap-3'>
+            <Label htmlFor='platega-enable'>
+              {t('Enable Platega wallet payments')}
             </Label>
-            <Input
-              id='platega-rate'
-              inputMode='decimal'
-              value={values.rate}
-              onChange={(e) => setDraft({ ...draft, rate: e.target.value })}
+            <Switch
+              id='platega-enable'
+              checked={values.enabled}
+              onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
             />
           </div>
-        )}
-        <div className='flex flex-col gap-2'>
-          <Label htmlFor='platega-min'>{t('Minimum payment in RUB')}</Label>
-          <Input
-            id='platega-min'
-            type='number'
-            min={1}
-            max={1000000}
-            step={1}
-            value={values.minimum || ''}
-            onChange={(e) =>
-              setDraft({ ...draft, minimum: Number(e.target.value) })
-            }
-          />
-        </div>
-      </div>
-      <div className='flex flex-col gap-2'>
-        <Label htmlFor='platega-url'>{t('Callback URL')}</Label>
-        <Input
-          id='platega-url'
-          readOnly
-          value={`${window.location.origin}/api/platega/webhook`}
-          onFocus={(e) => e.target.select()}
-        />
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Enter this URL in Platega under Callback URLs. Use the public HTTPS domain of your API.'
-          )}
-        </p>
+          <div className='grid gap-4 @xl/settings:grid-cols-2'>
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='platega-merchant'>{t('Merchant ID')}</Label>
+              <Input
+                id='platega-merchant'
+                autoComplete='off'
+                placeholder='UUID'
+                value={values.merchant_id}
+                onChange={(e) =>
+                  setDraft({ ...draft, merchant_id: e.target.value })
+                }
+              />
+            </div>
+            <div className='flex flex-col gap-2'>
+              <div className='flex flex-wrap items-center justify-between gap-1'>
+                <Label htmlFor='platega-key'>{t('Platega API key')}</Label>
+                {values.configured && (
+                  <span className='text-success flex items-center gap-1 text-xs'>
+                    <CheckCircleIcon />
+                    {t('Key saved')}
+                  </span>
+                )}
+              </div>
+              <PasswordInput
+                id='platega-key'
+                autoComplete='new-password'
+                placeholder={
+                  values.configured
+                    ? t('Leave blank to keep the current key')
+                    : 'X-Secret'
+                }
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className='flex flex-col gap-2'>
+            <Label htmlFor='platega-url'>{t('Callback URL')}</Label>
+            <div className='flex min-w-0 gap-2'>
+              <Input
+                id='platega-url'
+                className='min-w-0 font-mono'
+                readOnly
+                value={callback}
+                onFocus={(e) => e.target.select()}
+              />
+              <CopyButton
+                variant='outline'
+                value={callback}
+                aria-label={t('Copy callback URL')}
+              />
+            </div>
+            {secure ? (
+              <p className='text-muted-foreground text-xs'>
+                {t(
+                  'Enter this URL in Platega under Callback URLs. Use the public HTTPS domain of your API.'
+                )}
+              </p>
+            ) : (
+              <p className='text-warning-text flex items-start gap-1.5 text-xs'>
+                <WarningCircleIcon className='size-4 shrink-0' />
+                {t(
+                  'Use your public HTTPS domain for callbacks before accepting payments.'
+                )}
+              </p>
+            )}
+          </div>
+        </Card>
+        <Card className='min-w-0 gap-4 px-5 py-5'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h3 className='text-title flex items-center gap-2 font-semibold'>
+              <SlidersHorizontalIcon className='text-signal size-5' />
+              {t('Pricing and limits')}
+            </h3>
+            <Badge tone={values.auto_rate ? 'brand' : 'neutral'}>
+              {values.auto_rate ? t('Automatic rate') : t('Manual rate')}
+            </Badge>
+          </div>
+          <div className='flex items-center justify-between gap-3'>
+            <Label htmlFor='platega-auto'>
+              {t('Use the Bank of Russia USD rate')}
+            </Label>
+            <Switch
+              id='platega-auto'
+              checked={values.auto_rate ?? false}
+              onCheckedChange={(auto_rate) => setDraft({ ...draft, auto_rate })}
+            />
+          </div>
+          <div className='flex flex-col gap-4'>
+            {values.auto_rate ? (
+              <p role='status' className='text-sm'>
+                {rateStatus}
+                {activeAuto && !!values.cbr?.checked_at && (
+                  <span className='text-muted-foreground block'>
+                    {t('Last successful check · {{time}}', {
+                      time: formatTimestamp(values.cbr.checked_at),
+                    })}
+                  </span>
+                )}
+              </p>
+            ) : (
+              <div className='flex flex-col gap-2'>
+                <Label htmlFor='platega-rate'>
+                  {t('RUB per USD of wallet balance')}
+                </Label>
+                <div className='flex min-w-0 gap-2'>
+                  <Input
+                    id='platega-rate'
+                    className='min-w-0 font-mono'
+                    inputMode='decimal'
+                    value={values.rate}
+                    placeholder={reference || '0.00'}
+                    aria-invalid={Boolean(manual && !validRate)}
+                    onChange={(e) =>
+                      setDraft({ ...draft, rate: e.target.value })
+                    }
+                  />
+                  <Button
+                    variant='outline'
+                    disabled={!reference}
+                    type='button'
+                    onClick={() => setDraft({ ...draft, rate: reference })}
+                  >
+                    {t('Use current rate')}
+                  </Button>
+                </div>
+              </div>
+            )}
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='platega-min'>{t('Minimum payment in RUB')}</Label>
+              <Input
+                id='platega-min'
+                type='number'
+                min={1}
+                max={1000000}
+                step={1}
+                value={values.minimum || ''}
+                onChange={(e) =>
+                  setDraft({ ...draft, minimum: Number(e.target.value) })
+                }
+              />
+            </div>
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {values.auto_rate
+              ? t(
+                  'Checked hourly. After 24 hours without a successful check, new Platega payments pause. Existing orders keep their price.'
+                )
+              : t(
+                  'The manual rate stays fixed until you change it. Existing orders keep their price.'
+                )}
+          </p>
+        </Card>
       </div>
     </fieldset>
   )

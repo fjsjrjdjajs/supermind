@@ -267,7 +267,9 @@ it('switches Platega to the official rate and restores the saved manual rate', a
   await user.click(
     screen.getByRole('button', { name: 'Save Platega settings' })
   )
-  await screen.findByText(/1 USD = 83.4818 ₽/)
+  await screen.findByText(
+    /Bank of Russia rate on 2026-12-15 · 1 USD = 83.4818 ₽/
+  )
   expect(screen.getByText(/Last successful check/)).toBeVisible()
   expect(post).toHaveBeenCalledWith(
     '/api/option/platega',
@@ -277,4 +279,103 @@ it('switches Platega to the official rate and restores the saved manual rate', a
   expect(screen.getByLabelText('RUB per USD of wallet balance')).toHaveValue(
     '99.50'
   )
+})
+
+vi.mock('../platega-rate-chart', () => ({
+  default: ({ points }: { points: unknown[] }) => (
+    <span>{points.length} points</span>
+  ),
+}))
+
+it('loads the reference before setup, changes the period and previews a draft without saving', async () => {
+  const user = await openEpayTab()
+  const settings = {
+    enabled: false,
+    configured: false,
+    auto_rate: false,
+    merchant_id: '',
+    rate: '',
+    minimum: 100,
+  }
+  const rates = Array.from({ length: 30 }, (_, i) => ({
+    date: `2026-11-${String(i + 1).padStart(2, '0')}`,
+    rate: i < 23 ? '80' : '83.4818',
+  }))
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('?view=rates')
+        ? { rates, effective_date: '2026-11-30', checked_at: 1796036400 }
+        : settings,
+    },
+  }))
+  const post = vi.spyOn(api, 'post')
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  await screen.findByText('30 points')
+  expect(get).toHaveBeenCalledWith(
+    '/api/option/platega?view=rates',
+    expect.anything()
+  )
+  expect(screen.getByText('834.82 ₽')).toBeVisible()
+  expect(screen.getByText('CBR estimate')).toBeVisible()
+  expect(screen.getByText('+4.35%')).toBeVisible()
+  await user.click(screen.getByText('7 days'))
+  expect(screen.getByText('7 points')).toBeVisible()
+  expect(screen.queryByText('+4.35%')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Use current rate' }))
+  const rate = screen.getByLabelText('RUB per USD of wallet balance')
+  expect(rate).toHaveValue('83.4818')
+  await user.clear(rate)
+  await user.type(rate, '90,00')
+  expect(screen.getByText('+7.81%')).toBeVisible()
+  expect(screen.getByText('Draft rate')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '$25' }))
+  expect(screen.getByText('2,250.00 ₽')).toBeVisible()
+  const credit = screen.getByLabelText('Wallet credit in USD')
+  await user.clear(credit)
+  await user.type(credit, '1')
+  expect(screen.getByText(/Payment must be between/)).toBeVisible()
+  await user.type(credit, ',002')
+  expect(screen.getByText('Invalid top-up amount')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('keeps the active store quote separate from the reference and tolerates a missing archive', async () => {
+  const user = await openEpayTab()
+  const settings = {
+    enabled: true,
+    auto_rate: true,
+    configured: true,
+    merchant_id: '',
+    minimum: 1,
+    rate: '91',
+    cbr_valid: true,
+    cbr: { rate: '85', date: '2026-11-29', checked_at: 1796036400 },
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('?view=rates') ? { rates: null } : settings,
+    },
+  }))
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  await screen.findByText('Rate history is unavailable')
+  expect(screen.getByText('850.00 ₽')).toBeVisible()
+  get.mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        rates: [
+          { rate: '80', date: '2026-11-29' },
+          { rate: '81', date: '2026-11-30' },
+        ],
+        cached: true,
+        effective_date: '2026-11-30',
+      },
+    },
+  })
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByText('Cached rate')
+  expect(screen.getByText('850.00 ₽')).toBeVisible()
+  expect(screen.getByText('+4.94%')).toBeVisible()
 })
