@@ -21,7 +21,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
+import { formatNumber, formatQuota } from '@/lib/format'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -29,7 +29,7 @@ import {
 
 import { BillingHistoryDialog } from '../components/dialogs/billing-history-dialog'
 import { PlategaPayment, PlategaCheck } from '../components/platega-payment'
-import { estimatePlategaQuota } from '../lib/payment'
+import { estimatePlategaQuota, quotePlategaUSD } from '../lib/payment'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -85,7 +85,7 @@ it.each([
     await screen.findByText('SM-usd')
     expect(document.querySelector('#platega-credit')).toHaveTextContent(credit)
     expect(screen.getByText(credit)).toBeInTheDocument()
-    expect(screen.getByText(/₽/)).toBeInTheDocument()
+    expect(screen.getByText(`${formatNumber(rubles)} ₽`)).toBeInTheDocument()
   }
 )
 
@@ -154,4 +154,76 @@ it('refreshes history and wallet after a server-side payment check', async () =>
     trade_no: 'SM-test',
   })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['user', 'self'] })
+})
+
+it('rounds USD prices to kopecks without rounding the wallet credit', () => {
+  expect(quotePlategaUSD('10', '83.4818', 500000)).toEqual({
+    cents: 1000,
+    kopecks: 83482,
+    quota: 5000000,
+  })
+  expect(quotePlategaUSD('1,0', '99.995', 500000)?.kopecks).toBe(10000)
+  expect(quotePlategaUSD('1.01', '83.4818', 2.5)).toBeNull()
+  for (const value of [
+    '0',
+    '-1',
+    '1e2',
+    '1.005',
+    '1..2',
+    '1,1.1',
+    '1000000000001',
+  ]) {
+    expect(quotePlategaUSD(value, '100', 500000)).toBeNull()
+  }
+})
+
+it('binds a USD credit to its previewed RUB price and reuses the ID on retry', async () => {
+  const user = userEvent.setup()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: false, message: 'Temporary error' } })
+  const client = new QueryClient()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  render(
+    <QueryClientProvider client={client}>
+      <PlategaPayment
+        settings={{
+          rate: '83.4818',
+          minimum: 100,
+          maximum: 1000000,
+          usd_checkout: true,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const input = screen.getByLabelText('Wallet credit in USD')
+  const button = screen.getByRole('button', { name: 'Pay with Platega' })
+  expect(screen.getByText(/834.82 ₽/)).toBeVisible()
+  for (const value of ['1', '100000', '10,005']) {
+    await user.clear(input)
+    await user.type(input, value)
+    expect(button).toBeDisabled()
+  }
+  await user.clear(input)
+  await user.type(input, '10,00')
+  await user.click(button)
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['wallet-topup-info'] })
+  )
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  expect(post.mock.calls[0]).toEqual([
+    '/api/user/platega/pay',
+    {
+      usd_cents: 1000,
+      expected_kopecks: 83482,
+      rate: '83.4818',
+      request_id: expect.any(String),
+    },
+  ])
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: 'Enter payment in RUB' }))
+  expect(screen.getByLabelText('Platega payment in RUB')).toHaveValue(100)
 })

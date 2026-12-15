@@ -26,65 +26,77 @@ import { Label } from '@/components/ui/label'
 import { selfQueryOptions } from '@/hooks/use-self-query'
 import { api } from '@/lib/api'
 import { formatQuotaWithCurrency, getCurrencyDisplay } from '@/lib/currency'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getStatusConfig } from '../lib/billing'
-import { estimatePlategaQuota } from '../lib/payment'
+import { estimatePlategaQuota, quotePlategaUSD } from '../lib/payment'
 import type { TopupInfo, TopupStatus } from '../types'
 
 type Settings = NonNullable<TopupInfo['platega']>
 
 export function PlategaPayment({ settings }: { settings: Settings }) {
   const { t } = useTranslation()
-  const [value, setValue] = useState(String(settings.minimum))
-  const previous = useRef<{
-    rubles: number
-    rate: string
-    request_id: string
-  } | null>(null)
+  const client = useQueryClient()
+  const [usd, setUSD] = useState(Boolean(settings.usd_checkout))
+  const [value, setValue] = useState(usd ? '10' : String(settings.minimum))
+  const previous = useRef<{ key: string; id: string } | null>(null)
+  const units = getCurrencyDisplay().config.quotaPerUnit
+  const quote = usd ? quotePlategaUSD(value, settings.rate, units) : null
   const rubles = Number(value)
+  const kopecks = usd ? quote?.kopecks : rubles * 100
   const inRange =
-    /^\d+$/.test(value) &&
-    Number.isSafeInteger(rubles) &&
-    rubles >= settings.minimum &&
-    rubles <= settings.maximum
-  const quota = inRange
-    ? estimatePlategaQuota(
-        rubles,
-        settings.rate,
-        getCurrencyDisplay().config.quotaPerUnit
-      )
-    : null
+    kopecks !== undefined &&
+    Number.isSafeInteger(kopecks) &&
+    kopecks >= settings.minimum * 100 &&
+    kopecks <= settings.maximum * 100
+  let quota: number | null = null
+  if (inRange) {
+    if (usd) {
+      quota = quote?.quota ?? null
+    } else if (/^\d+$/.test(value)) {
+      quota = estimatePlategaQuota(rubles, settings.rate, units)
+    }
+  }
   let hint = t('Invalid top-up amount')
-  if (!inRange) {
+  if (quota !== null && kopecks !== undefined) {
+    const credit = formatQuotaWithCurrency(quota, { abbreviate: false })
+    hint = usd
+      ? t('Wallet credit {{credit}} · Pay {{amount}} ₽', {
+          credit,
+          amount: formatNumber(kopecks / 100),
+        })
+      : t('Estimated wallet credit {{credit}}', { credit })
+  } else if (!usd) {
     hint = t('Enter whole rubles from {{min}} to {{max}}', {
       min: settings.minimum,
       max: settings.maximum,
     })
-  } else if (quota !== null) {
-    hint = t('Estimated wallet credit {{credit}}', {
-      credit: formatQuotaWithCurrency(quota, { abbreviate: false }),
+  } else if (quote) {
+    hint = t('Payment must be between {{min}} and {{max}} RUB', {
+      min: settings.minimum,
+      max: settings.maximum,
     })
   }
   const pay = useMutation({
     retry: false,
     mutationFn: async () => {
-      if (
-        previous.current?.rubles !== rubles ||
-        previous.current.rate !== settings.rate
-      ) {
-        previous.current = {
-          rubles,
-          rate: settings.rate,
-          request_id: crypto.randomUUID(),
-        }
+      if (quota === null || (usd && !quote)) {
+        throw new Error(t('Invalid top-up amount'))
+      }
+      const amount = quote
+        ? { usd_cents: quote.cents, expected_kopecks: quote.kopecks }
+        : { rubles }
+      const key = JSON.stringify([amount, settings.rate])
+      if (previous.current?.key !== key) {
+        previous.current = { key, id: crypto.randomUUID() }
       }
       const result = requireServerSuccess(
         (
           await api.post<{ data: { checkout_url: string } }>(
             '/api/user/platega/pay',
-            previous.current
+            { ...amount, rate: settings.rate, request_id: previous.current.id }
           )
         ).data
       )
@@ -94,24 +106,44 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
       }
       window.location.assign(target.href)
     },
-    onError: (err) =>
+    onError: (err) => {
+      void client.invalidateQueries({ queryKey: ['wallet-topup-info'] })
       handleServerError(
         err,
         t('Could not create the Platega payment link. Try again')
-      ),
+      )
+    },
   })
   return (
     <div className='flex flex-col gap-2.5'>
-      <Label htmlFor='platega-rubles'>{t('Platega payment in RUB')}</Label>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <Label htmlFor='platega-amount'>
+          {usd ? t('Wallet credit in USD') : t('Platega payment in RUB')}
+        </Label>
+        {settings.usd_checkout && (
+          <Button
+            type='button'
+            variant='link'
+            size='sm'
+            disabled={pay.isPending}
+            onClick={() => {
+              setValue(usd ? String(settings.minimum) : '10')
+              setUSD(!usd)
+            }}
+          >
+            {usd ? t('Enter payment in RUB') : t('Enter credit in USD')}
+          </Button>
+        )}
+      </div>
       <div className='flex flex-wrap gap-2'>
         <Input
-          id='platega-rubles'
+          id='platega-amount'
           className='min-w-32 flex-1'
-          type='number'
-          inputMode='numeric'
-          min={settings.minimum}
-          max={settings.maximum}
-          step={1}
+          type={usd ? 'text' : 'number'}
+          inputMode={usd ? 'decimal' : 'numeric'}
+          min={usd ? undefined : settings.minimum}
+          max={usd ? undefined : settings.maximum}
+          step={usd ? undefined : 1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           aria-invalid={quota === null}
@@ -132,6 +164,8 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
         className='text-muted-foreground text-sm'
       >
         {hint}
+        {' · '}
+        {t('1 USD = {{rate}} ₽', { rate: settings.rate })}
       </p>
     </div>
   )
