@@ -56,6 +56,35 @@ func setupChannelCreateTest(t *testing.T) int {
 	return root.Id
 }
 
+func TestAddChannelImmediatelyRoutableWithCache(t *testing.T) {
+	rootID := setupChannelCreateTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	common.MemoryCacheEnabled = true
+	model.InitChannelCache()
+
+	response := postAddChannel(t, rootID, common.RoleRootUser,
+		`{"mode":"single","channel":{"type":1,"name":"instant-route","key":"test-only","models":"instant-model","group":"default"}}`)
+	require.Equal(t, http.StatusOK, response.Code)
+	var result struct {
+		Success bool `json:"success"`
+		Data    struct {
+			ID int `json:"id"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	require.Positive(t, result.Data.ID)
+	t.Cleanup(func() {
+		_, err := model.BatchDeleteChannels([]int{result.Data.ID})
+		require.NoError(t, err)
+		model.InitChannelCache()
+	})
+	channel, err := model.GetRandomSatisfiedChannel("default", "instant-model", 0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, channel)
+	assert.Equal(t, result.Data.ID, channel.Id)
+}
+
 func TestAddChannelReturnsCreatedIDs(t *testing.T) {
 	rootID := setupChannelCreateTest(t)
 	const firstKey, secondKey = "sk-create-id-first", "sk-create-id-second"

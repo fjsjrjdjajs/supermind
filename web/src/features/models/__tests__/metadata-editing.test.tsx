@@ -334,7 +334,14 @@ describe('metadata editing', () => {
         } as typeof error.response
         post.mockRejectedValueOnce(error)
       }
-      post.mockResolvedValue({ data: { success: true } })
+      let finish!: () => void
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      post.mockImplementationOnce(async () => {
+        await pending
+        return { data: { success: true } }
+      })
       const close = vi.fn()
       const fallbackError = vi.fn()
       const client = new QueryClient({
@@ -366,6 +373,12 @@ describe('metadata editing', () => {
       await user.clear(screen.getByLabelText('Model Name *'))
       await user.type(screen.getByLabelText('Model Name *'), 'unique-model')
       await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+      await waitFor(() =>
+        expect(
+          screen.getByLabelText('Description').closest('form')
+        ).toHaveAttribute('inert')
+      )
+      finish()
       await waitFor(() => expect(close).toHaveBeenCalledWith(false))
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
       expect(post).toHaveBeenLastCalledWith(

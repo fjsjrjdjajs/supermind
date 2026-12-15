@@ -111,7 +111,11 @@ export function CheckinSettingsSection({
   return (
     <SettingsSection title={t('Check-in Settings')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
+        <SettingsForm
+          inert={updateOption.isPending || isSubmitting}
+          onSubmit={form.handleSubmit(onSubmit)}
+          autoComplete='off'
+        >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending || isSubmitting}

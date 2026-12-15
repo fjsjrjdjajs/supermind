@@ -21,6 +21,7 @@ import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { PageFooterProvider } from '@/components/layout/components/page-footer'
 import {
   MODEL_PRICING_ISSUES_QUERY_KEY,
   type ModelPricingIssue,
@@ -44,7 +45,8 @@ function renderPlugins(
   enabled: boolean,
   view: 'card' | 'table' = 'card',
   source: TaskPluginListItem['source'] = 'override',
-  overrides?: Partial<TaskPluginListItem>
+  overrides?: Partial<TaskPluginListItem>,
+  searchFixture?: { footer: HTMLDivElement }
 ) {
   localStorage.setItem('task-plugins-view-mode', view)
   const item: TaskPluginListItem = {
@@ -77,21 +79,59 @@ function renderPlugins(
     },
   })
   clients.push(client)
-  client.setQueryData(['task-plugins'], [item])
+  const items = [item]
+  if (searchFixture) {
+    items.push({
+      ...item,
+      meta: { ...item.meta, key: 'other', name: 'Other' },
+    })
+  }
+  client.setQueryData(['task-plugins'], items)
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: [{ ...item, enabled: !enabled }] },
   })
   render(
     <QueryClientProvider client={client}>
-      <PluginsTable
-        onKindChange={() => undefined}
-        onDetails={() => undefined}
-        onUpload={() => undefined}
-      />
+      <PageFooterProvider container={searchFixture?.footer ?? null}>
+        <PluginsTable
+          onKindChange={() => undefined}
+          onDetails={() => undefined}
+          onUpload={() => undefined}
+        />
+      </PageFooterProvider>
     </QueryClientProvider>
   )
   return screen.getAllByRole('switch', { name: 'Enable plugin example' })[0]
 }
+
+test.each(['card', 'table'] as const)(
+  '%s search filters installed plugins and counts matching rows',
+  async (view) => {
+    const user = userEvent.setup()
+    const footer = document.createElement('div')
+    renderPlugins(true, view, 'override', undefined, { footer })
+    const search = screen.getByPlaceholderText('Search plugins')
+    const page = within(footer).getByRole('navigation', { name: 'Page' })
+    const example = { name: 'Enable plugin example' }
+    const other = { name: 'Enable plugin other' }
+    expect(screen.getAllByRole('switch', other).length).toBeGreaterThan(0)
+    await user.type(search, 'EXAM')
+    await waitFor(() =>
+      expect(screen.queryAllByRole('switch', other)).toHaveLength(0)
+    )
+    expect(screen.getAllByRole('switch', example).length).toBeGreaterThan(0)
+    expect(page).toHaveTextContent(/^1Rows per page/)
+    await user.type(search, 'NO-MATCH')
+    await waitFor(() =>
+      expect(screen.queryAllByRole('switch', example)).toHaveLength(0)
+    )
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(search).toHaveValue('')
+    expect(screen.getAllByRole('switch', example).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('switch', other).length).toBeGreaterThan(0)
+    expect(page).toHaveTextContent(/^2Rows per page/)
+  }
+)
 
 test.each([
   ['card', true],

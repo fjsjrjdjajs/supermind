@@ -82,8 +82,13 @@ describe('vendor management', () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: vendor },
     })
-    const put = vi.spyOn(api, 'put').mockResolvedValue({
-      data: { success: true, data: { ...vendor, name: 'Updated' } },
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const put = vi.spyOn(api, 'put').mockImplementationOnce(async () => {
+      await pending
+      return { data: { success: true, data: { ...vendor, name: 'Updated' } } }
     })
     const close = vi.fn()
     renderWithClient(
@@ -112,6 +117,8 @@ describe('vendor management', () => {
         version: 'vendor-v1',
       })
     )
+    await waitFor(() => expect(name.closest('form')).toHaveAttribute('inert'))
+    finish()
     await waitFor(() => expect(close).toHaveBeenCalledWith(false))
   })
   it('requires a preview and a fresh version after a conflict when clearing model assignments', async () => {

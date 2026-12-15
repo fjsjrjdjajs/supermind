@@ -230,6 +230,26 @@ describe('email delivery settings', () => {
     ])
   })
 
+  it('clears a saved SMTP token without resending it on an unrelated edit', async () => {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = renderEmail()
+    const token = screen.getByLabelText('Password / Access Token')
+    await user.type(token, ' test-token ')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(token).toHaveValue(''))
+    await user.click(
+      screen.getByRole('switch', { name: 'Low balance reminder' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+    expect(request.mock.calls.map(([, body]) => body)).toEqual([
+      { key: 'SMTPToken', value: 'test-token' },
+      { key: 'QuotaRemindEnabled', value: false },
+    ])
+  })
+
   it('rejects an empty Resend sender without submitting settings', async () => {
     const request = vi
       .spyOn(api, 'put')

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { PlusIcon, TrashIcon, FloppyDiskIcon } from '@phosphor-icons/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -62,13 +62,14 @@ import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampRelative } from '@/lib/format'
-import { handleServerError } from '@/lib/handle-server-error'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { useContentList } from './use-content-list'
+import { useContentVisibility } from './use-content-visibility'
 
 type Announcement = {
   id: number
@@ -141,9 +142,22 @@ export function AnnouncementsSection({
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const updateOption = useUpdateOption()
-  const [announcements, setAnnouncements] = useState<Announcement[]>([])
-  const [isEnabled, setIsEnabled] = useState(enabled)
-  const [hasChanges, setHasChanges] = useState(false)
+  const {
+    items: announcements,
+    setDraft: setAnnouncements,
+    hasChanges,
+    save: handleSaveAll,
+  } = useContentList<Announcement>(
+    data,
+    'console_setting.announcements',
+    updateOption,
+    t('Announcements saved successfully')
+  )
+  const visibility = useContentVisibility(
+    'console_setting.announcements_enabled',
+    enabled,
+    updateOption
+  )
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
@@ -160,39 +174,6 @@ export function AnnouncementsSection({
       extra: '',
     },
   })
-
-  useEffect(() => {
-    try {
-      const parsed = JSON.parse(data || '[]')
-      if (Array.isArray(parsed)) {
-        setAnnouncements(
-          parsed.map((item, idx) => ({
-            ...item,
-            id: item.id || idx + 1,
-          }))
-        )
-      }
-    } catch {
-      setAnnouncements([])
-    }
-  }, [data])
-
-  useEffect(() => {
-    setIsEnabled(enabled)
-  }, [enabled])
-
-  const handleToggleEnabled = async (checked: boolean) => {
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.announcements_enabled',
-        value: checked,
-      })
-      setIsEnabled(checked)
-      toast.success(t('Setting saved'))
-    } catch (error) {
-      handleServerError(error, t('Failed to update setting'))
-    }
-  }
 
   const handleAdd = () => {
     setEditingAnnouncement(null)
@@ -233,17 +214,15 @@ export function AnnouncementsSection({
 
   const confirmDelete = () => {
     if (deleteTarget === 'single' && editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.filter((item) => item.id !== editingAnnouncement.id)
+      setAnnouncements(
+        announcements.filter((item) => item.id !== editingAnnouncement.id)
       )
-      setHasChanges(true)
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
-      setAnnouncements((prev) =>
-        prev.filter((item) => !selectedIds.includes(item.id))
+      setAnnouncements(
+        announcements.filter((item) => !selectedIds.includes(item.id))
       )
       setSelectedIds([])
-      setHasChanges(true)
       toast.success(
         t('{{count}} announcements deleted. Click "Save Settings" to apply.', {
           count: selectedIds.length,
@@ -256,32 +235,18 @@ export function AnnouncementsSection({
 
   const handleSubmitForm = (values: AnnouncementFormValues) => {
     if (editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.map((item) =>
+      setAnnouncements(
+        announcements.map((item) =>
           item.id === editingAnnouncement.id ? { ...item, ...values } : item
         )
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
     } else {
       const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
-      setAnnouncements((prev) => [...prev, { id: newId, ...values }])
+      setAnnouncements([...announcements, { id: newId, ...values }])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
-    setHasChanges(true)
     setShowDialog(false)
-  }
-
-  const handleSaveAll = async () => {
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.announcements',
-        value: JSON.stringify(announcements),
-      })
-      setHasChanges(false)
-      toast.success(t('Announcements saved successfully'))
-    } catch (error) {
-      handleServerError(error, t('Failed to save announcements'))
-    }
   }
 
   const toggleSelectAll = (checked: boolean) => {
@@ -334,8 +299,7 @@ export function AnnouncementsSection({
             </Button>
           </div>
           <SettingsSwitchField
-            checked={isEnabled}
-            onCheckedChange={handleToggleEnabled}
+            {...visibility}
             label={t('Enabled')}
             className='py-0'
           />

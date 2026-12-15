@@ -128,6 +128,34 @@ describe('Telegram OAuth settings saves', () => {
     expect(api.put).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a rejected secret for retry and never sends it again after success', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValueOnce({
+      data: { success: false, message: 'Save failed' },
+    })
+    const user = userEvent.setup()
+    await renderSettings()
+    const secret = screen.getByLabelText('Client Secret')
+    await user.type(secret, 'test-secret')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(secret).toHaveValue('test-secret')
+    await user.click(
+      await screen.findByRole('button', { name: 'Save Changes' })
+    )
+    await waitFor(() => expect(secret).toHaveValue(''))
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    await user.type(
+      screen.getByRole('textbox', { name: 'Client ID' }),
+      'client'
+    )
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(3))
+    expect(put.mock.calls.map(([, body]) => body)).toEqual([
+      { key: 'telegram.client_secret', value: 'test-secret' },
+      { key: 'telegram.client_secret', value: 'test-secret' },
+      { key: 'telegram.client_id', value: 'client' },
+    ])
+  })
+
   it('does not save an unchanged form', async () => {
     const infoToast = vi.spyOn(toast, 'info')
     const user = userEvent.setup()

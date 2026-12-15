@@ -45,6 +45,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { buildOAuthCallbackUrl } from './oauth-callback-url'
 
@@ -109,8 +110,9 @@ export function OAuthSection(props: OAuthSectionProps) {
     if (serialized === baselineSerializedRef.current) return
     baselineRef.current = props.defaultValues
     baselineSerializedRef.current = serialized
-    form.reset(buildFormDefaults(props.defaultValues))
-  }, [props.defaultValues, form])
+  }, [props.defaultValues])
+
+  useResetForm(form, updateOption.isPending ? undefined : formDefaults)
 
   const onSubmit = async (values: OAuthFormValues) => {
     const normalized = normalizeFormValues(values)
@@ -127,9 +129,11 @@ export function OAuthSection(props: OAuthSectionProps) {
       changedKeys.map((key) => ({ key, value: normalized[key] }))
     )
 
-    baselineRef.current = normalized
-    baselineSerializedRef.current = JSON.stringify(normalized)
-    form.reset(buildFormDefaults(normalized))
+    // The server omits the write-only secret from subsequent reads.
+    const saved = { ...normalized, 'telegram.client_secret': '' }
+    baselineRef.current = saved
+    baselineSerializedRef.current = JSON.stringify(saved)
+    form.reset(buildFormDefaults(saved))
   }
 
   const handleReset = () => {
@@ -143,11 +147,14 @@ export function OAuthSection(props: OAuthSectionProps) {
 
       <SettingsSection title={t('OAuth Integrations')}>
         <Form {...form}>
-          <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+          <SettingsForm
+            inert={form.formState.isSubmitting || updateOption.isPending}
+            onSubmit={form.handleSubmit(onSubmit)}
+          >
             <SettingsPageFormActions
               onSave={form.handleSubmit(onSubmit)}
               onReset={handleReset}
-              isSaving={form.formState.isSubmitting}
+              isSaving={form.formState.isSubmitting || updateOption.isPending}
               isResetDisabled={!form.formState.isDirty}
             />
             <FormDirtyIndicator isDirty={form.formState.isDirty} />

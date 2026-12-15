@@ -955,6 +955,11 @@ func AddChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// Make the new routes available locally before acknowledging the write.
+	// Other nodes still receive the channels sync task from BatchInsertChannels.
+	if len(channels) > 0 {
+		model.InitChannelCache()
+	}
 	createAudit := map[string]any{
 		"name":  addChannelRequest.Channel.Name,
 		"type":  addChannelRequest.Channel.Type,

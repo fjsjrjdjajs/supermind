@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -40,6 +39,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const botProtectionSchema = z.object({
@@ -65,9 +65,9 @@ export function BotProtectionSection({
     defaultValues,
   })
 
-  useEffect(() => {
-    form.reset(defaultValues)
-  }, [defaultValues, form])
+  useResetForm(form, defaultValues)
+
+  const isSaving = form.formState.isSubmitting || updateOption.isPending
 
   const onSubmit = async (data: BotProtectionFormValues) => {
     const updates = Object.entries(data).filter(
@@ -87,15 +87,27 @@ export function BotProtectionSection({
     await updateOption.saveOptions(
       orderedUpdates.map(([key, value]) => ({ key, value: value ?? '' }))
     )
+    for (const [key, value] of updates) {
+      if (
+        (key === 'TurnstileSiteKey' || key === 'TurnstileSecretKey') &&
+        form.getValues(key) === value
+      ) {
+        form.resetField(key, { defaultValue: '' })
+      }
+    }
   }
 
   return (
     <SettingsSection title={t('Bot Protection')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
+        <SettingsForm
+          inert={isSaving}
+          onSubmit={form.handleSubmit(onSubmit)}
+          autoComplete='off'
+        >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={isSaving}
           />
           <FormField
             control={form.control}

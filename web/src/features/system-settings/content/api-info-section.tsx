@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { PlusIcon, TrashIcon, FloppyDiskIcon } from '@phosphor-icons/react'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -59,13 +59,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { getBgColorClass } from '@/lib/colors'
-import { handleServerError } from '@/lib/handle-server-error'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { useContentList } from './use-content-list'
+import { useContentVisibility } from './use-content-visibility'
 
 type ApiInfo = {
   id: number
@@ -109,37 +110,31 @@ const colorOptions = [
   { value: 'slate', label: 'Slate' },
 ]
 
-function parseApiInfoList(data: string): ApiInfo[] {
-  try {
-    const parsed = JSON.parse(data || '[]')
-    if (!Array.isArray(parsed)) return []
-
-    return parsed.map((item, idx) => ({
-      ...item,
-      id: item.id || idx + 1,
-    }))
-  } catch {
-    return []
-  }
-}
-
 export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const apiInfoSchema = createApiInfoSchema(t)
-  const parsedApiInfoList = useMemo(() => parseApiInfoList(data), [data])
-  const [draftApiInfoList, setDraftApiInfoList] = useState<ApiInfo[] | null>(
-    null
+  const {
+    items: apiInfoList,
+    setDraft: setDraftApiInfoList,
+    hasChanges,
+    save: handleSaveAll,
+  } = useContentList<ApiInfo>(
+    data,
+    'console_setting.api_info',
+    updateOption,
+    t('Setting updated successfully')
   )
-  const [isEnabledDraft, setIsEnabledDraft] = useState<boolean | null>(null)
+  const visibility = useContentVisibility(
+    'console_setting.api_info_enabled',
+    enabled,
+    updateOption
+  )
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingApiInfo, setEditingApiInfo] = useState<ApiInfo | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
-  const apiInfoList = draftApiInfoList ?? parsedApiInfoList
-  const isEnabled = isEnabledDraft ?? enabled
-  const hasChanges = draftApiInfoList !== null
 
   const form = useForm<ApiInfoFormValues>({
     resolver: zodResolver(apiInfoSchema),
@@ -150,19 +145,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       color: 'blue',
     },
   })
-
-  const handleToggleEnabled = async (checked: boolean) => {
-    try {
-      await updateOption.mutateAsync({
-        key: 'console_setting.api_info_enabled',
-        value: checked,
-      })
-      setIsEnabledDraft(checked)
-      toast.success(t('Setting saved'))
-    } catch (error) {
-      handleServerError(error, t('Failed to update setting'))
-    }
-  }
 
   const handleAdd = () => {
     setEditingApiInfo(null)
@@ -238,20 +220,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     setShowDialog(false)
   }
 
-  const handleSaveAll = async () => {
-    try {
-      await updateOption.saveOptions([
-        {
-          key: 'console_setting.api_info',
-          value: JSON.stringify(apiInfoList),
-        },
-      ])
-      setDraftApiInfoList(null)
-    } catch (error) {
-      handleServerError(error, t('Failed to save API info'))
-    }
-  }
-
   const toggleSelectAll = (checked: boolean) => {
     setSelectedIds(checked ? apiInfoList.map((item) => item.id) : [])
   }
@@ -296,8 +264,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
             </Button>
           </div>
           <SettingsSwitchField
-            checked={isEnabled}
-            onCheckedChange={handleToggleEnabled}
+            {...visibility}
             label={t('Enabled')}
             className='py-0'
           />

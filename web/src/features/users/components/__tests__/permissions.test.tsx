@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -194,3 +194,80 @@ it('admin cannot edit the audit permission even when the catalog is available', 
   await screen.findByDisplayValue('Managed admin')
   expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
 })
+
+it.each(['edit', 'create', 'failed load'])(
+  'ignores a late response from a previous user during %s',
+  async (mode) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'operator', role: 100 })
+    const next = {
+      ...target,
+      id: 3,
+      role: 1,
+      username: 'second',
+      display_name: 'Second user',
+    }
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/user/2') {
+        await pending
+        return { data: { success: true, data: target } }
+      }
+      if (url === '/api/user/3') {
+        return mode === 'failed load'
+          ? { data: { success: false, message: 'Load failed' } }
+          : { data: { success: true, data: next } }
+      }
+      if (url === '/api/group/') {
+        return { data: { success: true, data: ['default'] } }
+      }
+      return { data: { success: true, data: { resources: [], roles: [] } } }
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = new QueryClient()
+    const view = (row?: User) => (
+      <QueryClientProvider client={client}>
+        <UsersProvider>
+          <UsersMutateDrawer open currentRow={row} onOpenChange={vi.fn()} />
+        </UsersProvider>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(target))
+    await waitFor(() => expect(get).toHaveBeenCalledWith('/api/user/2'))
+    rerender(view(mode === 'create' ? undefined : next))
+    if (mode === 'edit') await screen.findByDisplayValue('Second user')
+    if (mode === 'failed load') {
+      await waitFor(() => expect(get).toHaveBeenCalledWith('/api/user/3'))
+    }
+    await act(async () => {
+      release()
+      await pending
+    })
+    expect(screen.queryByDisplayValue('Managed admin')).not.toBeInTheDocument()
+    if (mode === 'create') {
+      expect(screen.getByRole('button', { name: 'Create User' })).toBeEnabled()
+      return
+    }
+    const save = screen.getByRole('button', { name: 'Save changes' })
+    if (mode === 'failed load') {
+      expect(save).toBeDisabled()
+      expect(put).not.toHaveBeenCalled()
+      return
+    }
+    expect(screen.getByDisplayValue('Second user')).toBeVisible()
+    await userEvent.click(save)
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({ id: 3, display_name: 'Second user' }),
+        {}
+      )
+    )
+  }
+)

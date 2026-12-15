@@ -19,6 +19,8 @@ import (
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/service/authz"
+	"github.com/SuperMind/supermind/setting"
+	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
@@ -350,6 +352,54 @@ func TestTryUserAuthCredentialClassification(t *testing.T) {
 	router.ServeHTTP(databaseFailureResponse, databaseFailureRequest)
 	assert.Equal(t, http.StatusInternalServerError, databaseFailureResponse.Code)
 	assert.Contains(t, databaseFailureResponse.Body.String(), "AUTH_INTERNAL_ERROR")
+}
+
+func TestTokenAuthOwnGroupWithoutPricingPreset(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	setupDashboardAuthMiddlewareTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	user := createMiddlewareUser(t, "group-owner")
+	team := createMiddlewareUser(t, "team-owner")
+	require.NoError(t, model.DB.Model(team).Update("group", "team").Error)
+	ratios, usable := ratio_setting.GroupRatio2JSONString(), setting.UserUsableGroups2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(ratios))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(usable))
+	})
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"private":1,"shared":2}`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"retired":"Old","shared":"Shared"}`))
+
+	router := gin.New()
+	router.GET("/v1/models", TokenAuth(), func(c *gin.Context) {
+		c.String(http.StatusOK, common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
+	})
+	for i, tc := range []struct {
+		userID int
+		group  string
+		want   string
+	}{
+		{user.Id, "", "default"},
+		{user.Id, "default", "default"},
+		{team.Id, "team", "team"},
+		{user.Id, "shared", "shared"},
+		{user.Id, "retired", ""},
+		{user.Id, "private", ""},
+	} {
+		key := fmt.Sprintf("grouptest%039d", i)
+		require.NoError(t, model.DB.Create(&model.Token{
+			UserId: tc.userID, Key: key, Name: "group key", Status: common.TokenStatusEnabled,
+			ExpiredTime: -1, UnlimitedQuota: true, Group: tc.group,
+		}).Error)
+		response := middlewareBearerRequest(router, "/v1/models", "sk-"+key)
+		if tc.want == "" {
+			assert.Equal(t, http.StatusForbidden, response.Code, tc.group)
+			continue
+		}
+		assert.Equal(t, http.StatusOK, response.Code, tc.group)
+		assert.Equal(t, tc.want, response.Body.String(), tc.group)
+	}
 }
 
 // Self-deleting an account soft-deletes the user but leaves its API keys in

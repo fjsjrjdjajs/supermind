@@ -74,6 +74,8 @@ export function WorkerSettingsSection({
 
   useResetForm(form, defaultValues)
 
+  const isSaving = form.formState.isSubmitting || updateOption.isPending
+
   const onSubmit = async (values: WorkerFormValues) => {
     const sanitizedUrl = removeTrailingSlash(values.WorkerUrl)
     const sanitizedKey = values.WorkerValidKey.trim()
@@ -104,15 +106,25 @@ export function WorkerSettingsSection({
     }
 
     await updateOption.saveOptions(updates)
+    if (
+      updates.some(({ key }) => key === 'WorkerValidKey') &&
+      form.getValues('WorkerValidKey').trim() === sanitizedKey
+    ) {
+      form.resetField('WorkerValidKey', { defaultValue: '' })
+    }
   }
 
   return (
     <SettingsSection title={t('Worker Proxy')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
+        <SettingsForm
+          inert={isSaving}
+          onSubmit={form.handleSubmit(onSubmit)}
+          autoComplete='off'
+        >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={isSaving}
             saveLabel='Save Worker settings'
           />
           <FormField

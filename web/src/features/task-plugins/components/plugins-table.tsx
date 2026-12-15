@@ -408,7 +408,7 @@ export function PluginsTable(props: PluginsTableProps) {
   const { table } = useDataTable({
     data: kindPlugins,
     columns,
-    totalCount: kindPlugins.length,
+    globalFilterFn: 'includesString',
     columnFilters,
     onColumnFiltersChange: setColumnFilters,
     globalFilter,

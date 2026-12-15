@@ -289,9 +289,9 @@ export function ApiKeysMutateDrawer({
     }
   }, [open, isFormInitialized, form])
 
-  // Correct group after groups load: if the form value is not in available groups, fall back
+  // Never move an existing key to another group when editing an unrelated field.
   useEffect(() => {
-    if (groups.length === 0) return
+    if (isUpdate || groups.length === 0) return
     const currentGroup = selectedGroup
     if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
       const fallback =
@@ -305,7 +305,7 @@ export function ApiKeysMutateDrawer({
         form.setValue('cross_group_retry', false)
       }
     }
-  }, [groups, form, selectedGroup])
+  }, [groups, form, selectedGroup, isUpdate])
 
   const onSubmit = async (data: ApiKeyFormValues) => {
     setIsSubmitting(true)
@@ -470,7 +470,13 @@ export function ApiKeysMutateDrawer({
                             shouldDirty: true,
                           })
                         }}
-                        placeholder={t('Select a group')}
+                        placeholder={
+                          isUpdate && field.value
+                            ? t('{{group}} (Unavailable)', {
+                                group: field.value,
+                              })
+                            : t('Select a group')
+                        }
                       />
                     </FormControl>
                     <FormMessage />
