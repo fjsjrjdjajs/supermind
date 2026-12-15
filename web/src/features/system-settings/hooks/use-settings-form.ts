@@ -257,19 +257,21 @@ export function useSettingsForm<T extends FieldValues>({
       {}
     )
 
+    const submitted = flattenValues(form.getValues())
     await onSubmit(data, changedFields)
 
-    const submittedValues = flattenValues(data)
-    Object.entries(changedFields).forEach(([key, value]) => {
-      if (compare(form.getValues(key as never), value)) {
-        baselineRef.current[key] = submittedValues[key]
-      }
-    })
-    const currentValues = form.getValues()
-    const nextDefaults = expandDotPaths(currentValues)
-    defaultValuesRef.current = form.getValues()
-    serializedDefaultsRef.current = JSON.stringify(baselineRef.current)
-    form.reset(nextDefaults, { keepDirtyValues: true })
+    // Start from the latest server values, including any refresh during the save.
+    const current = flattenValues(form.getValues())
+    const saved = { ...baselineRef.current, ...changedFields }
+    baselineRef.current = saved
+    defaultValuesRef.current = expandDotPaths(saved) as T
+    form.reset(defaultValuesRef.current)
+
+    // Edits made while the request was pending still need to be submitted.
+    for (const [key, value] of Object.entries(current)) {
+      if (compare(value, submitted[key]) || compare(value, saved[key])) continue
+      form.setValue(key as never, value as never, { shouldDirty: true })
+    }
   }
 
   const handleReset = () => {

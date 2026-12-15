@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import assert from 'node:assert/strict'
+import { webcrypto } from 'node:crypto'
 
-import { describe, test } from 'vitest'
+import { afterEach, describe, test, vi } from 'vitest'
 
 import {
   encodePluginIconFile,
@@ -91,7 +92,52 @@ describe('fetchPluginIconDataUri', () => {
     assert.equal(result, 'data:image/svg+xml;base64,PHN2Zy8+')
   })
 
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  test('skips an unverifiable pinned icon but still accepts an unpinned one', async () => {
+    vi.stubGlobal('crypto', {})
+    const url = 'https://raw.example/icon.svg'
+    const fetchImpl = async () => okResponse('<svg/>')
+    assert.equal(
+      await fetchPluginIconDataUri(url, { fetchImpl, sha256: 'a'.repeat(64) }),
+      null
+    )
+    assert.equal(
+      await fetchPluginIconDataUri(url, { fetchImpl }),
+      'data:image/svg+xml;base64,PHN2Zy8+'
+    )
+  })
+
+  test('a rejected digest skips the optional icon', async () => {
+    vi.stubGlobal('crypto', {
+      subtle: { digest: vi.fn().mockRejectedValue(new Error('digest failed')) },
+    })
+    assert.equal(
+      await fetchPluginIconDataUri('https://raw.example/icon.svg', {
+        sha256: 'a'.repeat(64),
+        fetchImpl: async () => okResponse('<svg/>'),
+      }),
+      null
+    )
+  })
+
+  test('malformed URLs and failed body reads skip the optional icon', async () => {
+    const response = okResponse('<svg/>')
+    await response.text()
+    const fetchImpl = async () => response
+    assert.equal(await fetchPluginIconDataUri('invalid', { fetchImpl }), null)
+    assert.equal(
+      await fetchPluginIconDataUri('https://raw.example/icon.svg', {
+        fetchImpl,
+      }),
+      null
+    )
+  })
+
   test('keeps the logo when the index digest matches and drops it on a mismatch', async () => {
+    vi.stubGlobal('crypto', webcrypto)
     const url = 'https://raw.example/plugins/tasks/incho/icon.svg'
     assert.equal(
       await fetchPluginIconDataUri(url, {
@@ -111,6 +157,7 @@ describe('fetchPluginIconDataUri', () => {
   })
 
   test('revalidates with the host so a stale browser-cached logo does not fail the digest', async () => {
+    vi.stubGlobal('crypto', webcrypto)
     const result = await fetchPluginIconDataUri(
       'https://raw.example/plugins/tasks/incho/icon.svg',
       {

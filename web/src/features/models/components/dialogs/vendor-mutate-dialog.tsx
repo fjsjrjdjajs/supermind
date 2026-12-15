@@ -179,6 +179,7 @@ export function VendorMutateDialog(props: {
                   <Form {...form}>
                     <form
                       id='vendor-mutate-form'
+                      inert={save.isPending}
                       className={sideDrawerFormClassName()}
                       onSubmit={form.handleSubmit((values) =>
                         save.mutate(values)

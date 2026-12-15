@@ -149,7 +149,7 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
           onSave={submit}
           isSaving={mutation.isPending}
         />
-        <div className='min-w-0 space-y-4'>
+        <div className='min-w-0 space-y-4' inert={mutation.isPending}>
           <AffinitySettings />
           <FormField
             control={form.control}

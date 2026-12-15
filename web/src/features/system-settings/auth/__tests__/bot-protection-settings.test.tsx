@@ -102,6 +102,10 @@ describe('Bot Protection settings saves', () => {
     await user.click(screen.getByRole('button', { name: 'Save Changes' }))
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(3))
+    await waitFor(() =>
+      expect(screen.getByLabelText('Secret Key')).toHaveValue('')
+    )
+    expect(screen.getByLabelText('Site Key')).toHaveValue('')
     expect(
       put.mock.calls.map(([, body]) => (body as UpdateOptionRequest).key)
     ).toEqual([

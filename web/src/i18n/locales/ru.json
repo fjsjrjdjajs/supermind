@@ -6756,6 +6756,7 @@
     "Unauthorized, invalid user info": "Нет доступа: недействительные данные пользователя",
     "Unauthorized, not logged in and no access token provided": "Нет доступа: вход не выполнен и токен доступа не передан",
     "Unauthorized, the access token has expired": "Нет доступа: срок действия токена доступа истёк",
+    "{{group}} (Unavailable)": "{{group}} (Недоступно)",
     "Unavailable": "Недоступно",
     "Unbind": "Отвязать",
     "Unbind failed": "Не удалось отвязать",

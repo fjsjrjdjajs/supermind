@@ -231,7 +231,14 @@ export function EmailSettingsSection({
           form.setValue('ResendKeyConfigured', true)
         }
       }
-      form.setValue('ResendApiKey', '')
+      for (const { key, value } of updates) {
+        if (
+          (key === 'SMTPToken' || key === 'ResendApiKey') &&
+          form.getValues(key).trim() === value
+        ) {
+          form.resetField(key, { defaultValue: '' })
+        }
+      }
       toast.success(t('Setting updated successfully'))
     } catch (error) {
       handleServerError(error)
@@ -241,7 +248,11 @@ export function EmailSettingsSection({
   return (
     <SettingsSection title={t('Email & Notifications')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
+        <SettingsForm
+          inert={isSaving}
+          onSubmit={form.handleSubmit(onSubmit)}
+          autoComplete='off'
+        >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={isSaving}

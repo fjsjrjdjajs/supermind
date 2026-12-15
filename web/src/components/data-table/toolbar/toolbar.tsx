@@ -184,6 +184,11 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     (isSearchComposing || searchDraft.baseValue === currentSearchValue)
       ? searchDraft
       : null
+  // A committed draft must not reappear when Back restores its base value.
+  React.useEffect(() => {
+    if (searchDraft && !activeSearchDraft) setSearchDraft(null)
+  }, [searchDraft, activeSearchDraft])
+
   const searchValue = activeSearchDraft?.value ?? currentSearchValue
   const searchDebounceMs = Math.max(0, props.searchDebounceMs ?? 0)
   const debouncedSearchValue = useDebounce(searchValue, searchDebounceMs)

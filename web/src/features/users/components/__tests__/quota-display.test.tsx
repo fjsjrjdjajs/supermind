@@ -31,6 +31,7 @@ import {
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   within,
@@ -52,6 +53,7 @@ import {
 } from '@/stores/system-config-store'
 
 import type { User } from '../../types'
+import { UserQuotaDialog } from '../user-quota-dialog'
 import { useUsersColumns } from '../users-columns'
 import { UsersProvider } from '../users-provider'
 import { UsersTable } from '../users-table'
@@ -445,4 +447,62 @@ it('labels raw quota mode as tokens without introducing a currency symbol', asyn
   expect(
     await screen.findByRole('dialog', { name: 'Balance (Tokens)' })
   ).toBeInTheDocument()
+})
+
+it('submits one balance adjustment while repeated Enter presses are pending', async () => {
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    await pending
+    return { data: { success: true } }
+  })
+  const success = vi.fn()
+  render(
+    <UserQuotaDialog
+      open
+      userId={2}
+      currentQuota={100}
+      onOpenChange={vi.fn()}
+      onSuccess={success}
+    />
+  )
+  const amount = screen.getByRole('spinbutton')
+  fireEvent.change(amount, { target: { value: '1' } })
+  fireEvent.keyDown(amount, { key: 'Enter' })
+  fireEvent.keyDown(amount, { key: 'Enter' })
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(amount).toBeDisabled()
+  finish()
+  await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+})
+
+it('requires an explicit zero to clear the balance in override mode', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <UserQuotaDialog
+      open
+      userId={2}
+      currentQuota={100}
+      onOpenChange={vi.fn()}
+      onSuccess={vi.fn()}
+    />
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Override' }))
+  const amount = screen.getByRole('spinbutton')
+  fireEvent.keyDown(amount, { key: 'Enter' })
+  expect(post).not.toHaveBeenCalled()
+  const confirm = screen.getByRole('button', { name: 'Confirm' })
+  expect(confirm).toBeDisabled()
+  fireEvent.change(amount, { target: { value: '0' } })
+  await userEvent.click(confirm)
+  expect(post).toHaveBeenCalledWith('/api/user/manage', {
+    id: 2,
+    action: 'add_quota',
+    mode: 'override',
+    value: 0,
+  })
 })

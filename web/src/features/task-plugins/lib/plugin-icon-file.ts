@@ -113,28 +113,28 @@ export async function fetchPluginIconDataUri(
   url: string,
   options: FetchPluginIconOptions = {}
 ): Promise<string | null> {
-  const pathname = new URL(url).pathname
-  const declared = pluginIconMediaType(pathname)
-  // A file named by its digest (community files) has no extension.
-  if (!declared && /\.[^/]*$/.test(pathname)) return null
-  const fetchImpl = options.fetchImpl ?? fetchFromPluginSite
-  let response: Response
   try {
+    const pathname = new URL(url).pathname
+    const declared = pluginIconMediaType(pathname)
+    // A file named by its digest (community files) has no extension.
+    if (!declared && /\.[^/]*$/.test(pathname)) return null
+    const fetchImpl = options.fetchImpl ?? fetchFromPluginSite
     // Revalidate so a logo republished in place is not read from a stale
     // cache and dropped by the digest check.
-    response = await fetchImpl(url, { cache: 'no-cache' })
+    const response = await fetchImpl(url, { cache: 'no-cache' })
+    if (!response.ok) return null
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.length === 0 || bytes.length > MAX_PLUGIN_ICON_BYTES) return null
+    const mediaType = declared ?? sniffPluginIconMediaType(bytes)
+    if (!mediaType) return null
+    const expected = options.sha256?.trim().toLowerCase()
+    if (expected) {
+      const actual = await sha256Hex(bytes)
+      if (actual !== expected) return null
+    }
+    return `data:${mediaType};base64,${bytesToBase64(bytes)}`
   } catch {
+    // The optional logo must never prevent downloading a release.
     return null
   }
-  if (!response.ok) return null
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.length === 0 || bytes.length > MAX_PLUGIN_ICON_BYTES) return null
-  const mediaType = declared ?? sniffPluginIconMediaType(bytes)
-  if (!mediaType) return null
-  const expected = options.sha256?.trim().toLowerCase()
-  if (expected) {
-    const actual = await sha256Hex(bytes)
-    if (actual !== null && actual !== expected) return null
-  }
-  return `data:${mediaType};base64,${bytesToBase64(bytes)}`
 }

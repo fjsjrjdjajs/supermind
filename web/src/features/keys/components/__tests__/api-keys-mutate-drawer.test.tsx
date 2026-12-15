@@ -284,6 +284,83 @@ describe('API keys mutate drawer Auto group integration', () => {
   })
 })
 
+test.each([
+  ['retired', 'retired'],
+  ['auto', 'auto'],
+  ['retired', 'vip'],
+])(
+  'editing a key with unavailable group %s submits %s',
+  async (group, expected) => {
+    installApiFixtures([])
+    const row: ApiKey = {
+      id: 1,
+      name: 'expiring',
+      key: '',
+      status: 1,
+      remain_quota: 0,
+      used_quota: 0,
+      unlimited_quota: true,
+      expired_time: 2000000000,
+      created_time: 1,
+      accessed_time: 0,
+      group,
+      auto_groups: [],
+      cross_group_retry: false,
+      model_limits_enabled: false,
+      model_limits: '',
+      allow_ips: '',
+      allow_user_quota_query: true,
+    }
+
+    const get = apiClient.get
+    apiClient.get = async (url) => {
+      if (url === '/api/token/1') return { data: { success: true, data: row } }
+      if (url === '/api/user/self/groups') {
+        return {
+          data: {
+            success: true,
+            data: { vip: { desc: 'Priority access', ratio: 2 } },
+          },
+        }
+      }
+      return get(url)
+    }
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const queryClient = new QueryClient()
+    renderedDrawer = { queryClient }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ApiKeysProvider>
+            <ApiKeysMutateDrawer open currentRow={row} onOpenChange={vi.fn()} />
+          </ApiKeysProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(findButton('Save changes', true)).toBeEnabled())
+    const trigger = getControlByLabel('Group')
+    expect(trigger).toHaveTextContent(group)
+    expect(trigger).toHaveTextContent('Unavailable')
+    changeInput(getControlByLabel('Name'), 'renamed')
+    if (expected === 'vip') {
+      fireEvent.click(trigger)
+      expect(
+        screen.queryByRole('option', { name: /retired/ })
+      ).not.toBeInTheDocument()
+      fireEvent.click(await screen.findByText('Priority access'))
+    }
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/token/',
+        expect.objectContaining({ group: expected, name: 'renamed' })
+      )
+    )
+  }
+)
+
 describe('API key expiry across editing sessions', () => {
   test.each(['close', 'save'] as const)(
     'keeps an uncached key non-expiring after %s of a key with an expiry',

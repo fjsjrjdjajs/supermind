@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -148,6 +148,33 @@ it('searches only the selected user group and lists all users again after the fi
     })
   )
   expect(router.state.location.search).not.toHaveProperty('group')
+})
+
+it('restores the search field and the user query on Back and Forward', async () => {
+  const { get, router } = await renderUsers()
+  const input = screen.getByPlaceholderText(
+    'Search by username, name, or email'
+  )
+  const filtered = '/api/user/search?keyword=premium&group=&p=1&page_size=20'
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: 'premium' } })
+  expect(get).not.toHaveBeenCalledWith(filtered)
+  fireEvent.compositionEnd(input)
+  await waitFor(() => expect(get).toHaveBeenLastCalledWith(filtered))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ filter: 'premium' })
+  )
+  get.mockClear()
+  router.history.back()
+  await waitFor(() => expect(input).toHaveValue(''))
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith('/api/user/', {
+      params: { p: 1, page_size: 20 },
+    })
+  )
+  router.history.forward()
+  await waitFor(() => expect(input).toHaveValue('premium'))
+  await waitFor(() => expect(get).toHaveBeenLastCalledWith(filtered))
 })
 
 it('restores the user group filter from the page URL on load', async () => {

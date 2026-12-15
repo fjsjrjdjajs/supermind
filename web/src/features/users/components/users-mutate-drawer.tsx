@@ -141,25 +141,38 @@ export function UsersMutateDrawer({
     defaultValues: USER_FORM_DEFAULT_VALUES,
   })
 
-  // Load existing data when updating
+  const userId = currentRow?.id
+  const [loadedUserId, setLoadedUserId] = useState<number>()
+  const [reload, setReload] = useState(0)
+  const ready = open && (!isUpdate || loadedUserId === userId)
+
   useEffect(() => {
-    if (open && isUpdate && currentRow) {
-      // For update, fetch fresh data
-      getUser(currentRow.id)
-        .then((result) => {
-          if (result.success && result.data) {
-            loadedPermissions.current = result.data.admin_permissions
-            form.reset(transformUserToFormDefaults(result.data))
-          } else {
-            handleServerError(result, t('Failed to load'))
-          }
-        })
-        .catch((error) => handleServerError(error, t('Failed to load')))
-    } else if (open && !isUpdate) {
-      // For create, reset to defaults
-      form.reset(USER_FORM_DEFAULT_VALUES)
+    setLoadedUserId(undefined)
+    loadedPermissions.current = undefined
+    if (!open) return
+    form.reset(USER_FORM_DEFAULT_VALUES)
+    if (userId === undefined) return
+
+    // A previous row can finish loading after the drawer has been reopened.
+    let active = true
+    getUser(userId)
+      .then((result) => {
+        if (!active) return
+        if (!result.success || result.data?.id !== userId) {
+          handleServerError(result, t('Failed to load'))
+          return
+        }
+        loadedPermissions.current = result.data.admin_permissions
+        form.reset(transformUserToFormDefaults(result.data))
+        setLoadedUserId(userId)
+      })
+      .catch((error) => {
+        if (active) handleServerError(error, t('Failed to load'))
+      })
+    return () => {
+      active = false
     }
-  }, [open, isUpdate, currentRow, form, t])
+  }, [open, userId, reload, form, t])
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
@@ -171,6 +184,7 @@ export function UsersMutateDrawer({
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
 
   const onSubmit = async (data: UserFormValues) => {
+    if (!ready) return
     setIsSubmitting(true)
     try {
       const payload = transformFormDataToPayload(
@@ -248,18 +262,9 @@ export function UsersMutateDrawer({
     }
   }
 
-  const refreshUserData = async () => {
-    if (!currentRow) return
-    try {
-      const result = requireServerSuccess(await getUser(currentRow.id))
-      if (result.success && result.data) {
-        loadedPermissions.current = result.data.admin_permissions
-        form.reset(transformUserToFormDefaults(result.data))
-      }
-      triggerRefresh()
-    } catch (error) {
-      handleServerError(error, t('Failed to load'))
-    }
+  const refreshUserData = () => {
+    triggerRefresh()
+    setReload((count) => count + 1)
   }
 
   const submitLabel = isUpdate
@@ -293,6 +298,7 @@ export function UsersMutateDrawer({
           <Form {...form}>
             <form
               id='user-form'
+              inert={!ready || isSubmitting}
               onSubmit={form.handleSubmit(onSubmit)}
               className={sideDrawerFormClassName()}
             >
@@ -593,7 +599,11 @@ export function UsersMutateDrawer({
             <SheetClose render={<Button variant='outline' />}>
               {t('Close')}
             </SheetClose>
-            <Button form='user-form' type='submit' disabled={isSubmitting}>
+            <Button
+              form='user-form'
+              type='submit'
+              disabled={!ready || isSubmitting}
+            >
               {isSubmitting ? submitLabel.busy : submitLabel.idle}
             </Button>
           </SheetFooter>

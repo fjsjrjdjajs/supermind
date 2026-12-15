@@ -300,6 +300,7 @@ export function ModelMutateDrawer(props: {
                 <Form {...form}>
                   <form
                     id='model-form'
+                    inert={isSubmitting}
                     onSubmit={form.handleSubmit((values) =>
                       save.mutate(values)
                     )}

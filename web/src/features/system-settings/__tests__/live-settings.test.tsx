@@ -16,15 +16,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
+import { DashboardSection } from '../content/dashboard-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 
 test('saving a legal document immediately refreshes the settings, public flags and cached document', async () => {
   const client = new QueryClient()
@@ -118,13 +129,16 @@ test('a server refresh updates clean fields without losing another unsaved edit'
 
 test('edits made while saving remain in the form after the save completes', async () => {
   let resolveSave!: () => void
-  const save = vi.fn(
-    () => new Promise<void>((resolve) => (resolveSave = resolve))
-  )
+  const save = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockImplementationOnce(
+      () => new Promise<void>((resolve) => (resolveSave = resolve))
+    )
   const { result } = renderHook(() =>
     useSettingsForm({
       defaultValues: { name: 'old', footer: 'before' },
-      onSubmit: async (_data, _changed) => save(),
+      onSubmit: save,
     })
   )
   act(() =>
@@ -150,5 +164,168 @@ test('edits made while saving remain in the form after the save completes', asyn
   expect(result.current.form.getValues()).toEqual({
     name: 'saved',
     footer: 'typed while saving',
+  })
+  expect(result.current.isDirty).toBe(true)
+  expect(result.current.form.formState.dirtyFields).toEqual({ footer: true })
+  await act(async () => result.current.handleSubmit())
+  expect(save).toHaveBeenLastCalledWith(expect.anything(), {
+    footer: 'typed while saving',
+  })
+  expect(result.current.isDirty).toBe(false)
+})
+
+test('reset restores the submitted value after another edit to the same field', async () => {
+  let finish!: () => void
+  const { result } = renderHook(() =>
+    useSettingsForm({
+      defaultValues: { name: 'original' },
+      onSubmit: () => new Promise<void>((resolve) => (finish = resolve)),
+    })
+  )
+  act(() =>
+    result.current.form.setValue('name', 'submitted', { shouldDirty: true })
+  )
+  const pending = result.current.handleSubmit()
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  act(() =>
+    result.current.form.setValue('name', 'later', { shouldDirty: true })
+  )
+  await act(async () => {
+    finish()
+    await pending
+  })
+  expect(result.current.form.getValues('name')).toBe('later')
+  expect(result.current.isDirty).toBe(true)
+  act(() => result.current.handleReset())
+  expect(result.current.form.getValues('name')).toBe('submitted')
+  expect(result.current.isDirty).toBe(false)
+})
+
+test('dashboard draft survives a parent render and an external update', async () => {
+  const client = new QueryClient()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const view = (minutes: number) => (
+    <QueryClientProvider client={client}>
+      <DashboardSection
+        defaultValues={{
+          DataExportEnabled: true,
+          DataExportInterval: minutes,
+          DataExportDefaultTime: 'hour',
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(5))
+  const interval = screen.getByLabelText('Refresh interval (minutes)')
+  fireEvent.change(interval, { target: { value: '12' } })
+  rerender(view(5))
+  expect(interval).toHaveValue(12)
+  rerender(view(7))
+  expect(interval).toHaveValue(12)
+  const form = interval.closest('form')
+  if (!form) throw new Error('Missing dashboard form')
+  fireEvent.submit(form)
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'DataExportInterval',
+      value: 12,
+    })
+  )
+})
+
+test('refresh keeps only unsaved fields dirty and accepts the saved value later', () => {
+  const { result, rerender } = renderHook(
+    (defaults: { name: string; other: string }) => {
+      const form = useForm({ defaultValues: defaults })
+      useResetForm(form, defaults)
+      return {
+        form,
+        dirty: form.formState.isDirty,
+        fields: form.formState.dirtyFields,
+      }
+    },
+    { initialProps: { name: 'first', other: 'old' } }
+  )
+  act(() =>
+    result.current.form.setValue('name', 'draft', { shouldDirty: true })
+  )
+  rerender({ name: 'second', other: 'new' })
+  expect(result.current.form.getValues()).toEqual({
+    name: 'draft',
+    other: 'new',
+  })
+  expect(result.current.dirty).toBe(true)
+  expect(result.current.fields).toEqual({ name: true })
+  rerender({ name: 'draft', other: 'new' })
+  expect(result.current.dirty).toBe(false)
+  expect(result.current.fields).toEqual({})
+  rerender({ name: 'latest', other: 'new' })
+  expect(result.current.form.getValues('name')).toBe('latest')
+})
+
+test('worker credentials are cleared only after their own successful save and never cached', async () => {
+  const client = new QueryClient()
+  const options = { success: true, data: [{ key: 'WorkerUrl', value: '' }] }
+  client.setQueryData(['system-options'], options)
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({ data: { success: false, message: 'Save failed' } })
+    .mockImplementationOnce(async () => {
+      await pending
+      return { data: { success: true } } as never
+    })
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={client}>
+      <WorkerSettingsSection
+        defaultValues={{
+          WorkerUrl: '',
+          WorkerValidKey: '',
+          WorkerAllowHttpImageRequestEnabled: false,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const key = screen.getByLabelText('Worker Access Key')
+  const form = key.closest('form')
+  if (!form) throw new Error('Missing worker form')
+  fireEvent.change(key, { target: { value: ' first ' } })
+  fireEvent.submit(form)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(form).not.toHaveAttribute('inert'))
+  expect(key).toHaveValue(' first ')
+  fireEvent.submit(form)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+  fireEvent.change(key, { target: { value: ' later ' } })
+  await act(async () => {
+    release()
+    await pending
+  })
+  await waitFor(() => expect(form).not.toHaveAttribute('inert'))
+  expect(key).toHaveValue(' later ')
+  fireEvent.submit(form)
+  await waitFor(() => expect(key).toHaveValue(''))
+  expect(put.mock.calls.map(([, body]) => body)).toEqual([
+    { key: 'WorkerValidKey', value: 'first' },
+    { key: 'WorkerValidKey', value: 'first' },
+    { key: 'WorkerValidKey', value: 'later' },
+  ])
+  expect(client.getQueryData(['system-options'])).toEqual(options)
+  await act(async () => {
+    fireEvent.submit(form)
+  })
+  expect(put).toHaveBeenCalledTimes(3)
+  fireEvent.click(screen.getByRole('switch'))
+  fireEvent.submit(form)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(4))
+  expect(put).toHaveBeenLastCalledWith('/api/option/', {
+    key: 'WorkerAllowHttpImageRequestEnabled',
+    value: true,
   })
 })

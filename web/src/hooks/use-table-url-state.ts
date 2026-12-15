@@ -182,11 +182,16 @@ export function useTableUrlState(
     })
   }
 
-  const [globalFilter, setGlobalFilter] = useState<string | undefined>(() => {
-    if (!globalFilterEnabled) return undefined
-    const raw = (search as SearchRecord)[globalFilterKey]
-    return typeof raw === 'string' ? raw : ''
-  })
+  const rawFilter = search[globalFilterKey]
+  const filterText = typeof rawFilter === 'string' ? rawFilter : ''
+  const normalizedFilter = trimGlobal ? filterText.trim() : filterText
+  const urlFilter = globalFilterEnabled ? normalizedFilter : undefined
+  const [globalFilter, setGlobalFilter] = useState(urlFilter)
+
+  // Back and Forward can change the search without remounting the table.
+  useEffect(() => {
+    setGlobalFilter(urlFilter)
+  }, [urlFilter])
 
   const onGlobalFilterChange: OnChangeFn<string> | undefined =
     globalFilterEnabled

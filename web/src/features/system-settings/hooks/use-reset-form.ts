@@ -23,11 +23,13 @@ import type { DefaultValues, FieldValues, UseFormReturn } from 'react-hook-form'
  * Guards against naively resetting on every render by tracking the last
  * serialized snapshot of the defaults.
  */
-export function useResetForm<TFieldValues extends FieldValues>(
-  form: UseFormReturn<TFieldValues>,
+export function useResetForm<TFieldValues extends FieldValues, TOutput>(
+  form: UseFormReturn<TFieldValues, unknown, TOutput>,
   values: DefaultValues<TFieldValues> | undefined
 ) {
   const lastSerializedDefaults = useRef<string | null>(null)
+
+  const hasDraft = Object.keys(form.formState.dirtyFields).length > 0
 
   useEffect(() => {
     if (!values) return
@@ -37,7 +39,12 @@ export function useResetForm<TFieldValues extends FieldValues>(
       return
     }
 
-    form.reset(values)
     lastSerializedDefaults.current = serializedDefaults
-  }, [values, form])
+    form.reset(values, { keepDirtyValues: hasDraft })
+    if (hasDraft) {
+      // keepDirtyValues retains stale flags even after a successful save.
+      // Compare the merged values with the refreshed defaults.
+      form.reset(form.getValues(), { keepDefaultValues: true })
+    }
+  }, [values, form, hasDraft])
 }

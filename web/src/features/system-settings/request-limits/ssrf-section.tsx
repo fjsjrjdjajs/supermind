@@ -50,6 +50,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 // The server stores ports as strings so ranges such as "8000-9000" survive.
@@ -193,8 +194,9 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
 
   useEffect(() => {
     baselineRef.current = normalizeDefaults(defaultValues)
-    form.reset(buildFormDefaults(defaultValues))
-  }, [defaultValues, form])
+  }, [defaultValues])
+
+  useResetForm(form, formDefaults)
 
   const onSubmit = async (data: SSRFFormValues) => {
     const normalized = normalizeFormValues(data)

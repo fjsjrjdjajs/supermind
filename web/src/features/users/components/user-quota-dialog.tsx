@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -44,13 +44,21 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
+  const submitting = useRef(false)
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
-  const amountValue = Number.parseFloat(amount) || 0
-  const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
+  const amountValue = Number(amount)
+  const quotaValue = parseQuotaFromDollars(
+    mode === 'override' ? amountValue : Math.abs(amountValue)
+  )
+  const validAmount =
+    amount.trim() !== '' &&
+    Number.isFinite(amountValue) &&
+    Number.isSafeInteger(quotaValue) &&
+    (quotaValue !== 0 || (mode === 'override' && amountValue === 0))
 
   const getPreviewText = () => {
     const current = props.currentQuota
@@ -61,8 +69,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
       case 'subtract':
         return `${t('Current Balance')}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
       case 'override': {
-        const overrideQuota = parseQuotaFromDollars(amountValue)
-        return `${t('Current Balance')}: ${formatQuota(current)} → ${formatQuota(overrideQuota)}`
+        return `${t('Current Balance')}: ${formatQuota(current)} → ${formatQuota(val)}`
       }
       default:
         return ''
@@ -70,18 +77,16 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   }
 
   const handleConfirm = async () => {
-    if (!amount && mode !== 'override') return
-    if (quotaValue <= 0 && mode !== 'override') return
+    if (!validAmount || submitting.current) return
 
+    submitting.current = true
     setLoading(true)
     try {
-      const value =
-        mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
       const result = await adjustUserQuota({
         id: props.userId,
         action: 'add_quota',
         mode,
-        value: mode === 'override' ? value : Math.abs(value),
+        value: quotaValue,
       })
       if (result.success) {
         toast.success(t('Balance adjusted successfully'))
@@ -95,11 +100,13 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     } catch (e: unknown) {
       handleServerError(e, t('Failed to adjust balance'))
     } finally {
+      submitting.current = false
       setLoading(false)
     }
   }
 
   const handleCancel = () => {
+    if (submitting.current) return
     setAmount('')
     setMode('add')
     props.onOpenChange(false)
@@ -112,17 +119,19 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={(open) => {
+        if (!open) handleCancel()
+      }}
       title={t('Adjust Balance')}
       description={t('Select an operation mode and enter the amount')}
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button variant='outline' onClick={handleCancel}>
+          <Button variant='outline' onClick={handleCancel} disabled={loading}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={loading}>
+          <Button onClick={handleConfirm} disabled={loading || !validAmount}>
             {loading ? t('Processing...') : t('Confirm')}
           </Button>
         </>
@@ -137,6 +146,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
             {(['add', 'subtract', 'override'] as const).map((m) => (
               <Button
                 key={m}
+                disabled={loading}
                 type='button'
                 variant='outline'
                 size='sm'
@@ -167,9 +177,13 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
             min={mode === 'override' ? undefined : 0}
             placeholder={placeholder}
             value={amount}
+            disabled={loading}
             onChange={(e) => setAmount(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') handleConfirm()
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void handleConfirm()
+              }
             }}
           />
         </div>
