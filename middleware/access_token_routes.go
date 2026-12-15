@@ -78,6 +78,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/pay":                    accessTokenScopeRule("wallet:write"),
 	"POST /api/user/amount":                 accessTokenScopeRule("wallet:read"),
 	"POST /api/user/stripe/pay":             accessTokenScopeRule("wallet:write"),
+	"POST /api/user/platega/pay":            accessTokenScopeRule("wallet:write"),
+	"POST /api/user/platega/check":          accessTokenScopeRule("wallet:write"),
 	"POST /api/user/stripe/amount":          accessTokenScopeRule("wallet:read"),
 	"POST /api/user/creem/pay":              accessTokenScopeRule("wallet:write"),
 	"POST /api/user/waffo/amount":           accessTokenScopeRule("wallet:read"),
@@ -134,6 +136,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: /api/option
 	"GET /api/option/":                                           accessTokenScopeRule("option:read"),
 	"GET /api/option/request_policy":                             accessTokenScopeRule("option:read"),
+	"GET /api/option/platega":                                    accessTokenScopeRule("option:read"),
+	"POST /api/option/platega":                                   accessTokenScopeRule("option:write"),
 	"PATCH /api/option/request_policy":                           accessTokenScopeRule("option:write"),
 	"PUT /api/option/":                                           accessTokenScopeRule("option:write"),
 	"GET /api/option/model_pricing":                              accessTokenScopeRule("option:read"),

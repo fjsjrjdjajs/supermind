@@ -66,6 +66,13 @@ func TestMigrationMatrix(t *testing.T) {
 			initCol()
 			t.Cleanup(func() { _ = closeDB(DB) })
 			require.NoError(t, migrateDB())
+			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
+			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
+			legacyTopUp := TopUp{TradeNo: "legacy-platega-migration", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending, Amount: 15}
+			require.NoError(t, DB.Where("trade_no = ?", legacyTopUp.TradeNo).Delete(&TopUp{}).Error)
+			require.NoError(t, DB.Create(&legacyTopUp).Error)
+			t.Cleanup(func() { require.NoError(t, DB.Delete(&legacyTopUp).Error) })
+			require.NoError(t, DB.Migrator().DropTable(&PlategaAdjustment{}, &PlategaOrder{}))
 			setup := Setup{InitializedAt: 123}
 			require.NoError(t, DB.Create(&setup).Error)
 			plan := SubscriptionPlan{Title: "legacy", PriceAmount: 12.345678}
@@ -101,6 +108,9 @@ func TestMigrationMatrix(t *testing.T) {
 			legacyTask := Task{TaskID: "legacy-task", Group: "default", UserId: 1}
 			require.NoError(t, DB.Create(&legacyTask).Error)
 			require.NoError(t, migrateDB())
+			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
+			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
+			require.Equal(t, &legacyTopUp, GetTopUpByTradeNo(legacyTopUp.TradeNo))
 			var saved Setup
 			require.NoError(t, DB.First(&saved, setup.ID).Error)
 			require.Equal(t, int64(123), saved.InitializedAt)

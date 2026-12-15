@@ -119,6 +119,7 @@ export interface WaffoPayMethod {
  * Topup configuration information
  */
 export interface TopupInfo {
+  platega?: { rate: string; minimum: number; maximum: number }
   /** Whether online topup is enabled */
   enable_online_topup: boolean
   /** Whether Stripe topup is enabled */
@@ -240,12 +241,21 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus =
+  | 'success'
+  | 'pending'
+  | 'expired'
+  | 'failed'
+  | 'disputed'
+  | 'partially_refunded'
+  | 'refunded'
+  | 'refund_review'
 
 /**
  * Topup billing record
  */
 export interface TopupRecord {
+  payment_provider?: string
   /** Record ID */
   id: number
   /** User ID */

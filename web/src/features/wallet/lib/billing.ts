@@ -41,6 +41,11 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
     variant: 'warning',
     label: 'Pending',
   },
+  failed: { variant: 'danger', label: 'Failed' },
+  disputed: { variant: 'warning', label: 'Disputed' },
+  partially_refunded: { variant: 'warning', label: 'Partially refunded' },
+  refunded: { variant: 'warning', label: 'Refunded' },
+  refund_review: { variant: 'danger', label: 'Refund needs review' },
   expired: {
     variant: 'danger',
     label: 'Expired',
@@ -58,6 +63,7 @@ export function getStatusConfig(status: TopupStatus): StatusConfig {
  * Payment method display names
  */
 export const PAYMENT_METHOD_NAMES: Record<string, string> = {
+  platega: 'Platega',
   stripe: 'Stripe',
   alipay: 'Alipay',
   wxpay: 'WeChat Pay',

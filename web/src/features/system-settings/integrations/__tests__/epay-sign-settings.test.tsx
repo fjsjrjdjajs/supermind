@@ -193,3 +193,42 @@ describe('Epay signature type', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 })
+
+it('saves Platega separately without copying a stored secret into the form', async () => {
+  const user = await openEpayTab()
+  const settings = {
+    enabled: false,
+    configured: true,
+    merchant_id: '11111111-2222-4333-8444-555555555555',
+    rate: '100',
+    minimum: 50,
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: settings },
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { ...settings, enabled: true } },
+  })
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  const key = await screen.findByLabelText('Platega API key')
+  expect(key).toHaveValue('')
+  expect(screen.getByLabelText('Callback URL')).toHaveValue(
+    `${window.location.origin}/api/platega/webhook`
+  )
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Platega wallet payments' })
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Save Platega settings' })
+  )
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/option/platega', {
+      merchant_id: settings.merchant_id,
+      secret: '',
+      enabled: true,
+      rate: '100',
+      minimum: 50,
+    })
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+})
