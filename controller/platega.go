@@ -101,6 +101,14 @@ func (cfg plategaConfig) ready() bool {
 }
 
 func GetPlatega(c *gin.Context) {
+	if c.Query("view") == "rates" {
+		common.ApiSuccess(c, plategaRates.read(c.Request.Context(), time.Now()))
+		return
+	}
+	writePlategaSettings(c)
+}
+
+func writePlategaSettings(c *gin.Context) {
 	cfg := plategaSettings()
 	q := storedPlategaQuote()
 	common.ApiSuccess(c, gin.H{
@@ -162,7 +170,7 @@ func SavePlatega(c *gin.Context) {
 		common.ApiErrorT(c, "Failed to save Platega settings")
 		return
 	}
-	GetPlatega(c)
+	writePlategaSettings(c)
 }
 
 var plategaHTTP = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

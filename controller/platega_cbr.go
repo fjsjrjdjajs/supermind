@@ -80,25 +80,8 @@ func decodePlategaCBR(raw []byte, now time.Time) (plategaCBRQuote, error) {
 			Value   string `xml:"Value"`
 		} `xml:"Valute"`
 	}
-	dec := xml.NewDecoder(bytes.NewReader(raw))
-	dec.CharsetReader = func(name string, r io.Reader) (io.Reader, error) {
-		if !strings.EqualFold(name, "windows-1251") {
-			return nil, errCBR
-		}
-		return charmap.Windows1251.NewDecoder().Reader(r), nil
-	}
-	if err := dec.Decode(&table); err != nil {
-		return plategaCBRQuote{}, errCBR
-	}
-	for {
-		token, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
-		data, ok := token.(xml.CharData)
-		if err != nil || !ok || len(bytes.TrimSpace(data)) != 0 {
-			return plategaCBRQuote{}, errCBR
-		}
+	if err := decodeCBRXML(raw, &table); err != nil {
+		return plategaCBRQuote{}, err
 	}
 	date, err := time.ParseInLocation("02.01.2006", table.Date, cbrMoscow)
 	if err != nil {
@@ -109,15 +92,13 @@ func decodePlategaCBR(raw []byte, now time.Time) (plategaCBRQuote, error) {
 		if row.Code != "USD" {
 			continue
 		}
-		value := strings.Replace(row.Value, ",", ".", 1)
-		if q.Rate != "" || row.Nominal <= 0 || !plategaRate.MatchString(value) {
+		if q.Rate != "" {
 			return plategaCBRQuote{}, errCBR
 		}
-		amount, err := decimal.NewFromString(value)
+		q.Rate, err = cbrUnitRate(row.Value, row.Nominal)
 		if err != nil {
-			return plategaCBRQuote{}, errCBR
+			return plategaCBRQuote{}, err
 		}
-		q.Rate = amount.DivRound(decimal.NewFromInt(row.Nominal), 6).String()
 	}
 	if !q.valid(now) {
 		return plategaCBRQuote{}, errCBR
@@ -128,22 +109,9 @@ func decodePlategaCBR(raw []byte, now time.Time) (plategaCBRQuote, error) {
 func fetchPlategaCBR(ctx context.Context, now time.Time) (plategaCBRQuote, error) {
 	// Ask for today's effective rate, not a rate announced for tomorrow.
 	endpoint := "https://www.cbr.ru/scripts/XML_daily.asp?date_req=" + now.In(cbrMoscow).Format("02/01/2006")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	raw, err := fetchCBRXML(ctx, endpoint)
 	if err != nil {
 		return plategaCBRQuote{}, err
-	}
-	res, err := cbrClient.Do(req)
-	if err != nil {
-		return plategaCBRQuote{}, errCBR
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return plategaCBRQuote{}, errCBR
-	}
-	const limit = 256 << 10
-	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || len(raw) > limit {
-		return plategaCBRQuote{}, errCBR
 	}
 	return decodePlategaCBR(raw, now)
 }
@@ -169,4 +137,65 @@ func refreshPlategaCBR(ctx context.Context) error {
 		return err
 	}
 	return model.UpdateOption(plategaCBROption, string(raw))
+}
+
+func decodeCBRXML(raw []byte, table any) error {
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.CharsetReader = func(name string, r io.Reader) (io.Reader, error) {
+		if !strings.EqualFold(name, "windows-1251") {
+			return nil, errCBR
+		}
+		return charmap.Windows1251.NewDecoder().Reader(r), nil
+	}
+	if err := dec.Decode(table); err != nil {
+		return errCBR
+	}
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		data, ok := token.(xml.CharData)
+		if err != nil || !ok || len(bytes.TrimSpace(data)) != 0 {
+			return errCBR
+		}
+	}
+	return nil
+}
+
+func cbrUnitRate(value string, nominal int64) (string, error) {
+	value = strings.Replace(value, ",", ".", 1)
+	if nominal <= 0 || !plategaRate.MatchString(value) {
+		return "", errCBR
+	}
+	amount, err := decimal.NewFromString(value)
+	if err != nil {
+		return "", errCBR
+	}
+	rate := amount.DivRound(decimal.NewFromInt(nominal), 6)
+	if !rate.IsPositive() {
+		return "", errCBR
+	}
+	return rate.String(), nil
+}
+
+func fetchCBRXML(ctx context.Context, endpoint string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := cbrClient.Do(req)
+	if err != nil {
+		return nil, errCBR
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return nil, errCBR
+	}
+	const limit = 256 << 10
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(raw) > limit {
+		return nil, errCBR
+	}
+	return raw, nil
 }
