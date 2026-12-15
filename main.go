@@ -285,6 +285,11 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
+	// A failed request can finish before its asynchronous refund commits.
+	// Share the HTTP shutdown deadline so a blocked database cannot extend it.
+	if err := service.WaitPendingRefundsContext(ctx); err != nil {
+		common.SysError(common.LogText("timed out waiting for pending refunds: %v", err))
+	}
 	// Flush dashboard data to the database so a restart does not lose pending updates (issue #5679).
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()

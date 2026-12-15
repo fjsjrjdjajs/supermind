@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -988,6 +989,44 @@ func TestRecalculate_Subscription_NegativeDelta(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
+}
+
+type blockingRefundFunding struct {
+	WalletFunding
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (f *blockingRefundFunding) Refund() error {
+	f.calls.Add(1)
+	<-f.release
+	return nil
+}
+
+func TestWaitPendingRefundsContext(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	funding := &blockingRefundFunding{release: make(chan struct{})}
+	session := &BillingSession{
+		relayInfo:     &relaycommon.RelayInfo{IsPlayground: true},
+		funding:       funding,
+		tokenConsumed: 1,
+	}
+	session.Refund(c)
+	session.Refund(c)
+
+	// Cancelling a wait must leave the refund running and visible to later waiters.
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.ErrorIs(t, WaitPendingRefundsContext(cancelled), context.Canceled)
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	assert.ErrorIs(t, WaitPendingRefundsContext(expired), context.DeadlineExceeded)
+	close(funding.release)
+	ctx, done := context.WithTimeout(t.Context(), 5*time.Second)
+	defer done()
+	require.NoError(t, WaitPendingRefundsContext(ctx))
+	WaitPendingRefunds()
+	assert.Equal(t, int32(1), funding.calls.Load())
 }
 
 // A subscription reserves only the prompt estimate, so settlement must collect

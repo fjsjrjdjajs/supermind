@@ -29,11 +29,9 @@ export function isApiKeyExpired(expiredTime: number, now: number): boolean {
 }
 
 /**
- * The status a key has for the server at `now` (ms). The server stores
- * Expired or Exhausted only when a request meets such a key, and never with
- * Redis on, so the list can report Enabled for a key the server already
- * refuses. The checks and their order follow `ValidateUserToken` in
- * `model/token.go`.
+ * The server derives exhaustion from the remaining limit and may only
+ * persist expiry when a request uses an expired key without Redis.
+ * Match the order of checks in ValidateUserToken, including legacy statuses.
  */
 export function getEffectiveApiKeyStatus(
   apiKey: ApiKeyState,
