@@ -235,7 +235,7 @@ export function BillingHistoryDialog({
                           <div className='text-sm font-semibold'>
                             {formatAmount(record.amount, {
                               digitsLarge: 2,
-                              digitsSmall: 2,
+                              digitsSmall: platega ? 4 : 2,
                               abbreviate: false,
                             })}
                           </div>

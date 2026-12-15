@@ -29,6 +29,43 @@ import type { PaymentMethod, PresetAmount, TopupInfo } from '../types'
 // Payment Processing Functions
 // ============================================================================
 
+// Keep decimal settings exact, including non-integer quota units per USD.
+function decimalRatio(value: string) {
+  const [mantissa, exponent = '0'] = value.split('e')
+  const [whole, fraction = ''] = mantissa.split('.')
+  const scale = fraction.length - Number(exponent)
+  return {
+    numerator:
+      BigInt(`${whole}${fraction}`) * 10n ** BigInt(Math.max(-scale, 0)),
+    denominator: 10n ** BigInt(Math.max(scale, 0)),
+  }
+}
+
+// Match plategaConfig.quota before formatting. The server rounds to whole
+// wallet units first, which can move the displayed value across a cent.
+export function estimatePlategaQuota(
+  rubles: number,
+  rate: string,
+  quotaPerUnit: number
+): number | null {
+  if (
+    !Number.isSafeInteger(rubles) ||
+    rubles <= 0 ||
+    !/^\d{1,6}(\.\d{1,6})?$/.test(rate) ||
+    Number(rate) <= 0 ||
+    !Number.isFinite(quotaPerUnit) ||
+    quotaPerUnit <= 0
+  ) {
+    return null
+  }
+  const units = decimalRatio(String(quotaPerUnit))
+  const price = decimalRatio(rate)
+  const numerator = BigInt(rubles) * units.numerator * price.denominator
+  const denominator = units.denominator * price.numerator
+  const quota = Number((numerator + denominator / 2n) / denominator)
+  return Number.isSafeInteger(quota) && quota > 0 ? quota : null
+}
+
 /**
  * Payment endpoints answer errors as {"message": "error", "data": text}. When
  * the response also carries a message_key, this is its translation; callers

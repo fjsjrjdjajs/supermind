@@ -119,6 +119,10 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			pay := gin.H{"request_id": uuid.NewString(), "rate": "100", "rubles": 49}
 			request(RequestPlategaPay, pay, user.Id, false)
 			pay["rubles"] = 500
+			pay["rate"] = "95"
+			request(RequestPlategaPay, pay, user.Id, false)
+			require.Zero(t, attempts, "a stale quote must not create a checkout")
+			pay["rate"] = "100"
 			request(RequestPlategaPay, pay, user.Id, false)
 			request(RequestPlategaPay, pay, user.Id, true)
 			request(RequestPlategaPay, pay, user.Id, true)
@@ -300,4 +304,37 @@ func TestPlategaHTTPResponses(t *testing.T) {
 			require.Equal(t, 1, calls)
 		})
 	}
+}
+
+func TestPlategaWalletConversion(t *testing.T) {
+	previous := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = previous })
+	common.QuotaPerUnit = 500000
+	for _, tc := range []struct {
+		rubles int64
+		rate   string
+		quota  int
+	}{
+		{500, "100", 2500000},
+		{500, "95", 2631579},
+		{1000, "90", 5555556},
+		{500, "92.50", 2702703},
+		{10, "95", 52632},
+		{2059, "80.07", 12857500},
+		{1, "64", 7813}, // Exact half of one quota unit rounds up.
+		{1000000, "100", 5000000000},
+	} {
+		cfg := plategaConfig{Rate: tc.rate, Minimum: 1}
+		quota, err := cfg.quota(tc.rubles)
+		require.NoError(t, err)
+		assert.Equal(t, tc.quota, quota, "%d RUB at %s RUB/USD", tc.rubles, tc.rate)
+	}
+	cfg := plategaConfig{Rate: "0.000001", Minimum: 1}
+	_, err := cfg.quota(plategaMaxRUB)
+	require.Error(t, err)
+	common.QuotaPerUnit = 100
+	cfg.Rate = "95"
+	quota, err := cfg.quota(500)
+	require.NoError(t, err)
+	require.Equal(t, 526, quota)
 }
