@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -86,12 +87,41 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	return tokenErr
 }
 
-// pendingRefunds counts the refunds Refund has started and not finished.
-var pendingRefunds sync.WaitGroup
+// A waiter shares the notification channel for the current group of refunds.
+// Allocate it only when shutdown or a test needs to wait.
+var pendingRefunds struct {
+	mu      sync.Mutex
+	count   int
+	drained chan struct{}
+}
 
-// WaitPendingRefunds blocks until every refund that Refund started in the background has finished.
+// WaitPendingRefunds waits without a deadline for all registered refunds.
 func WaitPendingRefunds() {
-	pendingRefunds.Wait()
+	_ = WaitPendingRefundsContext(context.Background())
+}
+
+// WaitPendingRefundsContext waits for outstanding refunds without cancelling
+// the database writes if the caller runs out of time.
+func WaitPendingRefundsContext(ctx context.Context) error {
+	for {
+		pendingRefunds.mu.Lock()
+		if pendingRefunds.count == 0 {
+			pendingRefunds.mu.Unlock()
+			return nil
+		}
+		if pendingRefunds.drained == nil {
+			pendingRefunds.drained = make(chan struct{})
+		}
+		drained := pendingRefunds.drained
+		pendingRefunds.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-drained:
+			// A new refund may have started before this waiter resumed.
+		}
+	}
 }
 
 // Refund asynchronously releases all reservations. Repeated calls are safe.
@@ -102,15 +132,6 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		return
 	}
 	s.refunded = true
-	s.mu.Unlock()
-
-	logger.LogInfo(c, common.LogText("user %d request failed, refunding the pre-consumed quota (token_quota=%s, funding=%s)",
-		s.relayInfo.UserId,
-		logger.FormatQuota(s.tokenConsumed),
-		s.funding.Source(),
-	))
-
-	// Capture the values the refund goroutine needs.
 	tokenId := s.relayInfo.TokenId
 	tokenKey := s.relayInfo.TokenKey
 	isPlayground := s.relayInfo.IsPlayground
@@ -120,9 +141,27 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	subscriptionQuotaPeriod := s.relayInfo.SubscriptionQuotaPeriod
 	funding := s.funding
 
-	pendingRefunds.Add(1)
+	pendingRefunds.mu.Lock()
+	pendingRefunds.count++
+	pendingRefunds.mu.Unlock()
+	s.mu.Unlock()
+
+	logger.LogInfo(c, common.LogText("user %d request failed, refunding the pre-consumed quota (token_quota=%s, funding=%s)",
+		s.relayInfo.UserId,
+		logger.FormatQuota(tokenConsumed),
+		funding.Source(),
+	))
+
 	gopool.Go(func() {
-		defer pendingRefunds.Done()
+		defer func() {
+			pendingRefunds.mu.Lock()
+			defer pendingRefunds.mu.Unlock()
+			pendingRefunds.count--
+			if pendingRefunds.count == 0 && pendingRefunds.drained != nil {
+				close(pendingRefunds.drained)
+				pendingRefunds.drained = nil
+			}
+		}()
 		// 1. Refund the funding source.
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))

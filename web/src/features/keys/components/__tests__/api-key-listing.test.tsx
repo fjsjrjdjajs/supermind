@@ -438,8 +438,7 @@ it('keeps expired status when the server refuses reactivation', async () => {
   expect(post).not.toHaveBeenCalled()
 })
 
-// The server stores Expired or Exhausted only when a request meets the key, so
-// the list receives such keys as Enabled.
+// The list can receive an enabled key that has expired or has no quota left.
 const HOUR_SECONDS = 3600
 const anHourAgo = () => Math.floor(Date.now() / 1000) - HOUR_SECONDS
 

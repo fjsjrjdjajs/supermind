@@ -129,12 +129,9 @@ func IsTokenStatus(status int) bool {
 	return false
 }
 
-// whereTokenStatus keeps the tokens whose status at now (seconds) is status,
-// as ValidateUserToken finds it: the stored status says Enabled until a
-// request meets an expired or exhausted token, and never changes with Redis
-// on, so an enabled token past its expiry counts as Expired, and one with no
-// quota left as Exhausted. Expiry is checked first, as ValidateUserToken
-// does. A status of 0 keeps every token.
+// whereTokenStatus applies expiry before quota, just like ValidateUserToken.
+// An enabled token can be expired or temporarily out of quota. Include
+// legacy stored statuses as well. A status of 0 keeps every token.
 func whereTokenStatus(query *gorm.DB, status int, now int64) *gorm.DB {
 	const notExpired = "(expired_time = -1 OR expired_time >= ?)"
 	const hasQuota = "(unlimited_quota = ? OR remain_quota > 0)"
@@ -282,13 +279,8 @@ func ValidateUserToken(key string) (token *Token, err error) {
 			return token, ErrTokenInvalid
 		}
 		if !token.UnlimitedQuota && token.RemainQuota <= 0 {
-			if !common.RedisEnabled {
-				token.Status = common.TokenStatusExhausted
-				err := token.SelectUpdate()
-				if err != nil {
-					common.SysLog(common.LogText("failed to update token status%s", err.Error()))
-				}
-			}
+			// An in-flight request may have reserved the last unit. Persisting
+			// exhaustion here would keep the key blocked even after a refund.
 			return token, ErrTokenInvalid
 		}
 		return token, nil

@@ -73,6 +73,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Logf("database version: %s", version)
 			t.Run("refund_rollback_and_retry", testSubscriptionRefundRollback)
 			t.Run("quota_rows", testQuotaAdjustmentRows)
+			t.Run("token_status_after_refund", testTokenStatusAfterRefund)
 			t.Run("subscription_settle_overuse", testSubscriptionSettleOveruse)
 			t.Run("subscription_expiry", testSubscriptionExpiry)
 			t.Run("subscription_refund_after_reset", testSubscriptionRefundAfterReset)
@@ -87,6 +88,60 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 					testQuotaWriteBoundaries(t)
 				})
 			}
+		})
+	}
+}
+
+func testTokenStatusAfterRefund(t *testing.T) {
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previousRedis })
+
+	const amount = 5000
+	token := createReserveTestToken(t, amount)
+	reserved, err := TryReserveTokenQuota(token.Id, token.Key, amount, false)
+	require.NoError(t, err)
+	require.True(t, reserved)
+
+	// Another request arrives while the first one holds the entire balance.
+	_, err = ValidateUserToken(token.Key)
+	require.ErrorIs(t, err, ErrTokenInvalid)
+	held, err := GetTokenById(token.Id)
+	require.NoError(t, err)
+	assert.Zero(t, held.RemainQuota)
+	assert.Equal(t, common.TokenStatusEnabled, held.Status)
+
+	require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, amount))
+	for range 2 {
+		restored, err := ValidateUserToken(token.Key)
+		require.NoError(t, err)
+		assert.Equal(t, amount, restored.RemainQuota)
+		assert.Zero(t, restored.UsedQuota)
+		assert.Equal(t, common.TokenStatusEnabled, restored.Status)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		status, want int
+		expiry       int64
+	}{
+		{"disabled", common.TokenStatusDisabled, common.TokenStatusDisabled, -1},
+		{"expired", common.TokenStatusEnabled, common.TokenStatusExpired, common.GetTimestamp() - 1},
+		{"stored_exhausted", common.TokenStatusExhausted, common.TokenStatusExhausted, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := createReserveTestToken(t, amount)
+			reserved, err := TryReserveTokenQuota(token.Id, token.Key, amount, false)
+			require.NoError(t, err)
+			require.True(t, reserved)
+			require.NoError(t, DB.Model(&token).Updates(map[string]any{"status": tc.status, "expired_time": tc.expiry}).Error)
+			require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, amount))
+			_, err = ValidateUserToken(token.Key)
+			require.ErrorIs(t, err, ErrTokenInvalid)
+			restored, err := GetTokenById(token.Id)
+			require.NoError(t, err)
+			assert.Equal(t, amount, restored.RemainQuota)
+			assert.Equal(t, tc.want, restored.Status)
 		})
 	}
 }

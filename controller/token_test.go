@@ -1078,9 +1078,8 @@ func verifyAPITokenAudit(t *testing.T) {
 	})
 }
 
-// The status filter of the token list matches a token as the relay finds it
-// now: the stored status stays Enabled until a request meets an expired or
-// exhausted token, so the list must not page by the stored value alone.
+// An enabled key may be expired or out of quota. The list filter must
+// combine those cases with stored statuses before applying pagination.
 func TestTokenListFiltersByStatusAsTheRelayFindsIt(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
