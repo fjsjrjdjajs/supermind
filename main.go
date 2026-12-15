@@ -47,6 +47,13 @@ var buildFS embed.FS
 var indexPage []byte
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "wallet" {
+		if err := walletCommand(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(jsplugin.RunCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -62,6 +69,13 @@ func main() {
 		return
 	}
 
+	var outstanding int64
+	if err := model.UnresolvedWalletReservations().Count(&outstanding).Error; err != nil {
+		common.FatalLog(common.LogText("wallet ledger unavailable: %s", err.Error()))
+		return
+	} else if outstanding > 0 {
+		common.SysLog(common.LogText("%d wallet reservations active or awaiting reconciliation. Inspect with wallet --action=list. Do not resolve active requests.", outstanding))
+	}
 	common.SysLog(common.LogText("SuperMind started"))
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)

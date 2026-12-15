@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +56,7 @@ func TestMain(m *testing.M) {
 	if err := db.AutoMigrate(
 		&model.Task{},
 		&model.User{},
+		&model.WalletReservation{},
 		&model.Token{},
 		&model.Log{},
 		&model.Channel{},
@@ -1648,4 +1651,112 @@ func TestSubscriptionReservationGrowthRequiresOriginalActivePeriod(t *testing.T)
 			assert.Equal(t, 100, getTokenRemainQuota(t, tokenID))
 		})
 	}
+}
+
+// Lose both the server's acknowledgement of an actual commit and the
+// immediate attempt to read it back. Ordinary reads resume on reconnect.
+type disconnectedWalletPool struct {
+	*sql.DB
+	disconnected *atomic.Bool
+}
+type disconnectedWalletTx struct {
+	*sql.Tx
+	disconnected *atomic.Bool
+}
+
+func (p disconnectedWalletPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := p.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &disconnectedWalletTx{tx, p.disconnected}, nil
+}
+
+func (p disconnectedWalletPool) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	if !p.disconnected.Load() {
+		return p.DB.QueryContext(ctx, q, args...)
+	}
+	return nil, errors.New("connection lost")
+}
+
+func (tx disconnectedWalletTx) Commit() error {
+	if err := tx.Tx.Commit(); err != nil {
+		return err
+	}
+	tx.disconnected.Store(true)
+	return errors.New("commit acknowledgement lost")
+}
+
+func TestWalletFirstTopUpLostCommit(t *testing.T) {
+	for index, refund := range []bool{false, true} {
+		t.Run(fmt.Sprintf("refund=%t", refund), func(t *testing.T) {
+			truncate(t)
+			uid := 2940 + index
+			seedUser(t, uid, 100)
+			seedToken(t, uid, uid, fmt.Sprintf("lost-%d", uid), 100)
+			info := &relaycommon.RelayInfo{UserId: uid, TokenId: uid, TokenKey: fmt.Sprintf("lost-%d", uid), ForcePreConsume: true}
+			info.UserSetting.BillingPreference = "wallet_only"
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/realtime", nil)
+			require.Nil(t, PreConsumeBilling(c, 0, info))
+			db := model.DB
+			pool, err := db.DB()
+			require.NoError(t, err)
+			broken := db.WithContext(context.Background())
+			broken.Statement.ConnPool = disconnectedWalletPool{pool, new(atomic.Bool)}
+			model.DB = broken
+			t.Cleanup(func() { model.DB = db })
+			err = info.Billing.Reserve(30)
+			model.DB = db
+			require.Error(t, err)
+			assert.Equal(t, 70, getUserQuota(t, uid))
+			require.Error(t, info.Billing.Reserve(30))
+			assert.True(t, info.Billing.NeedsRefund())
+			want := 80
+			if refund {
+				info.Billing.Refund(c)
+				WaitPendingRefunds()
+				want = 100
+			} else {
+				require.NoError(t, info.Billing.Settle(20))
+			}
+			assert.Equal(t, want, getUserQuota(t, uid))
+			assert.Equal(t, want, getTokenRemainQuota(t, uid))
+			assert.Equal(t, 100-want, getTokenUsedQuota(t, uid))
+			var holds []model.WalletReservation
+			require.NoError(t, db.Where("request_id = ?", info.RequestId).Find(&holds).Error)
+			require.Len(t, holds, 1)
+			assert.NotEqual(t, model.WalletPending, holds[0].State)
+		})
+	}
+}
+
+func TestTaskReservationLostCommitStopsBeforeSubmission(t *testing.T) {
+	truncate(t)
+	const uid = 2942
+	seedUser(t, uid, 100)
+	seedToken(t, uid, uid, "first-commit", 100)
+	info := &relaycommon.RelayInfo{UserId: uid, TokenId: uid, TokenKey: "first-commit", ForcePreConsume: true}
+	info.UserSetting.BillingPreference = "wallet_only"
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/tasks", nil)
+	db := model.DB
+	pool, err := db.DB()
+	require.NoError(t, err)
+	broken := db.WithContext(context.Background())
+	broken.Statement.ConnPool = disconnectedWalletPool{pool, new(atomic.Bool)}
+	model.DB = broken
+	t.Cleanup(func() { model.DB = db })
+	apiErr := PreConsumeBilling(c, 30, info)
+	model.DB = db
+	require.ErrorIs(t, apiErr, model.ErrWalletUncertain)
+	taskErr := TaskErrorFromAPIError(apiErr)
+	require.NotNil(t, taskErr)
+	assert.True(t, taskErr.LocalError)
+	assert.True(t, taskErr.NoRetry)
+	assert.Equal(t, 70, getUserQuota(t, uid))
+	assert.Equal(t, 70, getTokenRemainQuota(t, uid))
+	var pending int64
+	require.NoError(t, model.UnresolvedWalletReservations().Where("request_id = ?", info.RequestId).Count(&pending).Error)
+	assert.Equal(t, int64(1), pending)
 }

@@ -324,16 +324,21 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		}, map[string]int{"quota": common.QuotaFromDecimal(q)}))
 	}
 
-	if !summary.hasBillableUsage() {
+	// A pricing expression can impose a minimum even with zero ordinary tokens.
+	billable := summary.Quota > 0 || summary.hasBillableUsage()
+	if !billable {
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
-	} else {
+	} else if walletReservation(relayInfo) == nil {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
 		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
 
-	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
+	if err := settleBilling(ctx, relayInfo, summary.Quota, billable); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+		if walletReservation(relayInfo) != nil {
+			return
+		}
 	}
 
 	logModel := summary.ModelName
@@ -393,7 +398,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 
 	attachQuotaSaturation(ctx, relayInfo, other)
 
-	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{
+	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{Wallet: walletReservation(relayInfo),
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     summary.PromptTokens,
 		CompletionTokens: summary.CompletionTokens,

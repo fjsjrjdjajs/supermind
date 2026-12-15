@@ -13,6 +13,7 @@ import (
 	"github.com/SuperMind/supermind/common"
 	taskdto "github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/logger"
+	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 )
@@ -207,7 +208,11 @@ func TaskErrorFromAPIError(apiErr *types.SuperMindError) *taskdto.TaskError {
 	if apiErr == nil {
 		return nil
 	}
+	// A retry after an ambiguous commit could create a second hold.
+	uncertain := errors.Is(apiErr, model.ErrWalletUncertain)
 	return &taskdto.TaskError{
+		NoRetry:    uncertain,
+		LocalError: uncertain,
 		Code:       string(apiErr.GetErrorCode()),
 		Message:    apiErr.Err.Error(),
 		StatusCode: apiErr.StatusCode,

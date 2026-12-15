@@ -506,6 +506,7 @@ func taskSubmissionRelayInfo(billing relaycommon.BillingSettler) *relaycommon.Re
 // drops them on cleanup. It logs the engine version so database verification
 // runs leave a record.
 func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.DatabaseType) {
+	models = append(models, &model.WalletReservation{})
 	t.Helper()
 	dialect := common.DatabaseType(os.Getenv("TEST_TASK_DB_DIALECT"))
 	var driver gorm.Dialector
@@ -647,6 +648,12 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 			assert.Equal(t, initial-want, updated.Quota, "terminal settlement is idempotent")
 		})
 	}
+}
+
+func TestTaskRetryStopsOnUncertainWallet(t *testing.T) {
+	c := taskSubmissionTestContext()
+	decision := decideTaskRetry(c, &dto.TaskError{Error: model.ErrWalletUncertain, StatusCode: http.StatusInternalServerError, LocalError: true, NoRetry: true}, 3)
+	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decision)
 }
 
 func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {

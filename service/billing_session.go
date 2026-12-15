@@ -32,6 +32,8 @@ import (
 type BillingSession struct {
 	relayInfo        *relaycommon.RelayInfo
 	funding          FundingSource
+	wallet           *model.WalletReservation
+	walletUncertain  bool
 	preConsumedQuota int    // Quota actually reserved; may be zero for trusted requests.
 	tokenConsumed    int    // Quota deducted from the API token.
 	extraReserved    int    // Additional quota reserved before submission; subscription refunds must reverse it separately.
@@ -44,12 +46,35 @@ type BillingSession struct {
 }
 
 // Settle adjusts the reservation to match actual usage.
-// The funding source and token quota are updated separately. If the token adjustment fails after
-// funding commits, fundingSettled prevents Refund from reversing the committed charge.
 func (s *BillingSession) Settle(actualQuota int) error {
+	return s.settle(actualQuota, true, nil, nil)
+}
+
+func (s *BillingSession) settle(actualQuota int, count bool, task *model.Task, omit []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.refunded {
+		return model.ErrWalletConflict
+	}
 	if s.settled {
+		if s.wallet != nil && (s.wallet.Actual != actualQuota || task != nil) {
+			return model.ErrWalletConflict
+		}
+		return nil
+	}
+	if s.wallet != nil {
+		out := model.WalletOutcome{Actual: actualQuota, CountRequest: count, ChannelID: s.relayInfo.GetChannelID(), Task: task, OmitColumns: omit}
+		err := s.wallet.Finish(out, s.relayInfo.TokenKey)
+		if err != nil {
+			// A delivered response must not trigger a speculative refund.
+			// A failed task INSERT is still refundable, guarded by the same CAS.
+			if task == nil {
+				s.fundingSettled = true
+			}
+			return err
+		}
+		s.wallet.Actual = actualQuota
+		s.settled = true
 		return nil
 	}
 	delta := actualQuota - s.preConsumedQuota
@@ -140,6 +165,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	subscriptionId := s.relayInfo.SubscriptionId
 	subscriptionQuotaPeriod := s.relayInfo.SubscriptionQuotaPeriod
 	funding := s.funding
+	wallet := s.wallet
 
 	pendingRefunds.mu.Lock()
 	pendingRefunds.count++
@@ -162,6 +188,12 @@ func (s *BillingSession) Refund(c *gin.Context) {
 				pendingRefunds.drained = nil
 			}
 		}()
+		if wallet != nil {
+			if err := wallet.Finish(model.WalletOutcome{Refund: true, ChannelID: wallet.ChannelID}, tokenKey); err != nil {
+				common.SysError(common.LogText("wallet refund pending for reservation %s: %s", wallet.ID, err.Error()))
+			}
+			return
+		}
 		// 1. Refund the funding source.
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
@@ -192,7 +224,7 @@ func (s *BillingSession) needsRefundLocked() bool {
 		// Once funding has settled, its reservation can no longer be refunded.
 		return false
 	}
-	if s.tokenConsumed > 0 {
+	if s.wallet != nil || s.tokenConsumed > 0 {
 		return true
 	}
 	// A subscription may have reserved quota even when tokenConsumed is zero.
@@ -220,6 +252,9 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.walletUncertain {
+		return model.ErrWalletUncertain
+	}
 	if s.relayInfo != nil {
 		_, imageRequest := s.relayInfo.Request.(*dto.ImageRequest)
 		requireAvailableQuota = requireAvailableQuota || imageRequest || s.relayInfo.ImageRequestCount > 0
@@ -233,14 +268,27 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 		return nil
 	}
 
-	if err := s.reserveFunding(delta, requireAvailableQuota); err != nil {
-		return err
-	}
-	if err := s.reserveToken(delta); err != nil {
-		s.rollbackFundingReserve(delta)
-		return err
-	}
+	if _, ok := s.funding.(*WalletFunding); ok {
+		err := s.reserveWallet(targetQuota, requireAvailableQuota)
+		if errors.Is(err, model.ErrTokenInsufficient) {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+		if errors.Is(err, ErrInsufficientWalletQuota) {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+		}
+	} else {
+		if err := s.reserveFunding(delta); err != nil {
+			return err
+		}
+		if err := s.reserveToken(delta); err != nil {
+			s.rollbackFundingReserve(delta)
+			return err
+		}
 
+	}
 	s.preConsumedQuota += delta
 	s.tokenConsumed += delta
 	s.extraReserved += delta
@@ -269,16 +317,25 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.SuperMindE
 		logger.LogInfo(c, common.LogText("user %d needs pre-consume %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
 	}
 
-	// 1. Reserve token quota.
-	if effectiveQuota > 0 {
-		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+	var err error
+	if _, ok := s.funding.(*WalletFunding); ok && effectiveQuota > 0 {
+		err = s.reserveWallet(effectiveQuota, true)
+		if errors.Is(err, model.ErrTokenInsufficient) {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
-		s.tokenConsumed = effectiveQuota
+		if err == nil {
+			s.tokenConsumed = effectiveQuota
+		}
+	} else {
+		if effectiveQuota > 0 {
+			if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
+				return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			s.tokenConsumed = effectiveQuota
+		}
+		err = s.funding.PreConsume(effectiveQuota)
 	}
-
-	// 2. Reserve quota from the funding source.
-	if err := s.funding.PreConsume(effectiveQuota); err != nil {
+	if err != nil {
 		// Funding reservation failed; restore the token quota.
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
@@ -316,29 +373,36 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.SuperMindE
 	return nil
 }
 
-func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) error {
-	switch funding := s.funding.(type) {
-	case *WalletFunding:
-		if requireAvailableQuota {
-			// Image quantities and task retry prices are known before
-			// submission. Reserve atomically instead of admitting wallet debt.
-			if err := funding.PreConsume(delta); err != nil {
-				if errors.Is(err, ErrInsufficientWalletQuota) {
-					return types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
-				}
-				return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+func (s *BillingSession) reserveWallet(target int, requireFunds bool) error {
+	info := s.relayInfo
+	r := s.wallet
+	if r == nil {
+		if info.RequestId == "" {
+			info.RequestId = common.NewRequestId()
+		}
+		r = &model.WalletReservation{ID: common.GetUUID(), RequestID: info.RequestId, UserID: info.UserId, ChannelID: info.GetChannelID(), ModelName: info.GetBillingModelName(), LogEnabled: common.LogConsumeEnabled}
+		if !info.IsPlayground {
+			if info.TokenId <= 0 {
+				return model.ErrTokenInsufficient
 			}
-			return nil
+			r.TokenID = info.TokenId
 		}
-		// Match WalletFunding.Settle for a positive settlement delta: debit the full amount even if
-		// that takes the wallet below zero. Record the shortfall as debt and let the request proceed.
-		// This keeps the logged reservation consistent with the change in the user's balance.
-		// DecreaseUserQuota fails only on database errors.
-		if err := model.DecreaseUserQuota(funding.userId, delta, false); err != nil {
-			return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	}
+	if err := r.Reserve(target, requireFunds, info.TokenKey); err != nil {
+		if errors.Is(err, model.ErrWalletUncertain) {
+			// Keep the only identity that can safely settle or release this hold.
+			// An unconfirmed first top-up must never fall back to a direct debit.
+			s.wallet = r
+			s.walletUncertain = true
 		}
-		funding.consumed += delta
-		return nil
+		return err
+	}
+	s.wallet = r
+	return nil
+}
+
+func (s *BillingSession) reserveFunding(delta int) error {
+	switch funding := s.funding.(type) {
 	case *SubscriptionFunding:
 		if err := model.ReserveUserSubscriptionDelta(funding.subscriptionId, funding.quotaPeriod, int64(delta)); err != nil {
 			return types.NewErrorWithStatusCode(
@@ -357,12 +421,6 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 
 func (s *BillingSession) rollbackFundingReserve(delta int) {
 	switch funding := s.funding.(type) {
-	case *WalletFunding:
-		if err := model.IncreaseUserQuota(funding.userId, delta, false); err != nil {
-			common.SysLog(common.LogText("error rolling back wallet funding reserve: %s", err.Error()))
-		} else {
-			funding.consumed -= delta
-		}
 	case *SubscriptionFunding:
 		if _, err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, funding.quotaPeriod, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))

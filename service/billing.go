@@ -1,12 +1,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
+	"github.com/SuperMind/supermind/model"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/gin-gonic/gin"
@@ -60,9 +62,29 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 // SettleBilling: final settlement
 // ---------------------------------------------------------------------------
 
+// InsertBilledTask publishes a wallet-funded task together with its charge.
+// The task poller must never see a refundable task and an open hold.
+func InsertBilledTask(ctx context.Context, info *relaycommon.RelayInfo, task *model.Task, omit ...string) error {
+	if session, ok := info.Billing.(*BillingSession); ok && session.wallet != nil {
+		return session.settle(task.Quota, true, task, omit)
+	}
+	return task.InsertWithContext(ctx, omit...)
+}
+
+func walletReservation(info *relaycommon.RelayInfo) *model.WalletReservation {
+	if session, ok := info.Billing.(*BillingSession); ok {
+		return session.wallet
+	}
+	return nil
+}
+
 // SettleBilling settles through the BillingSession on RelayInfo when present.
 // Otherwise it uses the legacy PostConsumeQuota path, including for per-request billing.
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
+	return settleBilling(ctx, relayInfo, actualQuota, true)
+}
+
+func settleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int, count bool) error {
 	// A charge is never a credit: settling a negative quota would pay the
 	// difference to the wallet beyond the reservation it releases.
 	if actualQuota < 0 {
@@ -91,7 +113,13 @@ func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 			))
 		}
 
-		if err := relayInfo.Billing.Settle(actualQuota); err != nil {
+		var err error
+		if session, ok := relayInfo.Billing.(*BillingSession); ok {
+			err = session.settle(actualQuota, count, nil, nil)
+		} else {
+			err = relayInfo.Billing.Settle(actualQuota)
+		}
+		if err != nil {
 			return err
 		}
 
