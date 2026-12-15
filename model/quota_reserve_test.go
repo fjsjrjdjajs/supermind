@@ -74,6 +74,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Run("refund_rollback_and_retry", testSubscriptionRefundRollback)
 			t.Run("quota_rows", testQuotaAdjustmentRows)
 			t.Run("token_status_after_refund", testTokenStatusAfterRefund)
+			t.Run("token_settings_during_reservation", testTokenSettingsDuringReservation)
 			t.Run("subscription_settle_overuse", testSubscriptionSettleOveruse)
 			t.Run("subscription_expiry", testSubscriptionExpiry)
 			t.Run("subscription_refund_after_reset", testSubscriptionRefundAfterReset)
@@ -90,6 +91,38 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testTokenSettingsDuringReservation(t *testing.T) {
+	previousRedis := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = previousRedis })
+	stale := createReserveTestToken(t, 100)
+	held, err := TryReserveTokenQuota(stale.Id, stale.Key, 40, false)
+	require.NoError(t, err)
+	require.True(t, held)
+	live := getTokenFromDB(t, stale.Id)
+	live.Status = common.TokenStatusDisabled
+	require.NoError(t, live.UpdateStatus())
+
+	stale.Name = "renamed"
+	stale.UnlimitedQuota = true
+	require.NoError(t, stale.UpdateSettings(true))
+	updated := getTokenFromDB(t, stale.Id)
+	assert.Equal(t, "renamed", updated.Name)
+	assert.Equal(t, common.TokenStatusDisabled, updated.Status)
+	assert.False(t, updated.UnlimitedQuota)
+	assert.Equal(t, 60, updated.RemainQuota)
+	assert.Equal(t, 40, updated.UsedQuota)
+	require.NoError(t, IncreaseTokenQuota(stale.Id, stale.Key, 40))
+	assert.Equal(t, 100, getTokenFromDB(t, stale.Id).RemainQuota)
+
+	stale.RemainQuota = 0
+	require.NoError(t, stale.UpdateSettings(false))
+	updated = getTokenFromDB(t, stale.Id)
+	assert.True(t, updated.UnlimitedQuota)
+	assert.Zero(t, updated.RemainQuota)
+	assert.Equal(t, common.TokenStatusDisabled, updated.Status)
 }
 
 func testTokenStatusAfterRefund(t *testing.T) {

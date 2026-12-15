@@ -102,6 +102,8 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	return helper.ObjectData(c, lastStreamResponse)
 }
 
+const interruptedStreamCode = "stream_interrupted"
+
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.SuperMindError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, common.LogText("invalid response or response body"))
@@ -120,8 +122,11 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var usage = &dto.Usage{}
 	var lastStreamData string
 	var secondLastStreamData string // Some compatible gateways send complete usage in the penultimate event.
-	seenStreamToolCalls := make(map[string]struct{})
-	var streamFunctionCallNames []string
+	observations := chatStreamObservations{seen: make(map[string]struct{})}
+	if req, ok := info.Request.(*dto.GeneralOpenAIRequest); ok && req != nil && req.N != nil && *req.N > 1 && info.RelayFormat == types.RelayFormatOpenAI {
+		observations.expected = *req.N
+		observations.finished = make(map[int]struct{})
+	}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
@@ -136,7 +141,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 
 			lastStreamData = data
-			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
+			observations.observeStreamChoices(info, data)
 			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
 				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
 				sr.Error(err)
@@ -145,12 +150,33 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 
 	info.StreamStatus.RequireTerminal()
-
 	// Handle the final response.
 	shouldSendLastResp := true
+	invalidTail := false
 	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
 		&containStreamUsage, info, &shouldSendLastResp); err != nil {
-		logger.LogError(c, common.LogText("error handling last response: %s, lastStreamData: [%s]", err.Error(), lastStreamData))
+		logger.LogError(c, common.LogText("error handling last response: %s", err.Error()))
+		// A truncated final JSON line would break the client parser before
+		// it could read the error event. Keep valid provider extensions.
+		var raw common.RawMessage
+		if info.RelayFormat == types.RelayFormatOpenAI && common.UnmarshalJsonStr(lastStreamData, &raw) != nil {
+			shouldSendLastResp = false
+			invalidTail = lastStreamData != ""
+		}
+	}
+
+	if info.RelayFormat == types.RelayFormatOpenAI {
+		// The HTTP status is already committed. Publish the outcome for the
+		// successful-request limiter while retaining usage for settlement.
+		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+		outcome := info.StreamStatus.OutcomeSnapshot()
+		interrupted := outcome.Response == relaycommon.ResponseOutcomeUnknown &&
+			(outcome.EndReason == relaycommon.StreamEndReasonEOF || outcome.EndReason == relaycommon.StreamEndReasonScannerErr || outcome.EndReason == relaycommon.StreamEndReasonTimeout)
+		// Reformatting and usage filtering can remove the provider's error.
+		hiddenError := !observations.priorError && (invalidTail || (observations.lastError && !shouldSendLastResp))
+		if (interrupted || hiddenError) && outcome.EndReason != relaycommon.StreamEndReasonClientGone && c.Request.Context().Err() == nil {
+			info.StreamStatus.MarkFailed(interruptedStreamCode, string(types.ErrorTypeUpstreamError), http.StatusBadGateway)
+		}
 	}
 
 	// Some compatible gateways send cumulative usage in the penultimate event, then an empty final event.
@@ -189,7 +215,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
 
-	for _, name := range streamFunctionCallNames {
+	for _, name := range observations.names {
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
 
@@ -198,19 +224,55 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	return usage, nil
 }
 
-// observeStreamChoices collects billable function call names and records the
-// finish reason facts used by health sampling from one parsed chunk.
-func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[string]struct{}, names *[]string) {
-	var streamResponse dto.ChatCompletionsStreamResponse
+type chatStreamObservations struct {
+	seen                  map[string]struct{}
+	names                 []string
+	expected              int
+	finished              map[int]struct{}
+	lastError, priorError bool
+}
+
+// Track tool calls, errors and completion across all choices in the stream.
+func (s *chatStreamObservations) observeStreamChoices(info *relaycommon.RelayInfo, data string) {
+	s.priorError = s.priorError || s.lastError
+	s.lastError = false
+	var streamResponse struct {
+		dto.ChatCompletionsStreamResponse
+		Error any `json:"error"`
+	}
 	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-		return
+		// Compatible providers can send an error alongside nonstandard
+		// metadata. Ignore partially decoded choices in that case.
+		var envelope struct {
+			Error any `json:"error"`
+		}
+		if info.RelayFormat != types.RelayFormatOpenAI || common.UnmarshalJsonStr(data, &envelope) != nil || envelope.Error == nil {
+			return
+		}
+		streamResponse.Choices = nil
+		streamResponse.Error = envelope.Error
+	}
+	if streamResponse.Error != nil && info.RelayFormat == types.RelayFormatOpenAI {
+		// Raw forwarding already delivers the provider's error. Reformatting
+		// strips the envelope, so send a generic error at the end in that case.
+		s.lastError = true
+		code := "upstream_error"
+		if info.ChannelSetting.ForceFormat || info.ChannelSetting.ThinkingToContent {
+			code = interruptedStreamCode
+		}
+		info.StreamStatus.MarkFailed(code, string(types.ErrorTypeUpstreamError), http.StatusBadGateway)
 	}
 	for _, choice := range streamResponse.Choices {
 		if choice.FinishReason != nil && *choice.FinishReason != "" {
 			if *choice.FinishReason == constant.FinishReasonContentFilter {
 				info.PerformanceBusinessRejection = true
 			}
-			info.StreamStatus.MarkCompleted()
+			if s.finished != nil && choice.Index >= 0 && choice.Index < s.expected {
+				s.finished[choice.Index] = struct{}{}
+			}
+			if s.finished == nil || len(s.finished) == s.expected {
+				info.StreamStatus.MarkCompleted()
+			}
 		}
 		for i, tc := range choice.Delta.ToolCalls {
 			name := strings.TrimSpace(tc.Function.Name)
@@ -226,26 +288,26 @@ func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[str
 			callID := strings.TrimSpace(tc.ID)
 			if callID != "" {
 				idKey := fmt.Sprintf("id\x00%d\x00%s", choice.Index, callID)
-				if _, ok := seen[idKey]; ok {
+				if _, ok := s.seen[idKey]; ok {
 					continue
 				}
-				seen[idKey] = struct{}{}
-				seen[activeKey] = struct{}{}
-				if _, delayedID := seen[fallbackKey]; delayedID {
-					delete(seen, fallbackKey)
+				s.seen[idKey] = struct{}{}
+				s.seen[activeKey] = struct{}{}
+				if _, delayedID := s.seen[fallbackKey]; delayedID {
+					delete(s.seen, fallbackKey)
 					continue
 				}
 			} else {
-				if _, ok := seen[fallbackKey]; ok {
+				if _, ok := s.seen[fallbackKey]; ok {
 					continue
 				}
-				if _, ok := seen[activeKey]; ok {
+				if _, ok := s.seen[activeKey]; ok {
 					continue
 				}
-				seen[fallbackKey] = struct{}{}
-				seen[activeKey] = struct{}{}
+				s.seen[fallbackKey] = struct{}{}
+				s.seen[activeKey] = struct{}{}
 			}
-			*names = append(*names, name)
+			s.names = append(s.names, name)
 		}
 	}
 }

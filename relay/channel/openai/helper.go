@@ -201,6 +201,13 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 			response.SetSystemFingerprint(systemFingerprint)
 			_ = helper.ObjectData(c, response)
 		}
+		if info.StreamStatus.OutcomeSnapshot().ErrorCode == interruptedStreamCode && c.Request.Context().Err() == nil {
+			_ = helper.ObjectData(c, gin.H{"error": types.OpenAIError{
+				Message: "The upstream stream ended before the response was complete.",
+				Type:    string(types.ErrorTypeUpstreamError),
+				Code:    interruptedStreamCode,
+			}})
+		}
 		helper.Done(c)
 
 	case types.RelayFormatClaude:
