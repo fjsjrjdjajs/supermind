@@ -119,7 +119,12 @@ export interface WaffoPayMethod {
  * Topup configuration information
  */
 export interface TopupInfo {
-  platega?: { rate: string; minimum: number; maximum: number }
+  platega?: {
+    usd_checkout?: boolean
+    rate: string
+    minimum: number
+    maximum: number
+  }
   /** Whether online topup is enabled */
   enable_online_topup: boolean
   /** Whether Stripe topup is enabled */

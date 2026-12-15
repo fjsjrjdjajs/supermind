@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
@@ -40,7 +41,8 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			var trade string
 			var attempts int
 			status := "CONFIRMED"
-			remoteAmount := 500
+			remoteAmount := 500.0
+			expectedAmount := "500.00"
 			client := *plategaHTTP
 			client.Transport = plategaTransport(func(r *http.Request) (*http.Response, error) {
 				assert.Equal(t, "https", r.URL.Scheme)
@@ -55,7 +57,7 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 					assert.NoError(t, err)
 					var data gin.H
 					assert.NoError(t, common.Unmarshal(raw, &data))
-					assert.Equal(t, "500.00", data["minAmount"])
+					assert.Equal(t, expectedAmount, data["minAmount"])
 					assert.Equal(t, data["minAmount"], data["maxAmount"])
 					assert.Equal(t, float64(1), data["usageMode"])
 					assert.Equal(t, float64(0), data["paymentMode"])
@@ -226,6 +228,81 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
 			balance(146, "success")
+
+			// Create a USD order with the official rate, then lose the feed.
+			// A successful retry, callback and refund must use the original amounts.
+			calls := 0
+			cbr := *cbrClient
+			cbr.Transport = plategaTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				assert.Equal(t, "www.cbr.ru", r.URL.Host)
+				assert.Empty(t, r.Header.Get("X-Secret"))
+				date, err := time.ParseInLocation("02/01/2006", r.URL.Query().Get("date_req"), cbrMoscow)
+				require.NoError(t, err)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(plategaRateXML(date)))}, nil
+			})
+			original := cbrClient
+			cbrClient = &cbr
+			t.Cleanup(func() { cbrClient = original })
+			cfg.Enabled, cfg.AutoRate = true, true
+			request(UpdateOption, gin.H{"key": plategaCBROption, "value": "{}"}, user.Id, false)
+			request(SavePlatega, cfg, user.Id, true)
+			require.NoError(t, refreshPlategaCBR(t.Context()))
+			require.Equal(t, 1, calls)
+			require.Equal(t, "50", plategaSettings().Rate)
+			require.Equal(t, "83.4818", plategaCheckoutSettings().Rate)
+			info := call(GetTopUpInfo, nil, user.Id, "").Body.String()
+			require.Contains(t, info, `"usd_checkout":true`)
+			require.Contains(t, info, `"rate":"83.4818"`)
+			link, payment = uuid.NewString(), uuid.NewString()
+			attempts, expectedAmount, remoteAmount = 0, "834.82", 834.82
+			usd := gin.H{"request_id": uuid.NewString(), "rate": "83.4818", "usd_cents": 1000}
+			request(RequestPlategaPay, usd, user.Id, false)
+			usd["expected_kopecks"] = 83481
+			request(RequestPlategaPay, usd, user.Id, false)
+			usd["expected_kopecks"] = 83482
+			usd["rubles"] = 500
+			request(RequestPlategaPay, usd, user.Id, false)
+			delete(usd, "rubles")
+			require.Zero(t, attempts)
+			request(RequestPlategaPay, usd, user.Id, false)
+			request(RequestPlategaPay, usd, user.Id, true)
+			request(RequestPlategaPay, usd, user.Id, true)
+			require.Equal(t, 2, attempts)
+			require.Equal(t, 834.82, model.GetTopUpByTradeNo(trade).Money)
+			quote := storedPlategaQuote()
+			quote.CheckedAt = time.Now().Add(-65 * time.Minute).Unix()
+			storeTestPlategaRate(t, quote)
+			cbr.Transport = plategaTransport(func(*http.Request) (*http.Response, error) {
+				xml := strings.Replace(plategaRateXML(time.Now()), "83,4818", "90,00", 1)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(xml))}, nil
+			})
+			require.NoError(t, refreshPlategaCBR(t.Context()))
+			quote = storedPlategaQuote()
+			require.Equal(t, "90", quote.Rate)
+			require.Equal(t, "50", plategaSettings().Rate)
+			request(RequestPlategaPay, usd, user.Id, false)
+			quote.CheckedAt = time.Now().Add(-24 * time.Hour).Unix()
+			storeTestPlategaRate(t, quote)
+			require.NotContains(t, call(GetTopUpInfo, nil, user.Id, "").Body.String(), `"platega"`)
+			require.False(t, plategaCheckoutSettings().ready())
+			event = gin.H{"id": payment, "paymentLinkId": link, "payload": trade, "status": status, "amount": 834.81, "currency": "RUB"}
+			require.Equal(t, 400, hook())
+			balance(146, "pending")
+			event["amount"] = 834.82
+			require.Equal(t, 200, hook())
+			require.Equal(t, 200, hook())
+			balance(146+2*credit, "success")
+			status = "PARTIALLY_REFUNDED"
+			event["status"], event["refundId"], event["refundStatus"], event["refundedAmount"] = status, uuid.NewString(), "Succeeded", 417.41
+			require.Equal(t, 200, hook())
+			require.Equal(t, 200, hook())
+			balance(146+credit, "partially_refunded")
+			cbr.Transport = plategaTransport(func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF })
+			request(SavePlatega, cfg, user.Id, false)
+			cfg.AutoRate = false
+			request(SavePlatega, cfg, user.Id, true)
+			require.Equal(t, "50", plategaCheckoutSettings().Rate)
 		})
 	}
 }
@@ -337,4 +414,93 @@ func TestPlategaWalletConversion(t *testing.T) {
 	quota, err := cfg.quota(500)
 	require.NoError(t, err)
 	require.Equal(t, 526, quota)
+}
+
+func storeTestPlategaRate(t *testing.T, q plategaCBRQuote) {
+	t.Helper()
+	raw, err := common.Marshal(q)
+	require.NoError(t, err)
+	require.NoError(t, model.UpdateOption(plategaCBROption, string(raw)))
+}
+
+func plategaRateXML(date time.Time) string {
+	return `<?xml version="1.0" encoding="windows-1251"?><ValCurs Date="` + date.In(cbrMoscow).Format("02.01.2006") + `"><Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>83,4818</Value></Valute></ValCurs>`
+}
+
+func TestPlategaOfficialRate(t *testing.T) {
+	now := time.Date(2026, 1, 1, 22, 0, 0, 0, time.UTC)
+	xml := plategaRateXML(now)
+	q, err := decodePlategaCBR([]byte(xml), now)
+	require.NoError(t, err)
+	require.Equal(t, "2026-01-02", q.Date)
+	require.Equal(t, "83.4818", q.Rate)
+	require.True(t, q.valid(now.Add(24*time.Hour-time.Second)))
+	require.False(t, q.valid(now.Add(24*time.Hour)))
+	require.False(t, q.valid(now.Add(-time.Second)))
+	scaled, err := decodePlategaCBR([]byte(strings.Replace(xml, ">1<", ">10<", 1)), now)
+	require.NoError(t, err)
+	require.Equal(t, "8.34818", scaled.Rate)
+	for _, bad := range []string{
+		xml + "<extra/>", xml[:80], strings.Replace(xml, "USD", "EUR", 1), strings.Replace(xml, "83,4818", "0", 1),
+		strings.Replace(xml, "83,4818", "1e8", 1), strings.Replace(xml, ">1<", ">0<", 1),
+		strings.Replace(xml, "</ValCurs>", "<Valute><CharCode>USD</CharCode><Nominal>1</Nominal><Value>100</Value></Valute></ValCurs>", 1),
+		plategaRateXML(now.AddDate(0, 0, 1)), plategaRateXML(now.AddDate(0, 0, -14)),
+	} {
+		_, err := decodePlategaCBR([]byte(bad), now)
+		require.ErrorIs(t, err, errCBR)
+	}
+}
+
+func TestPlategaBadRateResponsesKeepCachedQuote(t *testing.T) {
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	now := time.Now()
+	q, err := decodePlategaCBR([]byte(plategaRateXML(now)), now)
+	require.NoError(t, err)
+	q.CheckedAt = now.Add(-2 * time.Hour).Unix()
+	storeTestPlategaRate(t, q)
+	client := *cbrClient
+	original := cbrClient
+	cbrClient = &client
+	t.Cleanup(func() { cbrClient = original })
+	for _, response := range []struct {
+		status int
+		body   string
+	}{
+		{503, plategaRateXML(now)}, {302, plategaRateXML(now)}, {200, "<broken>"}, {200, plategaRateXML(now.AddDate(0, 0, -1))},
+		{200, plategaRateXML(now) + strings.Repeat(" ", 256<<10)},
+	} {
+		client.Transport = plategaTransport(func(r *http.Request) (*http.Response, error) {
+			require.Equal(t, "www.cbr.ru", r.URL.Host)
+			return &http.Response{StatusCode: response.status, Header: http.Header{"Location": []string{"https://example.org/"}}, Body: io.NopCloser(strings.NewReader(response.body))}, nil
+		})
+		require.ErrorIs(t, refreshPlategaCBR(t.Context()), errCBR)
+		require.Equal(t, q, storedPlategaQuote())
+	}
+}
+
+func TestPlategaDollarCheckout(t *testing.T) {
+	old := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = old })
+	common.QuotaPerUnit = 500000
+	cfg := plategaConfig{Minimum: 1, Rate: "99.995"}
+	kopecks, quota, err := cfg.dollarCheckout(100)
+	require.NoError(t, err)
+	require.EqualValues(t, 10000, kopecks)
+	require.Equal(t, 500000, quota)
+	cfg.Rate = "100"
+	for _, cents := range []int64{0, -1, 1000001, 1<<63 - 1} {
+		_, _, err := cfg.dollarCheckout(cents)
+		require.Error(t, err)
+	}
+	for _, cents := range []int64{1, 1000000} {
+		_, _, err := cfg.dollarCheckout(cents)
+		require.NoError(t, err)
+	}
+	cfg.Minimum = 2
+	_, _, err = cfg.dollarCheckout(1)
+	require.Error(t, err)
+	common.QuotaPerUnit = 2.5
+	_, _, err = cfg.dollarCheckout(101)
+	require.Error(t, err)
 }

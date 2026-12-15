@@ -226,9 +226,55 @@ it('saves Platega separately without copying a stored secret into the form', asy
       merchant_id: settings.merchant_id,
       secret: '',
       enabled: true,
+      auto_rate: false,
       rate: '100',
       minimum: 50,
     })
   )
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('switches Platega to the official rate and restores the saved manual rate', async () => {
+  const user = await openEpayTab()
+  const settings = {
+    enabled: true,
+    auto_rate: false,
+    configured: true,
+    merchant_id: '11111111-2222-4333-8444-555555555555',
+    rate: '99.50',
+    minimum: 100,
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: settings },
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...settings,
+        auto_rate: true,
+        cbr_valid: true,
+        cbr: { rate: '83.4818', date: '2026-12-15', checked_at: 1797323521 },
+      },
+    },
+  })
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  const toggle = await screen.findByRole('switch', {
+    name: 'Use the Bank of Russia USD rate',
+  })
+  await user.click(toggle)
+  expect(screen.queryByLabelText('RUB per USD of wallet balance')).toBeNull()
+  await user.click(
+    screen.getByRole('button', { name: 'Save Platega settings' })
+  )
+  await screen.findByText(/1 USD = 83.4818 ₽/)
+  expect(screen.getByText(/Last successful check/)).toBeVisible()
+  expect(post).toHaveBeenCalledWith(
+    '/api/option/platega',
+    expect.objectContaining({ auto_rate: true, secret: '' })
+  )
+  await user.click(toggle)
+  expect(screen.getByLabelText('RUB per USD of wallet balance')).toHaveValue(
+    '99.50'
+  )
 })

@@ -93,7 +93,7 @@ func UpdateOption(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if strings.EqualFold(option.Key, plategaOption) {
+	if strings.EqualFold(option.Key, plategaOption) || strings.EqualFold(option.Key, plategaCBROption) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}

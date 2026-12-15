@@ -33,6 +33,7 @@ var plategaRate = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6})?$`)
 var plategaSecret = regexp.MustCompile(`^[!-~]{1,512}$`)
 
 type plategaConfig struct {
+	AutoRate bool   `json:"auto_rate"`
 	Enabled  bool   `json:"enabled"`
 	Merchant string `json:"merchant_id"`
 	Secret   string `json:"secret,omitempty"`
@@ -101,7 +102,12 @@ func (cfg plategaConfig) ready() bool {
 
 func GetPlatega(c *gin.Context) {
 	cfg := plategaSettings()
-	common.ApiSuccess(c, gin.H{"enabled": cfg.Enabled, "merchant_id": cfg.Merchant, "configured": cfg.Secret != "", "minimum": cfg.Minimum, "rate": cfg.Rate})
+	q := storedPlategaQuote()
+	common.ApiSuccess(c, gin.H{
+		"enabled": cfg.Enabled, "merchant_id": cfg.Merchant, "configured": cfg.Secret != "",
+		"minimum": cfg.Minimum, "rate": cfg.Rate, "auto_rate": cfg.AutoRate,
+		"cbr": q, "cbr_valid": q.valid(time.Now()),
+	})
 }
 
 func SavePlatega(c *gin.Context) {
@@ -129,7 +135,19 @@ func SavePlatega(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid Platega merchant or API key")
 		return
 	}
-	if _, err := cfg.quota(cfg.Minimum); err != nil {
+	if cfg.Minimum < 1 || cfg.Minimum > plategaMaxRUB {
+		common.ApiErrorT(c, "Invalid Platega rate or minimum")
+		return
+	}
+	if cfg.AutoRate && cfg.Enabled {
+		if err := refreshPlategaCBR(c.Request.Context()); err != nil && !storedPlategaQuote().valid(time.Now()) {
+			common.ApiErrorT(c, "Bank of Russia rate unavailable. Try again or select a manual rate")
+			return
+		}
+	}
+	if cfg.AutoRate {
+		cfg.Rate = old.Rate
+	} else if _, err := cfg.quota(cfg.Minimum); err != nil {
 		common.ApiErrorT(c, "Invalid Platega rate or minimum")
 		return
 	}
@@ -220,14 +238,39 @@ func (cfg plategaConfig) create(ctx context.Context, o *model.PlategaOrder) (str
 	return link.URL, model.SavePlategaLink(o.TradeNo, link.ID, link.URL)
 }
 
+// Amounts in USD are specified in cents. Compute the wallet credit directly
+// from that amount, never by converting a rounded RUB charge back into USD.
+func (cfg plategaConfig) dollarCheckout(cents int64) (int64, int, error) {
+	const maxCents = plategaMaxRUB * 100 * 1000000 // smallest accepted rate is 0.000001
+	if cents <= 0 || cents > maxCents || cfg.Minimum < 1 || !plategaRate.MatchString(cfg.Rate) || common.QuotaPerUnit <= 0 {
+		return 0, 0, model.ErrInvalidTopUpQuota
+	}
+	rate, err := decimal.NewFromString(cfg.Rate)
+	if err != nil || !rate.IsPositive() {
+		return 0, 0, model.ErrInvalidTopUpQuota
+	}
+	kopecks := decimal.NewFromInt(cents).Mul(rate).Round(0)
+	if kopecks.LessThan(decimal.NewFromInt(cfg.Minimum).Shift(2)) || kopecks.GreaterThan(decimal.NewFromInt(plategaMaxRUB*100)) {
+		return 0, 0, model.ErrInvalidTopUpQuota
+	}
+	units := decimal.New(cents, -2).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	if !units.IsInteger() {
+		return 0, 0, model.ErrInvalidTopUpQuota
+	}
+	quota, err := validateCreditedQuota(units)
+	return kopecks.IntPart(), quota, err
+}
+
 func RequestPlategaPay(c *gin.Context) {
 	var req struct {
-		Rubles    int64  `json:"rubles"`
+		Rubles    *int64 `json:"rubles"`
+		Cents     *int64 `json:"usd_cents"`
+		Kopecks   *int64 `json:"expected_kopecks"`
 		RequestID string `json:"request_id"`
 		Rate      string `json:"rate"`
 	}
 	id := c.GetInt("id")
-	cfg := plategaSettings()
+	cfg := plategaCheckoutSettings()
 	if id <= 0 || !cfg.ready() || c.ShouldBindJSON(&req) != nil || !validPlategaID(req.RequestID) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -236,7 +279,23 @@ func RequestPlategaPay(c *gin.Context) {
 		common.ApiErrorT(c, "The Platega rate changed. Refresh the wallet")
 		return
 	}
-	quota, err := cfg.quota(req.Rubles)
+	var quota int
+	var kopecks int64
+	var err error
+	switch {
+	case req.Cents != nil && req.Rubles == nil && req.Kopecks != nil:
+		kopecks, quota, err = cfg.dollarCheckout(*req.Cents)
+		if err == nil && kopecks != *req.Kopecks {
+			err = model.ErrInvalidTopUpQuota
+		}
+	case req.Rubles != nil && req.Cents == nil && req.Kopecks == nil:
+		quota, err = cfg.quota(*req.Rubles)
+		if err == nil {
+			kopecks = *req.Rubles * 100
+		}
+	default:
+		err = model.ErrInvalidTopUpQuota
+	}
 	if err != nil {
 		common.ApiErrorT(c, "Invalid top-up amount")
 		return
@@ -252,19 +311,19 @@ func RequestPlategaPay(c *gin.Context) {
 	now := common.GetTimestamp()
 	order, err := model.PlategaByTrade(trade)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		order = &model.PlategaOrder{TradeNo: trade, MerchantID: cfg.Merchant, Kopecks: req.Rubles * 100, ExpiresAt: now + 3600, NextCheck: now + 3600}
+		order = &model.PlategaOrder{TradeNo: trade, MerchantID: cfg.Merchant, Kopecks: kopecks, ExpiresAt: now + 3600, NextCheck: now + 3600}
 		if back := paymentReturnPath("/wallet?show_history=true"); plategaHTTPS(back) {
 			order.ReturnURL = back
 		}
 		err = model.ReservePlatega(order, &model.TopUp{
-			UserId: id, Amount: int64(quota), Money: float64(req.Rubles), TradeNo: trade,
+			UserId: id, Amount: int64(quota), Money: decimal.New(kopecks, -2).InexactFloat64(), TradeNo: trade,
 			PaymentMethod: model.PaymentMethodPlatega, PaymentProvider: model.PaymentProviderPlatega,
 			CreateTime: now, Status: common.TopUpStatusPending,
 		})
 	} else if err == nil {
 		top := model.GetTopUpByTradeNo(trade)
 		if top == nil || top.UserId != id || top.Status != common.TopUpStatusPending || top.Amount != int64(quota) ||
-			top.PaymentProvider != model.PaymentProviderPlatega || order.MerchantID != cfg.Merchant || order.Kopecks != req.Rubles*100 || now >= order.ExpiresAt {
+			top.PaymentProvider != model.PaymentProviderPlatega || order.MerchantID != cfg.Merchant || order.Kopecks != kopecks || now >= order.ExpiresAt {
 			common.ApiErrorT(c, "Platega order has changed or expired")
 			return
 		}
@@ -430,8 +489,15 @@ func CheckPlatega(c *gin.Context) {
 func ReconcilePlatega() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
-	for range ticker.C {
+	var retryAfter time.Time
+	for ; ; <-ticker.C {
 		cfg := plategaSettings()
+		if cfg.Enabled && cfg.AutoRate && time.Now().After(retryAfter) {
+			if err := refreshPlategaCBR(context.Background()); err != nil {
+				retryAfter = time.Now().Add(5 * time.Minute)
+				common.SysError(common.LogText("Platega could not refresh the Bank of Russia USD rate"))
+			}
+		}
 		if cfg.Secret == "" {
 			continue
 		}

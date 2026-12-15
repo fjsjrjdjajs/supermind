@@ -66,6 +66,43 @@ export function estimatePlategaQuota(
   return Number.isSafeInteger(quota) && quota > 0 ? quota : null
 }
 
+// USD cents times RUB per USD gives kopecks. Round the charge only once.
+// Reject a credit that cannot be represented in whole wallet units.
+export function quotePlategaUSD(
+  value: string,
+  rate: string,
+  quotaPerUnit: number
+) {
+  if (
+    !/^\d{1,13}([.,]\d{1,2})?$/.test(value) ||
+    !/^\d{1,6}(\.\d{1,6})?$/.test(rate) ||
+    !Number.isFinite(quotaPerUnit) ||
+    quotaPerUnit <= 0
+  ) {
+    return null
+  }
+  const [whole, fraction = ''] = value.split(/[.,]/)
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
+  if (cents <= 0n || cents > 100000000000000n) return null
+  const price = decimalRatio(rate)
+  const kopecks = Number(
+    (cents * price.numerator + price.denominator / 2n) / price.denominator
+  )
+  const units = decimalRatio(String(quotaPerUnit))
+  const numerator = cents * units.numerator
+  const denominator = 100n * units.denominator
+  const quota = Number(numerator / denominator)
+  if (
+    numerator % denominator !== 0n ||
+    !Number.isSafeInteger(quota) ||
+    !Number.isSafeInteger(kopecks) ||
+    kopecks <= 0
+  ) {
+    return null
+  }
+  return { cents: Number(cents), kopecks, quota }
+}
+
 /**
  * Payment endpoints answer errors as {"message": "error", "data": text}. When
  * the response also carries a message_key, this is its translation; callers

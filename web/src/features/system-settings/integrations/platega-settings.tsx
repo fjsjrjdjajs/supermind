@@ -25,12 +25,16 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { api } from '@/lib/api'
+import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { SettingsPageFormActions } from '../components/settings-page-context'
 
 type Settings = {
+  auto_rate: boolean
+  cbr_valid: boolean
+  cbr: { rate: string; date: string; checked_at: number }
   enabled: boolean
   merchant_id: string
   configured: boolean
@@ -46,8 +50,9 @@ export function PlategaSettings() {
   const client = useQueryClient()
   const [draft, setDraft] = useState<Partial<Settings>>({})
   const [secret, setSecret] = useState('')
-  const query = useQuery({
+  const query = useQuery<Settings>({
     queryKey,
+    refetchInterval: (query) => (query.state.data?.auto_rate ? 60000 : false),
     queryFn: async ({ signal }) =>
       requireServerSuccess(
         (await api.get<{ data: Settings }>(path, { signal })).data
@@ -60,6 +65,7 @@ export function PlategaSettings() {
         (
           await api.post<{ data: Settings }>(path, {
             enabled: values.enabled,
+            auto_rate: values.auto_rate ?? false,
             merchant_id: values.merchant_id,
             secret,
             rate: values.rate?.replace(',', '.'),
@@ -83,6 +89,17 @@ export function PlategaSettings() {
         {query.isError ? t('Failed to load Platega settings') : t('Loading...')}
       </p>
     )
+  }
+  let rateStatus = t(
+    'The rate will be checked when you enable Platega and save.'
+  )
+  if (values.cbr_valid && values.cbr) {
+    rateStatus = t('Bank of Russia rate on {{date}} · 1 USD = {{rate}} ₽', {
+      date: values.cbr.date,
+      rate: values.cbr.rate,
+    })
+  } else if (query.data.auto_rate && query.data.enabled) {
+    rateStatus = t('New payments are paused until the rate is available.')
   }
   return (
     <fieldset disabled={save.isPending} className='flex min-w-0 flex-col gap-5'>
@@ -128,17 +145,49 @@ export function PlategaSettings() {
             onChange={(e) => setSecret(e.target.value)}
           />
         </div>
-        <div className='flex flex-col gap-2'>
-          <Label htmlFor='platega-rate'>
-            {t('RUB per USD of wallet balance')}
-          </Label>
-          <Input
-            id='platega-rate'
-            inputMode='decimal'
-            value={values.rate}
-            onChange={(e) => setDraft({ ...draft, rate: e.target.value })}
-          />
-        </div>
+      </div>
+      <div className='flex items-center justify-between gap-3'>
+        <Label htmlFor='platega-auto'>
+          {t('Use the Bank of Russia USD rate')}
+        </Label>
+        <Switch
+          id='platega-auto'
+          checked={values.auto_rate ?? false}
+          onCheckedChange={(auto_rate) => setDraft({ ...draft, auto_rate })}
+        />
+      </div>
+      {values.auto_rate && (
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Checked hourly. After 24 hours without a successful check, new Platega payments pause. Existing orders keep their price.'
+          )}
+        </p>
+      )}
+      <div className='grid gap-4 md:grid-cols-2'>
+        {values.auto_rate ? (
+          <p role='status' className='text-sm'>
+            {rateStatus}
+            {!!values.cbr?.checked_at && (
+              <span className='text-muted-foreground block'>
+                {t('Last successful check · {{time}}', {
+                  time: formatTimestamp(values.cbr.checked_at),
+                })}
+              </span>
+            )}
+          </p>
+        ) : (
+          <div className='flex flex-col gap-2'>
+            <Label htmlFor='platega-rate'>
+              {t('RUB per USD of wallet balance')}
+            </Label>
+            <Input
+              id='platega-rate'
+              inputMode='decimal'
+              value={values.rate}
+              onChange={(e) => setDraft({ ...draft, rate: e.target.value })}
+            />
+          </div>
+        )}
         <div className='flex flex-col gap-2'>
           <Label htmlFor='platega-min'>{t('Minimum payment in RUB')}</Label>
           <Input
