@@ -204,8 +204,15 @@ func InitDB() (err error) {
 	return err
 }
 
+// Both SQLite selectors use common.SQLitePath. A second pool on that
+// file cannot insert a log while the primary transaction holds its write lock.
+func sharedLogDatabase(kind common.DatabaseType) bool {
+	dsn := os.Getenv("LOG_SQL_DSN")
+	return dsn == "" || (kind == common.DatabaseTypeSQLite && strings.HasPrefix(dsn, "local"))
+}
+
 func InitLogDB() (err error) {
-	if os.Getenv("LOG_SQL_DSN") == "" {
+	if sharedLogDatabase(common.MainDatabaseType()) {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		initCol()
@@ -342,6 +349,7 @@ func migrateDB() error {
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
+		&WalletReservation{},
 		&PerfMetric{},
 		&SystemInstance{},
 		&SystemTask{},

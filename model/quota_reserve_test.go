@@ -55,7 +55,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			DB = db
 			common.SetMainDatabaseType(common.DatabaseType(dialect))
 			initCol()
-			tables := []any{&UserSubscription{}, &SubscriptionPreConsumeRecord{}, &SubscriptionPlan{}, &User{}, &Token{}}
+			tables := []any{&WalletReservation{}, &Channel{}, &Task{}, &UserSubscription{}, &SubscriptionPreConsumeRecord{}, &SubscriptionPlan{}, &User{}, &Token{}}
 			t.Cleanup(func() {
 				DB = oldDB
 				common.SetMainDatabaseType(oldType)
@@ -73,6 +73,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Logf("database version: %s", version)
 			t.Run("refund_rollback_and_retry", testSubscriptionRefundRollback)
 			t.Run("quota_rows", testQuotaAdjustmentRows)
+			t.Run("durable_wallet", testDurableWallet)
 			t.Run("token_status_after_refund", testTokenStatusAfterRefund)
 			t.Run("token_settings_during_reservation", testTokenSettingsDuringReservation)
 			t.Run("subscription_settle_overuse", testSubscriptionSettleOveruse)
@@ -1448,4 +1449,81 @@ func testConcurrentSubscriptionRetry(t *testing.T) {
 	require.NoError(t, RefundSubscriptionPreConsume("shared-reservation"))
 	require.NoError(t, DB.First(&sub, sub.Id).Error)
 	assert.Zero(t, sub.AmountUsed)
+}
+
+func testDurableWallet(t *testing.T) {
+	prev := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = prev })
+	user := createReserveTestUser(t, 100)
+	token := Token{UserId: user.Id, Key: common.GetUUID(), RemainQuota: 60, ExpiredTime: -1}
+	require.NoError(t, DB.Create(&token).Error)
+	ch := Channel{Name: "wallet", Key: "unused"}
+	require.NoError(t, DB.Create(&ch).Error)
+	original := WalletReservation{ID: common.GetUUID(), UserID: user.Id, TokenID: token.Id, RequestID: common.NewRequestId(), ChannelID: ch.Id, LogEnabled: true}
+	hold := original
+	require.ErrorIs(t, hold.Reserve(61, true, token.Key), ErrTokenInsufficient)
+	assert.Equal(t, 100, getUserQuotaFromDB(t, user.Id))
+	require.NoError(t, hold.Reserve(30, true, token.Key))
+	// Repeat with the pre-commit snapshot as after a lost acknowledgement.
+	retry := original
+	require.NoError(t, retry.Reserve(30, true, token.Key))
+	require.NoError(t, hold.Reserve(40, true, token.Key))
+	require.NoError(t, retry.Reserve(40, true, token.Key))
+	assert.Equal(t, 60, getUserQuotaFromDB(t, user.Id))
+	assert.Equal(t, 20, getTokenFromDB(t, token.Id).RemainQuota)
+	require.ErrorIs(t, hold.Reserve(70, true, token.Key), ErrTokenInsufficient)
+	out := WalletOutcome{Actual: 35, CountRequest: true, ChannelID: ch.Id}
+	require.NoError(t, hold.Finish(out, token.Key))
+	require.NoError(t, retry.Finish(out, token.Key))
+	require.ErrorIs(t, retry.Finish(WalletOutcome{Refund: true}, token.Key), ErrWalletConflict)
+	require.NoError(t, DB.First(&user, user.Id).Error)
+	assert.Equal(t, 65, user.Quota)
+	assert.Equal(t, 35, user.UsedQuota)
+	assert.Equal(t, 1, user.RequestCount)
+	require.NoError(t, DB.First(&ch, ch.Id).Error)
+	assert.Equal(t, int64(35), ch.UsedQuota)
+	assert.Equal(t, 25, getTokenFromDB(t, token.Id).RemainQuota)
+	require.NoError(t, DB.Where("id = ?", hold.ID).Take(&hold).Error)
+	require.True(t, hold.LogPending)
+	hold.LogOperator, hold.LogEvidence = "tester", "case-1"
+	require.NoError(t, hold.WriteLog(nil))
+	// Simulate losing the primary acknowledgement after the separate log
+	// database committed. A second attempt sharing the request is distinct.
+	require.NoError(t, DB.Model(&hold).UpdateColumn("log_pending", true).Error)
+	require.NoError(t, hold.WriteLog(nil))
+	next := original
+	next.ID = common.GetUUID()
+	require.NoError(t, next.Reserve(10, true, token.Key))
+	task := Task{UserId: user.Id, ChannelId: ch.Id, Quota: 10, TaskID: "wallet"}
+	out = WalletOutcome{Actual: 10, CountRequest: true, ChannelID: ch.Id, Task: &task}
+	require.NoError(t, next.Finish(out, token.Key))
+	require.NoError(t, next.Finish(out, token.Key))
+	require.NoError(t, DB.Where("id = ?", next.ID).Take(&next).Error)
+	require.NotZero(t, task.ID)
+	assert.Equal(t, task.ID, next.TaskRowID)
+	next.LogOperator, next.LogEvidence = "tester", "case-2"
+	require.NoError(t, next.WriteLog(nil))
+	var count int64
+	require.NoError(t, LOG_DB.Model(&Log{}).Where("request_id = ? AND type = ?", original.RequestID, LogTypeConsume).Count(&count).Error)
+	assert.Equal(t, int64(2), count)
+	assert.Equal(t, 55, getUserQuotaFromDB(t, user.Id))
+	last := original
+	last.ID = common.GetUUID()
+	require.NoError(t, last.Reserve(15, true, token.Key))
+	require.NoError(t, DB.Delete(&token).Error)
+	require.NoError(t, DB.Model(&user).Update("quota", common.MaxWalletQuota).Error)
+	refund := WalletOutcome{Refund: true}
+	require.Error(t, last.Finish(refund, token.Key))
+	require.NoError(t, DB.Model(&user).Update("quota", 40).Error)
+	require.NoError(t, DB.Delete(&user).Error)
+	require.NoError(t, last.Finish(refund, token.Key))
+	require.NoError(t, last.Finish(refund, token.Key))
+	require.NoError(t, DB.Unscoped().First(&user, user.Id).Error)
+	assert.Equal(t, 55, user.Quota)
+	assert.True(t, user.DeletedAt.Valid)
+	require.NoError(t, DB.Unscoped().First(&token, token.Id).Error)
+	assert.True(t, token.DeletedAt.Valid)
+	assert.Equal(t, 15, token.RemainQuota)
+	assert.Equal(t, 45, token.UsedQuota)
 }

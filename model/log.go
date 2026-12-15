@@ -310,25 +310,26 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
-	ChannelId        int               `json:"channel_id"`
-	PromptTokens     int               `json:"prompt_tokens"`
-	CompletionTokens int               `json:"completion_tokens"`
-	ModelName        string            `json:"model_name"`
-	TokenName        string            `json:"token_name"`
-	Quota            int               `json:"quota"`
-	Content          []*common.Message `json:"content"`
-	TokenId          int               `json:"token_id"`
-	UseTimeSeconds   int               `json:"use_time_seconds"`
-	IsStream         bool              `json:"is_stream"`
-	Group            string            `json:"group"`
-	Other            *LogOther         `json:"other"`
+	Wallet           *WalletReservation `json:"-"`
+	ChannelId        int                `json:"channel_id"`
+	PromptTokens     int                `json:"prompt_tokens"`
+	CompletionTokens int                `json:"completion_tokens"`
+	ModelName        string             `json:"model_name"`
+	TokenName        string             `json:"token_name"`
+	Quota            int                `json:"quota"`
+	Content          []*common.Message  `json:"content"`
+	TokenId          int                `json:"token_id"`
+	UseTimeSeconds   int                `json:"use_time_seconds"`
+	IsStream         bool               `json:"is_stream"`
+	Group            string             `json:"group"`
+	Other            *LogOther          `json:"other"`
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
 	// Request plugin report hooks read what the request settled, whether or
 	// not consume logs are kept.
 	common.SetContextKey(c, constant.ContextKeyConsumeLog, &params)
-	if !common.LogConsumeEnabled {
+	if (params.Wallet == nil && !common.LogConsumeEnabled) || (params.Wallet != nil && !params.Wallet.LogEnabled) {
 		return
 	}
 	logger.LogInfo(c, common.LogText("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
@@ -337,6 +338,13 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	createdAt := common.GetTimestamp()
 	other := params.Other
+	if params.Wallet != nil {
+		requestId = params.Wallet.RequestID
+		if other == nil {
+			other = NewLogOther()
+		}
+		other.SetAdmin("wallet_reservation_id", params.Wallet.ID)
+	}
 	content := other.setContent(params.Content)
 	otherStr := other.JSONString()
 	log := &Log{
@@ -360,7 +368,12 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
-	err := createLog(log)
+	var err error
+	if params.Wallet != nil {
+		err = params.Wallet.WriteLog(log)
+	} else {
+		err = createLog(log)
+	}
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}

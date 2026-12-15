@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"time"
 
 	"github.com/SuperMind/supermind/model"
@@ -30,7 +29,7 @@ type FundingSource interface {
 // ErrInsufficientWalletQuota means the atomic wallet reservation failed for lack of funds; nothing was deducted.
 // BillingSession maps it to ErrorCodeInsufficientUserQuota so preferences such as wallet_first
 // can fall back to a subscription.
-var ErrInsufficientWalletQuota = errors.New("wallet quota insufficient")
+var ErrInsufficientWalletQuota = model.ErrWalletInsufficient
 
 type WalletFunding struct {
 	userId   int
