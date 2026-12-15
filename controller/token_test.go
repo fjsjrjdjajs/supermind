@@ -547,6 +547,42 @@ func TestGetTokenMasksKeyInResponse(t *testing.T) {
 	}
 }
 
+func TestUpdateTokenPreservesQuotaOnRename(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		preserve, unlimited bool
+		sent, want          int
+	}{
+		{"stale limit", true, false, 500, 100},
+		{"ignored quota is not validated", true, false, -1, 100},
+		{"unlimited retains stored balance", true, true, 0, 100},
+		{"explicit zero", false, false, 0, 0},
+		{"explicit new limit", false, false, 600, 600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTokenControllerTestDB(t)
+			token := seedToken(t, db, 1, "original", "local-test-rename")
+			require.NoError(t, db.Model(token).Update("unlimited_quota", tc.unlimited).Error)
+			body := map[string]any{"id": token.Id, "name": "renamed", "expired_time": -1, "remain_quota": tc.sent, "unlimited_quota": tc.unlimited}
+			if tc.preserve {
+				body["preserve_quota"] = true
+			}
+			ctx, w := newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, 1)
+			UpdateToken(ctx)
+			res := decodeAPIResponse(t, w)
+			require.True(t, res.Success, res.Message)
+			var reply model.Token
+			require.NoError(t, common.Unmarshal(res.Data, &reply))
+			assert.Equal(t, tc.want, reply.RemainQuota)
+			var saved model.Token
+			require.NoError(t, db.First(&saved, token.Id).Error)
+			assert.Equal(t, "renamed", saved.Name)
+			assert.Equal(t, tc.want, saved.RemainQuota)
+			assert.Equal(t, tc.unlimited, saved.UnlimitedQuota)
+		})
+	}
+}
+
 func TestUpdateTokenMasksKeyInResponse(t *testing.T) {
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "editable-token", "yzab1234cdef5678")

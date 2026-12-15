@@ -36,7 +36,9 @@ func (input *tokenAutoGroupsInput) UnmarshalJSON(data []byte) error {
 
 type tokenRequest struct {
 	model.Token
-	AutoGroups tokenAutoGroupsInput `json:"auto_groups"`
+	// On update, ignore the quota snapshot sent by a form that only edited metadata.
+	PreserveQuota bool                 `json:"preserve_quota"`
+	AutoGroups    tokenAutoGroupsInput `json:"auto_groups"`
 	// A pointer distinguishes an omitted value from false: omission enables it on creation and preserves it on update.
 	AllowUserQuotaQuery *bool `json:"allow_user_quota_query"`
 }
@@ -433,7 +435,7 @@ func UpdateToken(c *gin.Context) {
 		common.ApiErrorT(c, "Token name is too long")
 		return
 	}
-	if !token.UnlimitedQuota {
+	if !request.PreserveQuota && !token.UnlimitedQuota {
 		if token.RemainQuota < 0 {
 			common.ApiErrorT(c, "The key limit cannot be negative")
 			return
@@ -464,11 +466,13 @@ func UpdateToken(c *gin.Context) {
 	if statusOnly != "" {
 		cleanToken.Status = token.Status
 	} else {
-		// If you add more fields, please also update token.Update()
+		// If you add more fields, please also update token.UpdateSettings()
 		cleanToken.Name = token.Name
 		cleanToken.ExpiredTime = token.ExpiredTime
-		cleanToken.RemainQuota = token.RemainQuota
-		cleanToken.UnlimitedQuota = token.UnlimitedQuota
+		if !request.PreserveQuota {
+			cleanToken.RemainQuota = token.RemainQuota
+			cleanToken.UnlimitedQuota = token.UnlimitedQuota
+		}
 		cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
 		cleanToken.ModelLimits = token.ModelLimits
 		cleanToken.AllowIps = token.AllowIps
@@ -489,7 +493,7 @@ func UpdateToken(c *gin.Context) {
 	if statusOnly != "" {
 		err = cleanToken.UpdateStatus()
 	} else {
-		err = cleanToken.Update()
+		err = cleanToken.UpdateSettings(request.PreserveQuota)
 	}
 	if err != nil {
 		common.ApiError(c, err)

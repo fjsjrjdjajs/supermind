@@ -285,21 +285,23 @@ describe('API keys mutate drawer Auto group integration', () => {
 })
 
 test.each([
-  ['retired', 'retired'],
-  ['auto', 'auto'],
-  ['retired', 'vip'],
+  ['retired', 'retired', 'rename'],
+  ['retired', 'retired', 'amount'],
+  ['retired', 'retired', 'mode'],
+  ['auto', 'auto', 'rename'],
+  ['retired', 'vip', 'rename'],
 ])(
-  'editing a key with unavailable group %s submits %s',
-  async (group, expected) => {
+  'editing a key with unavailable group %s submits %s after changing %s',
+  async (group, expected, edit) => {
     installApiFixtures([])
     const row: ApiKey = {
       id: 1,
       name: 'expiring',
       key: '',
       status: 1,
-      remain_quota: 0,
+      remain_quota: 3000000,
       used_quota: 0,
-      unlimited_quota: true,
+      unlimited_quota: group === 'auto',
       expired_time: 2000000000,
       created_time: 1,
       accessed_time: 0,
@@ -344,6 +346,14 @@ test.each([
     expect(trigger).toHaveTextContent(group)
     expect(trigger).toHaveTextContent('Unavailable')
     changeInput(getControlByLabel('Name'), 'renamed')
+    if (edit === 'amount') {
+      changeInput(
+        screen.getByLabelText<HTMLInputElement>(/Remaining limit/),
+        '12'
+      )
+    } else if (edit === 'mode') {
+      fireEvent.click(screen.getByRole('switch', { name: /No limit/ }))
+    }
     if (expected === 'vip') {
       fireEvent.click(trigger)
       expect(
@@ -355,7 +365,11 @@ test.each([
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/token/',
-        expect.objectContaining({ group: expected, name: 'renamed' })
+        expect.objectContaining({
+          group: expected,
+          name: 'renamed',
+          preserve_quota: edit === 'rename',
+        })
       )
     )
   }

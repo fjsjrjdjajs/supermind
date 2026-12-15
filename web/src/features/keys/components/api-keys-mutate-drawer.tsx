@@ -316,6 +316,10 @@ export function ApiKeysMutateDrawer({
         const result = await updateApiKey({
           ...basePayload,
           id: currentRow.id,
+          // The displayed balance may have changed while the drawer was open.
+          preserve_quota:
+            !form.getFieldState('unlimited_quota').isDirty &&
+            !form.getFieldState('remain_quota_dollars').isDirty,
         })
         if (result.success) {
           toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))

@@ -338,15 +338,28 @@ func (token *Token) Insert() error {
 	return err
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
-func (token *Token) Update() (err error) {
+// Update writes a complete token configuration, including status and quota.
+func (token *Token) Update() error {
+	return token.updateFields("status", "remain_quota", "unlimited_quota")
+}
+
+// UpdateSettings leaves status to UpdateStatus. A metadata edit must not
+// overwrite a reservation, refund or quota change made since the form opened.
+func (token *Token) UpdateSettings(preserveQuota bool) error {
+	if preserveQuota {
+		return token.updateFields()
+	}
+	return token.updateFields("remain_quota", "unlimited_quota")
+}
+
+func (token *Token) updateFields(extra ...string) error {
 	// Evict the cache entry and set a fence before writing so readers cannot restore stale snapshots.
 	if err := invalidateTokenCacheForMutation(token.Key); err != nil {
 		return err
 	}
-	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
-		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
-		"allow_user_quota_query").Updates(token).Error
+	fields := []string{"name", "expired_time", "model_limits_enabled", "model_limits", "allow_ips",
+		"group", "cross_group_retry", "auto_groups", "allow_user_quota_query"}
+	return DB.Model(token).Select(append(fields, extra...)).Updates(token).Error
 }
 
 // UpdateStatus writes only the status. Other columns of token may be a stale snapshot: a request
