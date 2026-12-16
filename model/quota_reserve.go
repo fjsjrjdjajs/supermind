@@ -107,7 +107,7 @@ func drainQuotaInvalidations() {
 					}
 					target := quotaCacheTarget{client, batch[i]}
 					// A later failure may have queued the same key during DEL.
-					if quotaRetries.pending[target] == deadlines[target] {
+					if quotaRetries.pending[target].Equal(deadlines[target]) {
 						delete(quotaRetries.pending, target)
 					}
 				}
