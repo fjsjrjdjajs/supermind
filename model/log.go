@@ -252,6 +252,13 @@ func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string
 
 func RecordTopupLog(userId int, content *common.Message, callerIp string, paymentMethod string, callbackPaymentMethod string) {
 	username, _ := GetUsernameById(userId, false)
+	entry := newTopUpLog(userId, username, content, callerIp, paymentMethod, callbackPaymentMethod)
+	if err := createLog(entry); err != nil {
+		common.SysLog(common.LogText("failed to record topup log: %s", err.Error()))
+	}
+}
+
+func newTopUpLog(userId int, username string, content *common.Message, callerIp, paymentMethod, callbackPaymentMethod string) *Log {
 	other := NewLogOther()
 	other.MergeAdmin(map[string]any{
 		"server_ip":               common.GetIp(),
@@ -260,7 +267,7 @@ func RecordTopupLog(userId int, content *common.Message, callerIp string, paymen
 		"payment_method":          paymentMethod,
 		"callback_payment_method": callbackPaymentMethod,
 	})
-	log := &Log{
+	return &Log{
 		UserId:    userId,
 		Username:  username,
 		CreatedAt: common.GetTimestamp(),
@@ -268,10 +275,6 @@ func RecordTopupLog(userId int, content *common.Message, callerIp string, paymen
 		Content:   other.setContent([]*common.Message{content}),
 		Ip:        callerIp,
 		Other:     other.JSONString(),
-	}
-	err := createLog(log)
-	if err != nil {
-		common.SysLog(common.LogText("failed to record topup log: %s", err.Error()))
 	}
 }
 
