@@ -22,8 +22,9 @@ const (
 )
 
 type RealtimeEvent struct {
-	EventId string `json:"event_id"`
-	Type    string `json:"type"`
+	EventId    string `json:"event_id"`
+	Type       string `json:"type"`
+	ResponseID string `json:"response_id,omitempty"`
 	//PreviousItemId string `json:"previous_item_id"`
 	Session  *RealtimeSession   `json:"session,omitempty"`
 	Item     *RealtimeItem      `json:"item,omitempty"`
@@ -34,6 +35,7 @@ type RealtimeEvent struct {
 }
 
 type RealtimeResponse struct {
+	ID    string         `json:"id,omitempty"`
 	Usage *RealtimeUsage `json:"usage"`
 }
 

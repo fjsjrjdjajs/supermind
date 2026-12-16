@@ -293,6 +293,14 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	return nil, fmt.Errorf("%w: %v", ErrDatabase, err)
 }
 
+// GetTokenQuotaSnapshot checks the current spending limit without loading the
+// credential or refreshing cached counters.
+func GetTokenQuotaSnapshot(id, userID int) (remaining int, unlimited bool, err error) {
+	var token Token
+	err = DB.Select("remain_quota", "unlimited_quota").Where("id = ? AND user_id = ?", id, userID).Take(&token).Error
+	return token.RemainQuota, token.UnlimitedQuota, err
+}
+
 func GetTokenByIds(id int, userId int) (*Token, error) {
 	if id == 0 || userId == 0 {
 		return nil, common.NewMessage("Token ID or user ID is empty")

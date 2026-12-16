@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"strings"
@@ -260,11 +261,14 @@ func GetTokenUsage(c *gin.Context) {
 		})
 		return
 	}
-	tokenKey := parts[1]
-
-	token, err := model.GetTokenByKey(strings.TrimPrefix(tokenKey, "sk-"), false)
+	token, err := billingToken(c)
 	if err != nil {
-		common.SysError(common.LogText("failed to get token by key: %s", err.Error()))
+		common.SysError(common.LogText("failed to get token usage: %s", err.Error()))
+		common.ApiErrorI18n(c, i18n.MsgTokenGetInfoFailed)
+		return
+	}
+	tokenKey := strings.TrimPrefix(parts[1], "sk-")
+	if subtle.ConstantTimeCompare([]byte(token.Key), []byte(tokenKey)) != 1 {
 		common.ApiErrorI18n(c, i18n.MsgTokenGetInfoFailed)
 		return
 	}
@@ -287,11 +291,7 @@ func GetTokenUsage(c *gin.Context) {
 	}
 	// Return the user's quota only if the token permits it. TokenAuthReadOnly already checked the IP allowlist.
 	if token.AllowUserQuotaQuery {
-		userQuota, err := model.GetUserQuota(token.UserId, false)
-		var userUsedQuota int
-		if err == nil {
-			userUsedQuota, err = model.GetUserUsedQuota(token.UserId)
-		}
+		userQuota, userUsedQuota, err := model.GetUserQuotaSnapshot(token.UserId)
 		if err != nil {
 			common.SysError(common.LogText("failed to get user quota: %s", err.Error()))
 			common.ApiErrorI18n(c, i18n.MsgTokenGetInfoFailed)

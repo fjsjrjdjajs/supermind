@@ -260,6 +260,31 @@ func CountAudioTokenOutput(audioBase64 string, audioFormat string) (int, error) 
 	if err != nil {
 		return 0, err
 	}
+	return outputAudioTokens(duration), nil
+}
+
+func outputAudioTokens(duration float64) int {
 	// Saturate durations from upstream audio metadata to avoid integer overflow.
-	return common.QuotaFromFloat(duration / 60 * 200 / 0.24), nil
+	return common.QuotaFromFloat(duration / 60 * 200 / 0.24)
+}
+
+// RealtimeOutputAudio accumulates duration across output deltas. Rounding
+// each short packet down to whole tokens can lose the entire response.
+type RealtimeOutputAudio struct {
+	samples float64
+}
+
+func (a *RealtimeOutputAudio) Append(audioBase64, audioFormat string) error {
+	duration, err := parseAudio(audioBase64, audioFormat)
+	if err != nil {
+		return err
+	}
+	// Both PCM16 (24 kHz) and G.711 (8 kHz) have integral durations in
+	// 24 kHz samples. Sum those instead of accumulating fractional seconds.
+	a.samples += math.Round(duration * 24000)
+	return nil
+}
+
+func (a *RealtimeOutputAudio) Tokens() int {
+	return outputAudioTokens(a.samples / 24000)
 }

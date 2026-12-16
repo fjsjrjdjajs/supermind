@@ -1,13 +1,16 @@
 package openai
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/dto"
@@ -88,6 +91,15 @@ func TestOpenaiRealtimeHandlerSettlesAfterReadersStop(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, sessionUpdate, string(relayed))
 
+	// No response.done reaches the client for this second response.
+	for _, delta := range []string{"Hel", "lo"} {
+		message := `{"type":"response.output_text.delta","delta":"` + delta + `"}`
+		require.NoError(t, upstream.WriteMessage(websocket.TextMessage, []byte(message)))
+		_, forwarded, err = client.ReadMessage()
+		require.NoError(t, err)
+		assert.JSONEq(t, message, string(forwarded))
+	}
+
 	// A client event that is not JSON ends the session.
 	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte("not json")))
 	var settled result
@@ -99,11 +111,13 @@ func TestOpenaiRealtimeHandlerSettlesAfterReadersStop(t *testing.T) {
 	require.NotNil(t, settled.usage)
 	instructionTokens := tokenkit.Count(model, instructions)
 	require.Positive(t, instructionTokens)
+	outputTokens := tokenkit.Count(model, "Hello")
 	want := dto.RealtimeUsage{
-		TotalTokens:       10 + instructionTokens,
-		InputTokens:       4 + instructionTokens,
-		OutputTokens:      6,
-		InputTokenDetails: dto.InputTokenDetails{TextTokens: instructionTokens},
+		TotalTokens:        10 + instructionTokens + outputTokens,
+		InputTokens:        4 + instructionTokens,
+		OutputTokens:       6 + outputTokens,
+		InputTokenDetails:  dto.InputTokenDetails{TextTokens: instructionTokens},
+		OutputTokenDetails: dto.OutputTokenDetails{TextTokens: outputTokens},
 	}
 	assert.Equal(t, want, *settled.usage)
 
@@ -115,6 +129,182 @@ func TestOpenaiRealtimeHandlerSettlesAfterReadersStop(t *testing.T) {
 	_, _, err = upstream.ReadMessage()
 	require.Error(t, err)
 	assert.Equal(t, want, *settled.usage)
+}
+
+func TestRealtimeMeterOutputFallback(t *testing.T) {
+	const model = "gpt-realtime"
+	// Each 50 ms packet by itself rounds down to zero. Together they
+	// contain 100 ms of 24 kHz mono PCM16, worth one output audio token.
+	packet := base64.StdEncoding.EncodeToString(make([]byte, 2400))
+	text := dto.RealtimeUsage{TotalTokens: 1, OutputTokens: 1, OutputTokenDetails: dto.OutputTokenDetails{TextTokens: 1}}
+	audio := dto.RealtimeUsage{TotalTokens: 1, OutputTokens: 1, OutputTokenDetails: dto.OutputTokenDetails{AudioTokens: 1}}
+	reported := dto.RealtimeUsage{InputTokens: 4, OutputTokens: 6, TotalTokens: 10}
+	for _, tc := range []struct {
+		name   string
+		events []dto.RealtimeEvent
+		want   dto.RealtimeUsage
+	}{
+		{
+			name: "legacy text without usage",
+			events: []dto.RealtimeEvent{
+				{Type: "response.text.delta", Delta: "He"},
+				{Type: "response.text.delta", Delta: "llo"},
+				{Type: "response.done", Response: &dto.RealtimeResponse{}},
+			},
+			want: text,
+		},
+		{
+			name: "missing response",
+			events: []dto.RealtimeEvent{
+				{Type: "response.output_text.delta", Delta: "Hello"},
+				{Type: "response.done"},
+			},
+			want: text,
+		},
+		{
+			name: "legacy audio and transcript on disconnect",
+			events: []dto.RealtimeEvent{
+				{Type: "response.audio.delta", Delta: packet},
+				{Type: "response.audio_transcript.delta", Delta: "Hello"},
+				{Type: "response.audio.delta", Delta: packet},
+			},
+			want: audio,
+		},
+		{
+			name: "GA audio without usage",
+			events: []dto.RealtimeEvent{
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.output_audio_transcript.delta", Delta: "Hello"},
+				{Type: "response.done", Response: &dto.RealtimeResponse{}},
+			},
+			want: audio,
+		},
+		{
+			name: "reported usage replaces local output",
+			events: []dto.RealtimeEvent{
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.output_text.delta", Delta: "Hello"},
+				{Type: "response.done", Response: &dto.RealtimeResponse{Usage: &reported}},
+			},
+			want: reported,
+		},
+		{
+			name: "reported zero clears prior estimates before next response",
+			events: []dto.RealtimeEvent{
+				{Type: "response.output_text.delta", Delta: "ignored"},
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.done", Response: &dto.RealtimeResponse{Usage: &dto.RealtimeUsage{}}},
+				{Type: "response.output_audio.delta", Delta: packet},
+				{Type: "response.output_text.delta", Delta: "Hello"},
+			},
+			want: text,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{
+				ChannelMeta:       &relaycommon.ChannelMeta{UpstreamModelName: model},
+				OutputAudioFormat: "pcm16",
+			}
+			var meter realtimeUsageMeter
+			for i := range tc.events {
+				_, err := meter.serverEvent(c, info, &tc.events[i])
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, *meter.finish(c, info))
+		})
+	}
+}
+
+func TestRealtimeOutputEstimateDoesNotDependOnPacketBoundaries(t *testing.T) {
+	const model = "gpt-realtime"
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: model}}
+	// Repeated non-ASCII text crosses the bounded tokenizer window inside a rune.
+	prefix := strings.Repeat("世界 ", 5000)
+	var whole, split realtimeUsageMeter
+	_, err := whole.serverEvent(c, info, &dto.RealtimeEvent{Type: "response.output_text.delta", Delta: prefix + "Hello"})
+	require.NoError(t, err)
+	for _, part := range []string{prefix[:7], prefix[7:] + "Hel", "lo"} {
+		_, err := split.serverEvent(c, info, &dto.RealtimeEvent{Type: "response.output_text.delta", Delta: part})
+		require.NoError(t, err)
+	}
+	want := whole.finish(c, info)
+	assert.Greater(t, want.OutputTokens, tokenkit.Count(model, prefix[:7000]))
+	assert.Equal(t, want, split.finish(c, info))
+}
+
+func TestRealtimeOutputDeltasDoNotCountAsClientInput(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-realtime"}}
+	var meter realtimeUsageMeter
+	for _, kind := range []string{
+		"response.text.delta", "response.output_text.delta", "response.output_audio.delta",
+		"response.audio.delta", "response.audio_transcript.delta", "response.output_audio_transcript.delta",
+		"response.function_call_arguments.delta",
+	} {
+		event := dto.RealtimeEvent{Type: kind, Delta: "Hello"}
+		require.NoError(t, meter.clientEvent(c, info, &event))
+	}
+	assert.Equal(t, dto.RealtimeUsage{}, *meter.finish(c, info))
+}
+
+func TestRealtimeInterleavedResponses(t *testing.T) {
+	const (
+		a     = `{"type":"response.output_text.delta","response_id":"A","delta":"reported separately"}`
+		b     = `{"type":"response.text.delta","response_id":"B","delta":"Hello"}`
+		doneA = `{"type":"response.done","response":{"id":"A","usage":{"input_tokens":4,"output_tokens":6}}}`
+		doneB = `{"type":"response.done","response":{"id":"B"}}`
+	)
+	for _, tc := range []struct {
+		name   string
+		events []string
+	}{
+		{"reported first", []string{a, b, doneA, doneB}},
+		{"estimated first", []string{a, b, doneB, doneA}},
+		{"disconnect after one completion", []string{a, b, doneA}},
+		{"explicit ID without deltas", []string{b, doneA, doneB}},
+		{"legacy delta without ID", []string{`{"type":"response.text.delta","delta":"ignored"}`, doneA, b}},
+		{"legacy completion without ID", []string{a, `{"type":"response.done","response":{"usage":{"input_tokens":4,"output_tokens":6}}}`, b}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-realtime"}}
+			var meter realtimeUsageMeter
+			for _, raw := range tc.events {
+				var event dto.RealtimeEvent
+				require.NoError(t, common.UnmarshalJsonStr(raw, &event))
+				_, err := meter.serverEvent(c, info, &event)
+				require.NoError(t, err)
+			}
+			want := dto.RealtimeUsage{TotalTokens: 11, InputTokens: 4, OutputTokens: 7, OutputTokenDetails: dto.OutputTokenDetails{TextTokens: 1}}
+			assert.Equal(t, want, *meter.finish(c, info))
+			assert.Equal(t, want, *meter.finish(c, info))
+		})
+	}
+}
+
+func TestRealtimeResponseLimitsPreserveAcceptedOutput(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-realtime"}}
+	var meter realtimeUsageMeter
+	event := dto.RealtimeEvent{Type: "response.output_text.delta", Delta: "Hello"}
+	event.ResponseID = strings.Repeat("x", maxRealtimeResponseIDBytes+1)
+	_, err := meter.serverEvent(c, info, &event)
+	require.Error(t, err)
+	for i := range maxRealtimeResponses {
+		event.ResponseID = strconv.Itoa(i)
+		_, err = meter.serverEvent(c, info, &event)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"extra", ""} {
+		event.ResponseID = id
+		_, err = meter.serverEvent(c, info, &event)
+		require.Error(t, err)
+	}
+	assert.Equal(t, maxRealtimeResponses, meter.finish(c, info).OutputTokens)
 }
 
 // exhaustedBilling is a session whose wallet cannot cover any further reservation.
