@@ -173,6 +173,15 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 	})
 }
 
+// FormatPaymentAmount uses the same decimal rounding as Epay checkout and
+// verification. Keep other providers' existing two-decimal log formatting.
+func FormatPaymentAmount(provider string, money float64) string {
+	if provider == PaymentProviderEpay {
+		return decimal.NewFromFloat(money).StringFixed(2)
+	}
+	return fmt.Sprintf("%.2f", money)
+}
+
 // RechargeEpay locks the order, validates its status, marks it successful, and credits the user's quota
 // in one transaction. Concurrent or duplicate callbacks credit an order at most once, even across instances.
 // alreadyDone is true for an idempotent callback on an already completed order.
@@ -231,8 +240,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 	}
 	invalidateCommittedUserQuota(topUp.UserId)
 
-	common.SysLog(common.LogText("Epay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
-	RecordTopupLog(topUp.UserId, logger.QuotaMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"amount": fmt.Sprintf("%.2f", topUp.Money)}, map[string]int{"quota": quotaToAdd}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
+	paid := FormatPaymentAmount(topUp.PaymentProvider, topUp.Money)
+	common.SysLog(common.LogText("Epay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%s", topUp.TradeNo, topUp.UserId, quotaToAdd, paid))
+	RecordTopupLog(topUp.UserId, logger.QuotaMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"amount": paid}, map[string]int{"quota": quotaToAdd}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
 	return false, nil
 }
 
@@ -518,7 +528,7 @@ func ManualCompleteTopUp(tradeNo, callerIp, requestID string) error {
 		if err := tx.Select("username").First(&user, topUp.UserId).Error; err != nil {
 			return err
 		}
-		content := logger.QuotaMessage(manualCreditMessage, map[string]any{"amount": fmt.Sprintf("%.2f", topUp.Money)}, map[string]int{"quota": quotaToAdd})
+		content := logger.QuotaMessage(manualCreditMessage, map[string]any{"amount": FormatPaymentAmount(topUp.PaymentProvider, topUp.Money)}, map[string]int{"quota": quotaToAdd})
 		entry := newTopUpLog(topUp.UserId, user.Username, content, callerIp, topUp.PaymentMethod, "admin")
 		entry.RequestId = requestID
 		ensureLogRequestId(entry)

@@ -181,7 +181,7 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		if err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Epay subscription callback failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 		} else {
-			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, epayMoney(order.Money), c.ClientIP()))
 		}
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
@@ -249,7 +249,7 @@ func SubscriptionEpayReturn(c *gin.Context) {
 			if err != nil {
 				logger.LogError(c.Request.Context(), common.LogText("Epay subscription return failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 			} else {
-				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, epayMoney(order.Money), c.ClientIP()))
 			}
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
 			return

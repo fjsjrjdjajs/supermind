@@ -30,6 +30,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
+import { subscriptionBalanceCost } from '@/features/wallet/lib/payment'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuota } from '@/lib/format'
@@ -97,16 +98,16 @@ export function SubscriptionPurchaseDialog(props: Props) {
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
       : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
-  const balanceCost = Math.max(
-    0,
-    Math.ceil(Number(plan.price_amount || 0) * quotaPerUnit)
-  )
+  const balanceCost = subscriptionBalanceCost(plan.price_amount, quotaPerUnit)
   const userQuota = Math.max(0, Number(props.userQuota || 0))
   const allowBalancePay = plan.allow_balance_pay !== false
-  const insufficientBalance = userQuota < balanceCost
+  const insufficientBalance = balanceCost === null || userQuota < balanceCost
   const limitReached =
     (props.purchaseLimit || 0) > 0 &&
     (props.purchaseCount || 0) >= (props.purchaseLimit || 0)
+
+  // A fast response can clear paying while the closing dialog is still mounted.
+  const paymentDisabled = !props.open || paying || limitReached
 
   const handlePayStripe = async () => {
     setPaying(true)
@@ -153,6 +154,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
       if (res.message === 'success' && res.data?.checkout_url) {
         toast.success(t('Redirecting to payment page...'))
         window.location.href = res.data.checkout_url
+        props.onOpenChange(false)
       } else {
         handleServerError(res, t('Payment request failed'))
       }
@@ -311,7 +313,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
             <span className='text-muted-foreground'>
               {t('Charged from balance')}
             </span>
-            <span>{formatQuota(balanceCost)}</span>
+            <span>{balanceCost === null ? '—' : formatQuota(balanceCost)}</span>
           </div>
           <div className='flex items-center justify-between gap-2 text-xs'>
             <span className='text-muted-foreground'>{t('Available')}</span>
@@ -334,7 +336,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
             variant='outline'
             onClick={handlePayBalance}
             disabled={
-              paying || limitReached || !allowBalancePay || insufficientBalance
+              paymentDisabled || !allowBalancePay || insufficientBalance
             }
           >
             {t('Pay with Balance')}
@@ -353,7 +355,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayStripe}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Stripe
                   </Button>
@@ -363,7 +365,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayCreem}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Creem
                   </Button>
@@ -373,7 +375,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayWaffoPancake}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Waffo Pancake
                   </Button>
@@ -389,12 +391,12 @@ export function SubscriptionPurchaseDialog(props: Props) {
                   }))}
                   value={selectedEpayMethod}
                   onValueChange={(v) => v !== null && setSelectedEpayMethod(v)}
-                  disabled={limitReached}
+                  disabled={paymentDisabled}
                   className='flex-1'
                 />
                 <Button
                   onClick={handlePayEpay}
-                  disabled={paying || !selectedEpayMethod || limitReached}
+                  disabled={paymentDisabled || !selectedEpayMethod}
                 >
                   {t('Pay')}
                 </Button>

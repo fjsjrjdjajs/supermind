@@ -636,6 +636,93 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
 	assert.Equal(t, "success", notify("6.94"))
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+	var log model.Log
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeTopup).First(&log).Error)
+	assert.Contains(t, log.Content, "payment amount: 6.94")
+}
+
+func TestEpayTopUpQuoteMatchesCheckoutAndHistory(t *testing.T) {
+	setupEpayCallbackTest(t)
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}))
+	user := model.User{Username: "epay-price", Group: "default", Status: common.UserStatusEnabled, AffCode: "price-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	settings := operation_setting.GetPaymentSetting()
+	oldDiscount, oldPrice := settings.AmountDiscount, operation_setting.Price
+	oldDisplay, oldRatio := operation_setting.GetGeneralSetting().QuotaDisplayType, common.TopupGroupRatio2JSONString()
+	t.Cleanup(func() {
+		settings.AmountDiscount, operation_setting.Price = oldDiscount, oldPrice
+		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplay
+		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldRatio))
+	})
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"default":1}`))
+	settings.AmountDiscount = map[int]float64{5: 0.73}
+	operation_setting.Price = 0.009
+	_, _, err := quoteEpayTopUp(1, "default")
+	require.Error(t, err)
+	operation_setting.Price = 0.01
+	paid, _, err := quoteEpayTopUp(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, "0.01", epayMoney(paid))
+	operation_setting.Price = 1.50
+	paid, original, err := quoteEpayTopUp(5, "default")
+	require.NoError(t, err)
+	assert.Equal(t, "5.48", epayMoney(paid))
+	assert.Equal(t, "7.50", epayMoney(original))
+	// Initialize dialect-specific identifiers for the group lookup, then keep
+	// the log database chosen by the test fixture.
+	logDB, master := model.LOG_DB, common.IsMasterNode
+	t.Setenv("LOG_SQL_DSN", "")
+	common.IsMasterNode = false
+	err = model.InitLogDB()
+	model.LOG_DB, common.IsMasterNode = logDB, master
+	require.NoError(t, err)
+	previousMinimum := operation_setting.MinTopUp
+	t.Cleanup(func() { operation_setting.MinTopUp = previousMinimum })
+	operation_setting.MinTopUp = 1
+	settings.EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	request := func(handler gin.HandlerFunc, route, payload string) map[string]string {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Set("id", user.Id)
+		ctx.Request = httptest.NewRequest(http.MethodPost, route, strings.NewReader(payload))
+		handler(ctx)
+		var result map[string]string
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		return result
+	}
+	quote := request(RequestAmount, "/api/user/amount", `{"amount":5}`)
+	assert.Equal(t, "5.48", quote["data"])
+	assert.Equal(t, "7.50", quote["original_amount"])
+	for _, quoted := range []string{"5.47", "5.49", ""} {
+		result := request(RequestEpay, "/api/user/pay", `{"amount":5,"payment_method":"alipay","expected_money":"`+quoted+`"}`)
+		assert.Equal(t, "error", result["message"])
+		assert.Equal(t, "The payment amount changed. Review the new price and confirm again.", result["message_key"])
+	}
+	var orders int64
+	require.NoError(t, db.Model(&model.TopUp{}).Count(&orders).Error)
+	require.Zero(t, orders)
+	for _, tradeNo := range []string{"EPAYDIRECT", "EPAYMANUAL"} {
+		require.NoError(t, db.Create(&model.TopUp{
+			UserId: user.Id, Amount: 5, Money: paid, TradeNo: tradeNo, PaymentMethod: "alipay",
+			PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusPending,
+		}).Error)
+		if tradeNo == "EPAYMANUAL" {
+			require.NoError(t, model.ManualCompleteTopUp(tradeNo, "127.0.0.1", common.NewRequestId()))
+		} else {
+			_, err := model.RechargeEpay(tradeNo, "alipay", "127.0.0.1")
+			require.NoError(t, err)
+		}
+	}
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeTopup).Find(&logs).Error)
+	require.Len(t, logs, 2)
+	for _, log := range logs {
+		assert.Contains(t, log.Content, "5.48")
+	}
 }
 
 // fakeStripeAPI stands in for the Stripe API: it serves Checkout Session retrievals from sessions,

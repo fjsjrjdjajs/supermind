@@ -122,8 +122,9 @@ func GetTopUpInfo(c *gin.Context) {
 }
 
 type EpayRequest struct {
-	Amount        int64  `json:"amount"`
-	PaymentMethod string `json:"payment_method"`
+	Amount        int64   `json:"amount"`
+	PaymentMethod string  `json:"payment_method"`
+	ExpectedMoney *string `json:"expected_money,omitempty"`
 }
 
 type AmountRequest struct {
@@ -171,7 +172,7 @@ func epayCallbackPartnerMatches(client *epay.Client, params map[string]string) b
 // paid amount against. Formatting the float with strconv instead rounds 6.935
 // down to "6.93", and the callback for that payment would never match.
 func epayMoney(orderMoney float64) string {
-	return decimal.NewFromFloat(orderMoney).StringFixed(2)
+	return model.FormatPaymentAmount(model.PaymentProviderEpay, orderMoney)
 }
 
 // epayPaidAmountMatches reports whether the amount the gateway reports as paid
@@ -182,7 +183,7 @@ func epayPaidAmountMatches(paid string, orderMoney float64) bool {
 	return err == nil && amount.Equal(decimal.NewFromFloat(orderMoney).Round(2))
 }
 
-func getPayMoney(amount int64, group string) float64 {
+func quoteEpayTopUp(amount int64, group string) (payment, original float64, err error) {
 	dAmount := decimal.NewFromInt(amount)
 	// The display type determines the unit of the requested amount:
 	// USD/CNY clients send currency units; TOKENS clients send a count to convert to USD.
@@ -208,9 +209,12 @@ func getPayMoney(amount int64, group string) float64 {
 	}
 	dDiscount := decimal.NewFromFloat(discount)
 
-	payMoney := dAmount.Mul(dPrice).Mul(dTopupGroupRatio).Mul(dDiscount)
-
-	return payMoney.InexactFloat64()
+	base := dAmount.Mul(dPrice).Mul(dTopupGroupRatio)
+	payment = base.Mul(dDiscount).InexactFloat64()
+	if payment < 0.01 {
+		return 0, 0, common.NewMessage("Payment amount is too low")
+	}
+	return payment, base.InexactFloat64(), nil
 }
 
 func getMinTopup() int64 {
@@ -347,12 +351,18 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	payMoney, _, err := quoteEpayTopUp(req.Amount, group)
+	if err != nil {
+		paymentError(c, err)
 		return
 	}
 
+	// A rate, discount or user group may have changed since confirmation.
+	// Older clients omit the quote. The server always determines the charge.
+	if req.ExpectedMoney != nil && *req.ExpectedMoney != epayMoney(payMoney) {
+		paymentError(c, common.NewMessage("The payment amount changed. Review the new price and confirm again."))
+		return
+	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		paymentError(c, common.NewMessage("Payment method does not exist"))
 		return
@@ -404,7 +414,7 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
 	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, uri, common.GetJsonString(params)))
+	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%s", id, tradeNo, req.PaymentMethod, req.Amount, epayMoney(payMoney)))
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
 }
 
@@ -525,7 +535,7 @@ func EpayNotify(c *gin.Context) {
 			if err != nil {
 				logger.LogError(c.Request.Context(), common.LogText("Epay callback failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 			} else {
-				logger.LogWarn(c.Request.Context(), common.LogText("Epay callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay callback paid amount differs from the order trade_no=%s paid=%q order_money=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, epayMoney(order.Money), c.ClientIP()))
 			}
 			if _, writeErr := c.Writer.Write([]byte("fail")); writeErr != nil {
 				logger.LogError(c.Request.Context(), common.LogText("Epay webhook failed to write response trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), writeErr.Error()))
@@ -583,12 +593,12 @@ func RequestAmount(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney := getPayMoney(req.Amount, group)
-	if payMoney <= 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
+	payMoney, original, err := quoteEpayTopUp(req.Amount, group)
+	if err != nil {
+		paymentError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(payMoney, 'f', 2, 64)})
+	c.JSON(http.StatusOK, gin.H{"message": "success", "data": epayMoney(payMoney), "original_amount": epayMoney(original)})
 }
 
 func GetUserTopUps(c *gin.Context) {

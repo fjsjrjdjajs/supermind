@@ -41,6 +41,28 @@ function decimalRatio(value: string) {
   }
 }
 
+// Match calcSubscriptionBalanceQuota. A binary float product can put an
+// exact balance a fraction above a whole unit before rounding up.
+export function subscriptionBalanceCost(
+  priceUSD: number,
+  quotaPerUnit: number
+): number | null {
+  if (
+    !Number.isFinite(priceUSD) ||
+    priceUSD < 0 ||
+    !Number.isFinite(quotaPerUnit) ||
+    quotaPerUnit <= 0
+  ) {
+    return null
+  }
+  const price = decimalRatio(String(priceUSD))
+  const units = decimalRatio(String(quotaPerUnit))
+  const numerator = price.numerator * units.numerator
+  const denominator = price.denominator * units.denominator
+  const cost = Number((numerator + denominator - 1n) / denominator)
+  return Number.isSafeInteger(cost) ? cost : null
+}
+
 // Match plategaConfig.quota before formatting. The server rounds to whole
 // wallet units first, which can move the displayed value across a cent.
 export function estimatePlategaQuota(

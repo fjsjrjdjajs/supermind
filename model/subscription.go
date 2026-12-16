@@ -682,7 +682,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	}
 	var logUserId int
 	var logPlanTitle string
-	var logMoney float64
+	var logMoney string
 	var logPaymentMethod string
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -738,7 +738,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		}
 		logUserId = order.UserId
 		logPlanTitle = plan.Title
-		logMoney = order.Money
+		logMoney = FormatPaymentAmount(order.PaymentProvider, order.Money)
 		logPaymentMethod = order.PaymentMethod
 		return nil
 	})
@@ -751,7 +751,7 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 	if logUserId > 0 {
 		RecordLog(logUserId, LogTypeTopup, common.NewMessage("Subscription purchased, plan: {{plan}}, payment amount: {{amount}}, payment method: {{method}}", map[string]any{
 			"plan":   logPlanTitle,
-			"amount": fmt.Sprintf("%.2f", logMoney),
+			"amount": logMoney,
 			"method": logPaymentMethod,
 		}))
 	}

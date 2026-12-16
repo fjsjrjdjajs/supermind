@@ -4607,6 +4607,7 @@
     "Pay-as-you-go with real-time usage monitoring": "Оплата по мере использования с мониторингом в реальном времени",
     "Payment": "Платёж",
     "Payment aggregator mode — onboard with your own registered company (offshore entity). Built for Enterprise.": "Режим платёжного агрегатора — подключение через вашу зарегистрированную компанию (офшорное юрлицо). Создано для Enterprise.",
+    "The payment amount changed. Review the new price and confirm again.": "Сумма платежа изменилась. Проверьте новую цену и подтвердите оплату ещё раз.",
     "Payment amount is too low": "Сумма оплаты слишком мала",
     "Payment cancel redirect URL is not in the trusted domain list": "URL перенаправления при отмене оплаты не входит в список доверенных доменов",
     "Payment Channel": "Платёжный канал",

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
@@ -31,6 +31,7 @@ import {
   isApiSuccess,
 } from '../api'
 import {
+  getPaymentErrorTranslation,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -58,11 +59,17 @@ const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   waffoPancake: calculateWaffoPancakeAmount,
 }
 
+interface PaymentQuote {
+  amount: number
+  quotedMoney?: string
+  originalAmount?: number
+}
+
 export async function requestPaymentAmount(
   topupAmount: number,
   paymentType: string,
   calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
-): Promise<number> {
+): Promise<PaymentQuote> {
   let calculator = calculators.regular
   if (isStripePayment(paymentType)) {
     calculator = calculators.stripe
@@ -73,36 +80,48 @@ export async function requestPaymentAmount(
   }
 
   const response = await calculator({ amount: topupAmount })
-  if (!isApiSuccess(response) || !response.data) {
-    return 0
+  const amount = Number(response.data)
+  if (!isApiSuccess(response) || !Number.isFinite(amount) || amount <= 0) {
+    throw new Error(
+      getPaymentErrorTranslation(response) ||
+        i18next.t('Payment request failed')
+    )
   }
-
-  return Number.parseFloat(response.data)
+  const original = Number(response.original_amount)
+  return {
+    amount,
+    quotedMoney: response.data,
+    originalAmount:
+      Number.isFinite(original) && original > 0 ? original : undefined,
+  }
 }
 
 export function usePayment() {
-  // No price until the first answer: the wallet prices its starting amount as
-  // soon as it has the top-up config, and shows the loader rather than 0.
-  const [amount, setAmount] = useState<number | null>(null)
+  const [quote, setQuote] = useState<PaymentQuote | null>(null)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const latestQuote = useRef(0)
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
 
-  // Calculate payment amount
+  // Both edits and opening the confirmation request a price. A late reply
+  // must not change the displayed charge or open an obsolete confirmation.
   const calculatePaymentAmount = useCallback(
-    async (topupAmount: number, paymentType: string) => {
+    async (topupAmount: number, paymentType: string, confirming = false) => {
+      const request = ++latestQuote.current
+      setCalculating(true)
       try {
-        setCalculating(true)
-        const calculatedAmount = await requestPaymentAmount(
-          topupAmount,
-          paymentType
-        )
-        setAmount(calculatedAmount)
-        return calculatedAmount
-      } catch {
-        setAmount(0)
-        return 0
+        const next = await requestPaymentAmount(topupAmount, paymentType)
+        if (request !== latestQuote.current) return
+        setQuote(next)
+        if (confirming) setConfirmDialogOpen(true)
+      } catch (error) {
+        if (request !== latestQuote.current) return
+        setQuote({ amount: 0 })
+        if (confirming) {
+          handleServerError(error, i18next.t('Payment request failed'))
+        }
       } finally {
-        setCalculating(false)
+        if (request === latestQuote.current) setCalculating(false)
       }
     },
     []
@@ -125,10 +144,17 @@ export function usePayment() {
           : await requestPayment({
               amount,
               payment_method: paymentType,
+              expected_money: quote?.quotedMoney,
             })
 
         if (!isApiSuccess(response)) {
           handleServerError(response, i18next.t('Payment request failed'))
+          if (!isStripe) {
+            // A rejected Epay order can mean the price changed during review.
+            // Refresh only the preview and require a new confirmation.
+            setConfirmDialogOpen(false)
+            void calculatePaymentAmount(topupAmount, paymentType)
+          }
           return false
         }
 
@@ -157,15 +183,17 @@ export function usePayment() {
         setProcessing(false)
       }
     },
-    []
+    [calculatePaymentAmount, quote?.quotedMoney]
   )
 
   return {
-    amount: amount ?? 0,
-    calculating: calculating || amount === null,
+    amount: quote?.amount ?? 0,
+    originalAmount: quote?.originalAmount,
+    calculating: calculating || quote === null,
     processing,
     calculatePaymentAmount,
     processPayment,
-    setAmount,
+    confirmDialogOpen,
+    setConfirmDialogOpen,
   }
 }
