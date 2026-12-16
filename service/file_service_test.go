@@ -227,12 +227,15 @@ func TestWorkerDownloadStopsWithRequestContext(t *testing.T) {
 	}))
 	t.Cleanup(worker.Close)
 	t.Cleanup(func() { close(release) })
+	oldClient := httpClient
+	httpClient = worker.Client()
 	oldWorker := system_setting.WorkerUrl
 	system_setting.WorkerUrl = worker.URL
 	fetchSetting := system_setting.GetFetchSetting()
 	originalFetchSetting := *fetchSetting
 	fetchSetting.EnableSSRFProtection = false
 	t.Cleanup(func() {
+		httpClient = oldClient
 		system_setting.WorkerUrl = oldWorker
 		*fetchSetting = originalFetchSetting
 	})
