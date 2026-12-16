@@ -1,6 +1,7 @@
 package model
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -315,7 +316,20 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		// Try Redis first
 		token, err := cacheGetTokenByKey(key)
 		if err == nil {
-			return token, nil
+			if token.UnlimitedQuota || token.RemainQuota > 0 || token.Status != common.TokenStatusEnabled ||
+				(token.ExpiredTime != -1 && token.ExpiredTime < common.GetTimestamp()) {
+				return token, nil
+			}
+			// A refund may have committed without clearing a cached zero.
+			// Recheck the whole record without extending the stale hash's TTL.
+			current, err := GetTokenByIds(token.Id, token.UserId)
+			if err != nil {
+				return nil, err
+			}
+			if subtle.ConstantTimeCompare([]byte(current.Key), []byte(key)) != 1 {
+				return nil, gorm.ErrRecordNotFound
+			}
+			return current, nil
 		}
 		// Don't return error - fall through to DB
 	}

@@ -522,6 +522,11 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	// Check the user's quota before reserving from the wallet.
 	tryWallet := func() (*BillingSession, *types.SuperMindError) {
 		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
+		// A refund or credit can commit while Redis still holds the old balance.
+		// Confirm a shortfall before rejecting the request or using a subscription.
+		if err == nil && common.RedisEnabled && (userQuota <= 0 || userQuota < preConsumedQuota) {
+			userQuota, err = model.GetUserQuota(relayInfo.UserId, true)
+		}
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 		}
