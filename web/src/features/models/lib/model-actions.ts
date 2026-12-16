@@ -20,92 +20,68 @@ import i18next from 'i18next'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { createServerError } from '@/lib/server-error-message'
 
 import { updateModelStatus } from '../api'
 import { invalidateVendorData } from '../vendor-api'
 
-// ============================================================================
-// Model Status Actions
-// ============================================================================
-
-/**
- * Enable a model
- */
-export async function handleEnableModel(
+async function setModelVisibility(
   id: number,
+  status: 0 | 1,
   queryClient?: QueryClient,
   onSuccess?: () => void
 ): Promise<void> {
   try {
-    const response = await updateModelStatus(id, 1)
-    if (response.success) {
-      toast.success(i18next.t('Model shown in model square'))
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    } else {
-      handleServerError(
-        response,
-        i18next.t('Failed to show model in model square')
-      )
-    }
-  } catch (error: unknown) {
-    handleServerError(error, i18next.t('Failed to show model in model square'))
-  }
-}
-
-/**
- * Disable a model
- */
-export async function handleDisableModel(
-  id: number,
-  queryClient?: QueryClient,
-  onSuccess?: () => void
-): Promise<void> {
-  try {
-    const response = await updateModelStatus(id, 0)
-    if (response.success) {
-      toast.success(i18next.t('Model hidden from model square'))
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    } else {
-      handleServerError(
-        response,
-        i18next.t('Failed to hide model from model square')
-      )
-    }
-  } catch (error: unknown) {
+    const response = await updateModelStatus(id, status)
+    if (!response.success) throw createServerError(response)
+  } catch (error) {
     handleServerError(
       error,
-      i18next.t('Failed to hide model from model square')
+      status === 1
+        ? i18next.t('Failed to show model in model square')
+        : i18next.t('Failed to hide model from model square')
     )
+    return
+  } finally {
+    if (queryClient) await invalidateVendorData(queryClient)
   }
+  toast.success(
+    status === 1
+      ? i18next.t('Model shown in model square')
+      : i18next.t('Model hidden from model square')
+  )
+  onSuccess?.()
 }
 
-/**
- * Toggle model status
- */
-export async function handleToggleModelStatus(
+export function handleEnableModel(
+  id: number,
+  queryClient?: QueryClient,
+  onSuccess?: () => void
+): Promise<void> {
+  return setModelVisibility(id, 1, queryClient, onSuccess)
+}
+
+export function handleDisableModel(
+  id: number,
+  queryClient?: QueryClient,
+  onSuccess?: () => void
+): Promise<void> {
+  return setModelVisibility(id, 0, queryClient, onSuccess)
+}
+
+export function handleToggleModelStatus(
   id: number,
   currentStatus: number,
   queryClient?: QueryClient,
   onSuccess?: () => void
 ): Promise<void> {
-  if (currentStatus === 1) {
-    await handleDisableModel(id, queryClient, onSuccess)
-  } else {
-    await handleEnableModel(id, queryClient, onSuccess)
-  }
+  const change = currentStatus === 1 ? handleDisableModel : handleEnableModel
+  return change(id, queryClient, onSuccess)
 }
 
-// ============================================================================
-// Batch Status Actions
-// ============================================================================
-
-/**
- * Batch enable models
- */
-export async function handleBatchEnableModels(
+async function setSelectedModelsVisibility(
   ids: number[],
+  status: 0 | 1,
   queryClient?: QueryClient,
   onSuccess?: () => void
 ): Promise<void> {
@@ -114,87 +90,49 @@ export async function handleBatchEnableModels(
     return
   }
 
-  try {
-    const enablePromises = ids.map((id) => updateModelStatus(id, 1))
-    const results = await Promise.all(enablePromises)
+  // A deleted row can return 409 while the other updates are still in flight.
+  const results = await Promise.allSettled(
+    ids.map((id) => updateModelStatus(id, status))
+  )
+  const succeeded = results.filter(
+    (result) => result.status === 'fulfilled' && result.value?.success
+  ).length
+  const failed = results.length - succeeded
 
-    let successCount = 0
-    let failedCount = 0
-
-    results.forEach((res) => {
-      if (res.success) {
-        successCount++
-      } else {
-        failedCount++
-      }
-    })
-
-    if (successCount > 0) {
-      toast.success(
-        i18next.t('Shown {{count}} models in model square', {
-          count: successCount,
-        })
-      )
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    }
-
-    if (failedCount > 0) {
-      toast.error(
-        i18next.t('Failed to enable {{count}} model(s)', { count: failedCount })
-      )
-    }
-  } catch (error: unknown) {
-    handleServerError(error, i18next.t('Batch enable failed'))
+  if (succeeded) {
+    toast.success(
+      status === 1
+        ? i18next.t('Shown {{count}} models in model square', {
+            count: succeeded,
+          })
+        : i18next.t('Hidden {{count}} models from model square', {
+            count: succeeded,
+          })
+    )
   }
+  if (failed) {
+    toast.error(
+      status === 1
+        ? i18next.t('Failed to enable {{count}} model(s)', { count: failed })
+        : i18next.t('Failed to disable {{count}} model(s)', { count: failed })
+    )
+  }
+  if (queryClient) await invalidateVendorData(queryClient)
+  if (succeeded) onSuccess?.()
 }
 
-/**
- * Batch disable models
- */
-export async function handleBatchDisableModels(
+export function handleBatchEnableModels(
   ids: number[],
   queryClient?: QueryClient,
   onSuccess?: () => void
 ): Promise<void> {
-  if (ids.length === 0) {
-    toast.error(i18next.t('Please select at least one model'))
-    return
-  }
+  return setSelectedModelsVisibility(ids, 1, queryClient, onSuccess)
+}
 
-  try {
-    const disablePromises = ids.map((id) => updateModelStatus(id, 0))
-    const results = await Promise.all(disablePromises)
-
-    let successCount = 0
-    let failedCount = 0
-
-    results.forEach((res) => {
-      if (res.success) {
-        successCount++
-      } else {
-        failedCount++
-      }
-    })
-
-    if (successCount > 0) {
-      toast.success(
-        i18next.t('Hidden {{count}} models from model square', {
-          count: successCount,
-        })
-      )
-      if (queryClient) await invalidateVendorData(queryClient)
-      onSuccess?.()
-    }
-
-    if (failedCount > 0) {
-      toast.error(
-        i18next.t('Failed to disable {{count}} model(s)', {
-          count: failedCount,
-        })
-      )
-    }
-  } catch (error: unknown) {
-    handleServerError(error, i18next.t('Batch disable failed'))
-  }
+export function handleBatchDisableModels(
+  ids: number[],
+  queryClient?: QueryClient,
+  onSuccess?: () => void
+): Promise<void> {
+  return setSelectedModelsVisibility(ids, 0, queryClient, onSuccess)
 }

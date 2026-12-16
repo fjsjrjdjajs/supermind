@@ -75,7 +75,8 @@ export function VendorMutateDialog(props: {
   const id = props.currentVendor?.id
   const [section, setSection] = useState('details')
   const [confirmClose, setConfirmClose] = useState(false)
-  const loadedKey = useRef('')
+  const [loadedKey, setLoadedKey] = useState<number>()
+  const ready = loadedKey === (id ?? 0)
   const pendingNavigation = useRef<(() => void) | null>(null)
   const form = useForm({
     resolver: zodResolver(vendorFormSchema),
@@ -92,14 +93,15 @@ export function VendorMutateDialog(props: {
       return response.data
     },
     enabled: props.open && Boolean(id),
+    staleTime: 0,
   })
   useEffect(() => {
     if (!props.open) {
-      loadedKey.current = ''
+      setLoadedKey(undefined)
       return
     }
-    const key = String(id ?? 'new')
-    if (loadedKey.current === key || (id && !query.data)) return
+    if (ready) return
+    if (id && (query.fetchStatus !== 'idle' || !query.isSuccess)) return
     const value = query.data
     form.reset({
       name: id ? (value?.name ?? '') : '',
@@ -107,9 +109,17 @@ export function VendorMutateDialog(props: {
       icon: id ? (value?.icon ?? '') : '',
       version: id ? (value?.version ?? '') : '',
     })
-    loadedKey.current = key
+    setLoadedKey(id ?? 0)
     setSection('details')
-  }, [props.open, id, query.data, form])
+  }, [
+    props.open,
+    id,
+    ready,
+    query.data,
+    query.fetchStatus,
+    query.isSuccess,
+    form,
+  ])
   const save = useMutation({
     mutationFn: async (values: VendorFormValues) => {
       const response = id
@@ -130,6 +140,8 @@ export function VendorMutateDialog(props: {
     },
   })
   const isDirty = form.formState.isDirty
+  const vendorName =
+    form.formState.defaultValues?.name || props.currentVendor?.name
   const close = (open: boolean) => {
     if (open || save.isPending) return false
     if (isDirty) {
@@ -145,7 +157,7 @@ export function VendorMutateDialog(props: {
         <SheetContent className={sideDrawerContentClassName('sm:max-w-3xl')}>
           <SheetHeader className={sideDrawerHeaderClassName()}>
             <SheetTitle className='pr-6 break-all'>
-              {id ? props.currentVendor?.name : t('Create Vendor')}
+              {id ? vendorName : t('Create Vendor')}
             </SheetTitle>
             <SheetDescription>
               {t('Manage vendor details and linked model records.')}
@@ -168,14 +180,14 @@ export function VendorMutateDialog(props: {
           {section === 'details' && (
             <>
               <div className='min-h-0 flex-1 overflow-y-auto'>
-                {id && query.isPending && <LoadingState />}
-                {query.isError && (
+                {!ready && !query.isError && <LoadingState />}
+                {!ready && query.isError && (
                   <ErrorState
                     description={vendorErrorMessage(query.error)}
                     onRetry={() => void query.refetch()}
                   />
                 )}
-                {(!id || !query.isPending) && !query.isError && (
+                {ready && (
                   <Form {...form}>
                     <form
                       id='vendor-mutate-form'
@@ -249,7 +261,7 @@ export function VendorMutateDialog(props: {
                                 type='button'
                                 onClick={async () => {
                                   const response = await query.refetch()
-                                  if (response.data) {
+                                  if (response.isSuccess) {
                                     form.reset({
                                       name: response.data.name,
                                       description:
@@ -282,10 +294,7 @@ export function VendorMutateDialog(props: {
                 <Button
                   type='submit'
                   form='vendor-mutate-form'
-                  disabled={
-                    save.isPending ||
-                    Boolean(id && (query.isPending || query.isError))
-                  }
+                  disabled={save.isPending || !ready}
                 >
                   {save.isPending ? t('Saving...') : t('Save metadata')}
                 </Button>

@@ -1606,3 +1606,102 @@ func TestRemovingModelPricingNeedsTheOptionWriteScope(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, recorder.Code, "single=%t", single)
 	}
 }
+
+func TestModelMetadataEditsAcrossSessions(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			type response struct {
+				Success bool
+				Code    string
+				Data    struct {
+					ID      int
+					Version string `json:"record_version"`
+				}
+			}
+			const path = "/api/models/"
+			body := gin.H{"model_name": "two-editors", "description": "First", "status": 1}
+			var created response
+			modelManagementRequest(t, CreateModelMeta, http.MethodPost, path, body, &created)
+			require.True(t, created.Success)
+			id := created.Data.ID
+			get := func(c *gin.Context) {
+				c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(id)}}
+				GetModelMeta(c)
+			}
+			var opened response
+			modelManagementRequest(t, get, http.MethodGet, path+strconv.Itoa(id), nil, &opened)
+			require.True(t, opened.Success)
+			require.NotEmpty(t, opened.Data.Version)
+			assert.Equal(t, created.Data.Version, opened.Data.Version)
+
+			body["id"] = id
+			body["record_version"] = opened.Data.Version
+			body["description"] = "Second"
+			var edited response
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, path, body, &edited)
+			require.True(t, edited.Success)
+			require.NotEmpty(t, edited.Data.Version)
+			assert.NotEqual(t, opened.Data.Version, edited.Data.Version)
+			conflict := func() {
+				t.Helper()
+				var result response
+				r := modelManagementRequest(t, UpdateModelMeta, http.MethodPut, path, body, &result)
+				assert.Equal(t, http.StatusConflict, r.Code)
+				assert.Equal(t, "MODEL_CONFLICT", result.Code)
+				assert.False(t, result.Success)
+			}
+			body["description"], body["tags"] = "First", "gold"
+			conflict()
+			var saved model.Model
+			require.NoError(t, db.First(&saved, id).Error)
+			assert.Equal(t, "Second", saved.Description)
+			assert.Empty(t, saved.Tags)
+
+			body["description"], body["record_version"] = "Second", edited.Data.Version
+			var retried response
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, path, body, &retried)
+			require.True(t, retried.Success)
+			require.NotEmpty(t, retried.Data.Version)
+			body["record_version"] = retried.Data.Version
+			visibility := func() (int, response) {
+				t.Helper()
+				var result response
+				r := modelManagementRequest(t, UpdateModelMeta, http.MethodPut, path+"?status_only=true", gin.H{"id": id, "status": 0}, &result)
+				return r.Code, result
+			}
+			for range 2 {
+				code, result := visibility()
+				require.Equal(t, http.StatusOK, code)
+				require.True(t, result.Success)
+			}
+			conflict()
+			require.NoError(t, db.First(&saved, id).Error)
+			assert.Equal(t, 0, saved.Status)
+			assert.Equal(t, "gold", saved.Tags)
+
+			delete(body, "record_version")
+			body["tags"] = "legacy"
+			var legacy response
+			modelManagementRequest(t, UpdateModelMeta, http.MethodPut, path, body, &legacy)
+			require.True(t, legacy.Success)
+			require.NoError(t, db.First(&saved, id).Error)
+			assert.Equal(t, "legacy", saved.Tags)
+			require.NoError(t, db.Delete(&saved).Error)
+			replacement := model.Model{ModelName: saved.ModelName, Description: "Replacement", Status: 1}
+			require.NoError(t, replacement.Insert())
+			body["record_version"] = legacy.Data.Version
+			conflict()
+			code, result := visibility()
+			assert.Equal(t, http.StatusConflict, code)
+			assert.False(t, result.Success)
+			assert.Equal(t, "MODEL_CONFLICT", result.Code)
+			require.NoError(t, db.First(&replacement, replacement.Id).Error)
+			assert.Equal(t, "Replacement", replacement.Description)
+			assert.Equal(t, 1, replacement.Status)
+		})
+	}
+}

@@ -26,6 +26,7 @@ import { api, type ApiRequestConfig } from '@/lib/api'
 import { VendorMutateDialog } from '../components/dialogs/vendor-mutate-dialog'
 import { VendorOperationDialog } from '../components/dialogs/vendor-operation-dialog'
 import { VendorLinkedModels } from '../components/vendor-linked-models'
+import { vendorsQueryKeys } from '../lib/query-keys'
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-router')>()),
@@ -78,6 +79,82 @@ function conflict() {
 }
 
 describe('vendor management', () => {
+  it('loads the latest vendor before editing and keeps the draft when reloading a conflict fails', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    client.setQueryData(vendorsQueryKeys.detail(vendor.id), vendor)
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const current = {
+      ...vendor,
+      name: 'Fresh',
+      description: 'Current',
+      version: 'vendor-v2',
+    }
+    vi.spyOn(api, 'get')
+      .mockImplementationOnce(async () => {
+        await pending
+        return { data: { success: true, data: current } }
+      })
+      .mockRejectedValueOnce(new Error('Reload failed'))
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            ...current,
+            name: 'Renamed',
+            description: 'Latest',
+            version: 'vendor-v3',
+          },
+        },
+      })
+    const put = vi.spyOn(api, 'put').mockRejectedValueOnce(conflict())
+    render(
+      <QueryClientProvider client={client}>
+        <VendorMutateDialog
+          open
+          currentVendor={vendor}
+          onOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const save = screen.getByRole('button', { name: 'Save metadata' })
+    expect(save).toBeDisabled()
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
+    finish()
+    const description = await screen.findByLabelText('Description')
+    expect(description).toHaveValue('Current')
+    expect(screen.getByRole('dialog', { name: 'Fresh' })).toBeVisible()
+    const user = userEvent.setup()
+    await user.type(description, ' draft')
+    await user.click(save)
+    const reload = await screen.findByRole('button', {
+      name: 'Reload vendor details',
+    })
+    expect(put).toHaveBeenCalledWith(
+      '/api/vendors/',
+      expect.objectContaining({
+        version: 'vendor-v2',
+        description: 'Current draft',
+      })
+    )
+    await user.click(reload)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Description')).toHaveValue('Current draft')
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Reload vendor details' })
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('Description')).toHaveValue('Latest')
+    )
+    expect(screen.getByRole('dialog', { name: 'Renamed' })).toBeVisible()
+    client.clear()
+  })
+
   it('edits only vendor metadata using the saved version and protects unsaved changes', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: vendor },

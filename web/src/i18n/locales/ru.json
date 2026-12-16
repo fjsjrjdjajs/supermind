@@ -6453,6 +6453,7 @@
     "This model is already set": "Эта модель уже задана",
     "This model is billed by usage, but the administrator has not configured its pricing yet.": "Эта модель оплачивается по объёму использования, но администратор ещё не настроил её цену.",
     "This model is not available in any group, or no group pricing information is configured.": "Эта модель недоступна ни в одной группе, или информация о ценах для групп не настроена.",
+    "This model was changed in another session. Reopen the form and try again.": "Данные модели изменены в другой сессии. Откройте форму заново и повторите попытку.",
     "This month": "В этом месяце",
     "This OAuth provider still has linked users and cannot be deleted. Unbind all users first.": "У этого поставщика OAuth есть привязанные пользователи, поэтому его нельзя удалить. Сначала отвяжите всех пользователей.",
     "This operation is only supported for vLLM channels": "Операция доступна только для каналов vLLM",

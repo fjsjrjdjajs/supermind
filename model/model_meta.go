@@ -33,6 +33,7 @@ type BoundChannel struct {
 }
 
 type Model struct {
+	RecordVersion      string         `json:"record_version,omitempty" gorm:"-"`
 	Id                 int            `json:"id"`
 	ModelName          string         `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
 	Description        string         `json:"description,omitempty" gorm:"type:text"`
@@ -233,9 +234,38 @@ func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offs
 	return records[offset:end], int64(total), nil
 }
 
+var ErrModelConflict = errors.New("model metadata changed")
+
+// Check the name under the same metadata lock as the write, including
+// when another session has deleted a record and reused its name.
+func (mi *Model) validateMetadataWrite(tx *gorm.DB) error {
+	if err := validateModelVendor(tx, mi.VendorID); err != nil {
+		return err
+	}
+	var count int64
+	if err := tx.Model(&Model{}).Where("model_name = ? AND id <> ?", mi.ModelName, mi.Id).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return common.NewMessage("Model name already exists")
+	}
+	return nil
+}
+
+// Return the row as stored. Client-supplied timestamps and derived fields
+// must not contribute to the next version of the editor's snapshot.
+func (mi *Model) reloadMetadata(tx *gorm.DB) error {
+	var saved Model
+	if err := tx.First(&saved, mi.Id).Error; err != nil {
+		return err
+	}
+	*mi = saved
+	return nil
+}
+
 func (mi *Model) Insert() error {
 	return metadataTransaction(func(tx *gorm.DB) error {
-		if err := validateModelVendor(tx, mi.VendorID); err != nil {
+		if err := mi.validateMetadataWrite(tx); err != nil {
 			return err
 		}
 		now := common.GetTimestamp()
@@ -244,28 +274,53 @@ func (mi *Model) Insert() error {
 		if err := tx.Create(mi).Error; err != nil {
 			return err
 		}
-		mi.Status, mi.SyncOfficial = status, syncOfficial
-		return tx.Model(&Model{}).Where("id = ?", mi.Id).Updates(map[string]any{"status": status, "sync_official": syncOfficial}).Error
+		if err := tx.Model(&Model{}).Where("id = ?", mi.Id).Updates(map[string]any{"status": status, "sync_official": syncOfficial}).Error; err != nil {
+			return err
+		}
+		return mi.reloadMetadata(tx)
 	})
 }
 
-func IsModelNameDuplicated(id int, name string) (bool, error) {
-	if name == "" {
-		return false, nil
-	}
-	var cnt int64
-	err := DB.Model(&Model{}).Where("model_name = ? AND id <> ?", name, id).Count(&cnt).Error
-	return cnt > 0, err
+// SetVisibility changes only the catalog status. Finding the row first
+// distinguishes an idempotent request from a model deleted by another editor.
+func (mi *Model) SetVisibility() error {
+	return metadataTransaction(func(tx *gorm.DB) error {
+		var current Model
+		if err := lockForUpdate(tx).Select("id", "status").First(&current, mi.Id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrModelConflict
+			}
+			return err
+		}
+		if current.Status == mi.Status {
+			return nil
+		}
+		return tx.Model(&current).Update("status", mi.Status).Error
+	})
 }
 
 func (mi *Model) Update() error {
 	return metadataTransaction(func(tx *gorm.DB) error {
-		if err := validateModelVendor(tx, mi.VendorID); err != nil {
+		var saved Model
+		err := lockForUpdate(tx).First(&saved, mi.Id).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) && mi.RecordVersion != "" {
+			return ErrModelConflict
+		}
+		if err != nil {
+			return err
+		}
+		if mi.RecordVersion != "" && mi.RecordVersion != MetadataRecordVersion(&saved, nil, nil) {
+			return ErrModelConflict
+		}
+		if err := mi.validateMetadataWrite(tx); err != nil {
 			return err
 		}
 		mi.UpdatedTime = common.GetTimestamp()
-		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+		if err := tx.Model(&Model{}).Where("id = ?", mi.Id).
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error; err != nil {
+			return err
+		}
+		return mi.reloadMetadata(tx)
 	})
 }
 
