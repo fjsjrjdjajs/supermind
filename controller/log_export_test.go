@@ -147,6 +147,44 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+
+			// A request ID can appear on multiple accounts. Each total must
+			// use the caller's scope, even when a username is supplied.
+			for _, log := range []model.Log{
+				{UserId: 1, Username: "alice", CreatedAt: now, Type: model.LogTypeConsume, ChannelId: 9, RequestId: "shared", UpstreamRequestId: "up-a", Quota: 3, PromptTokens: 7, CompletionTokens: 2},
+				{UserId: 2, Username: "bob", CreatedAt: now, Type: model.LogTypeConsume, ChannelId: 10, RequestId: "shared", UpstreamRequestId: "up-b", Quota: 4, PromptTokens: 8, CompletionTokens: 3},
+				{UserId: 1, Username: "alice", CreatedAt: now, Type: model.LogTypeConsume, RequestId: "other", Quota: 5, PromptTokens: 6},
+				{UserId: 1, Username: "alice", CreatedAt: now, Type: model.LogTypeError, RequestId: "shared", PromptTokens: 5},
+			} {
+				require.NoError(t, model.LOG_DB.Create(&log).Error)
+			}
+			for _, test := range []struct {
+				handler gin.HandlerFunc
+				role    int
+				filter  string
+				want    model.Stat
+			}{
+				{GetLogsSelfStat, common.RoleCommonUser, "request_id=shared&username=bob", model.Stat{Quota: 3, Rpm: 1, Tpm: 9}},
+				{GetLogsSelfStat, common.RoleCommonUser, "request_id=shared&channel=10&username=bob", model.Stat{}},
+				{GetLogsSelfStat, common.RoleAdminUser, "request_id=shared&upstream_request_id=up-b", model.Stat{}},
+				{GetLogsSelfStat, common.RoleCommonUser, "request_id=missing", model.Stat{}},
+				{GetLogsSelfStat, common.RoleCommonUser, "request_id=a-1", model.Stat{Quota: 10}},
+				{GetLogsStat, common.RoleAdminUser, "request_id=shared", model.Stat{Quota: 7, Rpm: 2, Tpm: 20}},
+				{GetLogsStat, common.RoleAdminUser, "request_id=shared&username=bob", model.Stat{Quota: 4, Rpm: 1, Tpm: 11}},
+				{GetLogsStat, common.RoleAdminUser, "upstream_request_id=up-a", model.Stat{Quota: 3, Rpm: 1, Tpm: 9}},
+				{GetLogsStat, common.RoleAdminUser, "request_id=missing", model.Stat{}},
+			} {
+				result := callLogHandler(t, test.handler, 1, test.role, query+"&"+test.filter)[0]
+				assert.Equal(t, map[string]any{
+					"success": true,
+					"message": "",
+					"data": map[string]any{
+						"quota": float64(test.want.Quota),
+						"rpm":   float64(test.want.Rpm),
+						"tpm":   float64(test.want.Tpm),
+					},
+				}, result, test.filter)
+			}
 		})
 	}
 }

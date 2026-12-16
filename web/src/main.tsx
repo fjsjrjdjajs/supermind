@@ -37,6 +37,17 @@ import './styles/index.css'
 
 // Ensure VChart theme is initialized before any chart mounts (prevents white default theme flash)
 // VChart theme is driven by our ThemeProvider (html.light/html.dark) via per-chart `theme` prop.
+// Remove legacy key searches before the router can copy them to a sign-in redirect.
+if (
+  window.location.pathname === '/keys' ||
+  window.location.pathname === '/keys/'
+) {
+  const url = new URL(window.location.href)
+  if (url.searchParams.has('token')) {
+    url.searchParams.delete('token')
+    window.history.replaceState(window.history.state, '', url)
+  }
+}
 initializeFrontendCache()
 
 // Icons render at 24 px unless a size-* class or parent rule sizes them, and

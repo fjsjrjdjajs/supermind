@@ -20,7 +20,7 @@ import type {
   OnChangeFn,
   PaginationState,
 } from '@tanstack/react-table'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 
 type SearchRecord = Record<string, unknown>
 
@@ -106,6 +106,30 @@ type UseTableUrlStateReturn = {
   ) => void
 }
 
+function readColumnFilters(
+  search: SearchRecord,
+  columnFiltersCfg: NonNullable<UseTableUrlStateParams['columnFilters']>
+): ColumnFiltersState {
+  const collected: ColumnFiltersState = []
+  for (const cfg of columnFiltersCfg) {
+    const raw = search[cfg.searchKey]
+    const deserialize = cfg.deserialize ?? ((v: unknown) => v)
+    if (cfg.type === 'string') {
+      const value = (deserialize(raw) as string) ?? ''
+      if (typeof value === 'string' && value.trim() !== '') {
+        collected.push({ id: cfg.columnId, value })
+      }
+    } else {
+      // default to array type
+      const value = (deserialize(raw) as unknown[]) ?? []
+      if (Array.isArray(value) && value.length > 0) {
+        collected.push({ id: cfg.columnId, value })
+      }
+    }
+  }
+  return collected
+}
+
 export function useTableUrlState(
   params: UseTableUrlStateParams
 ): UseTableUrlStateReturn {
@@ -126,36 +150,12 @@ export function useTableUrlState(
   const globalFilterEnabled = globalFilterCfg?.enabled ?? true
   const trimGlobal = globalFilterCfg?.trim ?? true
 
-  // Build initial column filters from the current search params
-  const initialColumnFilters: ColumnFiltersState = useMemo(() => {
-    const collected: ColumnFiltersState = []
-    for (const cfg of columnFiltersCfg) {
-      const raw = (search as SearchRecord)[cfg.searchKey]
-      const deserialize = cfg.deserialize ?? ((v: unknown) => v)
-      if (cfg.type === 'string') {
-        const value = (deserialize(raw) as string) ?? ''
-        if (typeof value === 'string' && value.trim() !== '') {
-          collected.push({ id: cfg.columnId, value })
-        }
-      } else {
-        // default to array type
-        const value = (deserialize(raw) as unknown[]) ?? []
-        if (Array.isArray(value) && value.length > 0) {
-          collected.push({ id: cfg.columnId, value })
-        }
-      }
-    }
-    return collected
-  }, [columnFiltersCfg, search])
-
-  const [columnFilters, setColumnFilters] =
-    useState<ColumnFiltersState>(initialColumnFilters)
-
-  // Sync only when URL search changes. Depending on initialColumnFilters can loop when config is inline.
-  useEffect(() => {
-    setColumnFilters(initialColumnFilters)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search])
+  // Read committed filters and pagination from the same URL. Updating a local
+  // filter first would fetch the new term on the old page while navigating.
+  const columnFilters = useMemo(
+    () => readColumnFilters(search, columnFiltersCfg),
+    [columnFiltersCfg, search]
+  )
 
   const pagination: PaginationState = useMemo(() => {
     const rawPage = (search as SearchRecord)[pageKey]
@@ -185,13 +185,7 @@ export function useTableUrlState(
   const rawFilter = search[globalFilterKey]
   const filterText = typeof rawFilter === 'string' ? rawFilter : ''
   const normalizedFilter = trimGlobal ? filterText.trim() : filterText
-  const urlFilter = globalFilterEnabled ? normalizedFilter : undefined
-  const [globalFilter, setGlobalFilter] = useState(urlFilter)
-
-  // Back and Forward can change the search without remounting the table.
-  useEffect(() => {
-    setGlobalFilter(urlFilter)
-  }, [urlFilter])
+  const globalFilter = globalFilterEnabled ? normalizedFilter : undefined
 
   const onGlobalFilterChange: OnChangeFn<string> | undefined =
     globalFilterEnabled
@@ -201,7 +195,6 @@ export function useTableUrlState(
               ? updater(globalFilter ?? '')
               : updater
           const value = trimGlobal ? next.trim() : next
-          setGlobalFilter(value)
           navigate({
             search: (prev) => ({
               ...(prev as SearchRecord),
@@ -213,32 +206,32 @@ export function useTableUrlState(
       : undefined
 
   const onColumnFiltersChange: OnChangeFn<ColumnFiltersState> = (updater) => {
-    const next =
-      typeof updater === 'function' ? updater(columnFilters) : updater
-    setColumnFilters(next)
-
-    const patch: Record<string, unknown> = {}
-
-    for (const cfg of columnFiltersCfg) {
-      const found = next.find((f) => f.id === cfg.columnId)
-      const serialize = cfg.serialize ?? ((v: unknown) => v)
-      if (cfg.type === 'string') {
-        const value =
-          typeof found?.value === 'string' ? (found.value as string) : ''
-        patch[cfg.searchKey] =
-          value.trim() !== '' ? serialize(value) : undefined
-      } else {
-        const value = Array.isArray(found?.value) ? found.value : []
-        patch[cfg.searchKey] = value.length > 0 ? serialize(value) : undefined
-      }
-    }
-
     navigate({
-      search: (prev) => ({
-        ...(prev as SearchRecord),
-        [pageKey]: undefined,
-        ...patch,
-      }),
+      search: (prev) => {
+        // A second filter may commit while the first navigation is still loading.
+        const next =
+          typeof updater === 'function'
+            ? updater(readColumnFilters(prev, columnFiltersCfg))
+            : updater
+        const patch: Record<string, unknown> = {}
+
+        for (const cfg of columnFiltersCfg) {
+          const found = next.find((f) => f.id === cfg.columnId)
+          const serialize = cfg.serialize ?? ((v: unknown) => v)
+          if (cfg.type === 'string') {
+            const value =
+              typeof found?.value === 'string' ? (found.value as string) : ''
+            patch[cfg.searchKey] =
+              value.trim() !== '' ? serialize(value) : undefined
+          } else {
+            const value = Array.isArray(found?.value) ? found.value : []
+            patch[cfg.searchKey] =
+              value.length > 0 ? serialize(value) : undefined
+          }
+        }
+
+        return { ...prev, [pageKey]: undefined, ...patch }
+      },
     })
   }
 
@@ -260,7 +253,7 @@ export function useTableUrlState(
   }
 
   return {
-    globalFilter: globalFilterEnabled ? (globalFilter ?? '') : undefined,
+    globalFilter,
     onGlobalFilterChange,
     columnFilters,
     onColumnFiltersChange,

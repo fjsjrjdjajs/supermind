@@ -174,7 +174,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  const listQuery = useQuery({
     // The table shows a failed load with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,
@@ -215,6 +215,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       return undefined
     },
   })
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
+    listQuery
 
   const logs = useMemo(() => data?.items ?? [], [data])
   const rowIds = useMemo(
@@ -246,6 +248,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     manualFiltering: true,
     getRowId: (_log, index) => rowIds[index],
     totalCount: data?.total || 0,
+    isPlaceholderData,
     ensurePageInRange,
   })
 

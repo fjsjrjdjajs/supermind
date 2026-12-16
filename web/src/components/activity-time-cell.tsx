@@ -137,6 +137,9 @@ export function ActivityTimeCell(props: {
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  // Activity can arrive between table clock ticks. Each event has already
+  // happened, unlike an expiry displayed by TimestampCell on its own.
+  const now = props.now ?? Date.now()
 
   return (
     <div
@@ -151,7 +154,7 @@ export function ActivityTimeCell(props: {
       <ActivityLabel created label={t('Created')} />
       <TimestampCell
         timestamp={props.createdAt}
-        now={props.now}
+        now={Math.max(now, props.createdAt * 1000)}
         format={props.format}
         short={props.layout !== 'columns'}
         locale={locale}
@@ -164,7 +167,7 @@ export function ActivityTimeCell(props: {
       <ActivityLabel label={props.lastLabel} />
       <TimestampCell
         timestamp={props.lastAt}
-        now={props.now}
+        now={Math.max(now, props.lastAt * 1000)}
         format={props.format}
         short={props.layout !== 'columns'}
         locale={locale}

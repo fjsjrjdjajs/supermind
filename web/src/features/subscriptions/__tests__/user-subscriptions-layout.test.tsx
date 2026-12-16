@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -23,8 +23,7 @@ import { api } from '@/lib/api'
 
 import { UserSubscriptionsDialog } from '../components/dialogs/user-subscriptions-dialog'
 
-test('long plan names wrap while the actions menu keeps its own space', async () => {
-  const title = 'Корпоративный'.repeat(10)
+function renderSubscriptions(title: string, onSuccess = vi.fn()) {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
       success: true,
@@ -43,8 +42,18 @@ test('long plan names wrap while the actions menu keeps its own space', async ()
     },
   }))
   render(
-    <UserSubscriptionsDialog open onOpenChange={vi.fn()} user={{ id: 2 }} />
+    <UserSubscriptionsDialog
+      open
+      onOpenChange={vi.fn()}
+      user={{ id: 2 }}
+      onSuccess={onSuccess}
+    />
   )
+}
+
+test('long plan names wrap while the actions menu keeps its own space', async () => {
+  const title = 'Корпоративный'.repeat(10)
+  renderSubscriptions(title)
   const table = await screen.findByRole('table')
   const actions = await within(table).findByRole('button', { name: 'Actions' })
   expect(table).toHaveClass('md:table-fixed')
@@ -54,3 +63,51 @@ test('long plan names wrap while the actions menu keeps its own space', async ()
     await screen.findByRole('menuitem', { name: 'Invalidate' })
   ).toBeEnabled()
 })
+
+test.each([
+  [
+    'Invalidate',
+    'post',
+    '/api/subscription/admin/user_subscriptions/5/invalidate',
+  ],
+  ['Delete', 'delete', '/api/subscription/admin/user_subscriptions/5'],
+] as const)(
+  '%s submits once while pending and permits retry after failure',
+  async (action, method, url) => {
+    const user = userEvent.setup()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const request = vi
+      .spyOn(api, method)
+      .mockImplementation(async () => ({
+        data: { success: true },
+      }))
+      .mockImplementationOnce(async () => {
+        await gate
+        throw new Error('Unavailable')
+      })
+    const onSuccess = vi.fn()
+    renderSubscriptions('Standard', onSuccess)
+    const openAction = async () => {
+      await user.click(await screen.findByRole('button', { name: 'Actions' }))
+      await user.click(await screen.findByRole('menuitem', { name: action }))
+      return screen.findByRole('button', { name: 'Continue' })
+    }
+    const confirm = await openAction()
+    confirm.focus()
+    await user.keyboard('{Enter}{Enter}')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(url)
+    expect(confirm).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(confirm).toBeVisible()
+    release()
+    await waitFor(() => expect(confirm).not.toBeInTheDocument())
+    expect(onSuccess).not.toHaveBeenCalled()
+    await user.click(await openAction())
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
+    expect(request).toHaveBeenCalledTimes(2)
+  }
+)

@@ -25,6 +25,7 @@ import { SearchProvider } from '@/context/search-provider'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { getCookie } from '@/lib/cookies'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AppHeader } from './app-header'
 import { AppSidebar } from './app-sidebar'
@@ -32,7 +33,7 @@ import { SiteFooter } from './site-footer'
 import { StatusBar } from './status-bar'
 
 // From 768 px to 1279 px an expanded sidebar takes about a third of the
-// screen, so it starts as the icon rail there and expanded from 1280 px.
+// screen, so it starts as the icon rail there.
 const WIDE_SCREEN_QUERY = '(min-width: 1280px)'
 
 /** The open state the user last chose with the trigger or the shortcut. */
@@ -48,8 +49,10 @@ type AuthenticatedLayoutProps = {
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   const wideScreen = useMediaQuery(WIDE_SCREEN_QUERY)
-  // A choice the user made wins at every width; until then the sidebar
-  // follows the screen width.
+  const defaultCollapsed = useSystemConfigStore(
+    (s) => s.config.defaultCollapseSidebar
+  )
+  // Only an explicit user choice overrides the site and screen defaults.
   const [chosenOpen, setChosenOpen] = useState(readChosenSidebarOpen)
   const signedIn = useAuthStore((s) => !!s.auth.user)
   // Unmount pages on sign-out, otherwise their queries refetch and toast "Session expired!" / "invalid access token"
@@ -58,7 +61,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   return (
     <SearchProvider>
       <SidebarProvider
-        open={chosenOpen ?? wideScreen}
+        open={chosenOpen ?? (wideScreen && !defaultCollapsed)}
         onOpenChange={setChosenOpen}
       >
         <SkipToMain />

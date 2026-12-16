@@ -140,7 +140,7 @@ export function UsersTable() {
   }
 
   // Fetch data with React Query
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  const listQuery = useQuery({
     queryKey: [
       'users',
       pagination.pageIndex + 1,
@@ -196,6 +196,8 @@ export function UsersTable() {
     retry: 1,
     meta: { redirectOn500: false },
   })
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
+    listQuery
 
   const users = data?.items || []
 
@@ -228,6 +230,7 @@ export function UsersTable() {
     manualFiltering: true,
     manualSorting: true,
     totalCount: data?.total || 0,
+    isPlaceholderData,
     ensurePageInRange,
   })
 

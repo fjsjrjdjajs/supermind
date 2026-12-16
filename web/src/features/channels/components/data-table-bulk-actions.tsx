@@ -23,7 +23,7 @@ import {
 } from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Table } from '@tanstack/react-table'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
@@ -64,6 +64,8 @@ export function DataTableBulkActions<TData>({
   const [showTagDialog, setShowTagDialog] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [tagValue, setTagValue] = useState('')
+  const [batchPending, setBatchPending] = useState(false)
+  const batchInFlight = useRef(false)
   const currentUser = useAuthStore((s) => s.auth.user)
   const canEditSensitive = hasPermission(
     currentUser,
@@ -86,29 +88,38 @@ export function DataTableBulkActions<TData>({
     table.resetRowSelection()
   }
 
-  const handleEnableAll = () => {
+  const runBatch = async (action: () => Promise<void>) => {
+    if (batchInFlight.current) return
+    batchInFlight.current = true
+    setBatchPending(true)
+    try {
+      await action()
+    } finally {
+      batchInFlight.current = false
+      setBatchPending(false)
+    }
+  }
+
+  const handleEnableAll = () =>
     handleBatchEnable(selectedIds, queryClient, handleClearSelection)
-  }
 
-  const handleDisableAll = () => {
+  const handleDisableAll = () =>
     handleBatchDisable(selectedIds, queryClient, handleClearSelection)
-  }
 
-  const handleDeleteAll = () => {
+  const handleDeleteAll = async () => {
     if (!canEditSensitive) return
-    handleBatchDelete(selectedIds, queryClient, () => {
+    await handleBatchDelete(selectedIds, queryClient, () => {
       setShowDeleteConfirm(false)
       handleClearSelection()
     })
   }
 
-  const handleSetTag = () => {
+  const handleSetTag = () =>
     handleBatchSetTag(selectedIds, tagValue || null, queryClient, () => {
       setShowTagDialog(false)
       setTagValue('')
       handleClearSelection()
     })
-  }
 
   return (
     <>
@@ -119,7 +130,8 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='outline'
                 size='icon'
-                onClick={handleEnableAll}
+                onClick={() => runBatch(handleEnableAll)}
+                disabled={batchPending}
                 className='size-8'
                 aria-label={t('Enable selected channels')}
                 title={t('Enable selected channels')}
@@ -140,7 +152,8 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='outline'
                 size='icon'
-                onClick={handleDisableAll}
+                onClick={() => runBatch(handleDisableAll)}
+                disabled={batchPending}
                 className='size-8'
                 aria-label={t('Disable selected channels')}
                 title={t('Disable selected channels')}
@@ -162,6 +175,7 @@ export function DataTableBulkActions<TData>({
                 variant='outline'
                 size='icon'
                 onClick={() => setShowTagDialog(true)}
+                disabled={batchPending}
                 className='size-8'
                 aria-label={t('Set tag for selected channels')}
                 title={t('Set tag for selected channels')}
@@ -188,7 +202,8 @@ export function DataTableBulkActions<TData>({
                   if (!canEditSensitive) return
                   setShowDeleteConfirm(true)
                 }}
-                aria-disabled={!canEditSensitive}
+                disabled={batchPending}
+                aria-disabled={!canEditSensitive || batchPending}
                 className={cn(
                   'size-8',
                   !canEditSensitive && 'cursor-not-allowed opacity-50'
@@ -218,7 +233,10 @@ export function DataTableBulkActions<TData>({
       {/* Set Tag Dialog */}
       <Dialog
         open={showTagDialog}
-        onOpenChange={setShowTagDialog}
+        onOpenChange={(open) => {
+          if (!batchInFlight.current) setShowTagDialog(open)
+        }}
+        showCloseButton={!batchPending}
         title={t('Set Tag')}
         description={t(
           'Set a tag for the selected channels (selected: {{count}}). Leave empty to remove the tag.',
@@ -230,6 +248,7 @@ export function DataTableBulkActions<TData>({
           <>
             <Button
               variant='outline'
+              disabled={batchPending}
               onClick={() => {
                 setShowTagDialog(false)
                 setTagValue('')
@@ -237,7 +256,12 @@ export function DataTableBulkActions<TData>({
             >
               {t('Cancel')}
             </Button>
-            <Button onClick={handleSetTag}>{t('Set Tag')}</Button>
+            <Button
+              onClick={() => runBatch(handleSetTag)}
+              disabled={batchPending || !showTagDialog}
+            >
+              {t('Set Tag')}
+            </Button>
           </>
         }
       >
@@ -248,6 +272,7 @@ export function DataTableBulkActions<TData>({
               id='tag'
               placeholder={t('Enter tag name (optional)')}
               value={tagValue}
+              disabled={batchPending}
               onChange={(e) => setTagValue(e.target.value)}
             />
           </div>
@@ -257,7 +282,10 @@ export function DataTableBulkActions<TData>({
       {/* Delete Confirmation Dialog */}
       <Dialog
         open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
+        onOpenChange={(open) => {
+          if (!batchInFlight.current) setShowDeleteConfirm(open)
+        }}
+        showCloseButton={!batchPending}
         title={t('Delete Channels?')}
         description={t(
           'Delete the selected channels (selected: {{count}})? This action cannot be undone.',
@@ -268,14 +296,15 @@ export function DataTableBulkActions<TData>({
           <>
             <Button
               variant='outline'
+              disabled={batchPending}
               onClick={() => setShowDeleteConfirm(false)}
             >
               {t('Cancel')}
             </Button>
             <Button
               variant='destructive'
-              onClick={handleDeleteAll}
-              disabled={!canEditSensitive}
+              onClick={() => runBatch(handleDeleteAll)}
+              disabled={!canEditSensitive || batchPending || !showDeleteConfirm}
             >
               {t('Delete')}
             </Button>

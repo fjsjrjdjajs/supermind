@@ -498,28 +498,63 @@ func TestSearchTokensByPartOfKeyNeedsRevealScope(t *testing.T) {
 		{name: "access token that may reveal keys", filter: "abcd12%", patScopes: []string{"api_key:read", "api_key:reveal"}, wantMatches: 1},
 		{name: "browser session", filter: "abcd12%", wantMatches: 1},
 	} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			t.Run(method+" "+tc.name, func(t *testing.T) {
+				path := "/api/token/search?p=1&size=10"
+				var body any
+				if method == http.MethodPost {
+					body = gin.H{"token": tc.filter}
+				} else {
+					path += "&token=" + url.QueryEscape(tc.filter)
+				}
+				ctx, recorder := newAuthenticatedContext(t, method, path, body, 1)
+				if tc.patScopes != nil {
+					ctx.Set("use_access_token", true)
+					ctx.Set("access_token_scopes", tc.patScopes)
+				}
+
+				SearchTokens(ctx)
+
+				response := decodeAPIResponse(t, recorder)
+				if tc.wantRefused {
+					require.False(t, response.Success)
+					assert.Equal(t, "Without the Reveal full keys permission, an access token can find an API key only by the full key", response.Message)
+					assert.NotContains(t, recorder.Body.String(), token.GetMaskedKey())
+					return
+				}
+				require.True(t, response.Success, response.Message)
+				var page tokenPageResponse
+				require.NoError(t, common.Unmarshal(response.Data, &page))
+				assert.Len(t, page.Items, tc.wantMatches)
+				assert.NotContains(t, recorder.Body.String(), token.Key)
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name, path string
+		body       any
+	}{
+		{"absent", "", nil},
+		{"empty", "", gin.H{"token": ""}},
+		{"wrong type", "", gin.H{"token": 123}},
+		{"ambiguous", "?token=wrong", gin.H{"token": token.Key}},
+		{"invalid status", "?status=wrong", gin.H{"token": token.Key}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, recorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/search?p=1&size=10&token="+url.QueryEscape(tc.filter), nil, 1)
-			if tc.patScopes != nil {
-				ctx.Set("use_access_token", true)
-				ctx.Set("access_token_scopes", tc.patScopes)
-			}
-
+			ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/search"+tc.path, tc.body, 1)
 			SearchTokens(ctx)
-
-			response := decodeAPIResponse(t, recorder)
-			if tc.wantRefused {
-				require.False(t, response.Success)
-				assert.Equal(t, "Without the Reveal full keys permission, an access token can find an API key only by the full key", response.Message)
-				assert.NotContains(t, recorder.Body.String(), token.GetMaskedKey())
-				return
-			}
-			require.True(t, response.Success, response.Message)
-			var page tokenPageResponse
-			require.NoError(t, common.Unmarshal(response.Data, &page))
-			assert.Len(t, page.Items, tc.wantMatches)
+			assert.False(t, decodeAPIResponse(t, recorder).Success)
+			assert.NotContains(t, recorder.Body.String(), token.Key)
 		})
 	}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/search", gin.H{"token": token.Key}, 2)
+	SearchTokens(ctx)
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success)
+	var page tokenPageResponse
+	require.NoError(t, common.Unmarshal(response.Data, &page))
+	assert.Empty(t, page.Items)
+	assert.Zero(t, page.Total)
 }
 
 func TestGetTokenMasksKeyInResponse(t *testing.T) {
@@ -1130,6 +1165,9 @@ func TestTokenListFiltersByStatusAsTheRelayFindsIt(t *testing.T) {
 				}
 				db = openTokenControllerExternalDB(t, dialect, dsn)
 			}
+			// A key search uses the dialect-specific quoting set during startup.
+			t.Setenv("LOG_SQL_DSN", "")
+			require.NoError(t, model.InitLogDB())
 			migrateTokenControllerTestDB(t, db)
 
 			now := time.Now().Unix()
@@ -1184,6 +1222,17 @@ func TestTokenListFiltersByStatusAsTheRelayFindsIt(t *testing.T) {
 				assert.Equal(t, want, names(page), "status %d", status)
 				assert.Equal(t, len(want), page.Total, "status %d", status)
 			}
+
+			// The console's private search must respect the same status, owner and page.
+			ctx, recorder := newAuthenticatedContext(t, http.MethodPost, fmt.Sprintf("/api/token/search?status=%d&p=2&size=1", common.TokenStatusExpired), gin.H{"token": "status-filter-key-%"}, 1)
+			SearchTokens(ctx)
+			response := decodeAPIResponse(t, recorder)
+			require.True(t, response.Success, response.Message)
+			var privatePage tokenPageResponse
+			require.NoError(t, common.Unmarshal(response.Data, &privatePage))
+			assert.Equal(t, 2, privatePage.Total)
+			assert.Equal(t, []string{"expired-stored"}, names(privatePage))
+			assert.NotContains(t, recorder.Body.String(), "status-filter-key-")
 
 			// Pages and totals count only the matching tokens.
 			page := list(GetAllTokens, fmt.Sprintf("/api/token/?p=2&size=1&status=%d", common.TokenStatusExpired))

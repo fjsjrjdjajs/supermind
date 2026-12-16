@@ -88,7 +88,7 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   }
 }
 
-async function renderCreateDrawer(): Promise<void> {
+async function renderCreateDrawer() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -125,15 +125,17 @@ async function renderCreateDrawer(): Promise<void> {
   )
   renderedDrawer = { queryClient }
 
-  render(
+  const onOpenChange = vi.fn()
+  const tree = (open: boolean) => (
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <ApiKeysProvider>
-          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+          <ApiKeysMutateDrawer open={open} onOpenChange={onOpenChange} />
         </ApiKeysProvider>
       </I18nextProvider>
     </QueryClientProvider>
   )
+  const view = render(tree(true))
   await waitFor(
     () => {
       const saveButton = findButton('Create API Key', false)
@@ -141,6 +143,7 @@ async function renderCreateDrawer(): Promise<void> {
     },
     { timeout: 1500 }
   )
+  return { onOpenChange, setOpen: (open: boolean) => view.rerender(tree(open)) }
 }
 
 function findButton(text: string, required: true): HTMLButtonElement
@@ -573,6 +576,10 @@ describe('API keys mutate drawer batch names', () => {
     await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'))
     expect(document.body.textContent).toContain('Token name is too long')
     expect(createdPayloads).toHaveLength(0)
+
+    changeInput(name, 'corrected')
+    fireEvent.click(findButton('Create API Key', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(3))
   })
 
   test('creates the whole batch when every suffixed name fits the server limit', async () => {
@@ -664,6 +671,84 @@ describe('API keys mutate drawer create form', () => {
       (label) => label.textContent?.trim() === text
     )
   }
+
+  test('submits once across repeated form submits and clicks, then allows a retry after failure', async () => {
+    installApiFixtures([])
+    let release = () => undefined as void
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const post = vi
+      .fn<ApiMethod>()
+      .mockImplementationOnce(async () => {
+        await pending
+        return { data: { success: false, message: 'Temporary failure' } }
+      })
+      .mockResolvedValue({ data: { success: true } })
+    apiClient.post = post
+    await renderCreateDrawer()
+
+    const name = getControlByLabel('Name')
+    changeInput(name, 'single')
+    const form = name.form
+    if (!form) throw new Error('Expected the Name field inside a form')
+    const create = findButton('Create API Key', true)
+    await act(async () => {
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+      fireEvent.click(create)
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(create).toBeDisabled()
+    await act(async () => {
+      expect(fireEvent.submit(form)).toBe(false)
+      release()
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(name).toHaveValue('single')
+    expect(create).toBeEnabled()
+
+    await act(async () => {
+      fireEvent.click(create)
+      fireEvent.submit(form)
+    })
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/token/',
+      expect.objectContaining({ name: 'single' })
+    )
+  })
+
+  test('blocks repeated submits after fast success until the drawer closes and reopens', async () => {
+    const created: Array<Record<string, unknown>> = []
+    installApiFixtures(created)
+    const { onOpenChange, setOpen } = await renderCreateDrawer()
+    const name = getControlByLabel('Name')
+    changeInput(name, 'first')
+    const form = name.form
+    if (!form) throw new Error('Expected the Name field inside a form')
+    const create = findButton('Create API Key', true)
+    await act(async () => {
+      fireEvent.submit(form)
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    await act(async () => {
+      fireEvent.submit(form)
+      fireEvent.click(create)
+    })
+    expect(created.map((item) => item.name)).toEqual(['first'])
+    expect(create).toBeDisabled()
+
+    setOpen(false)
+    setOpen(true)
+    await waitFor(() =>
+      expect(findButton('Create API Key', true)).toBeEnabled()
+    )
+    changeInput(getControlByLabel('Name'), 'second')
+    fireEvent.click(findButton('Create API Key', true))
+    await waitFor(() => expect(created).toHaveLength(2))
+    expect(created.map((item) => item.name)).toEqual(['first', 'second'])
+  })
 
   test('names the submit button after creating, not saving', async () => {
     let releaseCreate = () => undefined as void

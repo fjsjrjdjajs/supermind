@@ -21,7 +21,7 @@ import {
   ArrowCounterClockwiseIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -117,6 +117,8 @@ export function UserSubscriptionsDialog(props: Props) {
   const [subs, setSubs] = useState<UserSubscriptionRecord[]>([])
   const [selectedPlanId, setSelectedPlanId] = useState<string>('')
   const [resetting, setResetting] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const confirmInFlight = useRef(false)
   const [advanceResetTime, setAdvanceResetTime] = useState(true)
   const [resetAction, setResetAction] = useState<{
     planId: number
@@ -193,7 +195,9 @@ export function UserSubscriptionsDialog(props: Props) {
   }
 
   const handleConfirmAction = async () => {
-    if (!confirmAction) return
+    if (!confirmAction || confirmInFlight.current) return
+    confirmInFlight.current = true
+    setConfirming(true)
     try {
       if (confirmAction.type === 'invalidate') {
         const res = await invalidateUserSubscription(confirmAction.subId)
@@ -218,6 +222,8 @@ export function UserSubscriptionsDialog(props: Props) {
       handleServerError(error, t('Operation failed'))
     } finally {
       setConfirmAction(null)
+      confirmInFlight.current = false
+      setConfirming(false)
     }
   }
 
@@ -438,7 +444,10 @@ export function UserSubscriptionsDialog(props: Props) {
       {confirmAction && (
         <ConfirmDialog
           open
-          onOpenChange={(v) => !v && setConfirmAction(null)}
+          isLoading={confirming}
+          onOpenChange={(open) => {
+            if (!open && !confirmInFlight.current) setConfirmAction(null)
+          }}
           title={
             confirmAction.type === 'invalidate'
               ? t('Confirm invalidate')

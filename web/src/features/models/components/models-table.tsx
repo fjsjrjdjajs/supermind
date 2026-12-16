@@ -130,7 +130,15 @@ export function ModelsTable() {
 
   // Fetch models data
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isPlaceholderData,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     // The previous answer stays on screen until the next one arrives, so
     // switching a page, the page size, the search or a filter does not flash the loading state.
     placeholderData: (previousData) => previousData,
@@ -211,6 +219,7 @@ export function ModelsTable() {
     onGlobalFilterChange,
     manualPagination: true,
     manualFiltering: true,
+    isPlaceholderData,
     ensurePageInRange,
   })
 

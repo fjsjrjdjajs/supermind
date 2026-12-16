@@ -30,8 +30,10 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { Channel } from '../../types'
+import { ChannelsPrimaryButtons } from '../channels-primary-buttons'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
 
@@ -42,6 +44,7 @@ await i18n.init({
   initAsync: false,
 })
 const clients: QueryClient[] = []
+const originalAuth = useAuthStore.getState().auth
 
 function channel(name: string): Channel {
   return {
@@ -79,6 +82,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  useAuthStore.setState({ auth: originalAuth })
   localStorage.clear()
   clients.splice(0).forEach((client) => client.clear())
   vi.restoreAllMocks()
@@ -108,6 +112,7 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
     path: 'channels/',
     component: () => (
       <ChannelsProvider>
+        <ChannelsPrimaryButtons />
         <ChannelsTable />
       </ChannelsProvider>
     ),
@@ -152,3 +157,67 @@ it('refetches the channel list with the current filters and marks Refresh busy w
   release()
   await waitFor(() => expect(refresh).toHaveAttribute('aria-busy', 'false'))
 })
+
+it.each([
+  ['Disable selected channels', '', '/api/channel/status/batch', { status: 2 }],
+  ['Enable selected channels', '', '/api/channel/status/batch', { status: 1 }],
+  [
+    'Set tag for selected channels',
+    'Set Tag',
+    '/api/channel/batch/tag',
+    { tag: 'Blue' },
+  ],
+  ['Delete selected channels', 'Delete', '/api/channel/batch', {}],
+] as const)(
+  '%s refreshes once after retry without duplicate submissions',
+  async (action, confirm, url, fields) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'admin', role: 100 })
+    localStorage.setItem('channels:view-mode', 'table')
+    const user = userEvent.setup()
+    const get = await renderChannelsPage(async () => {})
+    const searches = () =>
+      get.mock.calls.filter(([path]) => path === '/api/channel/search')
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockImplementation(async () => ({
+        data: { success: true, data: 1 },
+      }))
+      .mockImplementationOnce(async () => {
+        await gate
+        return { data: { success: false, message: 'Unavailable' } }
+      })
+    await user.click(screen.getByRole('switch', { name: 'Batch Operations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select row' }))
+    let button = screen.getByRole('button', { name: action })
+    if (confirm) {
+      await user.click(button)
+      if ('tag' in fields) {
+        await user.type(screen.getByLabelText('Tag'), fields.tag)
+      }
+      button = await screen.findByRole('button', { name: confirm })
+    }
+    await user.dblClick(button)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0].slice(0, 2)).toEqual([
+      url,
+      { ids: [3], ...fields },
+    ])
+    expect(button).toBeDisabled()
+    release()
+    await waitFor(() => expect(button).toBeEnabled())
+    expect(searches()).toHaveLength(1)
+    await user.click(button)
+    await waitFor(() => expect(searches()).toHaveLength(2))
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+    expect(
+      screen.queryByRole('button', { name: action })
+    ).not.toBeInTheDocument()
+  }
+)

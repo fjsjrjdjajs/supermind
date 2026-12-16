@@ -94,6 +94,7 @@ type UseDataTableOptions<TData> = DataTableFeatureOptions<TData> &
     columns: ColumnDef<TData, unknown>[]
     totalCount?: number
     pageCount?: number
+    isPlaceholderData?: boolean
     ensurePageInRange?: (pageCount: number) => void
   }
 
@@ -281,6 +282,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     totalCount,
     pageCount: explicitPageCount,
     ensurePageInRange,
+    isPlaceholderData,
     manualFiltering,
     manualPagination,
     manualSorting,
@@ -429,8 +431,9 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
 
   const actualPageCount = table.getPageCount()
   React.useEffect(() => {
-    ensurePageInRange?.(actualPageCount)
-  }, [actualPageCount, ensurePageInRange])
+    // The previous query’s total cannot tell us whether the new page exists.
+    if (!isPlaceholderData) ensurePageInRange?.(actualPageCount)
+  }, [actualPageCount, ensurePageInRange, isPlaceholderData])
 
   React.useEffect(() => {
     if (

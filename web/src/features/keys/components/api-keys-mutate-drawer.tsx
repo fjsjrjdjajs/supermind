@@ -23,7 +23,13 @@ import {
   CardholderIcon,
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SyntheticEvent,
+} from 'react'
 import { useForm, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -116,6 +122,7 @@ export function ApiKeysMutateDrawer({
   const currentRowId = currentRow?.id
   const { triggerRefresh } = useApiKeys()
   const { status, loading: statusLoading } = useStatus()
+  const submitLock = useRef<symbol | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [initializedTarget, setInitializedTarget] = useState<string | null>(
@@ -213,6 +220,8 @@ export function ApiKeysMutateDrawer({
   // Load existing data when updating
   useEffect(() => {
     if (!open) {
+      submitLock.current = null
+      setIsSubmitting(false)
       form.reset(
         getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
       )
@@ -307,7 +316,7 @@ export function ApiKeysMutateDrawer({
     }
   }, [groups, form, selectedGroup, isUpdate])
 
-  const onSubmit = async (data: ApiKeyFormValues) => {
+  const saveKeys = async (data: ApiKeyFormValues): Promise<boolean> => {
     setIsSubmitting(true)
     try {
       const basePayload = transformFormDataToPayload(data)
@@ -323,8 +332,8 @@ export function ApiKeysMutateDrawer({
         })
         if (result.success) {
           toast.success(t(SUCCESS_MESSAGES.API_KEY_UPDATED))
-          onOpenChange(false)
           triggerRefresh()
+          return true
         } else {
           handleServerError(result, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
@@ -355,16 +364,14 @@ export function ApiKeysMutateDrawer({
               count: successCount,
             })
           )
-          // Keep the drawer open after a partial batch so the error stays visible.
-          if (successCount === count) onOpenChange(false)
           triggerRefresh()
+          return successCount === count
         }
       }
     } catch (error) {
       handleServerError(error, t(ERROR_MESSAGES.UNEXPECTED))
-    } finally {
-      setIsSubmitting(false)
     }
+    return false
   }
 
   const onInvalid: SubmitErrorHandler<ApiKeyFormValues> = (errors) => {
@@ -374,6 +381,29 @@ export function ApiKeysMutateDrawer({
     const batch = (form.getValues('tokenCount') ?? 1) > 1
     if (errors.tokenCount || (errors.name && batch)) setAdvancedOpen(true)
     toast.error(t('Please fix the highlighted fields before saving'))
+  }
+
+  const handleSubmit = async (event: SyntheticEvent) => {
+    event.preventDefault()
+    // Enter and the footer button can both fire before validation finishes.
+    if (!open || !isFormInitialized || submitLock.current) return
+    const submission = Symbol()
+    submitLock.current = submission
+    let complete = false
+    try {
+      await form.handleSubmit(async (data) => {
+        if (submitLock.current !== submission) return
+        complete = await saveKeys(data)
+        // A fast response can arrive before the parent closes the drawer.
+        // Keep this submission locked until open becomes false.
+        if (complete && submitLock.current === submission) onOpenChange(false)
+      }, onInvalid)()
+    } finally {
+      if (!complete && submitLock.current === submission) {
+        submitLock.current = null
+        setIsSubmitting(false)
+      }
+    }
   }
 
   const handleSetExpiry = (months: number, days: number, hours: number) => {
@@ -427,7 +457,7 @@ export function ApiKeysMutateDrawer({
         <Form {...form}>
           <form
             id='api-key-form'
-            onSubmit={form.handleSubmit(onSubmit, onInvalid)}
+            onSubmit={handleSubmit}
             aria-busy={!isFormInitialized}
             inert={!isFormInitialized || isSubmitting ? true : undefined}
             className={sideDrawerFormClassName('gap-5')}
@@ -824,7 +854,7 @@ export function ApiKeysMutateDrawer({
           </SheetClose>
           <Button
             type='button'
-            onClick={form.handleSubmit(onSubmit, onInvalid)}
+            onClick={handleSubmit}
             disabled={!isFormInitialized || isSubmitting}
             className='w-full sm:w-auto'
           >

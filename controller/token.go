@@ -155,6 +155,18 @@ func SearchTokens(c *gin.Context) {
 	userId := c.GetInt("id")
 	keyword := c.Query("keyword")
 	token := c.Query("token")
+	// Existing GET clients can still search by key. The console sends the
+	// sensitive filter only in the JSON body, never in the request target.
+	if c.Request.Method == http.MethodPost {
+		var input struct {
+			Token string `json:"token"`
+		}
+		if _, hasQueryToken := c.GetQuery("token"); hasQueryToken || c.ContentType() != gin.MIMEJSON || common.DecodeJsonBody(c.Request.Body, &input) != nil || strings.TrimSpace(input.Token) == "" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		token = input.Token
+	}
 	status, ok := tokenStatusQuery(c)
 	if !ok {
 		return

@@ -76,7 +76,11 @@ export function ExportLogsDialog(props: { disabled?: boolean }) {
   }
   const exporting = exportedCount !== null
   const canExport =
-    startMs !== undefined && endMs !== undefined && !rangeError && !exporting
+    open &&
+    startMs !== undefined &&
+    endMs !== undefined &&
+    !rangeError &&
+    !exporting
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -96,10 +100,10 @@ export function ExportLogsDialog(props: { disabled?: boolean }) {
   }
 
   const handleExport = async () => {
-    if (!range.start || !range.end) return
+    if (!canExport || abortRef.current || !range.start || !range.end) return
     const controller = new AbortController()
-    abortRef.current = controller
     const lines = [toCsvLine(getLogCsvHeader(isAdminView, t))]
+    abortRef.current = controller
     setExportedCount(0)
     try {
       const count = await exportLogs(
@@ -124,6 +128,7 @@ export function ExportLogsDialog(props: { disabled?: boolean }) {
           },
         }
       )
+      if (controller.signal.aborted) return
       if (count === 0) {
         toast.info(t('No logs in the chosen range, nothing to export'))
         return
