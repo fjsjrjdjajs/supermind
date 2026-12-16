@@ -24,8 +24,10 @@ import (
 	relaytypes "github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/types"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -1598,6 +1600,82 @@ func TestBillingSessionRefusalShowsBalanceOnlyWhereAllowed(t *testing.T) {
 			require.NotNil(t, apiErr)
 			assert.Equal(t, relaytypes.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 			assert.Equal(t, tc.want, apiErr.Error())
+		})
+	}
+}
+
+func TestBillingSessionRechecksInsufficientWallet(t *testing.T) {
+	const price = 5000
+	for i, tc := range []struct {
+		name            string
+		cached, balance int
+		deleted         bool
+		wantSource      string
+	}{
+		{"refunded", 0, price, false, "wallet"},
+		{"partially funded then credited", 1000, price, false, "wallet"},
+		{"still insufficient", 1000, 1000, false, "subscription"},
+		{"deleted owner", 0, 0, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			server := miniredis.RunT(t)
+			oldRedis, oldClient := common.RedisEnabled, common.RDB
+			common.RedisEnabled = true
+			common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr()})
+			t.Cleanup(func() {
+				_ = common.RDB.Close()
+				common.RedisEnabled, common.RDB = oldRedis, oldClient
+			})
+			uid, planID := 3100+i, 13100+i
+			key := fmt.Sprintf("wallet-cache-%d", uid)
+			seedUser(t, uid, tc.cached)
+			seedToken(t, uid, uid, key, price)
+			require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Id: planID, Title: "Backup", TotalAmount: price}).Error)
+			now := model.GetDBTimestamp()
+			sub := model.UserSubscription{UserId: uid, PlanId: planID, AmountTotal: price,
+				Status: "active", StartTime: now - 60, EndTime: now + 3600}
+			require.NoError(t, model.DB.Create(&sub).Error)
+
+			// A committed change missed its Redis invalidation.
+			_, err := model.GetUserCache(uid)
+			require.NoError(t, err)
+			if tc.deleted {
+				require.NoError(t, model.DB.Delete(&model.User{}, uid).Error)
+			} else {
+				require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", uid).Update("quota", tc.balance).Error)
+			}
+			cached, err := model.GetUserQuota(uid, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.cached, cached)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{UserId: uid, TokenId: uid, TokenKey: key, ForcePreConsume: true, RequestId: common.NewRequestId()}
+			info.UserSetting.BillingPreference = "wallet_first"
+			session, apiErr := NewBillingSession(c, info, price)
+			if tc.deleted {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, relaytypes.ErrorCodeQueryDataError, apiErr.GetErrorCode())
+				assert.Nil(t, session)
+				assert.Equal(t, price, getTokenRemainQuota(t, uid))
+				assert.Zero(t, getSubscriptionUsed(t, sub.Id))
+				return
+			}
+			require.Nil(t, apiErr)
+			require.NotNil(t, session)
+			assert.Equal(t, tc.wantSource, info.BillingSource)
+			assert.Zero(t, getTokenRemainQuota(t, uid))
+			if tc.wantSource == "wallet" {
+				assert.Zero(t, getUserQuota(t, uid))
+				assert.Zero(t, getSubscriptionUsed(t, sub.Id))
+			} else {
+				assert.Equal(t, tc.balance, getUserQuota(t, uid))
+				assert.EqualValues(t, price, getSubscriptionUsed(t, sub.Id))
+			}
+			session.Refund(c)
+			WaitPendingRefunds()
+			assert.Equal(t, tc.balance, getUserQuota(t, uid))
+			assert.Equal(t, price, getTokenRemainQuota(t, uid))
 		})
 	}
 }

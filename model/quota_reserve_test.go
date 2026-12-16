@@ -75,6 +75,7 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 			t.Run("quota_rows", testQuotaAdjustmentRows)
 			t.Run("durable_wallet", testDurableWallet)
 			t.Run("token_status_after_refund", testTokenStatusAfterRefund)
+			t.Run("cached_token_quota", testCachedTokenQuota)
 			t.Run("token_settings_during_reservation", testTokenSettingsDuringReservation)
 			t.Run("subscription_settle_overuse", testSubscriptionSettleOveruse)
 			t.Run("subscription_expiry", testSubscriptionExpiry)
@@ -124,6 +125,91 @@ func testTokenSettingsDuringReservation(t *testing.T) {
 	assert.True(t, updated.UnlimitedQuota)
 	assert.Zero(t, updated.RemainQuota)
 	assert.Equal(t, common.TokenStatusDisabled, updated.Status)
+}
+
+func testCachedTokenQuota(t *testing.T) {
+	server := useUserCacheMiniRedis(t)
+	token := createReserveTestToken(t, 0)
+	_, err := ValidateUserToken(token.Key)
+	require.ErrorIs(t, err, ErrTokenInvalid)
+	cacheKey := getTokenCacheKey(token.Key)
+	server.FastForward(500 * time.Millisecond)
+	ttl := server.TTL(cacheKey)
+	require.Positive(t, ttl)
+
+	// A refund committed without evicting the zero. Use the complete live
+	// record, including its access restrictions, without refreshing the hash.
+	require.NoError(t, DB.Model(&token).Updates(map[string]any{
+		"remain_quota": 5000, "group": "restricted", "allow_ips": "127.0.0.1", "allow_user_quota_query": true,
+	}).Error)
+	current, err := ValidateUserToken(token.Key)
+	require.NoError(t, err)
+	assert.Equal(t, 5000, current.RemainQuota)
+	assert.Equal(t, "restricted", current.Group)
+	require.NotNil(t, current.AllowIps)
+	assert.Equal(t, "127.0.0.1", *current.AllowIps)
+	assert.True(t, current.AllowUserQuotaQuery)
+	assert.Equal(t, ttl, server.TTL(cacheKey))
+	cached, err := cacheGetTokenByKey(token.Key)
+	require.NoError(t, err)
+	assert.Zero(t, cached.RemainQuota)
+	require.NoError(t, common.RDB.HSet(t.Context(), cacheKey, "RemainQuota", -1).Err())
+	current, err = ValidateUserToken(token.Key)
+	require.NoError(t, err)
+	assert.Equal(t, 5000, current.RemainQuota)
+
+	for _, tc := range []struct {
+		name, column string
+		value        any
+	}{
+		{"disabled", "status", common.TokenStatusDisabled},
+		{"stored_exhausted", "status", common.TokenStatusExhausted},
+		{"expired", "expired_time", common.GetTimestamp() - 1},
+		{"changed_owner", "user_id", 2},
+		{"deleted", "deleted_at", time.Now()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stale := createReserveTestToken(t, 0)
+			_, err := cacheInitToken(stale)
+			require.NoError(t, err)
+			changes := map[string]any{"remain_quota": 5000, tc.column: tc.value}
+			require.NoError(t, DB.Model(&Token{}).Where("id = ?", stale.Id).Updates(changes).Error)
+			_, err = ValidateUserToken(stale.Key)
+			assert.ErrorIs(t, err, ErrTokenInvalid)
+		})
+	}
+
+	t.Run("changed_key_case", func(t *testing.T) {
+		stale := createReserveTestToken(t, 0)
+		_, err := cacheInitToken(stale)
+		require.NoError(t, err)
+		require.NoError(t, DB.Model(&Token{}).Where("id = ?", stale.Id).Updates(map[string]any{
+			"remain_quota": 5000, "key": strings.ToUpper(stale.Key),
+		}).Error)
+		_, err = ValidateUserToken(stale.Key)
+		assert.ErrorIs(t, err, ErrTokenInvalid)
+	})
+
+	t.Run("database_unavailable", func(t *testing.T) {
+		positive := createReserveTestToken(t, 1)
+		unlimited := createReserveTestToken(t, 0)
+		require.NoError(t, DB.Model(&unlimited).Update("unlimited_quota", true).Error)
+		for _, key := range []string{positive.Key, unlimited.Key} {
+			_, err := ValidateUserToken(key)
+			require.NoError(t, err)
+		}
+		db := DB
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		DB = db.WithContext(ctx)
+		t.Cleanup(func() { DB = db })
+		_, err := ValidateUserToken(token.Key)
+		assert.ErrorIs(t, err, ErrDatabase)
+		for _, key := range []string{positive.Key, unlimited.Key} {
+			_, err := ValidateUserToken(key)
+			assert.NoError(t, err)
+		}
+	})
 }
 
 func testTokenStatusAfterRefund(t *testing.T) {
@@ -293,7 +379,9 @@ func testQuotaAdjustmentRows(t *testing.T) {
 	require.NoError(t, DecreaseUserQuota(user.Id, 0, true))
 	require.NoError(t, DecreaseUserQuota(user.Id, 2, true))
 	require.NoError(t, IncreaseUserQuota(user.Id, 1, true))
-	assert.Equal(t, int(common.MaxWalletQuota)-1, getUserQuotaFromDB(t, user.Id))
+	quota, err := GetUserQuota(user.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, int(common.MaxWalletQuota)-1, quota)
 	require.NoError(t, DecreaseTokenQuota(token.Id, token.Key, 2))
 	require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, 1))
 	require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, 0))
@@ -304,6 +392,8 @@ func testQuotaAdjustmentRows(t *testing.T) {
 
 	require.NoError(t, DB.Delete(&user).Error)
 	require.NoError(t, DB.Delete(&token).Error)
+	_, err = GetUserQuota(user.Id, true)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	assert.ErrorIs(t, IncreaseUserQuota(user.Id, 1, true), gorm.ErrRecordNotFound)
 	assert.ErrorIs(t, DecreaseUserQuota(user.Id, 1, true), gorm.ErrRecordNotFound)
 	assert.ErrorIs(t, IncreaseTokenQuota(token.Id, token.Key, 1), gorm.ErrRecordNotFound)
