@@ -373,7 +373,7 @@ export function ApiKeysTable() {
         total: result.data?.total || 0,
       }
     },
-    placeholderData: tokenFilter ? undefined : (previousData) => previousData,
+    placeholderData: (previousData) => previousData,
     // The table shows the failure with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,

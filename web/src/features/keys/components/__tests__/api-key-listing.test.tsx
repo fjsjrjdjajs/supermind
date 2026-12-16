@@ -875,6 +875,41 @@ it('keeps a status change that is still navigating when a key search commits', a
   ])
 })
 
+it('keeps the last masked key visible until a private status search finishes', async () => {
+  const { post } = await renderKeysPage()
+  const user = userEvent.setup()
+  const match = { ...key, name: 'private match' }
+  post.mockResolvedValueOnce({
+    data: { success: true, data: { items: [match], total: 1 } },
+  })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search by API key' }), {
+    target: { value: 'private-filter' },
+  })
+  await screen.findByText(match.name, {}, { timeout: 3000 })
+
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  post.mockImplementationOnce(async () => {
+    await pending
+    return { data: { success: true, data: { items: [], total: 0 } } }
+  })
+  try {
+    await user.click(screen.getByRole('button', { name: /^Status/ }))
+    await user.click(await screen.findByRole('option', { name: 'Disabled' }))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1][0]).toBe('/api/token/search?p=1&size=20&status=2')
+    expect(screen.getByText(match.name)).toBeVisible()
+  } finally {
+    finish()
+  }
+  await waitFor(() =>
+    expect(screen.queryByText(match.name)).not.toBeInTheDocument()
+  )
+})
+
 it('keeps the wait time but discards the private search request on HTTP 429', async () => {
   const translate = vi.spyOn(i18next, 't').mockImplementation(i18n.t.bind(i18n))
   try {
