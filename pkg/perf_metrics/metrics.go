@@ -170,7 +170,11 @@ func queryWindow(now time.Time, hours int) (int64, int64) {
 }
 
 func Query(params QueryParams) (QueryResult, error) {
-	startTs, endTs := queryWindow(time.Now(), params.Hours)
+	return queryAt(time.Now(), params)
+}
+
+func queryAt(now time.Time, params QueryParams) (QueryResult, error) {
+	startTs, endTs := queryWindow(now, params.Hours)
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
 	merged := map[bucketKey]counters{}
@@ -222,10 +226,13 @@ func Query(params QueryParams) (QueryResult, error) {
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllAt(time.Now(), hours, groups, recentModels...)
+}
+
+func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
 	}
-	now := time.Now()
 	startTs, endTs := queryWindow(now, hours)
 	recentStartTs, _ := queryWindow(now, recentSuccessHistoryHours)
 	allowedGroups := allowedGroupSet(groups)

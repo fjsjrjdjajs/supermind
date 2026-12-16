@@ -223,7 +223,9 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("database version: %s", version)
 
-			now := time.Now()
+			// Keep every read on the same side of the hour until we explicitly
+			// advance the window. All in-memory samples are old enough to flush.
+			now := time.Now().Truncate(time.Hour).Add(-time.Second)
 			start, _ := queryWindow(now, 24)
 			hour := now.Unix() - now.Unix()%3600 - 3600
 			// Historical counters remain usable without reclassification or migration.
@@ -237,7 +239,8 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			groups := []string{"a", "b"}
 
 			RecordRelayResult(context.Background(), &relaycommon.RelayInfo{OriginModelName: "test-model", UsingGroup: "b", StartTime: now}, types.InitOpenAIError("unknown", 400))
-			businessRejected, err := QuerySummaryAll(24, groups)
+			assert.Empty(t, mergedHotBuckets())
+			businessRejected, err := querySummaryAllAt(now, 24, groups)
 			require.NoError(t, err)
 			require.NotNil(t, businessRejected.Summary)
 			assert.Equal(t, 100.0, businessRejected.Summary.SuccessRate)
@@ -245,7 +248,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			failure := &atomicBucket{}
 			failure.add(Sample{LatencyMs: 2000})
 			hotBuckets.Store(bucketKey{model: "test-model", group: "b", bucketTs: hour}, failure)
-			before, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
+			before, err := queryAt(now, QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			require.NotNil(t, before.Summary)
 			assert.Equal(t, Summary{SuccessRate: 99.01, AvgLatencyMs: 1009, AvgTps: 5}, *before.Summary)
@@ -255,7 +258,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.InDelta(t, 99.01, before.Series[0].SuccessRate, 0.01)
 			require.Len(t, before.Groups, 2)
 
-			summary, err := QuerySummaryAll(24, groups)
+			summary, err := querySummaryAllAt(now, 24, groups)
 			require.NoError(t, err)
 			assert.Equal(t, before.Summary, summary.Summary)
 			require.Len(t, summary.Models, 1)
@@ -268,25 +271,26 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 
 			flushCompletedBuckets()
 			flushCompletedBuckets()
-			after, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
+			after, err := queryAt(now, QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			assert.Equal(t, before.Summary, after.Summary)
 			assert.Equal(t, before.Series, after.Series)
 
 			RecordRelayResult(context.Background(), &relaycommon.RelayInfo{OriginModelName: "test-model", UsingGroup: "a", StartTime: now}, types.InitOpenAIError("context_length_exceeded", 400))
-			after, err = Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
+			assert.Empty(t, mergedHotBuckets())
+			after, err = queryAt(now, QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			assert.Equal(t, before.Summary, after.Summary)
-			onlyA, err := Query(QueryParams{Model: "test-model", Group: "a", Hours: 24, AllowedGroups: groups})
+			onlyA, err := queryAt(now, QueryParams{Model: "test-model", Group: "a", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			assert.Equal(t, 100.0, onlyA.Summary.SuccessRate)
-			empty, err := Query(QueryParams{Model: "missing", Hours: 24, AllowedGroups: groups})
+			empty, err := queryAt(now, QueryParams{Model: "missing", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
 			assert.Nil(t, empty.Summary)
 			assert.Empty(t, empty.Series)
 
 			require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{ModelName: "second-model", Group: "a", BucketTs: hour, RequestCount: 1}))
-			combined, err := QuerySummaryAll(24, groups)
+			combined, err := querySummaryAllAt(now, 24, groups)
 			require.NoError(t, err)
 			assert.Equal(t, 98.04, combined.Summary.SuccessRate)
 			assert.Equal(t, 99.01, combined.Models[0].SuccessRate)
@@ -318,9 +322,9 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				hiddenFailure.add(Sample{})
 				hotBuckets.Store(bucketKey{model: "history-hidden", group: "inactive", bucketTs: hour}, hiddenFailure)
 
-				window, err := QuerySummaryAll(24, groups)
+				window, err := querySummaryAllAt(now, 24, groups)
 				require.NoError(t, err)
-				history, err := QuerySummaryAll(24, groups, "history-model", "history-idle", "history-hidden", "history-hot", "missing")
+				history, err := querySummaryAllAt(now, 24, groups, "history-model", "history-idle", "history-hidden", "history-hot", "missing")
 				require.NoError(t, err)
 				assert.Equal(t, window.WindowStart, history.WindowStart)
 				summaries := lo.KeyBy(history.Models, func(m ModelSummary) string { return m.ModelName })
@@ -342,14 +346,20 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				assert.Empty(t, history.RecentSuccessSeries["history-hidden"])
 				assert.Empty(t, history.RecentSuccessSeries["missing"])
 
-				denied, err := QuerySummaryAll(24, []string{}, "history-model", "history-hidden")
+				denied, err := querySummaryAllAt(now, 24, []string{}, "history-model", "history-hidden")
 				require.NoError(t, err)
 				assert.Empty(t, denied.RecentSuccessSeries)
 				flushCompletedBuckets()
-				persisted, err := QuerySummaryAll(24, groups, "history-model", "history-hot")
+				persisted, err := querySummaryAllAt(now, 24, groups, "history-model", "history-hot")
 				require.NoError(t, err)
 				assert.Equal(t, points, persisted.RecentSuccessSeries["history-model"])
 				assert.Equal(t, history.RecentSuccessSeries["history-hot"], persisted.RecentSuccessSeries["history-hot"])
+
+				next, err := querySummaryAllAt(now.Add(time.Second), 24, groups, "history-model")
+				require.NoError(t, err)
+				assert.Equal(t, start+3600, next.WindowStart)
+				expected = append(expected[1:], SuccessRatePoint{Ts: hour + 2*3600, SuccessRate: 0})
+				assert.Equal(t, expected, next.RecentSuccessSeries["history-model"])
 			})
 
 			t.Run("recent history stops at the 7 day boundary even with fewer than 24 samples", func(t *testing.T) {
@@ -368,12 +378,17 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				hotBoundary.add(Sample{Success: true})
 				hotBuckets.Store(bucketKey{model: "history-hot-boundary", group: "a", bucketTs: historyStart}, hotBoundary)
 
-				history, err := QuerySummaryAll(24, groups, "history-boundary", "history-expired", "history-hot-expired", "history-hot-boundary")
+				history, err := querySummaryAllAt(now, 24, groups, "history-boundary", "history-expired", "history-hot-expired", "history-hot-boundary")
 				require.NoError(t, err)
 				assert.Equal(t, []SuccessRatePoint{{Ts: historyStart, SuccessRate: 100}}, history.RecentSuccessSeries["history-boundary"])
 				assert.Equal(t, []SuccessRatePoint{{Ts: historyStart, SuccessRate: 100}}, history.RecentSuccessSeries["history-hot-boundary"])
 				assert.Empty(t, history.RecentSuccessSeries["history-expired"])
 				assert.Empty(t, history.RecentSuccessSeries["history-hot-expired"])
+
+				next, err := querySummaryAllAt(now.Add(time.Second), 24, groups, "history-boundary", "history-hot-boundary")
+				require.NoError(t, err)
+				assert.Empty(t, next.RecentSuccessSeries["history-boundary"])
+				assert.Empty(t, next.RecentSuccessSeries["history-hot-boundary"])
 			})
 		})
 	}
