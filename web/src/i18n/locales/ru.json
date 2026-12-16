@@ -6496,6 +6496,7 @@
     "This user has no bindings": "У этого пользователя нет привязок",
     "This user is already a common user": "Этот пользователь уже является обычным пользователем",
     "This user is already an administrator": "Этот пользователь уже является администратором",
+    "This user was changed in another session. Reopen the form and try again.": "Данные пользователя изменены в другой сессии. Откройте форму заново и повторите попытку.",
     "This verification has already been used. Please verify again.": "Это подтверждение уже использовано. Подтвердите личность ещё раз.",
     "This verification method is currently unavailable.": "Этот способ подтверждения сейчас недоступен.",
     "This verification method is not allowed for this action.": "Этот способ подтверждения не разрешён для данной операции.",

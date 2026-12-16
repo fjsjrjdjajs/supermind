@@ -271,3 +271,82 @@ it.each(['edit', 'create', 'failed load'])(
     )
   }
 )
+
+it('refreshes only the balance while the administrator edits a profile', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  vi.spyOn(api, 'post').mockResolvedValue({ data: { success: true } })
+  const get = renderPermissions(100, false)
+  const name = await screen.findByDisplayValue('Managed admin')
+  const note = screen.getByPlaceholderText(
+    'Admin notes (only visible to admins)'
+  )
+  await userEvent.clear(name)
+  await userEvent.type(name, 'Draft name')
+  await userEvent.type(note, 'Unsubmitted')
+  await userEvent.click(screen.getByRole('button', { name: 'Adjust Balance' }))
+  await userEvent.type(screen.getByRole('spinbutton'), '2')
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        ...target,
+        quota: 1000000,
+        admin_permissions: { audit: { read: true } },
+      },
+    },
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(await screen.findByDisplayValue('2.000000')).toBeVisible()
+  expect(name).toHaveValue('Draft name')
+  expect(note).toHaveValue('Unsubmitted')
+  expect(screen.getByRole('button', { name: label })).toHaveAttribute(
+    'aria-pressed',
+    'false'
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  const payload = put.mock.calls[0][1]
+  expect(payload).toMatchObject({
+    display_name: 'Draft name',
+    remark: 'Unsubmitted',
+    original_profile: {
+      username: target.username,
+      display_name: target.display_name,
+      remark: '',
+      group: 'default',
+    },
+  })
+  expect(payload).not.toHaveProperty('admin_permissions')
+  expect(payload).not.toHaveProperty('quota')
+})
+
+it('retries only the balance read if the adjustment succeeded but its refresh failed', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const get = renderPermissions(100, false)
+  await screen.findByDisplayValue('Managed admin')
+  const note = screen.getByPlaceholderText(
+    'Admin notes (only visible to admins)'
+  )
+  await userEvent.type(note, 'Unsubmitted')
+  await userEvent.click(screen.getByRole('button', { name: 'Adjust Balance' }))
+  await userEvent.type(screen.getByRole('spinbutton'), '2')
+  get.mockResolvedValueOnce({ data: { success: false } })
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryByDisplayValue('0.000000')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Adjust Balance' })
+  ).not.toBeInTheDocument()
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { ...target, quota: 1000000 } },
+  })
+  await userEvent.click(retry)
+  expect(await screen.findByDisplayValue('2.000000')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Adjust Balance' })).toBeEnabled()
+  expect(post).toHaveBeenCalledOnce()
+  expect(note).toHaveValue('Unsubmitted')
+})

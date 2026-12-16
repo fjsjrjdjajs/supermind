@@ -118,6 +118,9 @@ export interface SearchUsersParams {
 }
 
 export interface UserFormData {
+  original_profile?: Required<
+    Pick<User, 'username' | 'display_name' | 'group' | 'remark'>
+  >
   username: string
   display_name: string
   password?: string

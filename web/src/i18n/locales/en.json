@@ -6496,6 +6496,7 @@
     "This user has no bindings": "This user has no bindings",
     "This user is already a common user": "This user is already a common user",
     "This user is already an administrator": "This user is already an administrator",
+    "This user was changed in another session. Reopen the form and try again.": "This user was changed in another session. Reopen the form and try again.",
     "This verification has already been used. Please verify again.": "This verification has already been used. Please verify again.",
     "This verification method is currently unavailable.": "This verification method is currently unavailable.",
     "This verification method is not allowed for this action.": "This verification method is not allowed for this action.",

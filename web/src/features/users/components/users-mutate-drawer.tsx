@@ -70,10 +70,13 @@ import {
   EMPTY_PERMISSION_CATALOG,
   hasPermission,
   normalizeAdminPermissions,
-  type AdminPermissionMatrix,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import {
+  formatQuota,
+  parseQuotaFromDollars,
+  quotaUnitsToDollars,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -116,9 +119,11 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
-  // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
-  // routine edits of an administrator do not require step-up verification.
-  const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
+  // Keep the original profile and permission matrix across balance adjustments.
+  const loadedUser = useRef<User | undefined>(undefined)
+  const [balanceState, setBalanceState] = useState<
+    'ready' | 'loading' | 'error'
+  >('ready')
 
   // Fetch groups
   const { data: groupsData } = useQuery({
@@ -147,27 +152,42 @@ export function UsersMutateDrawer({
   const ready = open && (!isUpdate || loadedUserId === userId)
 
   useEffect(() => {
-    setLoadedUserId(undefined)
-    loadedPermissions.current = undefined
-    if (!open) return
-    form.reset(USER_FORM_DEFAULT_VALUES)
+    const refreshBalance =
+      open && userId !== undefined && loadedUser.current?.id === userId
+    setBalanceState(refreshBalance ? 'loading' : 'ready')
+    if (!refreshBalance) {
+      setLoadedUserId(undefined)
+      loadedUser.current = undefined
+      if (!open) return
+      form.reset(USER_FORM_DEFAULT_VALUES)
+    }
     if (userId === undefined) return
 
     // A previous row can finish loading after the drawer has been reopened.
     let active = true
-    getUser(userId)
+    getUser(userId, refreshBalance)
       .then((result) => {
         if (!active) return
         if (!result.success || result.data?.id !== userId) {
+          if (refreshBalance) setBalanceState('error')
           handleServerError(result, t('Failed to load'))
           return
         }
-        loadedPermissions.current = result.data.admin_permissions
+        if (refreshBalance) {
+          form.resetField('quota_dollars', {
+            defaultValue: quotaUnitsToDollars(result.data.quota),
+          })
+          setBalanceState('ready')
+          return
+        }
+        loadedUser.current = result.data
         form.reset(transformUserToFormDefaults(result.data))
         setLoadedUserId(userId)
       })
       .catch((error) => {
-        if (active) handleServerError(error, t('Failed to load'))
+        if (!active) return
+        if (refreshBalance) setBalanceState('error')
+        handleServerError(error, t('Failed to load'))
       })
     return () => {
       active = false
@@ -179,6 +199,11 @@ export function UsersMutateDrawer({
   const tokensOnly = currencyMeta.kind === 'tokens'
 
   const currentQuotaRaw = form.watch('quota_dollars') || 0
+  const balanceValue = tokensOnly
+    ? String(currentQuotaRaw)
+    : currentQuotaRaw.toFixed(6)
+  const balanceMessage =
+    balanceState === 'error' ? t('Failed to load') : t('Loading...')
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
@@ -190,7 +215,8 @@ export function UsersMutateDrawer({
       const payload = transformFormDataToPayload(
         data,
         currentRow?.id,
-        permissionCatalog
+        permissionCatalog,
+        loadedUser.current
       )
       if (
         isUpdate &&
@@ -198,7 +224,7 @@ export function UsersMutateDrawer({
         JSON.stringify(payload.admin_permissions) ===
           JSON.stringify(
             normalizeAdminPermissions(
-              loadedPermissions.current,
+              loadedUser.current?.admin_permissions,
               permissionCatalog
             )
           )
@@ -455,7 +481,7 @@ export function UsersMutateDrawer({
                   <FormField
                     control={form.control}
                     name='quota_dollars'
-                    render={({ field }) => (
+                    render={() => (
                       <FormItem>
                         <FormLabel>
                           {t('Balance ({{currency}})', {
@@ -466,25 +492,38 @@ export function UsersMutateDrawer({
                           <FormControl>
                             <Input
                               value={
-                                tokensOnly
-                                  ? String(field.value || 0)
-                                  : (field.value || 0).toFixed(6)
+                                balanceState === 'ready' ? balanceValue : '—'
                               }
                               readOnly
                               className='flex-1'
                             />
                           </FormControl>
-                          <Button
-                            type='button'
-                            variant='outline'
-                            onClick={() => setQuotaDialogOpen(true)}
-                          >
-                            <PencilSimpleIcon className='mr-1 size-4' />
-                            {t('Adjust Balance')}
-                          </Button>
+                          {balanceState === 'error' ? (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              onClick={() => setReload((count) => count + 1)}
+                            >
+                              {t('Retry')}
+                            </Button>
+                          ) : (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              disabled={balanceState === 'loading'}
+                              onClick={() => setQuotaDialogOpen(true)}
+                            >
+                              <PencilSimpleIcon className='mr-1 size-4' />
+                              {t('Adjust Balance')}
+                            </Button>
+                          )}
                         </div>
                         <FormDescription>
-                          {formatQuota(parseQuotaFromDollars(field.value || 0))}
+                          {balanceState === 'ready'
+                            ? formatQuota(
+                                parseQuotaFromDollars(currentQuotaRaw)
+                              )
+                            : balanceMessage}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>

@@ -633,8 +633,12 @@ func GetUserModels(c *gin.Context) {
 }
 
 func UpdateUser(c *gin.Context) {
-	var updatedUser model.User
-	err := common.DecodeJson(c.Request.Body, &updatedUser)
+	var input struct {
+		model.User
+		OriginalProfile *model.UserEditProfile `json:"original_profile"`
+	}
+	err := common.DecodeJson(c.Request.Body, &input)
+	updatedUser := input.User
 	if err != nil || updatedUser.Id == 0 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
@@ -681,7 +685,7 @@ func UpdateUser(c *gin.Context) {
 	}
 	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
+		if err := updatedUser.EditProfileWithTx(tx, updatePassword, input.OriginalProfile); err != nil {
 			return err
 		}
 		if updatePassword {

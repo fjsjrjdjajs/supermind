@@ -1243,3 +1243,54 @@ func TestUsernamesAreUniqueRegardlessOfLetterCase(t *testing.T) {
 	require.NoError(t, db.Model(&model.User{}).Where("LOWER(username) = ?", "usera").Count(&count).Error)
 	assert.EqualValues(t, 1, count)
 }
+
+func TestUpdateUserProfileFromTwoDrawers(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{
+		Username: "casey", DisplayName: "Casey", Remark: "Old note", Group: "default",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Quota: 12345, AuthVersion: 1,
+	}
+	require.NoError(t, db.Create(&user).Error)
+	save := func(displayName, note string, withOriginal bool) bool {
+		body := gin.H{"id": user.Id, "username": "casey", "display_name": displayName, "remark": note, "group": "default"}
+		if withOriginal {
+			body["original_profile"] = gin.H{"username": "casey", "display_name": "Casey", "remark": "Old note", "group": "default"}
+		}
+		raw, err := common.Marshal(body)
+		require.NoError(t, err)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/user/", strings.NewReader(string(raw)))
+		c.Set("role", common.RoleAdminUser)
+		c.Set("id", 9999)
+		UpdateUser(c)
+		var result struct {
+			Success bool `json:"success"`
+		}
+		require.NoError(t, common.DecodeJson(recorder.Body, &result))
+		return result.Success
+	}
+
+	// Both editors opened Casey's original profile. One renames, the other clears the note.
+	require.True(t, save("CASEY", "Old note", true))
+	require.True(t, save("Casey", "", true))
+	var got model.User
+	require.NoError(t, db.First(&got, user.Id).Error)
+	assert.Equal(t, "CASEY", got.DisplayName)
+	assert.Empty(t, got.Remark)
+	assert.Equal(t, user.Quota, got.Quota)
+	assert.Equal(t, user.AuthVersion, got.AuthVersion)
+
+	// A repeated edit with the same result is harmless. A different edit to the
+	// same field must not silently overwrite what the first editor saved.
+	assert.True(t, save("CASEY", "Old note", true))
+	assert.False(t, save("Another", "Old note", true))
+	require.NoError(t, db.First(&got, user.Id).Error)
+	assert.Equal(t, "CASEY", got.DisplayName)
+	assert.Empty(t, got.Remark)
+
+	require.True(t, save("Legacy", "Replaced", false))
+	require.NoError(t, db.First(&got, user.Id).Error)
+	assert.Equal(t, "Legacy", got.DisplayName)
+	assert.Equal(t, "Replaced", got.Remark)
+}

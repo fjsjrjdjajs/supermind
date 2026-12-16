@@ -689,7 +689,19 @@ func (user *User) Edit(updatePassword bool) error {
 	return nil
 }
 
+// UserEditProfile holds the ordinary fields as they appeared when the editor opened.
+type UserEditProfile struct {
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Group       string `json:"group"`
+	Remark      string `json:"remark"`
+}
+
 func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+	return user.EditProfileWithTx(tx, updatePassword, nil)
+}
+
+func (user *User) EditProfileWithTx(tx *gorm.DB, updatePassword bool, original *UserEditProfile) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.HashAccountPassword(user.Password)
@@ -698,7 +710,39 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 		}
 	}
 
+	current := User{}
+	query := tx
+	if original != nil {
+		query = lockForUpdate(tx)
+	}
+	if err = query.First(&current, user.Id).Error; err != nil {
+		return err
+	}
+
 	newUser := *user
+	if original != nil {
+		// Keep edits committed since the drawer opened. Reject conflicting
+		// changes before applying any part of the update, including credentials.
+		if current.Role != user.Role {
+			return common.NewMessage("This user was changed in another session. Reopen the form and try again.")
+		}
+		for _, field := range []struct {
+			value          *string
+			before, stored string
+		}{
+			{&newUser.Username, original.Username, current.Username},
+			{&newUser.DisplayName, original.DisplayName, current.DisplayName},
+			{&newUser.Group, original.Group, current.Group},
+			{&newUser.Remark, original.Remark, current.Remark},
+		} {
+			if *field.value == field.before {
+				*field.value = field.stored
+			} else if field.stored != field.before && field.stored != *field.value {
+				return common.NewMessage("This user was changed in another session. Reopen the form and try again.")
+			}
+		}
+	}
+
 	updates := map[string]any{
 		"username":     newUser.Username,
 		"display_name": newUser.DisplayName,
@@ -709,10 +753,6 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 		updates["password"] = newUser.Password
 	}
 
-	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
-		return err
-	}
 	if newUser.Username != current.Username {
 		if err = ensureUsernameAvailableWithTx(tx, newUser.Username, user.Id); err != nil {
 			return err

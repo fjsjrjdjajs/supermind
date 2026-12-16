@@ -57,7 +57,7 @@ export interface ConversationSaver {
   retry: () => Promise<void>
   /** Keeps these messages as a new conversation, apart from the old one. */
   saveAsNew: () => Promise<void>
-  /** Whether changes are waiting or were refused, after the last flush. */
+  /** Whether changes are waiting, in flight, or were refused. */
   hasUnsavedChanges: () => boolean
   /** Saves what is still waiting, then takes no more changes. */
   dispose: () => void
@@ -81,6 +81,7 @@ export function createConversationSaver(
   let revision = options.revision
   let lastScheduled: Message[] | null = null
   let unsaved: Message[] | null = null
+  let saving = false
   let timer: ReturnType<typeof setTimeout> | null = null
   let queue: Promise<void> = Promise.resolve()
   let waitForUser = false
@@ -99,6 +100,7 @@ export function createConversationSaver(
     if (!unsaved || waitForUser || waitForChange) return
     const messages = unsaved
     unsaved = null
+    saving = true
     try {
       const stored = prepareMessagesForStorage(messages)
       if (id === null && stored.length === 0) return
@@ -124,6 +126,8 @@ export function createConversationSaver(
         waitForChange = true
       }
       options.onIssue(issue)
+    } finally {
+      saving = false
     }
   }
 
@@ -160,7 +164,7 @@ export function createConversationSaver(
       return flush()
     },
     hasUnsavedChanges() {
-      return unsaved !== null || timer !== null
+      return !discarded && (saving || unsaved !== null || timer !== null)
     },
     dispose() {
       if (closed) return
