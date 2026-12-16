@@ -1680,6 +1680,86 @@ func TestBillingSessionRechecksInsufficientWallet(t *testing.T) {
 	}
 }
 
+func TestWalletTrustRequiresAvailableFunds(t *testing.T) {
+	const price, initial = 5000, 7500
+	settings := operation_setting.GetQuotaSetting()
+	oldThreshold, oldUnit := settings.TrustQuotaUSD, common.QuotaPerUnit
+	t.Cleanup(func() { settings.TrustQuotaUSD, common.QuotaPerUnit = oldThreshold, oldUnit })
+	common.QuotaPerUnit = 500000
+	settings.TrustQuotaUSD = 0.004 // 2000, less than the request estimate.
+	for i, tc := range []struct {
+		name              string
+		wallet, key       int
+		cached, unlimited bool
+		changedLimit      bool
+		deleted           string
+		wantErr           relaytypes.ErrorCode
+	}{
+		{name: "stale wallet", wallet: 2500, key: initial, cached: true, wantErr: relaytypes.ErrorCodeInsufficientUserQuota},
+		{name: "stale key", wallet: initial, key: 2500, cached: true, wantErr: relaytypes.ErrorCodePreConsumeTokenQuotaFailed},
+		{name: "limit lowered after authentication", wallet: initial, key: 2500, changedLimit: true, wantErr: relaytypes.ErrorCodePreConsumeTokenQuotaFailed},
+		{name: "fresh key below estimate", wallet: initial, key: 2500, wantErr: relaytypes.ErrorCodePreConsumeTokenQuotaFailed},
+		{name: "deleted wallet", wallet: initial, key: initial, cached: true, deleted: "user", wantErr: relaytypes.ErrorCodeQueryDataError},
+		{name: "deleted key", wallet: initial, key: initial, cached: true, deleted: "token", wantErr: relaytypes.ErrorCodeQueryDataError},
+		{name: "exact funds", wallet: price, key: price, cached: true},
+		{name: "unlimited", wallet: price, unlimited: true, cached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			id := 4100 + i
+			key := fmt.Sprintf("trust-%d", id)
+			seedUser(t, id, initial)
+			seedToken(t, id, id, key, tc.key)
+			if tc.unlimited {
+				require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", id).Update("unlimited_quota", true).Error)
+			}
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			c.Set("token_quota", tc.key)
+			if tc.cached {
+				server := miniredis.RunT(t)
+				oldRedis, oldClient := common.RedisEnabled, common.RDB
+				common.RedisEnabled = true
+				common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr()})
+				t.Cleanup(func() {
+					_ = common.RDB.Close()
+					common.RedisEnabled, common.RDB = oldRedis, oldClient
+				})
+				_, err := model.GetUserCache(id)
+				require.NoError(t, err)
+			}
+			if tc.cached || tc.changedLimit {
+				c.Set("token_quota", initial)
+			}
+			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", id).Update("quota", tc.wallet).Error)
+			switch tc.deleted {
+			case "user":
+				require.NoError(t, model.DB.Delete(&model.User{}, id).Error)
+			case "token":
+				require.NoError(t, model.DB.Delete(&model.Token{}, id).Error)
+			}
+			info := &relaycommon.RelayInfo{UserId: id, TokenId: id, TokenKey: key, TokenUnlimited: tc.unlimited}
+			info.UserSetting.BillingPreference = "wallet_only"
+			session, apiErr := NewBillingSession(c, info, price)
+			if tc.wantErr != "" {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, tc.wantErr, apiErr.GetErrorCode())
+				assert.Nil(t, session)
+			} else {
+				require.Nil(t, apiErr)
+				require.NotNil(t, session)
+				assert.Zero(t, session.GetPreConsumedQuota())
+			}
+			if tc.deleted != "user" {
+				assert.Equal(t, tc.wallet, getUserQuota(t, id))
+			}
+			if tc.deleted != "token" {
+				assert.Equal(t, tc.key, getTokenRemainQuota(t, id))
+			}
+		})
+	}
+}
+
 func TestSubscriptionReservationGrowthRequiresOriginalActivePeriod(t *testing.T) {
 	for _, state := range []string{"unchanged", "reset", "cancelled", "past end time"} {
 		t.Run(state, func(t *testing.T) {

@@ -1107,6 +1107,14 @@ func GetUserQuota(id int, fromDB bool) (quota int, err error) {
 	return quota, nil
 }
 
+// GetUserQuotaSnapshot reads both counters from the same committed row.
+// Combining a cached balance with current usage can misstate the total grant.
+func GetUserQuotaSnapshot(id int) (quota, usedQuota int, err error) {
+	var user User
+	err = DB.Select("quota", "used_quota").Where("id = ?", id).Take(&user).Error
+	return user.Quota, user.UsedQuota, err
+}
+
 func GetUserUsedQuota(id int) (quota int, err error) {
 	err = DB.Model(&User{}).Where("id = ?", id).Select("used_quota").Find(&quota).Error
 	return quota, err

@@ -483,6 +483,7 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		c.Set("id", token.UserId)
 		c.Set("token_id", token.Id)
 		c.Set("token_key", token.Key)
+		common.SetContextKey(c, constant.ContextKeyTokenShowsBalance, token.AllowUserQuotaQuery)
 		c.Next()
 	}
 }

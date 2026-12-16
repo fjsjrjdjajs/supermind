@@ -12,7 +12,9 @@ import (
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/i18n"
+	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
 	"github.com/SuperMind/supermind/pkg/jsplugin"
@@ -23,7 +25,9 @@ import (
 	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,6 +101,8 @@ func TestBillingEndpointsShowAccountBalanceOnlyToAllowedKeys(t *testing.T) {
 				ctx, _ := gin.CreateTestContext(recorder)
 				ctx.Set("id", owner.Id)
 				ctx.Set("token_id", tc.token.Id)
+				ctx.Set("token_key", tc.token.Key)
+				common.SetContextKey(ctx, constant.ContextKeyTokenShowsBalance, tc.token.AllowUserQuotaQuery)
 				handler(ctx)
 				require.Equal(t, http.StatusOK, recorder.Code)
 				return recorder.Body.Bytes()
@@ -109,6 +115,128 @@ func TestBillingEndpointsShowAccountBalanceOnlyToAllowedKeys(t *testing.T) {
 			var usage OpenAIUsageResponse
 			require.NoError(t, common.Unmarshal(call(GetUsage), &usage))
 			assert.InDelta(t, tc.wantUsage, usage.TotalUsage, 1e-9)
+		})
+	}
+}
+
+func TestBillingBalancesDatabaseMatrix(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	previousStats, previousUnit, previousDisplay := common.DisplayTokenStatEnabled, common.QuotaPerUnit, settings.QuotaDisplayType
+	t.Cleanup(func() {
+		common.DisplayTokenStatEnabled, common.QuotaPerUnit, settings.QuotaDisplayType = previousStats, previousUnit, previousDisplay
+	})
+	common.DisplayTokenStatEnabled, common.QuotaPerUnit, settings.QuotaDisplayType = false, 500000, operation_setting.QuotaDisplayTypeUSD
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.Token{}))
+			cache := miniredis.RunT(t)
+			previousClient := common.RDB
+			common.RedisEnabled = true
+			common.RDB = redis.NewClient(&redis.Options{Addr: cache.Addr()})
+			t.Cleanup(func() {
+				_ = common.RDB.Close()
+				common.RDB, common.RedisEnabled = previousClient, false
+			})
+
+			owner := model.User{Username: "balance", AffCode: "balance", Quota: 7500, Status: common.UserStatusEnabled, AuthVersion: 1}
+			require.NoError(t, db.Create(&owner).Error)
+			token := model.Token{UserId: owner.Id, Key: "usagekey", Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 15000, AllowUserQuotaQuery: true}
+			require.NoError(t, db.Create(&token).Error)
+			_, err := model.GetUserCache(owner.Id)
+			require.NoError(t, err)
+			_, err = model.GetTokenByKey(token.Key, false)
+			require.NoError(t, err)
+
+			// A charge committed while Redis DEL was unavailable.
+			require.NoError(t, db.Model(&owner).Updates(map[string]any{"quota": 2500, "used_quota": 5000}).Error)
+			require.NoError(t, db.Model(&token).Updates(map[string]any{"remain_quota": 10000, "used_quota": 5000}).Error)
+			cached, err := model.GetUserQuota(owner.Id, false)
+			require.NoError(t, err)
+			require.Equal(t, 7500, cached)
+			cachedKey, err := model.GetTokenByKey(token.Key, false)
+			require.NoError(t, err)
+			require.Equal(t, 15000, cachedKey.RemainQuota)
+
+			const usagePath = "/api/usage/token/"
+			const subscriptionPath = "/v1/dashboard/billing/subscription"
+			const spentPath = "/v1/dashboard/billing/usage"
+			router := gin.New()
+			router.GET(usagePath, middleware.TokenAuthReadOnly(), GetTokenUsage)
+			router.GET(subscriptionPath, middleware.TokenAuth(), GetSubscription)
+			router.GET(spentPath, middleware.TokenAuth(), GetUsage)
+			get := func(path string) []byte {
+				t.Helper()
+				recorder := httptest.NewRecorder()
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				request.Header.Set("Authorization", "Bearer sk-usagekey")
+				router.ServeHTTP(recorder, request)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				return recorder.Body.Bytes()
+			}
+			for _, balance := range []int{2500, 8500} {
+				if balance == 8500 {
+					// A later credit also missed invalidation.
+					require.NoError(t, db.Model(&owner).Update("quota", balance).Error)
+				}
+				var usage struct {
+					Data struct {
+						Available int `json:"total_available"`
+						Used      int `json:"total_used"`
+						User      struct {
+							Available int `json:"total_available"`
+							Used      int `json:"total_used"`
+						} `json:"user_quota"`
+					}
+				}
+				require.NoError(t, common.Unmarshal(get(usagePath), &usage))
+				assert.Equal(t, 10000, usage.Data.Available)
+				assert.Equal(t, 5000, usage.Data.Used)
+				assert.Equal(t, balance, usage.Data.User.Available)
+				assert.Equal(t, 5000, usage.Data.User.Used)
+				var subscription OpenAISubscriptionResponse
+				require.NoError(t, common.Unmarshal(get(subscriptionPath), &subscription))
+				assert.InDelta(t, float64(balance+5000)/common.QuotaPerUnit, subscription.HardLimitUSD, 1e-9)
+			}
+
+			require.NoError(t, db.Model(&token).Update("allow_user_quota_query", false).Error)
+			private := string(get(usagePath))
+			assert.Contains(t, private, "total_available")
+			assert.NotContains(t, private, "user_quota")
+			var subscription OpenAISubscriptionResponse
+			require.NoError(t, common.Unmarshal(get(subscriptionPath), &subscription))
+			assert.InDelta(t, 0.03, subscription.HardLimitUSD, 1e-9)
+
+			// A grant made after the cached authorization must wait for refresh.
+			cache.FlushAll()
+			cachedKey, err = model.GetTokenByKey(token.Key, false)
+			require.NoError(t, err)
+			require.False(t, cachedKey.AllowUserQuotaQuery)
+			require.NoError(t, db.Model(&token).Update("allow_user_quota_query", true).Error)
+			private = string(get(usagePath))
+			assert.Contains(t, private, "total_available")
+			assert.NotContains(t, private, "user_quota")
+			subscription = OpenAISubscriptionResponse{}
+			require.NoError(t, common.Unmarshal(get(subscriptionPath), &subscription))
+			assert.InDelta(t, 0.03, subscription.HardLimitUSD, 1e-9)
+
+			require.NoError(t, db.Model(&token).Update("allow_ips", "203.0.113.0/24").Error)
+			assert.NotContains(t, string(get(usagePath)), "total_available")
+			assert.NotContains(t, string(get(subscriptionPath)), "hard_limit_usd")
+			require.NoError(t, db.Model(&token).Update("allow_ips", "").Error)
+
+			// A stale cache entry must not expose a replacement key's counters.
+			require.NoError(t, db.Model(&token).Update("key", "USAGEKEY").Error)
+			assert.NotContains(t, string(get(usagePath)), "total_available")
+			assert.NotContains(t, string(get(subscriptionPath)), "hard_limit_usd")
+			require.NoError(t, db.Model(&token).Update("key", "usagekey").Error)
+			cache.FlushAll()
+			assert.Contains(t, string(get(spentPath)), "total_usage")
+			require.NoError(t, db.Delete(&owner).Error)
+			assert.NotContains(t, string(get(spentPath)), "total_usage")
 		})
 	}
 }

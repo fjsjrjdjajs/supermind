@@ -371,7 +371,7 @@ func testSubscriptionRefundRollback(t *testing.T) {
 }
 
 func testQuotaAdjustmentRows(t *testing.T) {
-	user := User{Username: "quota-row", Quota: common.MaxWalletQuota}
+	user := User{Username: "quota-row", Quota: common.MaxWalletQuota, UsedQuota: 37}
 	require.NoError(t, DB.Create(&user).Error)
 	token := createReserveTestToken(t, 20)
 	assert.ErrorIs(t, IncreaseUserQuota(user.Id, 1, true), ErrWalletQuotaLimitExceeded)
@@ -382,6 +382,10 @@ func testQuotaAdjustmentRows(t *testing.T) {
 	quota, err := GetUserQuota(user.Id, true)
 	require.NoError(t, err)
 	assert.Equal(t, int(common.MaxWalletQuota)-1, quota)
+	remaining, used, err := GetUserQuotaSnapshot(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, quota, remaining)
+	assert.Equal(t, 37, used)
 	require.NoError(t, DecreaseTokenQuota(token.Id, token.Key, 2))
 	require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, 1))
 	require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, 0))
@@ -389,9 +393,19 @@ func testQuotaAdjustmentRows(t *testing.T) {
 	saved := getTokenFromDB(t, token.Id)
 	assert.Equal(t, 19, saved.RemainQuota)
 	assert.Equal(t, 1, saved.UsedQuota)
+	remaining, unlimited, err := GetTokenQuotaSnapshot(token.Id, token.UserId)
+	require.NoError(t, err)
+	assert.Equal(t, 19, remaining)
+	assert.False(t, unlimited)
+	_, _, err = GetTokenQuotaSnapshot(token.Id, token.UserId+1)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
 	require.NoError(t, DB.Delete(&user).Error)
 	require.NoError(t, DB.Delete(&token).Error)
+	_, _, err = GetTokenQuotaSnapshot(token.Id, token.UserId)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	_, _, err = GetUserQuotaSnapshot(user.Id)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	_, err = GetUserQuota(user.Id, true)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 	assert.ErrorIs(t, IncreaseUserQuota(user.Id, 1, true), gorm.ErrRecordNotFound)

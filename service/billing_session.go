@@ -303,14 +303,12 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 // Reservation and the trusted-balance bypass
 // ---------------------------------------------------------------------------
 
-// preConsume checks whether the request can skip reservation, then reserves token and funding quota.
+// preConsume reserves token and funding quota unless the wallet qualified for trust.
 // If a step fails, it rolls back the preceding deductions.
 func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.SuperMindError {
 	effectiveQuota := quota
 
-	// Check whether the balance qualifies for the reservation bypass.
-	if s.shouldTrust(c) {
-		s.trusted = true
+	if s.trusted {
 		effectiveQuota = 0
 		logger.LogInfo(c, common.LogText("user %d has enough quota, trusted without pre-consume (funding=%s)", s.relayInfo.UserId, s.funding.Source()))
 	} else if effectiveQuota > 0 {
@@ -348,7 +346,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.SuperMindE
 		if errors.Is(err, ErrInsufficientWalletQuota) {
 			message := i18n.T(c, i18n.MsgQuotaUserInsufficientNoBalance)
 			if showsAccountBalance(c) {
-				userQuota, quotaErr := model.GetUserQuota(s.relayInfo.UserId, false)
+				userQuota, quotaErr := model.GetUserQuota(s.relayInfo.UserId, true)
 				if quotaErr != nil {
 					userQuota = 0
 				}
@@ -438,40 +436,14 @@ func (s *BillingSession) reserveToken(delta int) error {
 	return nil
 }
 
-// shouldTrust reports whether this funding source can skip the reservation.
-func (s *BillingSession) shouldTrust(c *gin.Context) bool {
-	// Asynchronous tasks set ForcePreConsume and must reserve the full amount.
-	if s.relayInfo.ForcePreConsume {
+// A cached balance may rule out skipping a reservation, but cannot authorize
+// it. An estimate above the balance still needs the atomic reservation check.
+func trustCandidate(c *gin.Context, info *relaycommon.RelayInfo, threshold float64, estimate int) bool {
+	if info.ForcePreConsume || threshold <= 0 || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
 		return false
 	}
-
-	trustQuota := operation_setting.GetQuotaSetting().TrustQuotaUSD * common.QuotaPerUnit
-	if trustQuota <= 0 || math.IsNaN(trustQuota) || math.IsInf(trustQuota, 0) {
-		return false
-	}
-
-	// Check that the token has sufficient quota.
-	tokenTrusted := s.relayInfo.TokenUnlimited
-	if !tokenTrusted {
-		tokenQuota := c.GetInt("token_quota")
-		tokenTrusted = float64(tokenQuota) > trustQuota
-	}
-	if !tokenTrusted {
-		return false
-	}
-
-	switch s.funding.Source() {
-	case BillingSourceWallet:
-		return float64(s.relayInfo.UserQuota) > trustQuota
-	case BillingSourceSubscription:
-		// Subscriptions cannot skip the reservation:
-		// 1. PreConsumeUserSubscription needs a positive amount to record the reservation and lock the subscription.
-		// 2. SubscriptionFunding.PreConsume ignores its argument and always reserves s.amount.
-		// 3. With effectiveQuota set to zero, preConsumedQuota would no longer match the actual subscription reservation.
-		return false
-	default:
-		return false
-	}
+	remaining := c.GetInt("token_quota")
+	return info.TokenUnlimited || (float64(remaining) > threshold && remaining >= estimate)
 }
 
 // syncRelayInfo copies the session state into RelayInfo's compatibility fields.
@@ -521,10 +493,12 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 	// Check the user's quota before reserving from the wallet.
 	tryWallet := func() (*BillingSession, *types.SuperMindError) {
-		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
+		threshold := operation_setting.GetQuotaSetting().TrustQuotaUSD * common.QuotaPerUnit
+		checkTrust := trustCandidate(c, relayInfo, threshold, preConsumedQuota)
+		userQuota, err := model.GetUserQuota(relayInfo.UserId, checkTrust)
 		// A refund or credit can commit while Redis still holds the old balance.
 		// Confirm a shortfall before rejecting the request or using a subscription.
-		if err == nil && common.RedisEnabled && (userQuota <= 0 || userQuota < preConsumedQuota) {
+		if err == nil && !checkTrust && common.RedisEnabled && (userQuota <= 0 || userQuota < preConsumedQuota) {
 			userQuota, err = model.GetUserQuota(relayInfo.UserId, true)
 		}
 		if err != nil {
@@ -555,6 +529,16 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 			relayInfo: relayInfo,
 			funding:   &WalletFunding{userId: relayInfo.UserId},
 			lang:      i18n.StatedLang(c),
+		}
+		session.trusted = checkTrust && float64(userQuota) > threshold
+		if session.trusted && !relayInfo.IsPlayground {
+			// The key limit may have changed since authentication, or Redis
+			// may still hold the pre-settlement balance after a missed DEL.
+			remaining, unlimited, err := model.GetTokenQuotaSnapshot(relayInfo.TokenId, relayInfo.UserId)
+			if err != nil {
+				return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+			}
+			session.trusted = unlimited || (float64(remaining) > threshold && remaining >= preConsumedQuota)
 		}
 		if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
 			return nil, apiErr

@@ -2,7 +2,9 @@ package openai
 
 import (
 	"fmt"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
 	appconstant "github.com/SuperMind/supermind/constant"
@@ -13,6 +15,7 @@ import (
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
+	"github.com/SuperMind/supermind/tokenkit"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -222,18 +225,117 @@ func OpenaiRealtimeHandler(c *gin.Context, info *relaycommon.RelayInfo) (*types.
 // the session fields of RelayInfo that token counting reads and writes.
 type realtimeUsageMeter struct {
 	mu sync.Mutex
-	// upstream is the usage response.done events reported since the last reservation.
-	upstream dto.RealtimeUsage
-	// local is the usage counted from events since the last reservation.
-	local dto.RealtimeUsage
+	// Input has no response ID. Output deltas can interleave across responses.
+	local     dto.RealtimeUsage
+	responses map[string]*realtimeResponseOutput
 	// total is the usage reserved so far.
 	total dto.RealtimeUsage
+}
+
+const (
+	maxRealtimeResponses       = 16
+	maxRealtimeResponseIDBytes = 256
+)
+
+type realtimeResponseOutput struct {
+	text, transcript realtimeDeltaText
+	audio            service.RealtimeOutputAudio
+}
+
+// responseOutput links deltas to their own response.done. Some older
+// upstreams omit IDs on one or both kinds of event. Never guess between
+// concurrent responses or match two different explicit IDs.
+func (m *realtimeUsageMeter) responseOutput(event *dto.RealtimeEvent) (*realtimeResponseOutput, error) {
+	id := event.ResponseID
+	if event.Response != nil && event.Response.ID != "" {
+		if id != "" && id != event.Response.ID {
+			return nil, fmt.Errorf("conflicting realtime response IDs")
+		}
+		id = event.Response.ID
+	}
+	if len(id) > maxRealtimeResponseIDBytes {
+		return nil, fmt.Errorf("realtime response ID exceeds %d bytes", maxRealtimeResponseIDBytes)
+	}
+	if id == "" {
+		if len(m.responses) > 1 {
+			return nil, fmt.Errorf("missing realtime response ID with concurrent responses")
+		}
+		for current := range m.responses {
+			id = current
+		}
+	} else if len(m.responses) == 1 && m.responses[""] != nil && event.Type != "response.created" {
+		m.responses[strings.Clone(id)] = m.responses[""]
+		delete(m.responses, "")
+	}
+	output := m.responses[id]
+	if event.Type == dto.RealtimeEventTypeResponseDone {
+		delete(m.responses, id)
+		return output, nil
+	}
+	if output != nil {
+		return output, nil
+	}
+	if len(m.responses) >= maxRealtimeResponses {
+		return nil, fmt.Errorf("more than %d open realtime responses", maxRealtimeResponses)
+	}
+	if m.responses == nil {
+		m.responses = make(map[string]*realtimeResponseOutput)
+	}
+	output = &realtimeResponseOutput{}
+	m.responses[strings.Clone(id)] = output
+	return output, nil
+}
+
+// A token can span several deltas. Count fixed-size UTF-8 blocks so the
+// estimate is independent of packet boundaries and retains only a bounded tail.
+type realtimeDeltaText struct {
+	tail   strings.Builder
+	tokens int
+}
+
+func (t *realtimeDeltaText) append(model, delta string) {
+	const block = 32 << 10
+	for len(delta) > block-t.tail.Len() {
+		space := block - t.tail.Len()
+		n := space
+		for n > 0 && space-n < utf8.UTFMax-1 && !utf8.RuneStart(delta[n]) {
+			n--
+		}
+		t.tail.WriteString(delta[:n])
+		t.tokens += tokenkit.Count(model, t.tail.String())
+		t.tail.Reset()
+		delta = delta[n:]
+	}
+	t.tail.WriteString(delta)
+}
+
+func (t *realtimeDeltaText) count(model string) int {
+	return t.tokens + tokenkit.Count(model, t.tail.String())
+}
+
+func (out *realtimeResponseOutput) addTo(usage *dto.RealtimeUsage, model string) {
+	if out == nil {
+		return
+	}
+	text := out.text.count(model)
+	audio := out.audio.Tokens()
+	// A transcript describes the audio already counted.
+	if audio == 0 {
+		text += out.transcript.count(model)
+	}
+	usage.OutputTokenDetails.TextTokens += text
+	usage.OutputTokenDetails.AudioTokens += audio
+	usage.OutputTokens += text + audio
+	usage.TotalTokens += text + audio
 }
 
 // clientEvent counts a client event as input.
 func (m *realtimeUsageMeter) clientEvent(c *gin.Context, info *relaycommon.RelayInfo, event *dto.RealtimeEvent) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if strings.HasPrefix(event.Type, "response.") && strings.HasSuffix(event.Type, ".delta") {
+		return nil
+	}
 	if event.Type == dto.RealtimeEventTypeSessionUpdate && event.Session != nil && event.Session.Tools != nil {
 		info.RealtimeTools = event.Session.Tools
 	}
@@ -255,42 +357,51 @@ func (m *realtimeUsageMeter) serverEvent(c *gin.Context, info *relaycommon.Relay
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch event.Type {
-	case dto.RealtimeEventTypeResponseDone:
-		if realtimeUsage := event.Response.Usage; realtimeUsage != nil {
-			// Some compatible upstreams report input and output without a
-			// total, and a zero total settles the session at zero.
-			m.upstream.TotalTokens += max(realtimeUsage.TotalTokens, realtimeUsage.InputTokens+realtimeUsage.OutputTokens)
-			m.upstream.InputTokens += realtimeUsage.InputTokens
-			m.upstream.OutputTokens += realtimeUsage.OutputTokens
-			m.upstream.InputTokenDetails.AudioTokens += realtimeUsage.InputTokenDetails.AudioTokens
-			m.upstream.InputTokenDetails.CachedTokens += realtimeUsage.InputTokenDetails.CachedTokens
-			m.upstream.InputTokenDetails.TextTokens += realtimeUsage.InputTokenDetails.TextTokens
-			m.upstream.OutputTokenDetails.AudioTokens += realtimeUsage.OutputTokenDetails.AudioTokens
-			m.upstream.OutputTokenDetails.TextTokens += realtimeUsage.OutputTokenDetails.TextTokens
-			quota, err := preConsumeUsage(c, info, &m.upstream, &m.total)
-			// The period is in the total even when its reservation failed, and
-			// upstream reported it, which replaces the local count.
-			m.upstream = dto.RealtimeUsage{}
-			m.local = dto.RealtimeUsage{}
-			if err != nil {
-				return 0, fmt.Errorf("error consume usage: %v", err)
-			}
-			logger.LogInfo(c, common.LogText("realtime streaming sumUsage: %v", m.total))
-			return quota, nil
-		}
-		textToken, audioToken, err := service.CountTokenRealtime(info, *event, info.UpstreamModelName)
+	case "response.created", "response.text.delta", "response.output_text.delta", dto.RealtimeEventResponseFunctionCallArgumentsDelta,
+		dto.RealtimeEventResponseAudioTranscriptionDelta, "response.output_audio_transcript.delta",
+		dto.RealtimeEventResponseAudioDelta, "response.output_audio.delta":
+		out, err := m.responseOutput(event)
 		if err != nil {
-			return 0, fmt.Errorf("error counting text token: %v", err)
+			return 0, err
 		}
-		logger.LogInfo(c, common.LogText("type: %s, textToken: %d, audioToken: %d", event.Type, textToken, audioToken))
-		info.IsFirstRequest = false
-		m.local.TotalTokens += textToken + audioToken
-		m.local.InputTokens += textToken + audioToken
-		m.local.InputTokenDetails.TextTokens += textToken
-		m.local.InputTokenDetails.AudioTokens += audioToken
-		quota, err := preConsumeUsage(c, info, &m.local, &m.total)
-		// The period is in the total even when its reservation failed.
+		switch event.Type {
+		case "response.text.delta", "response.output_text.delta", dto.RealtimeEventResponseFunctionCallArgumentsDelta:
+			out.text.append(info.UpstreamModelName, event.Delta)
+		case dto.RealtimeEventResponseAudioTranscriptionDelta, "response.output_audio_transcript.delta":
+			out.transcript.append(info.UpstreamModelName, event.Delta)
+		case dto.RealtimeEventResponseAudioDelta, "response.output_audio.delta":
+			if err := out.audio.Append(event.Delta, info.OutputAudioFormat); err != nil {
+				return 0, fmt.Errorf("error counting audio token: %w", err)
+			}
+		}
+		return 0, nil
+	case dto.RealtimeEventTypeResponseDone:
+		out, err := m.responseOutput(event)
+		if err != nil {
+			return 0, err
+		}
+		var usage dto.RealtimeUsage
+		if event.Response != nil && event.Response.Usage != nil {
+			// A reported usage, including an explicit zero, replaces this
+			// response's estimate. Compatible upstreams may omit the total.
+			usage = *event.Response.Usage
+			usage.TotalTokens = max(usage.TotalTokens, usage.InputTokens+usage.OutputTokens)
+		} else {
+			textToken, audioToken, err := service.CountTokenRealtime(info, *event, info.UpstreamModelName)
+			if err != nil {
+				return 0, fmt.Errorf("error counting text token: %w", err)
+			}
+			info.IsFirstRequest = false
+			usage = m.local
+			usage.TotalTokens += textToken + audioToken
+			usage.InputTokens += textToken + audioToken
+			usage.InputTokenDetails.TextTokens += textToken
+			usage.InputTokenDetails.AudioTokens += audioToken
+			out.addTo(&usage, info.UpstreamModelName)
+		}
+		// The period enters the total even if raising the reservation fails.
 		m.local = dto.RealtimeUsage{}
+		quota, err := preConsumeUsage(c, info, &usage, &m.total)
 		if err != nil {
 			return 0, fmt.Errorf("error consume usage: %v", err)
 		}
@@ -321,13 +432,14 @@ func (m *realtimeUsageMeter) serverEvent(c *gin.Context, info *relaycommon.Relay
 func (m *realtimeUsageMeter) finish(c *gin.Context, info *relaycommon.RelayInfo) *dto.RealtimeUsage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.upstream.TotalTokens != 0 {
-		_, _ = preConsumeUsage(c, info, &m.upstream, &m.total)
-		m.upstream = dto.RealtimeUsage{}
+	usage := m.local
+	m.local = dto.RealtimeUsage{}
+	for _, out := range m.responses {
+		out.addTo(&usage, info.UpstreamModelName)
 	}
-	if m.local.TotalTokens != 0 {
-		_, _ = preConsumeUsage(c, info, &m.local, &m.total)
-		m.local = dto.RealtimeUsage{}
+	m.responses = nil
+	if usage.TotalTokens != 0 {
+		_, _ = preConsumeUsage(c, info, &usage, &m.total)
 	}
 	total := m.total
 	return &total
