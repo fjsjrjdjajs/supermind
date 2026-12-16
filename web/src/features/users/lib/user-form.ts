@@ -108,7 +108,8 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
 export function transformFormDataToPayload(
   data: UserFormValues,
   userId?: number,
-  catalog?: PermissionCatalog
+  catalog?: PermissionCatalog,
+  original?: User
 ): UserFormData & { id?: number } {
   const payload: UserFormData & { id?: number } = {
     username: data.username,
@@ -136,6 +137,21 @@ export function transformFormDataToPayload(
     payload.group = data.group
     payload.remark = data.remark || undefined
     payload.id = userId
+    if (original?.id === userId) {
+      payload.original_profile = {
+        username: original.username,
+        display_name: original.display_name,
+        group: original.group,
+        remark: original.remark ?? '',
+      }
+      // A display fallback in an untouched field is not an edit.
+      if (data.display_name === original.display_name) {
+        payload.display_name = original.display_name
+      }
+      if (data.group === (original.group || DEFAULT_GROUP)) {
+        payload.group = original.group
+      }
+    }
   }
 
   return payload

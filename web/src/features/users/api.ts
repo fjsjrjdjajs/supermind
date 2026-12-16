@@ -99,8 +99,14 @@ export async function searchUsers(
 /**
  * Get single user by ID
  */
-export async function getUser(id: number): Promise<ApiResponse<User>> {
-  const res = await api.get(`/api/user/${id}`)
+export async function getUser(
+  id: number,
+  fresh = false
+): Promise<ApiResponse<User>> {
+  const url = `/api/user/${id}`
+  const res = fresh
+    ? await api.get(url, { disableDuplicate: true })
+    : await api.get(url)
   return res.data
 }
 

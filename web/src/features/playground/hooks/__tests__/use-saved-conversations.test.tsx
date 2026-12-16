@@ -479,6 +479,52 @@ describe('useSavedConversations', () => {
     expect(result.current.isLoadingConversation).toBe(false)
   })
 
+  test.each([200, HTTP_CONFLICT])(
+    'waits for an in-flight save before starting a new chat (HTTP %i)',
+    async (status) => {
+      const { result, replaceMessages } = await renderWithOpenConversation()
+      let finishSave!: () => void
+      const pending = new Promise<void>((resolve) => {
+        finishSave = resolve
+      })
+      vi.mocked(updateSavedConversation).mockImplementationOnce(async () => {
+        await pending
+        if (status === HTTP_CONFLICT) {
+          throw conflict('PLAYGROUND_CONVERSATION_STALE')
+        }
+        return summary({ id: LAST_SHOWN_ID, title: 'Mine', revision: 4 })
+      })
+
+      vi.useFakeTimers()
+      act(() => result.current.scheduleSave(messages('Mine')))
+      await act(() => vi.advanceTimersByTimeAsync(CONVERSATION_SAVE_DELAY_MS))
+      expect(updateSavedConversation).toHaveBeenCalledTimes(1)
+
+      let leaving!: Promise<void>
+      await act(async () => {
+        leaving = result.current.startNewConversation()
+      })
+      const activeWhileSaving = result.current.activeId
+      await act(async () => {
+        finishSave()
+        await leaving
+      })
+
+      expect(activeWhileSaving).toBe(LAST_SHOWN_ID)
+      expect(updateSavedConversation).toHaveBeenCalledTimes(1)
+      expect(result.current.isLoadingConversation).toBe(false)
+      if (status === HTTP_CONFLICT) {
+        expect(result.current.activeId).toBe(LAST_SHOWN_ID)
+        expect(result.current.issue?.kind).toBe('stale')
+        expect(replaceMessages).not.toHaveBeenCalledWith([])
+      } else {
+        expect(result.current.activeId).toBeNull()
+        expect(result.current.issue).toBeNull()
+        expect(replaceMessages).toHaveBeenLastCalledWith([])
+      }
+    }
+  )
+
   test('stays on a conversation whose last changes were refused', async () => {
     const { result } = await renderWithOpenConversation()
     vi.mocked(updateSavedConversation).mockRejectedValue(
