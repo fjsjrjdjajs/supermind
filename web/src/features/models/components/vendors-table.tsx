@@ -226,6 +226,7 @@ export function VendorsTable() {
     totalCount: query.data?.total ?? 0,
     getRowId: (vendor) => String(vendor.id),
     ...state,
+    isPlaceholderData: query.isPlaceholderData,
     enableRowSelection: true,
     manualPagination: true,
     manualFiltering: true,

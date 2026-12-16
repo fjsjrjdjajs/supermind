@@ -24,6 +24,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -246,6 +247,9 @@ it('reports a server refusal and keeps the dialog open without a download', asyn
     )
   )
   expect(createObjectURL).not.toHaveBeenCalled()
+  expect(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
+  ).toBeEnabled()
   expect(screen.getByRole('dialog')).toBeVisible()
 })
 
@@ -305,5 +309,58 @@ it('downloads nothing when the chosen range has no logs', async () => {
   )
   expect(createObjectURL).not.toHaveBeenCalled()
   expect(success).not.toHaveBeenCalled()
+  expect(
+    within(screen.getByRole('dialog')).getByRole('button', { name: 'Export' })
+  ).toBeEnabled()
   expect(screen.getByRole('dialog')).toBeVisible()
+})
+
+it('ignores a late success after cancellation and allows an explicit new export', async () => {
+  const csv = () =>
+    new Response(
+      [
+        JSON.stringify({
+          id: 1,
+          created_at: 1760000000,
+          type: 2,
+          content: '',
+          token_name: 'prod',
+          quota: 0,
+          other: '',
+        }),
+        JSON.stringify({ success: true, data: { count: 1 } }),
+      ].join('\n')
+    )
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve
+  })
+  const fetchSpy = vi
+    .spyOn(globalThis, 'fetch')
+    .mockReturnValueOnce(pending)
+    .mockImplementationOnce(async () => csv())
+  const user = userEvent.setup()
+  renderExport({ role: ROLE.USER, search: recentRange() })
+  const trigger = await screen.findByRole('button', { name: 'Export' })
+  await user.click(trigger)
+  const dialog = within(screen.getByRole('dialog'))
+  const submit = dialog.getByRole('button', { name: 'Export' })
+  await user.click(submit)
+  expect(submit).toBeDisabled()
+  await user.click(submit)
+  expect(fetchSpy).toHaveBeenCalledTimes(1)
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(fetchSpy.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  await user.click(trigger)
+  await act(async () => {
+    finish(csv())
+  })
+  expect(createObjectURL).not.toHaveBeenCalled()
+  const retry = within(screen.getByRole('dialog')).getByRole('button', {
+    name: 'Export',
+  })
+  await waitFor(() => expect(retry).toBeEnabled())
+  await user.click(retry)
+  await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1))
+  expect(fetchSpy).toHaveBeenCalledTimes(2)
 })

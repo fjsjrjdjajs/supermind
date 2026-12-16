@@ -241,7 +241,7 @@ export function ChannelsTable() {
 
   // Fetch channels data
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  const listQuery = useQuery({
     // The table shows a failed load with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,
@@ -318,6 +318,8 @@ export function ChannelsTable() {
     },
     placeholderData: (previousData) => previousData,
   })
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
+    listQuery
 
   // Apply tag aggregation if tag mode is enabled
   const channels = useMemo(() => {
@@ -444,6 +446,7 @@ export function ChannelsTable() {
     manualFiltering: true,
     withExpandedRowModel: true,
     enableColumnResizing: !isMobile,
+    isPlaceholderData,
     ensurePageInRange,
   })
 

@@ -18,7 +18,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { TimestampCell } from '@/components/activity-time-cell'
+import {
+  ActivityTimeCell,
+  TimestampCell,
+} from '@/components/activity-time-cell'
 import { formatTimestampToDate } from '@/lib/format'
 
 afterEach(() => {
@@ -40,4 +43,28 @@ test('a relative time tells a screen reader the date its tooltip shows', () => {
   const time = screen.getByRole('time')
   expect(time).toHaveTextContent('23 hours ago')
   expect(time).toHaveTextContent(formatTimestampToDate(timestamp))
+})
+
+test('activity since the last clock tick reads as just now while expiry can still be in the future', () => {
+  const now = Date.UTC(2026, 11, 10, 12)
+  const created = now / 1000 + 18
+  const lastUsed = now / 1000 + 25
+  render(
+    <>
+      <ActivityTimeCell
+        now={now}
+        createdAt={created}
+        lastAt={lastUsed}
+        lastLabel='Last Used'
+      />
+      <TimestampCell timestamp={lastUsed} now={now} justNowLabel='Just now' />
+    </>
+  )
+
+  const [creation, usage, expiry] = screen.getAllByRole('time')
+  expect(creation).toHaveTextContent('Just now')
+  expect(creation).toHaveTextContent(formatTimestampToDate(created))
+  expect(usage).toHaveTextContent('Just now')
+  expect(usage).toHaveTextContent(formatTimestampToDate(lastUsed))
+  expect(expiry).toHaveTextContent('in 25 seconds')
 })

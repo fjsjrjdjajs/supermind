@@ -112,6 +112,7 @@
     "{{count}} API entries deleted. Click \"Save Settings\" to apply.": "Удалено записей API: {{count}}. Нажмите «Сохранить настройки», чтобы применить.",
     "{{count}} API shortcuts will be removed from the list.": "Из списка будет удалено ярлыков API: {{count}}.",
     "{{count}} available channels": "Доступных каналов: {{count}}",
+    "{{count}} cancelled": "Отменённых: {{count}}",
     "{{count}} channel(s) deleted": "Удалено каналов: {{count}}",
     "{{count}} channel(s) disabled": "Отключено каналов: {{count}}",
     "{{count}} channel(s) enabled": "Включено каналов: {{count}}",

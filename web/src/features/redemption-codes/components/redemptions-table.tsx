@@ -81,7 +81,7 @@ export function RedemptionsTable() {
   const statusFilterValue = statusFilter[0] ?? ''
 
   // Fetch data with React Query
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  const listQuery = useQuery({
     queryKey: [
       'redemptions',
       pagination.pageIndex + 1,
@@ -129,6 +129,8 @@ export function RedemptionsTable() {
     retry: 1,
     meta: { redirectOn500: false },
   })
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
+    listQuery
 
   const redemptions = data?.items || []
 
@@ -153,6 +155,7 @@ export function RedemptionsTable() {
     manualPagination: true,
     manualFiltering: true,
     totalCount: data?.total || 0,
+    isPlaceholderData,
     ensurePageInRange,
   })
 

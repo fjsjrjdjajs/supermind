@@ -181,6 +181,11 @@ export function SubscriptionPlansCard({
     }
   }
 
+  const cancelledCount = allSubscriptions.filter(
+    (sub) => sub.subscription?.status === 'cancelled'
+  ).length
+  const expiredCount =
+    allSubscriptions.length - activeSubscriptions.length - cancelledCount
   const hasActive = activeSubscriptions.length > 0
   const hasAny = allSubscriptions.length > 0
   const disablePref = !hasActive
@@ -248,7 +253,7 @@ export function SubscriptionPlansCard({
               <span className='text-sm font-medium'>
                 {t('My Subscriptions')}
               </span>
-              <span className='flex items-center gap-1.5 text-xs font-medium'>
+              <span className='flex flex-wrap items-center gap-1.5 text-xs font-medium'>
                 <span
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
@@ -267,14 +272,19 @@ export function SubscriptionPlansCard({
                     {t('No Active')}
                   </span>
                 )}
-                {allSubscriptions.length > activeSubscriptions.length && (
+                {expiredCount > 0 && (
                   <>
                     <span className='text-subtle-foreground'>·</span>
                     <span className='text-muted-foreground'>
-                      {t('{{count}} expired', {
-                        count:
-                          allSubscriptions.length - activeSubscriptions.length,
-                      })}
+                      {t('{{count}} expired', { count: expiredCount })}
+                    </span>
+                  </>
+                )}
+                {cancelledCount > 0 && (
+                  <>
+                    <span className='text-subtle-foreground'>·</span>
+                    <span className='text-muted-foreground'>
+                      {t('{{count}} cancelled', { count: cancelledCount })}
                     </span>
                   </>
                 )}

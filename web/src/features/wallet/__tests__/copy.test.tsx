@@ -143,6 +143,7 @@ const PRO_PLAN = {
 function mockSubscriptionApi(self: {
   billing_preference: string
   subscriptions: unknown[]
+  all_subscriptions?: unknown[]
 }) {
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => ({
     data:
@@ -150,7 +151,7 @@ function mockSubscriptionApi(self: {
         ? { success: true, data: [PRO_PLAN] }
         : {
             success: true,
-            data: { ...self, all_subscriptions: self.subscriptions },
+            data: { all_subscriptions: self.subscriptions, ...self },
           },
   }))
 }
@@ -222,4 +223,23 @@ it('keeps the preference select and warns when subscription only has no active s
   expect(
     screen.getByText(/Оплата настроена только через подписку/)
   ).toBeVisible()
+})
+
+it('counts cancelled subscriptions separately from expired ones in both languages', async () => {
+  mockSubscriptionApi({
+    billing_preference: 'subscription_first',
+    subscriptions: [],
+    all_subscriptions: ['cancelled', 'expired', 'expired'].map(
+      (status, id) => ({
+        subscription: { id: id + 1, plan_id: 1, status, end_time: 1 },
+      })
+    ),
+  })
+  renderSubscriptionPlansCard()
+  expect(await screen.findByText('Отменённых: 1')).toBeVisible()
+  expect(screen.getByText('Истёкших: 2')).toBeVisible()
+  await act(() => i18n.changeLanguage('en'))
+  expect(screen.getByText('1 cancelled')).toBeVisible()
+  expect(screen.getByText('2 expired')).toBeVisible()
+  expect(screen.getByText('Cancelled')).toBeVisible()
 })

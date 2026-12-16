@@ -31,13 +31,14 @@ import {
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   within,
   waitFor,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createInstance } from 'i18next'
+import i18next, { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -49,10 +50,15 @@ import {
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import {
+  getServerErrorMessage,
+  getServerErrorStatus,
+} from '@/lib/server-error-message'
+import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { searchApiKeys } from '../../api'
 import { apiKeySchema, type ApiKey } from '../../types'
 import { ApiKeyQuotaCell } from '../api-key-quota-cell'
 import { useApiKeysColumns } from '../api-keys-columns'
@@ -306,12 +312,16 @@ function KeysPage() {
   )
 }
 
-async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
+async function renderKeysPage(
+  status = 1,
+  overrides: Partial<ApiKey> = {},
+  total = 1
+) {
   let currentKey = { ...key, status, ...overrides }
   vi.mocked(api.get).mockImplementation(async (url) => {
     if (url.startsWith('/api/token/')) {
       return {
-        data: { success: true, data: { items: [currentKey], total: 1 } },
+        data: { success: true, data: { items: [currentKey], total } },
       }
     }
     return { data: { success: true, data: { default: { ratio: 1 } } } }
@@ -331,7 +341,9 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   clients.push(client)
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
+  const beforeLoad = vi.fn<() => void | Promise<void>>()
   const keysRoute = createRoute({
+    beforeLoad,
     getParentRoute: () => auth,
     path: 'keys/',
     component: KeysPage,
@@ -349,7 +361,7 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
     </I18nextProvider>
   )
   await screen.findByText(currentKey.name)
-  return { post, put }
+  return { post, put, router, client, beforeLoad }
 }
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
@@ -721,4 +733,163 @@ it('shows a retryable error instead of an empty list when keys cannot be loaded'
   failing = false
   await userEvent.click(retry)
   expect(await screen.findByText(key.name)).toBeVisible()
+})
+
+it('cancels a pending API key search when Reset clears the status', async () => {
+  const { router } = await renderKeysPage()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: /^Status/ }))
+  await user.click(await screen.findByRole('option', { name: 'Enabled' }))
+  await user.keyboard('{Escape}')
+  const reset = await screen.findByRole('button', { name: 'Reset' })
+  const field = screen.getByRole('textbox', { name: 'Search by API key' })
+  vi.useFakeTimers()
+  try {
+    fireEvent.change(field, { target: { value: 'example' } })
+    fireEvent.click(reset)
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(field).toHaveValue('')
+    expect(router.state.location.search).not.toHaveProperty('token')
+    expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('example'))
+    expect(api.post).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+async function openSecondPage() {
+  const state = await renderKeysPage(1, {}, 21)
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    const params = new URL(url, 'http://localhost').searchParams
+    const filtered = params.has('keyword') || params.has('token')
+    const pageTwo = params.get('p') === '2'
+    const unfilteredName = pageTwo ? 'other' : key.name
+    const name = filtered ? 'alpha' : unfilteredName
+    const items = filtered && pageTwo ? [] : [{ ...key, name }]
+    return {
+      data: { success: true, data: { items, total: filtered ? 1 : 21 } },
+    }
+  })
+  state.post.mockResolvedValue({
+    data: {
+      success: true,
+      data: { items: [{ ...key, name: 'alpha' }], total: 1 },
+    },
+  })
+  await act(async () => state.router.history.push('/keys/?page=2'))
+  await screen.findByText('other')
+  return state
+}
+
+it.each(['Search by name', 'Search by API key'])(
+  'requests only page one when changing %s on a later page',
+  async (name) => {
+    const { beforeLoad, post, router, client } = await openSecondPage()
+    // Keep the old URL active while the router loads the new search.
+    let finishNavigation!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finishNavigation = resolve
+    })
+    beforeLoad.mockClear().mockReturnValueOnce(pending)
+    vi.mocked(api.get).mockClear()
+    const input = screen.getByRole('textbox', { name })
+    fireEvent.change(input, { target: { value: 'alpha' } })
+    await waitFor(() => expect(beforeLoad).toHaveBeenCalled())
+    finishNavigation()
+    await screen.findByText('alpha', {}, { timeout: 3000 })
+    const searches = [
+      ...vi.mocked(api.get).mock.calls,
+      ...post.mock.calls,
+    ].filter(([url]) => url.startsWith('/api/token/search?'))
+    expect(searches).toHaveLength(1)
+    expect(
+      new URL(searches[0][0], 'http://localhost').searchParams.get('p')
+    ).toBe('1')
+    if (name === 'Search by API key') {
+      expect(post.mock.calls[0][1]).toEqual({ token: 'alpha' })
+      expect(searches[0][0]).not.toContain('alpha')
+      expect(JSON.stringify(router.history.location)).not.toContain('alpha')
+      expect(
+        JSON.stringify(
+          client
+            .getQueryCache()
+            .getAll()
+            .map((q) => q.queryKey)
+        )
+      ).not.toContain('alpha')
+      fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+      await waitFor(() => expect(input).toHaveValue(''))
+      await act(async () => router.history.back())
+      await screen.findByText('other')
+      expect(input).toHaveValue('')
+      expect(post).toHaveBeenCalledTimes(1)
+    } else {
+      expect(post).not.toHaveBeenCalled()
+    }
+  }
+)
+
+it('restores the previous page after a narrower search even when that page must be fetched again', async () => {
+  const { router, client } = await openSecondPage()
+  const input = screen.getByRole('textbox', { name: 'Search by name' })
+  fireEvent.change(input, { target: { value: 'alpha' } })
+  await screen.findByText('alpha', {}, { timeout: 3000 })
+  client.removeQueries({ queryKey: ['keys'], type: 'inactive' })
+  await act(async () => router.history.back())
+  expect(await screen.findByText('other')).toBeInTheDocument()
+  expect(input).toHaveValue('')
+  expect(router.state.location.search).toMatchObject({ page: 2 })
+  await act(async () => router.history.forward())
+  expect(await screen.findByText('alpha')).toBeInTheDocument()
+  expect(input).toHaveValue('alpha')
+})
+
+it('keeps a status change that is still navigating when a key search commits', async () => {
+  const { beforeLoad, router, post } = await renderKeysPage()
+  post.mockResolvedValue({
+    data: { success: true, data: { items: [key], total: 1 } },
+  })
+  const input = screen.getByRole('textbox', { name: 'Search by API key' })
+  const user = userEvent.setup()
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  beforeLoad.mockClear().mockReturnValueOnce(pending)
+  await user.click(screen.getByRole('button', { name: /^Status/ }))
+  await user.click(await screen.findByRole('option', { name: 'Enabled' }))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(beforeLoad).toHaveBeenCalled())
+  try {
+    fireEvent.change(input, { target: { value: 'example' } })
+    await waitFor(() => expect(beforeLoad).toHaveBeenCalledTimes(2))
+  } finally {
+    release()
+  }
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  expect(router.state.location.search).toMatchObject({ status: ['1'] })
+  expect(router.state.location.href).not.toContain('example')
+  expect(post.mock.calls[0].slice(0, 2)).toEqual([
+    '/api/token/search?p=1&size=20&status=1',
+    { token: 'example' },
+  ])
+})
+
+it('keeps the wait time but discards the private search request on HTTP 429', async () => {
+  const translate = vi.spyOn(i18next, 't').mockImplementation(i18n.t.bind(i18n))
+  try {
+    vi.spyOn(api, 'post').mockRejectedValue({
+      response: { status: 429, headers: { 'retry-after': '17' } },
+      config: { data: { token: 'private-filter' } },
+    })
+    const error: unknown = await searchApiKeys({
+      token: 'private-filter',
+    }).catch((cause: unknown) => cause)
+    expect(getServerErrorStatus(error)).toBe(429)
+    expect(getServerErrorMessage(error)).toContain('17')
+    expect(JSON.stringify(error)).not.toContain('private-filter')
+    expect(error).not.toHaveProperty('cause')
+  } finally {
+    translate.mockRestore()
+  }
 })

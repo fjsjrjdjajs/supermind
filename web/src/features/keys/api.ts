@@ -16,6 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { api } from '@/lib/api'
+import {
+  getServerErrorMessage,
+  getServerErrorStatus,
+  safeServerErrorMessage,
+} from '@/lib/server-error-message'
 
 import type {
   ApiKey,
@@ -46,17 +51,26 @@ export async function getApiKeys(
 
 // Search API keys by keyword or token (with pagination)
 export async function searchApiKeys(
-  params: SearchApiKeysParams
+  params: SearchApiKeysParams,
+  signal?: AbortSignal
 ): Promise<GetApiKeysResponse> {
   const { keyword = '', token = '', p, size } = params
   const queryParams = new URLSearchParams()
   if (keyword) queryParams.set('keyword', keyword)
-  if (token) queryParams.set('token', token)
   if (p != null) queryParams.set('p', String(p))
   if (size != null) queryParams.set('size', String(size))
   if (params.status != null) queryParams.set('status', String(params.status))
-  const res = await api.get(`/api/token/search?${queryParams.toString()}`)
-  return res.data
+  const path = `/api/token/search?${queryParams.toString()}`
+  if (!token) return (await api.get(path)).data
+  try {
+    return (await api.post(path, { token }, { signal })).data
+  } catch (error) {
+    // An Axios error keeps the request body in config.data.
+    throw Object.assign(new Error(getServerErrorMessage(error)), {
+      status: getServerErrorStatus(error),
+      [safeServerErrorMessage]: true,
+    })
+  }
 }
 
 // Get single API key by ID

@@ -9,6 +9,7 @@ import (
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 type Token struct {
@@ -239,20 +240,21 @@ func SearchUserTokens(userId int, keyword string, token string, status int, offs
 		if err != nil {
 			return nil, 0, err
 		}
-		baseQuery = baseQuery.Where(commonKeyCol+" LIKE ? ESCAPE '!'", tokenPattern)
+		// Debug SQL tracing can interpolate a full key in both SELECTs.
+		baseQuery = baseQuery.Session(&gorm.Session{Logger: logger.Discard}).Where(commonKeyCol+" LIKE ? ESCAPE '!'", tokenPattern)
 	}
 
 	// Count matches for pagination, bounded by maxTokens to avoid counting the whole table.
 	err = baseQuery.Limit(maxTokens).Count(&total).Error
 	if err != nil {
-		common.SysError(common.LogText("failed to count search tokens: %s", err.Error()))
+		common.SysError(common.LogText("failed to count search tokens"))
 		return nil, 0, common.NewMessage("Failed to search tokens")
 	}
 
 	// Fetch the requested page.
 	err = baseQuery.Order("id desc").Offset(offset).Limit(limit).Find(&tokens).Error
 	if err != nil {
-		common.SysError(common.LogText("failed to search tokens: %s", err.Error()))
+		common.SysError(common.LogText("failed to search tokens"))
 		return nil, 0, common.NewMessage("Failed to search tokens")
 	}
 	return tokens, total, nil

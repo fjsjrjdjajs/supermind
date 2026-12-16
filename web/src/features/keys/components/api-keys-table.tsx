@@ -17,13 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { DatabaseIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, useRouter } from '@tanstack/react-router'
 import {
   flexRender,
+  functionalUpdate,
+  type ColumnFiltersState,
   type Row,
   type Table as TanstackTable,
 } from '@tanstack/react-table'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -238,6 +240,8 @@ export function ApiKeysTable() {
     return () => window.clearInterval(intervalId)
   }, [])
 
+  const navigate = route.useNavigate()
+  const router = useRouter()
   const {
     globalFilter,
     onGlobalFilterChange,
@@ -248,24 +252,69 @@ export function ApiKeysTable() {
     ensurePageInRange,
   } = useTableUrlState({
     search: route.useSearch(),
-    navigate: route.useNavigate(),
+    navigate,
     pagination: { defaultPage: 1, defaultPageSize: 20 },
     globalFilter: { enabled: true, key: 'filter' },
-    columnFilters: [
-      { columnId: 'status', searchKey: 'status', type: 'array' },
-      { columnId: '_tokenSearch', searchKey: 'token', type: 'string' },
-    ],
+    columnFilters: [{ columnId: 'status', searchKey: 'status', type: 'array' }],
   })
 
+  // The key stays local. Only a non-secret revision identifies its results.
+  const instance = useId()
+  const revision = useRef(0)
+  const [privateSearch, setPrivateSearch] = useState({
+    filters: [] as ColumnFiltersState,
+    revision: 0,
+    navigating: false,
+  })
   const {
     value: tokenFilter,
     inputValue: tokenFilterInput,
-    setInputValue: setTokenFilterInput,
+    resetInput: resetTokenFilterInput,
+    onChange: onTokenFilterChange,
+    onCompositionStart: onTokenCompositionStart,
+    onCompositionEnd: onTokenCompositionEnd,
   } = useDebouncedColumnFilter({
-    columnFilters,
+    columnFilters: privateSearch.filters,
     columnId: '_tokenSearch',
-    onColumnFiltersChange,
+    onColumnFiltersChange: async (updater) => {
+      const current = ++revision.current
+      setPrivateSearch((previous) => ({
+        filters: functionalUpdate(updater, previous.filters),
+        revision: current,
+        navigating: true,
+      }))
+      // Commit the new page and pending status changes before searching.
+      try {
+        await navigate({ search: (prev) => ({ ...prev, page: undefined }) })
+      } finally {
+        setPrivateSearch((previous) =>
+          previous.revision === current
+            ? { ...previous, navigating: false }
+            : previous
+        )
+      }
+    },
   })
+  const clearPrivateSearch = useCallback(() => {
+    resetTokenFilterInput()
+    setPrivateSearch({ filters: [], revision: 0, navigating: false })
+  }, [resetTokenFilterInput])
+  useEffect(() => {
+    const unsubscribe = router.history.subscribe(({ action }) => {
+      if (
+        action.type === 'BACK' ||
+        action.type === 'FORWARD' ||
+        action.type === 'GO'
+      ) {
+        clearPrivateSearch()
+      }
+    })
+    window.addEventListener('pagehide', clearPrivateSearch)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('pagehide', clearPrivateSearch)
+    }
+  }, [clearPrivateSearch, router])
   const shouldSearch = Boolean(globalFilter?.trim() || tokenFilter.trim())
   // The server pages the keys, so it filters them by status too: filtering
   // the loaded page would hide the matches on other pages.
@@ -278,25 +327,30 @@ export function ApiKeysTable() {
 
   // Fetch data with React Query
   // eslint-disable-next-line @tanstack/query/exhaustive-deps
-  const { data, isLoading, isFetching, isError, refetch } = useQuery({
+  const listQuery = useQuery({
     queryKey: [
       'keys',
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
-      tokenFilter,
+      tokenFilter ? [instance, privateSearch.revision] : null,
       statusFilter,
       refreshTrigger,
     ],
-    queryFn: async () => {
+    enabled: !privateSearch.navigating,
+    gcTime: tokenFilter ? 0 : undefined,
+    queryFn: async ({ signal }) => {
       const result = shouldSearch
-        ? await searchApiKeys({
-            keyword: globalFilter,
-            token: tokenFilter,
-            status: statusFilter,
-            p: pagination.pageIndex + 1,
-            size: pagination.pageSize,
-          })
+        ? await searchApiKeys(
+            {
+              keyword: globalFilter,
+              token: tokenFilter.trim(),
+              status: statusFilter,
+              p: pagination.pageIndex + 1,
+              size: pagination.pageSize,
+            },
+            signal
+          )
         : await getApiKeys({
             status: statusFilter,
             p: pagination.pageIndex + 1,
@@ -319,12 +373,14 @@ export function ApiKeysTable() {
         total: result.data?.total || 0,
       }
     },
-    placeholderData: (previousData) => previousData,
+    placeholderData: tokenFilter ? undefined : (previousData) => previousData,
     // The table shows the failure with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,
     meta: { redirectOn500: false },
   })
+  const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
+    listQuery
 
   const apiKeys = data?.items
   // A key's status follows the clock (see useApiKeysColumns), but the table
@@ -356,6 +412,7 @@ export function ApiKeysTable() {
     manualPagination: true,
     manualFiltering: true,
     totalCount: data?.total || 0,
+    isPlaceholderData,
     ensurePageInRange,
   })
 
@@ -400,6 +457,8 @@ export function ApiKeysTable() {
         collapsibleOnMobile: true,
         searchPlaceholder: t('Search by name'),
         searchDebounceMs: 500,
+        hasAdditionalFilters: Boolean(tokenFilterInput || tokenFilter),
+        onReset: clearPrivateSearch,
         additionalSearch: (
           <InputGroup className='w-full sm:w-50 lg:w-60'>
             <InputGroupAddon aria-hidden='true'>
@@ -408,8 +467,12 @@ export function ApiKeysTable() {
             <InputGroupInput
               placeholder={t('Search by API key')}
               aria-label={t('Search by API key')}
+              autoComplete='off'
+              spellCheck={false}
               value={tokenFilterInput}
-              onChange={(e) => setTokenFilterInput(e.target.value)}
+              onChange={onTokenFilterChange}
+              onCompositionStart={onTokenCompositionStart}
+              onCompositionEnd={onTokenCompositionEnd}
             />
           </InputGroup>
         ),

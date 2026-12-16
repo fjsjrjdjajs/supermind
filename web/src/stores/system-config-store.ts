@@ -42,6 +42,7 @@ export interface SystemConfig {
   logo: string
   footerHtml?: string
   docsLink?: string
+  defaultCollapseSidebar?: boolean
   displayTokenStatEnabled?: boolean
   currency: CurrencyConfig
 }

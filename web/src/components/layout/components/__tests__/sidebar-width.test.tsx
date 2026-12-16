@@ -20,7 +20,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { useSidebar } from '@/components/ui/sidebar'
+import { mapStatusDataToConfig } from '@/lib/status-query'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AuthenticatedLayout } from '../authenticated-layout'
 
@@ -51,6 +53,7 @@ vi.mock('../status-bar', () => ({
 
 const WIDE_QUERY = '(min-width: 1280px)'
 const originalMatchMedia = window.matchMedia
+const originalConfig = useSystemConfigStore.getState().config
 let screenWidth = 1024
 type ChangeListener = (event: MediaQueryListEvent) => void
 const listeners = new Set<ChangeListener>()
@@ -92,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useAuthStore.getState().auth.reset()
+  useSystemConfigStore.setState({ config: originalConfig })
   setMatchMedia(originalMatchMedia)
   listeners.clear()
   document.cookie = 'sidebar_state=; path=/; max-age=0'
@@ -102,7 +106,7 @@ afterEach(() => {
 function renderLayoutAt(width: number) {
   screenWidth = width
   window.innerWidth = width
-  render(
+  return render(
     <AuthenticatedLayout>
       <p>Page</p>
     </AuthenticatedLayout>
@@ -147,4 +151,27 @@ test('opens collapsed on a wide screen when the user collapsed it before', () =>
   document.cookie = 'sidebar_state=false; path=/'
   renderLayoutAt(1920)
   expect(sidebarState()).toBe('collapsed')
+})
+
+test('a wide sidebar follows the site default until the user chooses', async () => {
+  const { setConfig } = useSystemConfigStore.getState()
+  setConfig(mapStatusDataToConfig({ default_collapse_sidebar: true }))
+  const view = renderLayoutAt(1440)
+  expect(sidebarState()).toBe('collapsed')
+  expect(document.cookie).not.toContain('sidebar_state=')
+
+  act(() =>
+    setConfig(mapStatusDataToConfig({ default_collapse_sidebar: false }))
+  )
+  expect(sidebarState()).toBe('expanded')
+  act(() =>
+    setConfig(mapStatusDataToConfig({ default_collapse_sidebar: true }))
+  )
+  expect(sidebarState()).toBe('collapsed')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Toggle' }))
+  expect(sidebarState()).toBe('expanded')
+  view.unmount()
+  renderLayoutAt(1440)
+  expect(sidebarState()).toBe('expanded')
 })
