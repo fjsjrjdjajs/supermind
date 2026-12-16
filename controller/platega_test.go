@@ -131,7 +131,7 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			pay["rubles"] = 501
 			request(RequestPlategaPay, pay, user.Id, false)
 			require.Equal(t, 2, attempts)
-			require.ErrorIs(t, model.ManualCompleteTopUp(trade, ""), model.ErrPaymentMethodMismatch)
+			require.ErrorIs(t, model.ManualCompleteTopUp(trade, "", common.NewRequestId()), model.ErrPaymentMethodMismatch)
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id+1, false)
 			cfg.Secret = ""
 			cfg.Rate = "50"

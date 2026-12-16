@@ -16,8 +16,8 @@ import (
 // nor a missing consume log proves that the provider did no work.
 func walletCommand(args []string) (retErr error) {
 	flags := flag.NewFlagSet("wallet", flag.ContinueOnError)
-	action := flags.String("action", "list", "list, refund, charge or repair-log")
-	id := flags.String("id", "", "reservation ID")
+	action := flags.String("action", "list", "list, refund, charge, repair-log, list-topup-logs or repair-topup-log")
+	id := flags.String("id", "", "reservation ID or numeric order ID for repair-topup-log")
 	request := flags.String("request", "", "gateway request ID")
 	offline := flags.Bool("offline", false, "confirm all gateway writers have stopped and all pending database writes have drained")
 	operator := flags.String("operator", "", "operator identifier (no secrets)")
@@ -34,7 +34,7 @@ func walletCommand(args []string) (retErr error) {
 		return errors.New("unexpected wallet arguments")
 	}
 	var amount, channel int
-	if *action != "list" {
+	if *action != "list" && *action != "list-topup-logs" {
 		if !*offline || *id == "" || *request == "" {
 			return errors.New("stop all writers, then supply --offline, --id and --request")
 		}
@@ -52,7 +52,7 @@ func walletCommand(args []string) (retErr error) {
 			if err != nil || channel <= 0 {
 				return errors.New("provide a valid positive --channel")
 			}
-		case "refund", "repair-log":
+		case "refund", "repair-log", "repair-topup-log":
 			if *amountArg != "" || *channelArg != "" {
 				return errors.New("provide --amount and --channel only for a charge")
 			}
@@ -66,6 +66,34 @@ func walletCommand(args []string) (retErr error) {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, model.CloseDB()) }()
+	if *action == "list-topup-logs" {
+		rows, err := model.DB.Model(&model.TopUp{}).Select("id", "manual_log").Where("manual_log IS NOT NULL").Order("id").Rows()
+		if err != nil {
+			return err
+		}
+		defer func() { retErr = errors.Join(retErr, rows.Close()) }()
+		for rows.Next() {
+			var order model.TopUp
+			if err := model.DB.ScanRows(rows, &order); err != nil {
+				return err
+			}
+			rid, err := order.PendingManualLogRequest()
+			if err != nil {
+				return fmt.Errorf("invalid history for order %d: %w", order.Id, err)
+			}
+			if rid != "" {
+				fmt.Println(common.GetJsonString(map[string]any{"id": order.Id, "request_id": rid}))
+			}
+		}
+		return rows.Err()
+	}
+	if *action == "repair-topup-log" {
+		orderID, err := strconv.Atoi(*id)
+		if err != nil || orderID <= 0 {
+			return errors.New("provide a positive order ID")
+		}
+		return model.RepairManualTopUpLog(orderID, *request, *operator, *evidence)
+	}
 	if *action == "list" && *id == "" {
 		rows, err := model.UnresolvedWalletReservations().Order("created_at, id").Rows()
 		if err != nil {

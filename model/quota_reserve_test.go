@@ -907,6 +907,39 @@ func TestReserveSucceedsWhenPostCommitInvalidationFails(t *testing.T) {
 	assert.Equal(t, 15, getUserQuotaFromDB(t, user.Id))
 }
 
+func TestRetryCommittedQuotaInvalidation(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	server := useUserCacheMiniRedis(t)
+	common.SyncFrequency = 60
+	user := createReserveTestUser(t, 0)
+	token := createReserveTestToken(t, 0)
+	userKey, tokenKey := getUserCacheKey(user.Id), getTokenCacheKey(token.Key)
+	userFence, tokenFence := getUserAuthFenceKey(user.Id), getTokenCacheFenceKey(token.Key)
+	for round := 1; round <= 2; round++ {
+		require.NoError(t, populateUserCache(user))
+		_, err := cacheInitToken(token)
+		require.NoError(t, err)
+		require.NoError(t, server.Set(userFence, "protected"))
+		require.NoError(t, server.Set(tokenFence, "protected"))
+		server.SetError("ERR temporary outage")
+		require.NoError(t, IncreaseUserQuota(user.Id, 5, false))
+		require.NoError(t, IncreaseTokenQuota(token.Id, token.Key, 5))
+		require.True(t, server.Exists(userKey))
+		require.True(t, server.Exists(tokenKey))
+		server.SetError("")
+		require.Eventually(t, func() bool {
+			return !server.Exists(userKey) && !server.Exists(tokenKey)
+		}, 4*time.Second, 25*time.Millisecond)
+		assert.True(t, server.Exists(userFence))
+		assert.True(t, server.Exists(tokenFence))
+		assert.Equal(t, round*5, getUserQuotaFromDB(t, user.Id))
+		assert.Equal(t, round*5, getTokenFromDB(t, token.Id).RemainQuota)
+		server.Del(userFence)
+		server.Del(tokenFence)
+	}
+}
+
 func TestDeletedBalancesCannotReserveFromStaleCache(t *testing.T) {
 	truncateTables(t)
 	resetBatchUpdateTestState(t)

@@ -1,9 +1,15 @@
 package model
 
 import (
+	"context"
 	"errors"
+	"maps"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/go-redis/redis/v8"
 	"gorm.io/gorm"
 )
 
@@ -19,15 +25,96 @@ func quotaUpdateError(result *gorm.DB, nonzeroDelta bool) error {
 // include this commit. Cache errors must never prompt a second SQL adjustment.
 func invalidateCommittedUserQuota(id int) {
 	if err := invalidateUserCache(id); err != nil {
+		retryQuotaInvalidation(getUserCacheKey(id), userCacheTTLSeconds())
 		common.SysLog(common.LogText("failed to invalidate committed user quota cache: %s", err.Error()))
 	}
 }
 
 func invalidateCommittedTokenQuota(key string) {
 	if common.RedisEnabled && key != "" {
-		if err := common.RedisDelKey(getTokenCacheKey(key)); err != nil {
+		cacheKey := getTokenCacheKey(key)
+		if err := common.RedisDelKey(cacheKey); err != nil {
+			retryQuotaInvalidation(cacheKey, tokenCacheTTLSeconds())
 			common.SysLog(common.LogText("failed to invalidate committed token quota cache: %s", err.Error()))
 		}
+	}
+}
+
+type quotaCacheTarget struct {
+	client *redis.Client
+	key    string
+}
+
+var quotaRetries = struct {
+	sync.Mutex
+	pending map[quotaCacheTarget]time.Time
+	running bool
+}{pending: make(map[quotaCacheTarget]time.Time)}
+
+// Retry only cache names, never tokens or balance deltas. Retries are
+// best effort, bounded by both backlog size and the configured cache TTL.
+func retryQuotaInvalidation(cacheKey string, ttl int) {
+	target := quotaCacheTarget{common.RDB, cacheKey}
+	quotaRetries.Lock()
+	defer quotaRetries.Unlock()
+	if _, exists := quotaRetries.pending[target]; !exists && len(quotaRetries.pending) >= 4096 {
+		return
+	}
+	quotaRetries.pending[target] = time.Now().Add(time.Duration(ttl) * time.Second)
+	if !quotaRetries.running {
+		quotaRetries.running = true
+		go drainQuotaInvalidations()
+	}
+}
+
+func drainQuotaInvalidations() {
+	for {
+		time.Sleep(500 * time.Millisecond)
+		batches := make(map[*redis.Client][]string)
+		quotaRetries.Lock()
+		deadlines := maps.Clone(quotaRetries.pending)
+		now := time.Now()
+		for target, expires := range quotaRetries.pending {
+			if !now.Before(expires) {
+				delete(quotaRetries.pending, target)
+				continue
+			}
+			batches[target.client] = append(batches[target.client], target.key)
+		}
+		if len(batches) == 0 {
+			quotaRetries.running = false
+			quotaRetries.Unlock()
+			return
+		}
+		quotaRetries.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		for client, keys := range batches {
+			for batch := range slices.Chunk(keys, 128) {
+				if ctx.Err() != nil {
+					break
+				}
+				commands, _ := client.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+					for _, key := range batch {
+						pipe.Del(ctx, key)
+					}
+					return nil
+				})
+				quotaRetries.Lock()
+				for i, command := range commands {
+					if command.Err() != nil {
+						continue
+					}
+					target := quotaCacheTarget{client, batch[i]}
+					// A later failure may have queued the same key during DEL.
+					if quotaRetries.pending[target].Equal(deadlines[target]) {
+						delete(quotaRetries.pending, target)
+					}
+				}
+				quotaRetries.Unlock()
+			}
+		}
+		cancel()
 	}
 }
 

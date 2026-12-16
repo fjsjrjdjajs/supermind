@@ -2,6 +2,8 @@ package model
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func insertUserForPaymentGuardTest(t *testing.T, id int, quota int) *User {
@@ -477,11 +480,11 @@ func TestManualCompleteTopUpCreditsSameQuotaAsProviderCallback(t *testing.T) {
 			user := insertUserForPaymentGuardTest(t, 507, 0)
 			order := createEpayTestOrder(t, user.Id, "MANUALTEST"+tc.provider, tc.provider, common.TopUpStatusPending)
 
-			require.NoError(t, ManualCompleteTopUp(order.TradeNo, "127.0.0.1"))
+			require.NoError(t, ManualCompleteTopUp(order.TradeNo, "127.0.0.1", common.NewRequestId()))
 			assert.Equal(t, tc.wantQuota, getUserQuotaForPaymentGuardTest(t, user.Id))
 			assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
 
-			require.NoError(t, ManualCompleteTopUp(order.TradeNo, "127.0.0.1"))
+			require.NoError(t, ManualCompleteTopUp(order.TradeNo, "127.0.0.1", common.NewRequestId()))
 			assert.Equal(t, tc.wantQuota, getUserQuotaForPaymentGuardTest(t, user.Id))
 		})
 	}
@@ -564,10 +567,104 @@ func TestManualCompletionRetryDoesNotLogAnotherCredit(t *testing.T) {
 	order := createEpayTestOrder(t, user.Id, "manual-log-retry", PaymentProviderEpay, common.TopUpStatusPending)
 	const ip = "192.0.2.58"
 	for range 2 {
-		require.NoError(t, ManualCompleteTopUp(order.TradeNo, ip))
+		require.NoError(t, ManualCompleteTopUp(order.TradeNo, ip, common.NewRequestId()))
 	}
 	var entries []Log
 	require.NoError(t, LOG_DB.Where("type = ? AND ip = ?", LogTypeTopup, ip).Find(&entries).Error)
 	require.Len(t, entries, 1)
 	assert.Equal(t, user.Id, entries[0].UserId)
+}
+
+func TestManualCreditHistoryAfterLogFailure(t *testing.T) {
+	for _, mode := range []string{"repeat", "offline"} {
+		t.Run(mode, func(t *testing.T) {
+			truncateTables(t)
+			user := insertUserForPaymentGuardTest(t, 508, 0)
+			order := createEpayTestOrder(t, user.Id, "manual-history", PaymentProviderCreem, common.TopUpStatusPending)
+			const ip = "192.0.2.58"
+			rid := common.NewRequestId()
+			require.NoError(t, DB.Exec("CREATE TRIGGER skip_credit BEFORE INSERT ON logs WHEN NEW.type = 1 BEGIN SELECT RAISE(IGNORE); END").Error)
+			t.Cleanup(func() { assert.NoError(t, DB.Exec("DROP TRIGGER IF EXISTS skip_credit").Error) })
+			require.NoError(t, ManualCompleteTopUp(order.TradeNo, ip, rid))
+			require.Equal(t, 2, getUserQuotaForPaymentGuardTest(t, user.Id))
+			credited := GetTopUpByTradeNo(order.TradeNo)
+			require.NotNil(t, credited)
+			pending, err := credited.PendingManualLogRequest()
+			require.NoError(t, err)
+			require.Equal(t, rid, pending)
+			assert.NotContains(t, common.GetJsonString(credited), ip)
+			require.NoError(t, DB.Exec("DROP TRIGGER skip_credit").Error)
+			if mode == "offline" {
+				require.ErrorIs(t, RepairManualTopUpLog(order.Id, "wrong", "ops", "case"), errCreditLogConflict)
+				require.NoError(t, RepairManualTopUpLog(order.Id, rid, "ops", "case"))
+				require.NoError(t, RepairManualTopUpLog(order.Id, rid, "other", "retry"))
+				receipt := GetTopUpByTradeNo(order.TradeNo)
+				require.NotNil(t, receipt.ManualLog)
+				assert.Contains(t, *receipt.ManualLog, "case")
+				assert.NotContains(t, *receipt.ManualLog, ip)
+				require.ErrorIs(t, RepairManualTopUpLog(order.Id, "wrong", "ops", "case"), errCreditLogConflict)
+			}
+			require.NoError(t, ManualCompleteTopUp(order.TradeNo, "192.0.2.99", common.NewRequestId()))
+			current := GetTopUpByTradeNo(order.TradeNo)
+			require.NotNil(t, current)
+			pending, err = current.PendingManualLogRequest()
+			require.NoError(t, err)
+			assert.Empty(t, pending)
+			assert.Equal(t, credited.CompleteTime, current.CompleteTime)
+			assert.Equal(t, 2, getUserQuotaForPaymentGuardTest(t, user.Id))
+			var logs []Log
+			require.NoError(t, LOG_DB.Where("type = ? AND user_id = ?", LogTypeTopup, user.Id).Find(&logs).Error)
+			require.Len(t, logs, 1)
+			assert.Equal(t, rid, logs[0].RequestId)
+			assert.Equal(t, ip, logs[0].Ip)
+			assert.Equal(t, credited.CompleteTime, logs[0].CreatedAt)
+		})
+	}
+}
+
+type lostCreditAckPool struct{ *sql.DB }
+type lostCreditAckTx struct{ *sql.Tx }
+
+func (pool lostCreditAckPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := pool.DB.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &lostCreditAckTx{tx}, nil
+}
+
+func (tx lostCreditAckTx) Commit() error {
+	if err := tx.Tx.Commit(); err != nil {
+		return err
+	}
+	return errors.New("credit acknowledgement lost")
+}
+
+func TestManualCreditLostCommitAcknowledgement(t *testing.T) {
+	truncateTables(t)
+	server := useUserCacheMiniRedis(t)
+	user := insertUserForPaymentGuardTest(t, 508, 10)
+	order := createEpayTestOrder(t, user.Id, "lost-ack", PaymentProviderCreem, common.TopUpStatusPending)
+	require.NoError(t, populateUserCache(*user))
+	require.True(t, server.Exists(getUserCacheKey(user.Id)))
+	db := DB
+	pool, err := db.DB()
+	require.NoError(t, err)
+	broken := db.WithContext(context.Background())
+	broken.Statement.ConnPool = lostCreditAckPool{pool}
+	DB, LOG_DB = broken, broken
+	t.Cleanup(func() { DB, LOG_DB = db, db })
+	rid := common.NewRequestId()
+	err = ManualCompleteTopUp(order.TradeNo, "192.0.2.58", rid)
+	DB, LOG_DB = db, db
+	require.ErrorContains(t, err, "credit acknowledgement lost")
+	assert.False(t, server.Exists(getUserCacheKey(user.Id)))
+	assert.Equal(t, 12, getUserQuotaForPaymentGuardTest(t, user.Id))
+	require.NoError(t, RepairManualTopUpLog(order.Id, rid, "ops", "case"))
+	require.NoError(t, ManualCompleteTopUp(order.TradeNo, "192.0.2.58", common.NewRequestId()))
+	assert.Equal(t, 12, getUserQuotaForPaymentGuardTest(t, user.Id))
+	var entries []Log
+	require.NoError(t, LOG_DB.Where("type = ? AND user_id = ?", LogTypeTopup, user.Id).Find(&entries).Error)
+	require.Len(t, entries, 1)
+	assert.Equal(t, rid, entries[0].RequestId)
 }

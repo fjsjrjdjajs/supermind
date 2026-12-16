@@ -23,6 +23,7 @@ type TopUp struct {
 	CreateTime      int64   `json:"create_time"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status"`
+	ManualLog       *string `json:"-" gorm:"type:text"`
 }
 
 const (
@@ -462,7 +463,7 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 }
 
 // ManualCompleteTopUp lets an administrator complete an order and credit the user.
-func ManualCompleteTopUp(tradeNo string, callerIp string) error {
+func ManualCompleteTopUp(tradeNo, callerIp, requestID string) error {
 	if tradeNo == "" {
 		return common.NewMessage("Order number not provided")
 	}
@@ -472,22 +473,18 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		refCol = `"trade_no"`
 	}
 
-	var userId int
-	var quotaToAdd int
-	var payMoney float64
-	var paymentMethod string
-
+	var topUp TopUp
+	creditWritten := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		topUp := &TopUp{}
 		// Lock the order to prevent concurrent manual credits.
-		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(topUp).Error; err != nil {
+		if err := lockForUpdate(tx).Where(refCol+" = ?", tradeNo).First(&topUp).Error; err != nil {
 			return common.NewMessage("Top-up order does not exist")
 		}
 
 		if topUp.PaymentProvider == PaymentProviderPlatega {
 			return ErrPaymentMethodMismatch
 		}
-		// Already completed; no further action is needed.
+		// A repeated POST may still have a history entry to deliver.
 		if topUp.Status == common.TopUpStatusSuccess {
 			return nil
 		}
@@ -500,6 +497,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		// Creem stores the integer quota credit directly in Amount, as RechargeCreem credits it.
 		// Other providers, such as Epay and Stripe, store the purchased units in Amount; Money is
 		// the charge, never the credit (older Stripe orders stored Amount * top-up group ratio there).
+		var quotaToAdd int
 		var quotaErr error
 		switch topUp.PaymentProvider {
 		case PaymentProviderCreem:
@@ -513,34 +511,55 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return ErrInvalidTopUpQuota
 		}
 
-		// Mark the order complete.
-		topUp.CompleteTime = common.GetTimestamp()
-		topUp.Status = common.TopUpStatusSuccess
-		if err := tx.Save(topUp).Error; err != nil {
-			return err
-		}
-
-		// Credit the user immediately in the database to keep the balance consistent.
 		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
 			return err
 		}
-
-		userId = topUp.UserId
-		payMoney = topUp.Money
-		paymentMethod = topUp.PaymentMethod
-		return nil
+		var user User
+		if err := tx.Select("username").First(&user, topUp.UserId).Error; err != nil {
+			return err
+		}
+		content := logger.QuotaMessage(manualCreditMessage, map[string]any{"amount": fmt.Sprintf("%.2f", topUp.Money)}, map[string]int{"quota": quotaToAdd})
+		entry := newTopUpLog(topUp.UserId, user.Username, content, callerIp, topUp.PaymentMethod, "admin")
+		entry.RequestId = requestID
+		ensureLogRequestId(entry)
+		requestID = entry.RequestId
+		topUp.CompleteTime = entry.CreatedAt
+		topUp.Status = common.TopUpStatusSuccess
+		event := manualCreditLog{OrderID: topUp.Id, RequestID: entry.RequestId, Quota: quotaToAdd, Separate: DB != LOG_DB, Entry: entry}
+		if err := event.validate(&topUp, entry); err != nil {
+			return err
+		}
+		data, err := common.Marshal(event)
+		if err != nil {
+			return err
+		}
+		snapshot := string(data)
+		topUp.ManualLog = &snapshot
+		err = requireWalletWrite(tx.Model(&TopUp{}).Where("id = ? AND status = ?", topUp.Id, common.TopUpStatusPending).
+			Updates(map[string]any{"status": topUp.Status, "complete_time": topUp.CompleteTime, "manual_log": snapshot}))
+		creditWritten = err == nil
+		return err
 	})
 
-	// A repeated completion has no credit to invalidate or audit.
-	if err != nil || quotaToAdd == 0 {
+	// Losing the COMMIT acknowledgement does not imply a rollback.
+	if creditWritten {
+		invalidateCommittedUserQuota(topUp.UserId)
+		if err != nil {
+			common.SysError(common.LogText("manual credit commit unconfirmed for order %d, request %s", topUp.Id, requestID))
+		}
+	}
+	if err != nil {
 		return err
 	}
-
-	// Log outside the transaction to avoid blocking it.
-	invalidateCommittedUserQuota(userId)
-	RecordTopupLog(userId, logger.QuotaMessage("Administrator completed the order, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"amount": fmt.Sprintf("%.2f", payMoney)}, map[string]int{"quota": quotaToAdd}), callerIp, paymentMethod, "admin")
+	// A log outage must never prompt a second credit.
+	if topUp.ManualLog != nil {
+		if err := topUp.deliverManualLog(creditWritten, "", "", ""); err != nil {
+			common.SysError(common.LogText("manual credit committed, history unconfirmed for order %d: %s", topUp.Id, err.Error()))
+		}
+	}
 	return nil
 }
+
 func RechargeCreem(referenceId string, customerEmail string, customerName string, callerIp string) (err error) {
 	if referenceId == "" {
 		return errors.New("payment order number not provided")
