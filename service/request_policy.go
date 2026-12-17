@@ -11,6 +11,7 @@ import (
 	"github.com/SuperMind/supermind/model"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/types"
+	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -36,21 +37,22 @@ type PolicyEvent struct {
 	Health      string         `json:"health,omitempty"`
 }
 
-// RequestPolicyState records how one request was routed so administrators can
-// read the decision flow in the log details. Channel selection and the retry
-// decision stay in the relay flows; this state only records them.
+// RequestPolicyState holds the request's routing policy and records the
+// routing decisions for the admin log.
 type RequestPolicyState struct {
-	FinalLogged       bool
-	StartedAt         time.Time
-	Attempts          int
-	SelectedGroup     string
-	SessionMode       string
-	SessionModeSource string
-	RuleName          string
-	Successful        bool
-	OutcomeRecorded   bool
-	mu                sync.Mutex
-	events            []PolicyEvent
+	model.ChannelRoutingPolicy `json:"-"`
+	autoGroups                 []string
+	FinalLogged                bool
+	StartedAt                  time.Time
+	Attempts                   int
+	SelectedGroup              string
+	SessionMode                string
+	SessionModeSource          string
+	RuleName                   string
+	Successful                 bool
+	OutcomeRecorded            bool
+	mu                         sync.Mutex
+	events                     []PolicyEvent
 }
 
 func RequestPolicy(c *gin.Context) *RequestPolicyState {
@@ -59,7 +61,11 @@ func RequestPolicy(c *gin.Context) *RequestPolicyState {
 			return value.(*RequestPolicyState)
 		}
 	}
-	state := &RequestPolicyState{StartedAt: time.Now()}
+	state := &RequestPolicyState{
+		StartedAt:            time.Now(),
+		ChannelRoutingPolicy: model.CurrentChannelRoutingPolicy(),
+		autoGroups:           setting.GetAutoGroups(),
+	}
 	if c != nil {
 		c.Set(requestPolicyContextKey, state)
 	}

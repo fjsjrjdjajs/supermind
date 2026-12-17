@@ -38,6 +38,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type {
@@ -58,6 +59,10 @@ import {
 import { ModelsDialogs } from '../components/models-dialogs'
 import { ModelsProvider } from '../components/models-provider'
 import { ModelsTable } from '../components/models-table'
+import {
+  handleBatchEnableModels,
+  handleDisableModel,
+} from '../lib/model-actions'
 import type { Model } from '../types'
 
 const metadata: Model = {
@@ -199,7 +204,7 @@ async function renderList(
   if (options.waitForPricing !== false) {
     await waitFor(() => expect(client.isFetching()).toBe(0))
   }
-  return { ...result, get, router }
+  return { ...result, get, router, client }
 }
 
 beforeEach(() => {
@@ -308,6 +313,83 @@ it('keeps channel rows individually selectable and disables metadata mutations f
   expect(
     within(toolbar).getByRole('button', { name: 'Delete selected models' })
   ).toBeEnabled()
+})
+
+it('waits for the other visibility change after a 409 and reports both outcomes', async () => {
+  const { get } = await renderList([
+    metadata,
+    { ...metadata, id: 8, model_name: 'survivor' },
+  ])
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('checkbox', { name: 'Select catalog-only' })
+  )
+  const survivor = screen.getByRole('checkbox', { name: 'Select survivor' })
+  await user.click(survivor)
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: { code: 'MODEL_CONFLICT', message: 'Model not found' },
+      },
+    })
+    .mockImplementationOnce(async () => {
+      await pending
+      return { data: { success: true } }
+    })
+  const succeeded = vi.spyOn(toast, 'success')
+  const failed = vi.spyOn(toast, 'error')
+  const reads = () => get.mock.calls.filter(([url]) => url === '/api/models/')
+  get.mockClear()
+  await user.click(
+    screen.getByRole('button', {
+      name: 'Hide selected models from model square',
+    })
+  )
+  expect(put).toHaveBeenCalledTimes(2)
+  expect(reads()).toHaveLength(0)
+  expect(survivor).toBeChecked()
+  await act(async () => finish())
+  await waitFor(() => expect(survivor).not.toBeChecked())
+  expect(reads()).toHaveLength(1)
+  expect(succeeded).toHaveBeenCalledWith('Hidden 1 models from model square')
+  expect(failed).toHaveBeenCalledWith('Failed to disable 1 model(s)')
+})
+
+it('refreshes the list without calling success when every visibility change fails', async () => {
+  const { get, client } = await renderList([metadata])
+  const onSuccess = vi.fn()
+  const failed = vi.spyOn(toast, 'error')
+  const missing = {
+    response: { status: 409, data: { message: 'Model not found' } },
+  }
+  vi.spyOn(api, 'put')
+    .mockRejectedValueOnce(missing)
+    .mockResolvedValueOnce({ data: { success: false } })
+  get.mockClear()
+  await act(async () => handleBatchEnableModels([7, 8], client, onSuccess))
+  expect(failed).toHaveBeenCalledWith('Failed to enable 2 model(s)')
+  expect(get).toHaveBeenCalledWith('/api/models/', expect.anything())
+  expect(onSuccess).not.toHaveBeenCalled()
+})
+
+it('refreshes after a single rejected visibility change without reporting success', async () => {
+  const { get, client } = await renderList([metadata])
+  const onSuccess = vi.fn()
+  const failed = vi.spyOn(toast, 'error')
+  vi.spyOn(api, 'put').mockRejectedValueOnce({
+    response: { status: 409, data: { message: 'Model not found' } },
+  })
+  get.mockClear()
+  await act(async () => handleDisableModel(7, client, onSuccess))
+  expect(failed).toHaveBeenCalledWith('Model not found', expect.anything())
+  expect(get).toHaveBeenCalledWith('/api/models/', expect.anything())
+  expect(onSuccess).not.toHaveBeenCalled()
 })
 
 it('keeps long model names and translated channel labels truncated inside their existing cells', async () => {

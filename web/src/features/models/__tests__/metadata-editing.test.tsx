@@ -37,6 +37,7 @@ import { DataTableRowActions } from '../components/data-table-row-actions'
 import { ModelMutateDrawer } from '../components/drawers/model-mutate-drawer'
 import { ModelsDialogs } from '../components/models-dialogs'
 import { ModelsProvider } from '../components/models-provider'
+import { modelsQueryKeys } from '../lib/query-keys'
 import type { Model } from '../types'
 
 const model = {
@@ -305,6 +306,79 @@ describe('model pricing entry', () => {
 })
 
 describe('metadata editing', () => {
+  it('waits for the latest model on reopen and keeps its version with the draft during a refresh', async () => {
+    const current = {
+      ...model,
+      model_name: 'renamed-model',
+      status: 0,
+      record_version: 'hidden',
+    }
+    let resolveDetail!: (value: Awaited<ReturnType<typeof api.get>>) => void
+    const detail = new Promise<Awaited<ReturnType<typeof api.get>>>(
+      (resolve) => {
+        resolveDetail = resolve
+      }
+    )
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') return detail
+      return { data: { success: true, data: { items: [] } } }
+    })
+    const message =
+      'This model was changed in another session. Reopen the form and try again.'
+    const error = new AxiosError('Conflict')
+    error.response = {
+      data: { success: false, code: 'MODEL_CONFLICT', message },
+      status: 409,
+      statusText: 'Conflict',
+      headers: {},
+      config: { headers: {} },
+    } as typeof error.response
+    const put = vi.spyOn(api, 'put').mockRejectedValueOnce(error)
+    const client = renderModelActions()
+    const key = modelsQueryKeys.detail(model.id)
+    client.setQueryDefaults(key, { staleTime: Infinity })
+    client.setQueryData(key, { ...model, record_version: 'visible' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const save = screen.getByRole('button', { name: 'Save metadata' })
+    expect(save).toBeDisabled()
+    expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
+    await act(async () =>
+      resolveDetail({ data: { success: true, data: current } })
+    )
+    const description = await screen.findByLabelText('Description')
+    expect(screen.getByRole('dialog', { name: 'renamed-model' })).toBeVisible()
+    expect(screen.queryByText(/Renaming metadata/)).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('switch', { name: 'Model square visibility' })
+    ).not.toBeChecked()
+    await user.clear(description)
+    await user.type(description, 'Keep this draft')
+    await act(async () => {
+      client.setQueryData(key, {
+        ...model,
+        description: 'Another edit',
+        record_version: 'changed',
+      })
+    })
+    await user.click(save)
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(description).toHaveValue('Keep this draft')
+    expect(screen.getByRole('dialog', { name: 'renamed-model' })).toBeVisible()
+    expect(put).toHaveBeenCalledWith(
+      '/api/models/',
+      expect.objectContaining({
+        id: 7,
+        description: 'Keep this draft',
+        model_name: 'renamed-model',
+        status: 0,
+        record_version: 'hidden',
+      }),
+      { skipBusinessError: true, skipErrorHandler: true }
+    )
+    client.clear()
+  })
+
   it.each([
     {
       name: 'business rejection',

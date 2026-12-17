@@ -41,6 +41,7 @@ interface PaymentConfirmDialogProps {
   onConfirm: () => void
   topupAmount: number
   paymentAmount: number
+  originalAmount?: number
   paymentMethod: PaymentMethod | undefined
   calculating: boolean
   processing: boolean
@@ -54,6 +55,7 @@ export function PaymentConfirmDialog({
   onConfirm,
   topupAmount,
   paymentAmount,
+  originalAmount: quotedOriginal,
   paymentMethod,
   calculating,
   processing,
@@ -61,8 +63,11 @@ export function PaymentConfirmDialog({
   usdExchangeRate = 1,
 }: PaymentConfirmDialogProps) {
   const { t } = useTranslation()
-  const hasDiscount = discountRate > 0 && discountRate < 1 && paymentAmount > 0
-  const originalAmount = hasDiscount ? paymentAmount / discountRate : 0
+  // Epay quotes both prices. Reverse division of a rounded charge loses cents.
+  const originalAmount =
+    quotedOriginal ??
+    (discountRate > 0 && discountRate < 1 ? paymentAmount / discountRate : 0)
+  const hasDiscount = originalAmount > paymentAmount && paymentAmount > 0
   const discountAmount = hasDiscount ? originalAmount - paymentAmount : 0
 
   return (
@@ -142,7 +147,10 @@ export function PaymentConfirmDialog({
           <AlertDialogCancel disabled={processing}>
             {t('Cancel')}
           </AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm} disabled={processing}>
+          <AlertDialogAction
+            onClick={onConfirm}
+            disabled={!open || processing || calculating || paymentAmount <= 0}
+          >
             {processing && (
               <CircleNotchIcon className='mr-2 size-4 animate-spin' />
             )}

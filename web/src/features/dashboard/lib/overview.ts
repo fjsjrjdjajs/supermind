@@ -24,7 +24,7 @@ export const OVERVIEW_PERIODS = ['24h', '7d', '30d'] as const
 export type OverviewPeriod = (typeof OVERVIEW_PERIODS)[number]
 export const DEFAULT_OVERVIEW_PERIOD: OverviewPeriod = '24h'
 
-const PERIOD_SHAPE: Record<
+export const PERIOD_SHAPE: Record<
   OverviewPeriod,
   { days: number; granularity: 'hour' | 'day' }
 > = {

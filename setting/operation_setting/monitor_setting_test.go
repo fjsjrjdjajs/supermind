@@ -23,12 +23,20 @@ func TestGetMonitorSetting_ChannelTestEnabledEnvOverridesEnabledConfig(t *testin
 	require.NotNil(t, setting)
 	assert.False(t, setting.AutoTestChannelEnabled)
 	assert.Equal(t, float64(5), setting.AutoTestChannelMinutes)
+
+	t.Setenv("CHANNEL_TEST_ENABLED", "")
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "")
+	restored := GetMonitorSetting()
+	assert.True(t, restored.AutoTestChannelEnabled)
+	assert.Equal(t, float64(20), restored.AutoTestChannelMinutes)
+	assert.Equal(t, float64(5), setting.AutoTestChannelMinutes, "the running cycle keeps its original frequency")
 }
 
 func TestGetMonitorSetting_ChannelTestEnabledEnvCanEnableDisabledConfig(t *testing.T) {
 	orig := monitorSetting
 	t.Cleanup(func() { monitorSetting = orig })
 
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "")
 	t.Setenv("CHANNEL_TEST_ENABLED", "true")
 	monitorSetting = MonitorSetting{
 		AutoTestChannelEnabled: false,

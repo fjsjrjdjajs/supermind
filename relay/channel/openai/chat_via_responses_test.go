@@ -90,6 +90,96 @@ func TestOaiResponsesToChatStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 	)
 }
 
+func TestOaiResponsesToChatStreamHandlerMalformedMiddle(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	const partial = `data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n"
+	const broken = `data: {"type":"response.output_text.delta","delta":"truncated` + "\n\n"
+	const continued = `data: {"type":"response.output_text.delta","delta":"continued"}` + "\n\n"
+	const completed = `data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}` + "\n\n"
+	const failed = `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"provider_error","message":"failed api_key:review-secret"},"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}` + "\n\n"
+	const namedError = `data: {"type":"error","code":"provider_error","message":"failed api_key:review-secret"}` + "\n\n"
+	for _, tc := range []struct {
+		name, terminal, code string
+	}{
+		{"completion", completed, "stream_interrupted"},
+		{"provider failure", failed, "provider_error"},
+		{"named error", namedError, "provider_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := partial + broken + continued + tc.terminal + "data: [DONE]\n\n"
+			c, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+			info.SetEstimatePromptTokens(2)
+			usage, err := OaiResponsesToChatStreamHandler(c, info, resp)
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 2, usage.PromptTokens)
+			assert.Positive(t, usage.CompletionTokens)
+			if tc.terminal != namedError {
+				assert.Equal(t, 3, usage.CompletionTokens)
+				assert.Equal(t, 5, usage.TotalTokens)
+			}
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			assert.True(t, status.ResponseFailed())
+			got := recorder.Body.String()
+			assert.NotContains(t, got, "truncated")
+			assert.NotContains(t, got, "review-secret")
+			log, logErr := common.Marshal(service.GenerateTextOtherInfo(c, info, 0).Snapshot()["stream_status"])
+			require.NoError(t, logErr)
+			assert.NotContains(t, string(log), "review-secret")
+			assert.Equal(t, 1, strings.Count(got, `data: {"error":`))
+			assert.Equal(t, 1, strings.Count(got, "data: [DONE]"))
+			requireOrderedSubstrings(t, got, `"content":"partial"`, `"content":"continued"`,
+				`data: {"error":`, `"code":"`+tc.code+`"`, "data: [DONE]")
+			if tc.terminal == completed {
+				requireOrderedSubstrings(t, got, `"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5`, "stream_interrupted")
+			} else {
+				assert.NotContains(t, got, "stream_interrupted")
+			}
+		})
+	}
+
+	t.Run("failed response done is not a successful stop", func(t *testing.T) {
+		done := strings.Replace(failed, "response.failed", "response.done", 1)
+		c, recorder, resp, info := newResponsesChatTestContext(t, partial+done+"data: [DONE]\n\n", true)
+		usage, err := OaiResponsesToChatStreamHandler(c, info, resp)
+		require.Nil(t, err)
+		require.NotNil(t, usage)
+		assert.Equal(t, 5, usage.TotalTokens)
+		assert.True(t, info.StreamStatus.ResponseFailed())
+		got := recorder.Body.String()
+		assert.NotContains(t, got, "review-secret")
+		assert.NotContains(t, got, `"finish_reason":"stop"`)
+		requireOrderedSubstrings(t, got, `"content":"partial"`, `"code":"provider_error"`, "data: [DONE]")
+	})
+
+	t.Run("provider failure before output", func(t *testing.T) {
+		c, recorder, resp, info := newResponsesChatTestContext(t, broken+failed, true)
+		usage, err := OaiResponsesToChatStreamHandler(c, info, resp)
+		require.NotNil(t, err)
+		assert.Equal(t, "provider_error", string(err.GetErrorCode()))
+		assert.Nil(t, usage)
+		assert.Empty(t, recorder.Body.String())
+		_, published := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+		assert.False(t, published)
+	})
+	t.Run("client gone", func(t *testing.T) {
+		c, recorder, resp, info := newDisconnectingImageStream(t, broken+partial, "partial")
+		c.Request.URL.Path = "/v1/chat/completions"
+		info.RelayFormat = types.RelayFormatOpenAI
+		info.DisablePing = true
+		_, err := OaiResponsesToChatStreamHandler(c, info, resp)
+		require.Nil(t, err)
+		assert.Equal(t, relaycommon.StreamEndReasonClientGone, info.StreamStatus.EndReason)
+		assert.False(t, info.StreamStatus.ResponseFailed())
+		assert.Contains(t, recorder.Body.String(), "partial")
+		assert.NotContains(t, recorder.Body.String(), "stream_interrupted")
+		assert.NotContains(t, recorder.Body.String(), "[DONE]")
+	})
+}
+
 func TestOaiResponsesToChatStreamHandlerConvertsClaudeSSETerminalsAndUsage(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)

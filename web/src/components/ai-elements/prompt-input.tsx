@@ -48,6 +48,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -152,6 +153,50 @@ export const useProviderAttachments = () => {
 const useOptionalProviderAttachments = () =>
   useContext(ProviderAttachmentsContext)
 
+// The list owns the preview URLs. Create them in event handlers, outside React
+// state updaters (which may run twice), and release only the files that leave.
+function useAttachmentFiles() {
+  const [files, setFiles] = useState<AttachmentsContext['files']>([])
+  const filesRef = useRef(files)
+
+  const add = useCallback((incoming: File[] | FileList, limit = Infinity) => {
+    const capacity = Math.max(0, limit - filesRef.current.length)
+    const added = [...incoming].slice(0, capacity).map((file) => ({
+      id: nanoid(),
+      type: 'file' as const,
+      url: URL.createObjectURL(file),
+      mediaType: file.type,
+      filename: file.name,
+    }))
+    if (added.length) {
+      filesRef.current = [...filesRef.current, ...added]
+      setFiles(filesRef.current)
+    }
+    return added.length
+  }, [])
+
+  const remove = useCallback((id: string) => {
+    const file = filesRef.current.find((entry) => entry.id === id)
+    if (!file) return
+    URL.revokeObjectURL(file.url)
+    filesRef.current = filesRef.current.filter((entry) => entry.id !== id)
+    setFiles(filesRef.current)
+  }, [])
+
+  const release = useCallback(() => {
+    for (const file of filesRef.current) URL.revokeObjectURL(file.url)
+    filesRef.current = []
+  }, [])
+  useLayoutEffect(() => release, [release])
+
+  const clear = useCallback(() => {
+    release()
+    setFiles(filesRef.current)
+  }, [release])
+
+  return { files, add, remove, clear }
+}
+
 export type PromptInputProviderProps = PropsWithChildren<{
   initialInput?: string
 }>
@@ -168,43 +213,9 @@ export function PromptInputProvider({
   const [textInput, setTextInput] = useState(initialTextInput)
   const clearInput = useCallback(() => setTextInput(''), [])
 
-  // ----- attachments state (global when wrapped)
-  const [attachements, setAttachements] = useState<
-    (FileUIPart & { id: string })[]
-  >([])
+  const { files, add, remove, clear } = useAttachmentFiles()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const openRef = useRef<() => void>(() => {})
-
-  const add = useCallback((files: File[] | FileList) => {
-    const incoming = [...files]
-    if (incoming.length === 0) return
-
-    setAttachements((prev) => [
-      ...prev,
-      ...incoming.map((file) => ({
-        id: nanoid(),
-        type: 'file' as const,
-        url: URL.createObjectURL(file),
-        mediaType: file.type,
-        filename: file.name,
-      })),
-    ])
-  }, [])
-
-  const remove = useCallback((id: string) => {
-    setAttachements((prev) => {
-      const found = prev.find((f) => f.id === id)
-      if (found?.url) URL.revokeObjectURL(found.url)
-      return prev.filter((f) => f.id !== id)
-    })
-  }, [])
-
-  const clear = useCallback(() => {
-    setAttachements((prev) => {
-      for (const f of prev) if (f.url) URL.revokeObjectURL(f.url)
-      return []
-    })
-  }, [])
 
   const openFileDialog = useCallback(() => {
     openRef.current?.()
@@ -212,14 +223,14 @@ export function PromptInputProvider({
 
   const attachments = useMemo<AttachmentsContext>(
     () => ({
-      files: attachements,
+      files,
       add,
       remove,
       clear,
       openFileDialog,
       fileInputRef,
     }),
-    [attachements, add, remove, clear, openFileDialog]
+    [files, add, remove, clear, openFileDialog]
   )
 
   const __registerFileInput = useCallback(
@@ -438,8 +449,9 @@ export type PromptInputProps = Omit<
   // Minimal constraints
   maxFiles?: number
   maxFileSize?: number // bytes
+  onAttachmentsChange?: (hasAttachments: boolean) => void
   onError?: (err: {
-    code: 'max_files' | 'max_file_size' | 'accept'
+    code: 'max_files' | 'max_file_size' | 'accept' | 'read'
     message: string
   }) => void
   onSubmit: (
@@ -463,7 +475,9 @@ export const PromptInput = ({
   syncHiddenInput,
   maxFiles,
   maxFileSize,
+  onAttachmentsChange,
   onError,
+  onInput,
   onSubmit,
   children,
   ...props
@@ -487,8 +501,17 @@ export const PromptInput = ({
   }, [])
 
   // ----- Local attachments (only used when no provider)
-  const [items, setItems] = useState<(FileUIPart & { id: string })[]>([])
-  const files = usingProvider ? controller.attachments.files : items
+  const {
+    files: items,
+    add: addFiles,
+    remove: removeLocal,
+    clear: clearLocal,
+  } = useAttachmentFiles()
+  const files = controller?.attachments.files ?? items
+  const hasAttachments = files.length > 0
+  useLayoutEffect(() => {
+    onAttachmentsChange?.(hasAttachments)
+  }, [hasAttachments, onAttachmentsChange])
 
   const openFileDialogLocal = useCallback(() => {
     inputRef.current?.click()
@@ -530,73 +553,19 @@ export const PromptInput = ({
         return
       }
 
-      setItems((prev) => {
-        const capacity =
-          typeof maxFiles === 'number'
-            ? Math.max(0, maxFiles - prev.length)
-            : undefined
-        const capped =
-          typeof capacity === 'number' ? sized.slice(0, capacity) : sized
-        if (typeof capacity === 'number' && sized.length > capacity) {
-          onError?.({
-            code: 'max_files',
-            message: t('Too many files. Some were not added.'),
-          })
-        }
-        const next: (FileUIPart & { id: string })[] = []
-        for (const file of capped) {
-          next.push({
-            id: nanoid(),
-            type: 'file',
-            url: URL.createObjectURL(file),
-            mediaType: file.type,
-            filename: file.name,
-          })
-        }
-        return [...prev, ...next]
-      })
+      if (addFiles(sized, maxFiles) < sized.length) {
+        onError?.({
+          code: 'max_files',
+          message: t('Too many files. Some were not added.'),
+        })
+      }
     },
-    [matchesAccept, maxFiles, maxFileSize, onError, t]
+    [addFiles, matchesAccept, maxFiles, maxFileSize, onError, t]
   )
 
-  const add = useMemo(
-    () =>
-      controller
-        ? (files: File[] | FileList) => controller.attachments.add(files)
-        : addLocal,
-    [controller, addLocal]
-  )
-
-  const remove = useMemo(
-    () =>
-      controller
-        ? (id: string) => controller.attachments.remove(id)
-        : (id: string) =>
-            setItems((prev) => {
-              const found = prev.find((file) => file.id === id)
-              if (found?.url) {
-                URL.revokeObjectURL(found.url)
-              }
-              return prev.filter((file) => file.id !== id)
-            }),
-    [controller]
-  )
-
-  const clear = useMemo(
-    () =>
-      controller
-        ? () => controller.attachments.clear()
-        : () =>
-            setItems((prev) => {
-              for (const file of prev) {
-                if (file.url) {
-                  URL.revokeObjectURL(file.url)
-                }
-              }
-              return []
-            }),
-    [controller]
-  )
+  const add = controller?.attachments.add ?? addLocal
+  const remove = controller?.attachments.remove ?? removeLocal
+  const clear = controller?.attachments.clear ?? clearLocal
 
   const openFileDialog = useMemo(
     () =>
@@ -678,29 +647,20 @@ export const PromptInput = ({
     }
   }, [add, dropDisabled, globalDrop])
 
-  useEffect(
-    () => () => {
-      if (!usingProvider) {
-        for (const f of files) {
-          if (f.url) URL.revokeObjectURL(f.url)
-        }
-      }
-    },
-    [usingProvider, files]
-  )
-
   const handleChange: ChangeEventHandler<HTMLInputElement> = (event) => {
-    if (event.currentTarget.files) {
-      add(event.currentTarget.files)
-    }
+    const input = event.currentTarget
+    if (!dropDisabled && input.files) add(input.files)
+    input.value = ''
   }
 
   const convertBlobUrlToDataUrl = async (url: string): Promise<string> => {
     const response = await fetch(url)
+    if (!response.ok) throw new Error('Failed to load image')
     const blob = await response.blob()
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
-      reader.addEventListener('loadend', () => resolve(reader.result as string))
+      reader.addEventListener('load', () => resolve(reader.result as string))
+      reader.addEventListener('abort', reject)
       reader.addEventListener('error', reject)
       reader.readAsDataURL(blob)
     })
@@ -718,65 +678,57 @@ export const PromptInput = ({
     [files, add, remove, clear, openFileDialog]
   )
 
-  const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
+  // Invalidate a pending read when this draft changes, closes, or becomes
+  // disabled. Re-enabling a draft must not revive an earlier submission.
+  const pending = useRef<symbol | null>(null)
+  useLayoutEffect(
+    () => () => {
+      pending.current = null
+    },
+    [files, dropDisabled, controller?.textInput.value]
+  )
+
+  const handleSubmit: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault()
+    if (dropDisabled || pending.current) return
 
     const form = event.currentTarget
-    const text = usingProvider
-      ? controller.textInput.value
-      : (() => {
-          const formData = new FormData(form)
-          return (formData.get('message') as string) || ''
-        })()
-
-    // Reset form immediately after capturing text to avoid race condition
-    // where user input during async blob conversion would be lost
-    if (!usingProvider) {
-      form.reset()
+    const text =
+      controller?.textInput.value ??
+      String(new FormData(form).get('message') ?? '')
+    const attempt = Symbol()
+    pending.current = attempt
+    let convertedFiles: FileUIPart[]
+    try {
+      convertedFiles = await Promise.all(
+        files.map(async ({ id, ...item }) => {
+          if (item.url.startsWith('blob:')) {
+            item.url = await convertBlobUrlToDataUrl(item.url)
+          }
+          return item
+        })
+      )
+    } catch {
+      if (pending.current === attempt) {
+        pending.current = null
+        onError?.({ code: 'read', message: t('Failed to load image') })
+      }
+      return
     }
 
-    // Convert blob URLs to data URLs asynchronously
-    Promise.all(
-      files.map(async ({ id, ...item }) => {
-        if (item.url && item.url.startsWith('blob:')) {
-          return {
-            ...item,
-            url: await convertBlobUrlToDataUrl(item.url),
-          }
-        }
-        return item
-      })
-    )
-      .then((convertedFiles: FileUIPart[]) => {
-        try {
-          const result = onSubmit({ text, files: convertedFiles }, event)
-
-          // Handle both sync and async onSubmit
-          if (result instanceof Promise) {
-            result
-              .then(() => {
-                clear()
-                if (usingProvider) {
-                  controller.textInput.clear()
-                }
-              })
-              .catch(() => {
-                // Don't clear on error - user may want to retry
-              })
-          } else {
-            // Sync function completed without throwing, clear attachments
-            clear()
-            if (usingProvider) {
-              controller.textInput.clear()
-            }
-          }
-        } catch {
-          // Don't clear on error - user may want to retry
-        }
-      })
-      .catch(() => {
-        // Attachment conversion failed - keep input so the user can retry
-      })
+    if (pending.current !== attempt) return
+    try {
+      const result = onSubmit({ text, files: convertedFiles }, event)
+      if (result) await result
+      if (pending.current !== attempt) return
+      clear()
+      if (controller) controller.textInput.clear()
+      else form.reset()
+    } catch {
+      // The submitter handles its own errors. Keep the draft for a retry.
+    } finally {
+      if (pending.current === attempt) pending.current = null
+    }
   }
 
   // Render with or without local provider
@@ -795,6 +747,12 @@ export const PromptInput = ({
       />
       <form
         className={cn('w-full', className)}
+        onInput={(event) => {
+          if (event.target instanceof HTMLTextAreaElement) {
+            pending.current = null
+          }
+          onInput?.(event)
+        }}
         onSubmit={handleSubmit}
         {...props}
       >

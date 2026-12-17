@@ -16,11 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import * as alertDialog from '@/components/ui/alert-dialog'
 import { useSelfQuery } from '@/hooks/use-self-query'
 import { api } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
@@ -28,6 +29,7 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Wallet } from '..'
+import { PaymentConfirmDialog } from '../components/dialogs/payment-confirm-dialog'
 import { formatCurrency } from '../lib'
 
 const BALANCE = 1000
@@ -343,4 +345,139 @@ test('the wallet and the sidebar share one balance read, before and after a rede
   )
   expect(screen.getByText(formatQuota(BALANCE_AFTER_REDEMPTION))).toBeVisible()
   expect(balanceReads()).toBe(2)
+})
+
+test.each(['success', 'failure'])(
+  'a late %s cannot replace the confirmed Epay price or discount',
+  async (outcome) => {
+    const user = userEvent.setup()
+    const initial = deferred<string>()
+    renderWallet({
+      '/api/user/topup/info': {
+        enable_online_topup: true,
+        min_topup: 4,
+        pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+        discount: { 5: 0.73 },
+      },
+    })
+    vi.mocked(api.post)
+      .mockImplementationOnce(async () => ({
+        data: { message: 'success', data: await initial.promise },
+      }))
+      .mockResolvedValue({
+        data: { message: 'success', data: '5.48', original_amount: '7.50' },
+      })
+    const amount = await screen.findByLabelText('Custom Amount')
+    await user.clear(amount)
+    await user.type(amount, '5')
+    await user.click(screen.getByRole('button', { name: 'Alipay' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    await act(async () => {
+      if (outcome === 'success') initial.resolve('6.00')
+      else initial.reject(new Error('late request'))
+    })
+    expect(dialog.getByText('5.48')).toBeVisible()
+    expect(dialog.getByText('7.5')).toBeVisible()
+    expect(dialog.getByText('2.02')).toBeVisible()
+  }
+)
+
+test('a refused payment quote stays closed until a successful retry and confirmation', async () => {
+  const user = userEvent.setup()
+  const checkout = vi
+    .spyOn(HTMLFormElement.prototype, 'submit')
+    .mockImplementation(() => {})
+  renderWallet({
+    '/api/user/topup/info': {
+      enable_online_topup: true,
+      min_topup: 5,
+      pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+    },
+  })
+  const post = vi.mocked(api.post)
+  post.mockResolvedValueOnce({ data: { message: 'success', data: '8.33' } })
+  await screen.findByText('8.33')
+  const method = screen.getByRole('button', { name: 'Alipay' })
+  post.mockResolvedValueOnce({
+    data: { message: 'error', data: 'Payment amount is too low' },
+  })
+  await user.click(method)
+  expect(method).toBeEnabled()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(post.mock.calls.some(([url]) => url === '/api/user/pay')).toBe(false)
+  expect(checkout).not.toHaveBeenCalled()
+
+  post.mockResolvedValueOnce({ data: { message: 'success', data: '7.50' } })
+  await user.click(method)
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText('7.5')).toBeVisible()
+  expect(checkout).not.toHaveBeenCalled()
+  post
+    .mockResolvedValueOnce({
+      data: {
+        message: 'error',
+        message_key:
+          'The payment amount changed. Review the new price and confirm again.',
+      },
+    })
+    .mockResolvedValueOnce({ data: { message: 'success', data: '9.25' } })
+  await user.click(dialog.getByRole('button', { name: 'Confirm Payment' }))
+  expect(await screen.findByText('9.25')).toBeVisible()
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(
+    post.mock.calls.filter(([url]) => url === '/api/user/pay')
+  ).toHaveLength(1)
+  expect(checkout).not.toHaveBeenCalled()
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/pay',
+    { amount: 5, payment_method: 'alipay', expected_money: '7.50' },
+    expect.anything()
+  )
+
+  post.mockResolvedValueOnce({ data: { message: 'success', data: '9.25' } })
+  await user.click(method)
+  const revised = within(await screen.findByRole('alertdialog'))
+  expect(revised.getByText('9.25')).toBeVisible()
+  post.mockResolvedValueOnce({
+    data: { message: 'success', url: '/checkout', data: { money: '9.25' } },
+  })
+  await user.click(revised.getByRole('button', { name: 'Confirm Payment' }))
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/pay',
+    { amount: 5, payment_method: 'alipay', expected_money: '9.25' },
+    expect.anything()
+  )
+  expect(checkout).toHaveBeenCalledTimes(1)
+})
+
+test('a closing checkout cannot create another order', async () => {
+  // Retain the alert content during exit without relying on animation timing.
+  const Root = alertDialog.AlertDialog
+  vi.spyOn(alertDialog, 'AlertDialog').mockImplementation((props) => (
+    <Root {...props} open />
+  ))
+  const onConfirm = vi.fn()
+  const user = userEvent.setup()
+  const checkout = (open: boolean) => (
+    <PaymentConfirmDialog
+      open={open}
+      onOpenChange={vi.fn()}
+      onConfirm={onConfirm}
+      topupAmount={5}
+      paymentAmount={5.48}
+      paymentMethod={undefined}
+      calculating={false}
+      processing={false}
+    />
+  )
+  const { rerender } = render(checkout(true))
+  const confirm = screen.getByRole('button', { name: 'Confirm Payment' })
+  await user.click(confirm)
+  expect(onConfirm).toHaveBeenCalledTimes(1)
+  rerender(checkout(false))
+  await user.click(confirm)
+  expect(onConfirm).toHaveBeenCalledTimes(1)
+  rerender(checkout(true))
+  await user.click(confirm)
+  expect(onConfirm).toHaveBeenCalledTimes(2)
 })

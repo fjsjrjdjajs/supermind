@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { NoModelsNotice } from './components/chat/no-models-notice'
 import { PlaygroundChat } from './components/chat/playground-chat'
@@ -32,7 +36,16 @@ import {
 import { isModelAvailable } from './lib'
 
 export function Playground() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  return <PlaygroundSession key={userId} />
+}
+
+function PlaygroundSession() {
   const { t } = useTranslation()
+  const [hasDraft, setHasDraft] = useState(false)
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    id: number | null
+  } | null>(null)
   const {
     config,
     parameterEnabled,
@@ -84,17 +97,24 @@ export function Playground() {
     canSend,
   })
 
-  const openConversation = (id: number) => {
-    if (id === conversations.activeId) return
+  const switchConversation = (id: number | null) => {
     handleEditOpenChange(false)
-    void conversations.openConversation(id)
+    if (id === null) void conversations.startNewConversation()
+    else void conversations.openConversation(id)
   }
 
-  const startNewConversation = () => {
-    handleEditOpenChange(false)
-    void conversations.startNewConversation()
+  const requestSwitch = (id: number | null) => {
+    if (id !== null && id === conversations.activeId) return
+    if (hasDraft) {
+      setPendingSwitch({ id })
+      return
+    }
+    switchConversation(id)
   }
 
+  // Opening and deleting the same conversation must never overlap. Deleting
+  // a different conversation can still run while the open one gets an answer.
+  const listBusy = isLoadingMessages || conversations.isDeleting
   const conversationListProps = {
     conversations: conversations.conversationsQuery.data,
     isLoading: conversations.conversationsQuery.isPending,
@@ -103,9 +123,10 @@ export function Playground() {
     activeId: conversations.activeId,
     // The chat stays on its conversation while an answer arrives or while
     // the alert waits for a decision about its unsaved changes.
-    disabled: isGenerating || conversations.issue !== null,
-    onSelect: openConversation,
-    onNew: startNewConversation,
+    disabled: isGenerating || listBusy || conversations.issue !== null,
+    deleteDisabled: listBusy,
+    onSelect: requestSwitch,
+    onNew: () => requestSwitch(null),
     onDelete: (id: number) => void conversations.deleteConversation(id),
   }
 
@@ -155,8 +176,12 @@ export function Playground() {
             </div>
           )}
           <PlaygroundInput
+            key={conversations.composerKey}
             config={config}
-            disabled={isGenerating || isLoadingMessages}
+            disabled={
+              isGenerating || isLoadingMessages || pendingSwitch !== null
+            }
+            onDraftChange={setHasDraft}
             groups={groups}
             groupValue={config.group}
             isGenerating={isGenerating}
@@ -176,6 +201,22 @@ export function Playground() {
           />
         </div>
       </div>
+      <ConfirmDialog
+        open={pendingSwitch !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingSwitch(null)
+        }}
+        title={t('Unsaved changes')}
+        desc={t('You have unsaved changes. Are you sure you want to leave?')}
+        cancelBtnText={t('Stay')}
+        confirmText={t('Leave')}
+        destructive
+        handleConfirm={() => {
+          if (!pendingSwitch) return
+          setPendingSwitch(null)
+          switchConversation(pendingSwitch.id)
+        }}
+      />
     </div>
   )
 }

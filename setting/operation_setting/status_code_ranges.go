@@ -51,7 +51,7 @@ func AutomaticDisableStatusCodesFromString(s string) error {
 }
 
 func ShouldDisableByStatusCode(code int) bool {
-	return shouldMatchStatusCodeRanges(AutomaticDisableStatusCodeRanges, code)
+	return MatchesStatusCodeRanges(AutomaticDisableStatusCodeRanges, code)
 }
 
 func AutomaticRetryStatusCodesToString() string {
@@ -81,7 +81,7 @@ func ShouldRetryByStatusCode(code int) bool {
 	if IsAlwaysSkipRetryStatusCode(code) {
 		return false
 	}
-	return shouldMatchStatusCodeRanges(AutomaticRetryStatusCodeRanges, code)
+	return MatchesStatusCodeRanges(AutomaticRetryStatusCodeRanges, code)
 }
 
 func statusCodeRangesToString(ranges []StatusCodeRange) string {
@@ -99,7 +99,8 @@ func statusCodeRangesToString(ranges []StatusCodeRange) string {
 	return strings.Join(parts, ",")
 }
 
-func shouldMatchStatusCodeRanges(ranges []StatusCodeRange, code int) bool {
+// MatchesStatusCodeRanges checks a status against sorted ranges from ParseHTTPStatusCodeRanges.
+func MatchesStatusCodeRanges(ranges []StatusCodeRange, code int) bool {
 	if code < 100 || code > 599 {
 		return false
 	}

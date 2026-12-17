@@ -69,17 +69,21 @@ function renderList(props: Partial<ConversationListProps> = {}) {
     onNew: vi.fn(),
     onDelete: vi.fn(),
   }
-  const view = render(
-    <ConversationList
-      conversations={CONVERSATIONS}
-      isLoading={false}
-      isError={false}
-      activeId={TODAY.id}
-      {...handlers}
-      {...props}
-    />
-  )
-  return { ...handlers, ...view }
+  const listProps = {
+    conversations: CONVERSATIONS,
+    isLoading: false,
+    isError: false,
+    activeId: TODAY.id,
+    ...handlers,
+    ...props,
+  }
+  const view = render(<ConversationList {...listProps} />)
+  return {
+    ...handlers,
+    ...view,
+    rerenderList: (next: Partial<ConversationListProps>) =>
+      view.rerender(<ConversationList {...listProps} {...next} />),
+  }
 }
 
 /** The button that opens the conversation with this title, in a list item. */
@@ -150,7 +154,7 @@ describe('ConversationList', () => {
 
   test('deletes only after the confirmation', async () => {
     const user = userEvent.setup()
-    const { onDelete } = renderList()
+    const { onDelete, rerenderList } = renderList()
 
     await user.click(
       screen.getByRole('button', {
@@ -163,6 +167,8 @@ describe('ConversationList', () => {
     ).toBeInTheDocument()
     expect(onDelete).not.toHaveBeenCalled()
 
+    // An answer in the active conversation doesn't block deleting another.
+    rerenderList({ disabled: true })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     expect(onDelete).toHaveBeenCalledWith(YESTERDAY.id)
     // The deleted row's button goes away; focus lands on the search.
@@ -171,6 +177,34 @@ describe('ConversationList', () => {
         screen.getByRole('searchbox', { name: 'Search conversations' })
       ).toHaveFocus()
     )
+  })
+
+  test('an answer starting with the delete dialog open blocks only confirmation until it ends', async () => {
+    const user = userEvent.setup()
+    const { onDelete, rerenderList } = renderList()
+    await user.click(
+      screen.getByRole('button', {
+        name: `Delete conversation: ${TODAY.title}`,
+      })
+    )
+    const dialog = within(await screen.findByRole('alertdialog'))
+    const confirm = dialog.getByRole('button', { name: 'Delete' })
+    const cancel = dialog.getByRole('button', { name: 'Cancel' })
+    expect(confirm).toBeEnabled()
+
+    rerenderList({ disabled: true })
+    expect(confirm).toBeDisabled()
+    expect(cancel).toBeEnabled()
+    await user.click(confirm)
+    expect(onDelete).not.toHaveBeenCalled()
+
+    const updated = { ...TODAY, title: 'Updated refund policy' }
+    rerenderList({ disabled: false, conversations: [updated] })
+    expect(screen.getByText(updated.title)).toBeVisible()
+    expect(confirm).toBeEnabled()
+    expect(cancel).toBeEnabled()
+    await user.click(confirm)
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(TODAY.id)
   })
 
   test('keeps the chat on its conversation while an answer arrives', () => {

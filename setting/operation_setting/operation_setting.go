@@ -19,13 +19,16 @@ func AutomaticDisableKeywordsToString() string {
 }
 
 func AutomaticDisableKeywordsFromString(s string) {
-	AutomaticDisableKeywords = []string{}
-	ak := strings.SplitSeq(s, "\n")
-	for k := range ak {
-		k = strings.TrimSpace(k)
-		k = strings.ToLower(k)
+	AutomaticDisableKeywords = ParseAutomaticDisableKeywords(s)
+}
+
+func ParseAutomaticDisableKeywords(s string) []string {
+	keywords := []string{}
+	for k := range strings.SplitSeq(s, "\n") {
+		k = strings.ToLower(strings.TrimSpace(k))
 		if k != "" {
-			AutomaticDisableKeywords = append(AutomaticDisableKeywords, k)
+			keywords = append(keywords, k)
 		}
 	}
+	return keywords
 }

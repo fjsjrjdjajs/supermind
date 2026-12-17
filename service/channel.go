@@ -68,10 +68,11 @@ func EnableChannel(channelId int, usingKey string, channelName string) {
 // returned it. c is the relay request, or nil for requests supermind made
 // itself, such as channel tests.
 func ShouldDisableChannel(c *gin.Context, err *types.SuperMindError) bool {
-	if !common.AutomaticDisableChannelEnabled {
+	if err == nil {
 		return false
 	}
-	if err == nil {
+	policy := RequestPolicy(c)
+	if !policy.AutoDisable {
 		return false
 	}
 	// Channel key and config errors fail for every request, so they disable.
@@ -87,12 +88,12 @@ func ShouldDisableChannel(c *gin.Context, err *types.SuperMindError) bool {
 	if types.IsSkipRetryError(err) {
 		return false
 	}
-	if operation_setting.ShouldDisableByStatusCode(err.StatusCode) {
+	if operation_setting.MatchesStatusCodeRanges(policy.DisableCodes, err.StatusCode) {
 		return true
 	}
 
 	lowerMessage := strings.ToLower(err.Error())
-	_, words := AcSearch(lowerMessage, operation_setting.AutomaticDisableKeywords, false)
+	_, words := AcSearch(lowerMessage, policy.DisableKeywords, false)
 	if len(words) == 0 {
 		return false
 	}
@@ -164,14 +165,11 @@ func appendJSONText(text *strings.Builder, value any) {
 }
 
 func ShouldEnableChannel(newAPIError *types.SuperMindError, status int) bool {
-	if !common.AutomaticEnableChannelEnabled {
+	if newAPIError != nil || status != common.ChannelStatusAutoDisabled {
 		return false
 	}
-	if newAPIError != nil {
-		return false
-	}
-	if status != common.ChannelStatusAutoDisabled {
-		return false
-	}
-	return true
+	common.OptionMapRWMutex.RLock()
+	enabled := common.AutomaticEnableChannelEnabled
+	common.OptionMapRWMutex.RUnlock()
+	return enabled
 }

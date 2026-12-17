@@ -22,7 +22,6 @@ import (
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
-	"github.com/SuperMind/supermind/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -358,18 +357,15 @@ func TestSelectResponsesWSChannelHonorsStrictSessionBinding(t *testing.T) {
 	})
 	common.MemoryCacheEnabled = true
 	model.InitChannelCache()
-	affinity := operation_setting.GetChannelAffinitySetting()
-	previousAffinity := *affinity
-	t.Cleanup(func() { *affinity = previousAffinity })
 	snapshot, err := model.BuildRequestPolicy(map[string]string{
 		"channel_affinity_setting.enabled":      "true",
 		"channel_affinity_setting.session_mode": "strict",
 		"channel_affinity_setting.rules":        `[{"name":"session","model_regex":[".*"],"key_sources":[{"type":"request_header","key":"X-Session"}],"session_mode":"inherit"}]`,
 	})
 	require.NoError(t, err)
-	*affinity = snapshot.Affinity
 	newSessionContext := func() *gin.Context {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		service.RequestPolicy(c).ChannelRoutingPolicy = snapshot.ChannelRoutingPolicy
 		c.Request = httptest.NewRequest(http.MethodGet, "/v1/responses", nil)
 		c.Request.Header.Set("X-Session", t.Name())
 		return c
@@ -390,9 +386,9 @@ func TestSelectResponsesWSChannelHonorsStrictSessionBinding(t *testing.T) {
 	_, found = service.GetPreferredChannelByAffinity(seed, "ws-model", "default")
 	assert.False(t, found, "an unusable binding is cleared unless keep_on_channel_disabled is set")
 
-	affinity.SessionMode = "prefer"
 	service.RecordChannelAffinity(seed, bound.Id)
 	prefer := newSessionContext()
+	service.RequestPolicy(prefer).Affinity.SessionMode = "prefer"
 	channel, apiErr = selectResponsesWSChannel(prefer, "ws-model", &service.RetryParam{Ctx: prefer, ModelName: "ws-model", TokenGroup: "default", Retry: common.GetPointer(0)})
 	require.Nil(t, apiErr)
 	require.NotNil(t, channel)

@@ -314,7 +314,7 @@ func pendingStripeOrderPurchase(tradeNo string) (purchase stripeOrderPurchase, f
 		if order.PaymentProvider != model.PaymentProviderStripe || order.Status != common.TopUpStatusPending {
 			return stripeOrderPurchase{}, false, nil
 		}
-		plan, err := model.GetSubscriptionPlanById(order.PlanId)
+		plan, err := order.PlanForPaymentVerification()
 		if err != nil {
 			return stripeOrderPurchase{}, false, err
 		}

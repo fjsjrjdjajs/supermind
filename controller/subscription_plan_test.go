@@ -3,17 +3,22 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/middleware"
 	"github.com/SuperMind/supermind/model"
+	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/stripe/stripe-go/v81"
+	"gorm.io/gorm"
 )
 
 func TestCreateSubscriptionPlanRespectsVisibility(t *testing.T) {
@@ -248,6 +253,212 @@ func TestAdminCompleteSubscriptionOrderRequiresAdminAndRespectsRoleHierarchy(t *
 	assert.Equal(t, []int{admin.Id, admin.Id, root.Id}, []int{audits[0].UserId, audits[1].UserId, audits[2].UserId})
 }
 
+func cacheSubscriptionPlan(t *testing.T, id int) {
+	t.Helper()
+	require.NoError(t, model.PurgeSubscriptionPlanCache())
+	t.Cleanup(func() { require.NoError(t, model.PurgeSubscriptionPlanCache()) })
+	_, err := model.GetSubscriptionPlanById(id)
+	require.NoError(t, err)
+}
+
+func TestAdminBindSubscriptionUsesCurrentGrantForDisabledPlan(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}))
+	member := model.User{Username: "sub-member", AffCode: "sub-member", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&member).Error)
+	plan := model.SubscriptionPlan{Title: "Grant", Enabled: true, DurationUnit: "month", DurationValue: 1, TotalAmount: 1000}
+	require.NoError(t, db.Create(&plan).Error)
+	cacheSubscriptionPlan(t, plan.Id)
+	require.NoError(t, db.Model(&plan).Updates(map[string]any{"enabled": false, "total_amount": 2000}).Error)
+
+	_, err := model.AdminBindSubscription(member.Id, plan.Id, "")
+	require.NoError(t, err)
+	var grant model.UserSubscription
+	require.NoError(t, db.Where("user_id = ? AND plan_id = ?", member.Id, plan.Id).First(&grant).Error)
+	assert.Equal(t, int64(2000), grant.AmountTotal)
+}
+
+type subscriptionEpayResult struct {
+	Code, Message string
+	Data          map[string]string
+}
+
+func setupSubscriptionEpay(t *testing.T) (*gorm.DB, model.User, model.SubscriptionPlan, func(string) subscriptionEpayResult) {
+	t.Helper()
+	setupEpayCallbackTest(t)
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionOrder{}, &model.TopUp{}))
+	// Every read during order creation and settlement must use its transaction.
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	previousRate := operation_setting.Price
+	t.Cleanup(func() { operation_setting.Price = previousRate })
+	operation_setting.Price = 7.3
+	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	user := model.User{Username: "epay-plan", AffCode: "epay-plan", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	plan := model.SubscriptionPlan{Title: "Monthly", PriceAmount: 0.95, Enabled: true}
+	require.NoError(t, db.Create(&plan).Error)
+	pay := func(quote string) subscriptionEpayResult {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Set("id", user.Id)
+		payload := `{"plan_id":` + strconv.Itoa(plan.Id) + `,"payment_method":"alipay"` + quote + `}`
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/subscription/epay/pay", strings.NewReader(payload))
+		SubscriptionRequestEpay(ctx)
+		var response subscriptionEpayResult
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response), rec.Body.String())
+		return response
+	}
+	return db, user, plan, pay
+}
+
+func subscriptionCatalogQuote(t *testing.T) (float64, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/plans", nil)
+	GetSubscriptionPlans(ctx)
+	var catalog struct {
+		Data []struct {
+			Plan      model.SubscriptionPlan
+			EpayMoney string `json:"epay_money"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &catalog))
+	require.Len(t, catalog.Data, 1)
+	return catalog.Data[0].Plan.PriceAmount, catalog.Data[0].EpayMoney
+}
+
+func TestSubscriptionEpayUsesPersistedRateAndRequiresOrder(t *testing.T) {
+	db, _, _, pay := setupSubscriptionEpay(t)
+	// A second node saved the new rate before this process reloaded options.
+	require.NoError(t, db.Create(&model.Option{Key: "Price", Value: "10"}).Error)
+	_, amount := subscriptionCatalogQuote(t)
+	assert.Equal(t, "9.50", amount)
+	assert.Equal(t, "PRICE_CHANGED", pay(`,"expected_price":0.95,"expected_money":"6.94"`).Code)
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		require.NoError(t, db.Exec("CREATE TRIGGER skip_order BEFORE INSERT ON subscription_orders BEGIN SELECT RAISE(IGNORE); END").Error)
+		assert.Empty(t, pay("").Data["out_trade_no"], "a skipped insert cannot initiate a payment")
+		require.NoError(t, db.Exec("DROP TRIGGER skip_order").Error)
+	}
+	checkout := pay(`,"expected_price":0.95,"expected_money":"9.50"`)
+	assert.Equal(t, "9.50", checkout.Data["money"])
+	require.NoError(t, db.Migrator().DropTable(&model.Option{}))
+	price, unavailable := subscriptionCatalogQuote(t)
+	assert.Equal(t, 0.95, price, "other methods still have a catalog")
+	assert.Empty(t, unavailable)
+	assert.Empty(t, pay("").Data["out_trade_no"], "failed reads must not use a stale rate")
+	var count int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
+
+func TestSubscriptionEpayConfirmsCurrentPlanAndHonorsExistingOrder(t *testing.T) {
+	db, user, plan, pay := setupSubscriptionEpay(t)
+	cacheSubscriptionPlan(t, plan.Id)
+
+	// Another node commits its edit before this node receives cache invalidation.
+	require.NoError(t, db.Model(&plan).Update("enabled", false).Error)
+	stale, err := model.GetSubscriptionPlanById(plan.Id)
+	require.NoError(t, err)
+	require.True(t, stale.Enabled)
+	assert.Equal(t, "PLAN_DISABLED", pay("").Code, "legacy clients also check the live plan")
+	require.NoError(t, db.Model(&plan).Updates(map[string]any{"enabled": true, "price_amount": 9.5}).Error)
+	assert.Equal(t, "PRICE_CHANGED", pay(`,"expected_price":0.95`).Code)
+	assert.Equal(t, "PRICE_CHANGED", pay(`,"expected_price":9.5,"expected_money":"6.94"`).Code)
+	var count int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	require.Zero(t, count)
+
+	price, amount := subscriptionCatalogQuote(t)
+	assert.Equal(t, 9.5, price)
+	assert.Equal(t, "69.35", amount, "without a persisted Price, use the configured rate")
+	checkout := pay(`,"expected_price":9.5,"expected_money":"69.35"`)
+	require.Equal(t, "success", checkout.Message)
+	require.Equal(t, amount, checkout.Data["money"])
+	tradeNo := checkout.Data["out_trade_no"]
+	require.NotEmpty(t, tradeNo)
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+
+	// A later edit must not change what the gateway can settle for this order.
+	require.NoError(t, db.Model(&plan).Updates(map[string]any{"enabled": false, "price_amount": 10}).Error)
+	params, err := epay.GenerateParamsWithError(map[string]string{
+		"pid": "epay_id", "type": "alipay", "money": "69.35", "name": "item",
+		"out_trade_no": tradeNo, "trade_no": "gateway-" + tradeNo, "trade_status": epay.StatusTradeSuccess,
+	}, "test-key")
+	require.NoError(t, err)
+	query := url.Values{}
+	for key, value := range params {
+		query.Set(key, value)
+	}
+	for range 2 {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/subscription/epay/notify?"+query.Encode(), nil)
+		SubscriptionEpayNotify(ctx)
+		require.Equal(t, "success", rec.Body.String())
+	}
+	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ? AND plan_id = ?", user.Id, plan.Id).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+
+	require.NoError(t, db.Model(&plan).Updates(map[string]any{"enabled": true, "max_purchase_per_user": 1}).Error)
+	assert.Equal(t, "Purchase limit for this plan has been reached", pay("").Message)
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
+
+func TestSubscriptionCheckoutsRejectChangedPriceBeforeCharging(t *testing.T) {
+	db := setupStripeWebhookTest(t)
+	api := newFakeStripeAPI(t, setting.StripeApiSecret)
+	key, creem, merchant, privateKey := stripe.Key, setting.CreemTestMode, setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey
+	t.Cleanup(func() {
+		stripe.Key, setting.CreemTestMode, setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey = key, creem, merchant, privateKey
+	})
+	setting.CreemTestMode = true
+	setting.WaffoPancakeMerchantID, setting.WaffoPancakePrivateKey = "merchant", "private"
+	user := model.User{Username: "plan-checkout", AffCode: "plan-checkout", Status: common.UserStatusEnabled, Quota: 5000000}
+	require.NoError(t, db.Create(&user).Error)
+	plan := model.SubscriptionPlan{Title: "Monthly", PriceAmount: 0, Enabled: true, StripePriceId: "price_old"}
+	require.NoError(t, db.Create(&plan).Error)
+	cacheSubscriptionPlan(t, plan.Id)
+	require.NoError(t, db.Model(&plan).Updates(map[string]any{"price_amount": 2, "stripe_price_id": "price_live"}).Error)
+	pay := func(handler gin.HandlerFunc, price string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Set("id", user.Id)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"plan_id":`+strconv.Itoa(plan.Id)+`,"expected_price":`+price+`}`))
+		handler(ctx)
+		var response struct{ Code string }
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response), rec.Body.String())
+		return response.Code
+	}
+	for _, handler := range []gin.HandlerFunc{SubscriptionRequestBalancePay, SubscriptionRequestStripePay, SubscriptionRequestCreemPay, SubscriptionRequestWaffoPancakePay} {
+		assert.Equal(t, "PRICE_CHANGED", pay(handler, "0"))
+	}
+	assert.Zero(t, api.callCount())
+	var count int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	require.Zero(t, count)
+	var stored model.User
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.Equal(t, user.Quota, stored.Quota)
+
+	// The fake Stripe backend rejects session creation. Close the pending order.
+	pay(SubscriptionRequestStripePay, "2")
+	assert.Equal(t, 1, api.callCount())
+	var order model.SubscriptionOrder
+	require.NoError(t, db.Where("user_id = ?", user.Id).First(&order).Error)
+	assert.Equal(t, 2.0, order.Money)
+	assert.Equal(t, common.TopUpStatusFailed, order.Status)
+}
+
 // A client reads this log in the wallet history, so the charge is written as
 // money in the site's display currency, like the top-up logs, and not as a raw
 // quota number. Quotas carries the raw charge, which the web console formats
@@ -267,7 +478,7 @@ func TestPurchaseSubscriptionWithBalanceLogsTheChargeAsMoney(t *testing.T) {
 	require.NoError(t, db.Create(&plan).Error)
 	model.InvalidateSubscriptionPlanCache(plan.Id)
 
-	require.NoError(t, model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id))
+	require.NoError(t, model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id, &plan.PriceAmount))
 
 	var log model.Log
 	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", buyer.Id, model.LogTypeTopup).First(&log).Error)
@@ -307,7 +518,7 @@ func TestPaidSubscriptionOrdersCompletePastThePurchaseLimit(t *testing.T) {
 	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ?", buyer.Id).Count(&subscriptions).Error)
 	assert.Equal(t, int64(2), subscriptions)
 
-	err := model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id)
+	err := model.PurchaseSubscriptionWithBalance(buyer.Id, plan.Id, &plan.PriceAmount)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Purchase limit for this plan has been reached")
 	var stored model.User

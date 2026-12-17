@@ -14,12 +14,12 @@ import (
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
-	"github.com/shopspring/decimal"
 )
 
 type SubscriptionEpayPayRequest struct {
-	PlanId        int    `json:"plan_id"`
-	PaymentMethod string `json:"payment_method"`
+	SubscriptionPayRequest
+	ExpectedMoney *string `json:"expected_money,omitempty"`
+	PaymentMethod string  `json:"payment_method"`
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -29,43 +29,12 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		return
 	}
 
-	plan, err := model.GetSubscriptionPlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if plan.PriceAmount < 0.01 {
-		common.ApiErrorT(c, "Plan amount is too low")
-		return
-	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		common.ApiErrorT(c, "Payment method does not exist")
 		return
 	}
-	// Plan prices are in USD (every plan is saved with currency USD), while Epay charges in the
-	// gateway's currency: convert with the Price setting, as Epay top-ups do.
-	payMoney := decimal.NewFromFloat(plan.PriceAmount).Mul(decimal.NewFromFloat(operation_setting.Price)).InexactFloat64()
-	if payMoney < 0.01 {
-		common.ApiErrorT(c, "Payment amount is too low")
-		return
-	}
 
 	userId := c.GetInt("id")
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
@@ -90,23 +59,21 @@ func SubscriptionRequestEpay(c *gin.Context) {
 
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
-		PlanId:          plan.Id,
-		Money:           payMoney,
+		PlanId:          req.PlanId,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
-		common.ApiErrorT(c, "Failed to create order")
+	plan, err := order.CreatePending(req.ExpectedPrice, req.ExpectedMoney)
+	if err != nil {
+		subscriptionPurchaseError(c, err)
 		return
 	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
-		Money:          epayMoney(payMoney),
+		Money:          epayMoney(order.Money),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
@@ -181,7 +148,7 @@ func SubscriptionEpayNotify(c *gin.Context) {
 		if err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Epay subscription callback failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 		} else {
-			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription callback paid amount differs from the order trade_no=%s paid=%q order_money=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, epayMoney(order.Money), c.ClientIP()))
 		}
 		_, _ = c.Writer.Write([]byte("fail"))
 		return
@@ -249,7 +216,7 @@ func SubscriptionEpayReturn(c *gin.Context) {
 			if err != nil {
 				logger.LogError(c.Request.Context(), common.LogText("Epay subscription return failed to load the order trade_no=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, c.ClientIP(), err.Error()))
 			} else {
-				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%.2f client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, order.Money, c.ClientIP()))
+				logger.LogWarn(c.Request.Context(), common.LogText("Epay subscription return paid amount differs from the order trade_no=%s paid=%q order_money=%s client_ip=%s", verifyInfo.ServiceTradeNo, verifyInfo.Money, epayMoney(order.Money), c.ClientIP()))
 			}
 			c.Redirect(http.StatusFound, paymentReturnPath("/wallet?pay=fail"))
 			return

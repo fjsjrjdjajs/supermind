@@ -16,7 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { api } from '@/lib/api'
+import { getPeriodStart } from '@/lib/time'
 
+import { TIME_RANGE_PRESETS } from './constants'
 import type {
   FlowQuotaDataItem,
   QuotaDataItem,
@@ -31,23 +33,56 @@ import type {
 // Quota & Usage Data
 // ----------------------------------------------------------------------------
 
-// Get user quota data within a time range
-// Admin users get all users' data by default.
-export async function getUserQuotaDates(
-  params: {
-    start_timestamp: number
-    end_timestamp: number
-    default_time?: string
-    username?: string
-  },
-  isAdmin = false
+type UsageRange = {
+  start_timestamp: number
+  end_timestamp: number
+  default_time?: string
+  username?: string
+}
+
+type UsageResult<T> = { success: boolean; data?: T[]; message?: string }
+
+// Calendar days can include a repeated hour. Keep both pieces within the
+// server's fixed-day limit. Its SQL bounds are inclusive. The overview's
+// preceding comparison window has the same duration but no midnight start.
+async function readUsage<T>(
+  endpoint: string,
+  params: UsageRange,
+  isAdmin: boolean,
+  overviewDays?: number
 ) {
-  const endpoint = isAdmin ? '/api/data' : '/api/data/self'
-  const res = await api.get<{ success: boolean; data: QuotaDataItem[] }>(
-    endpoint,
-    { params }
+  const { start_timestamp: start, end_timestamp: end } = params
+  const days =
+    overviewDays ??
+    TIME_RANGE_PRESETS.find(
+      (p) =>
+        p.days > 1 &&
+        end - start > p.days * 86400 &&
+        start === getPeriodStart(p.days, end)
+    )?.days
+  const read = async (range: UsageRange) =>
+    (await api.get<UsageResult<T>>(endpoint, { params: range })).data
+  if (isAdmin || !days || end - start <= days * 86400) return read(params)
+
+  const boundary = start + days * 86400
+  const first = await read({ ...params, end_timestamp: boundary - 1 })
+  if (!first.success) return first
+  const last = await read({ ...params, start_timestamp: boundary })
+  if (!last.success) return last
+  return { ...first, data: [...(first.data ?? []), ...(last.data ?? [])] }
+}
+
+export function getUserQuotaDates(
+  params: UsageRange,
+  isAdmin = false,
+  overviewDays?: number
+) {
+  return readUsage<QuotaDataItem>(
+    isAdmin ? '/api/data' : '/api/data/self',
+    params,
+    isAdmin,
+    overviewDays
   )
-  return res.data
 }
 
 // ----------------------------------------------------------------------------
@@ -65,22 +100,12 @@ export async function getUserQuotaDataByUsers(params: {
   return res.data
 }
 
-export async function getFlowQuotaDates(
-  params: {
-    start_timestamp: number
-    end_timestamp: number
-    default_time?: string
-    username?: string
-  },
-  isAdmin = false
-) {
-  const endpoint = isAdmin ? '/api/data/flow' : '/api/data/flow/self'
-  const res = await api.get<{
-    success: boolean
-    data?: FlowQuotaDataItem[]
-    message?: string
-  }>(endpoint, { params })
-  return res.data
+export function getFlowQuotaDates(params: UsageRange, isAdmin = false) {
+  return readUsage<FlowQuotaDataItem>(
+    isAdmin ? '/api/data/flow' : '/api/data/flow/self',
+    params,
+    isAdmin
+  )
 }
 
 // Get uptime monitoring status for all services

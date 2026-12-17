@@ -17,17 +17,22 @@ import (
 	"gorm.io/gorm"
 )
 
-// RequestPolicySnapshot is the validated read model behind the request policy
-// settings API. It is rebuilt from the option map on every option write, so
-// the runtime globals updated by the same write never disagree with it.
-type RequestPolicySnapshot struct {
+// ChannelRoutingPolicy stays with one request across channel selection,
+// retries, health decisions and the final session binding.
+type ChannelRoutingPolicy struct {
 	Affinity        operation_setting.ChannelAffinitySetting
 	RetryTimes      int
 	RetryCodes      []operation_setting.StatusCodeRange
 	DisableCodes    []operation_setting.StatusCodeRange
 	DisableKeywords []string
 	AutoDisable     bool
-	Options         map[string]string
+}
+
+// RequestPolicySnapshot is the validated read model published after applying
+// the whole batch of options.
+type RequestPolicySnapshot struct {
+	ChannelRoutingPolicy
+	Options map[string]string
 }
 
 var requestPolicySnapshot atomic.Pointer[RequestPolicySnapshot]
@@ -79,6 +84,29 @@ func CurrentRequestPolicy() *RequestPolicySnapshot {
 		return &RequestPolicySnapshot{Options: map[string]string{}}
 	}
 	return snapshot
+}
+
+// CurrentChannelRoutingPolicy returns one version of the settings. Rules and their
+// nested values are shared and must be treated as read-only.
+func CurrentChannelRoutingPolicy() ChannelRoutingPolicy {
+	if snapshot := requestPolicySnapshot.Load(); snapshot != nil {
+		return snapshot.ChannelRoutingPolicy
+	}
+	// Before the first policy is published, copy the startup settings under
+	// the same lock that protects a complete reload, including all its fields.
+	requestPolicyOptionMutex.Lock()
+	defer requestPolicyOptionMutex.Unlock()
+	if snapshot := requestPolicySnapshot.Load(); snapshot != nil {
+		return snapshot.ChannelRoutingPolicy
+	}
+	return ChannelRoutingPolicy{
+		Affinity:        *operation_setting.GetChannelAffinitySetting(),
+		RetryTimes:      common.RetryTimes,
+		RetryCodes:      operation_setting.AutomaticRetryStatusCodeRanges,
+		DisableCodes:    operation_setting.AutomaticDisableStatusCodeRanges,
+		DisableKeywords: operation_setting.AutomaticDisableKeywords,
+		AutoDisable:     common.AutomaticDisableChannelEnabled,
+	}
 }
 
 func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, error) {
@@ -136,7 +164,7 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 	if err != nil {
 		return nil, err
 	}
-	snapshot.DisableKeywords = strings.Split(raw["AutomaticDisableKeywords"], "\n")
+	snapshot.DisableKeywords = operation_setting.ParseAutomaticDisableKeywords(raw["AutomaticDisableKeywords"])
 	for _, key := range []string{"AutomaticEnableChannelEnabled", "monitor_setting.auto_test_channel_enabled"} {
 		if _, err := strconv.ParseBool(raw[key]); err != nil {
 			return nil, fmt.Errorf("invalid boolean: %s", key)

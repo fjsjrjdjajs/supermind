@@ -166,7 +166,7 @@ func TestEpayWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 	originalSignType := paymentSetting.EpaySignType
 	originalMerchantPrivateKey := paymentSetting.EpayMerchantPrivateKey
 	originalPlatformPublicKey := paymentSetting.EpayPlatformPublicKey
-	originalPayMethods := operation_setting.PayMethods
+	originalPayMethods := operation_setting.PayMethods2JsonString()
 	t.Cleanup(func() {
 		operation_setting.PayAddress = originalPayAddress
 		operation_setting.EpayId = originalEpayID
@@ -174,24 +174,24 @@ func TestEpayWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 		paymentSetting.EpaySignType = originalSignType
 		paymentSetting.EpayMerchantPrivateKey = originalMerchantPrivateKey
 		paymentSetting.EpayPlatformPublicKey = originalPlatformPublicKey
-		operation_setting.PayMethods = originalPayMethods
+		assert.NoError(t, operation_setting.UpdatePayMethodsByJsonString(originalPayMethods))
 	})
 
 	operation_setting.PayAddress = "https://pay.example.com"
 	operation_setting.EpayId = "epay_id"
 	operation_setting.EpayKey = ""
 	paymentSetting.EpaySignType = operation_setting.EpaySignTypeMD5
-	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}}
+	require.NoError(t, operation_setting.UpdatePayMethodsByJsonString(`[{"type":"alipay"}]`))
 	require.False(t, isEpayWebhookEnabled())
 
 	operation_setting.EpayKey = "epay_key"
 	require.True(t, isEpayWebhookEnabled())
 
-	operation_setting.PayMethods = nil
+	require.NoError(t, operation_setting.UpdatePayMethodsByJsonString("null"))
 	require.False(t, isEpayWebhookEnabled())
 
 	// RSA needs both keys, and the MD5 key no longer counts.
-	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}}
+	require.NoError(t, operation_setting.UpdatePayMethodsByJsonString(`[{"type":"alipay"}]`))
 	paymentSetting.EpaySignType = operation_setting.EpaySignTypeRSA
 	paymentSetting.EpayMerchantPrivateKey = "merchant_private_key"
 	paymentSetting.EpayPlatformPublicKey = ""
@@ -200,6 +200,42 @@ func TestEpayWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 	paymentSetting.EpayPlatformPublicKey = "platform_public_key"
 	operation_setting.EpayKey = ""
 	require.True(t, isEpayWebhookEnabled())
+}
+
+func TestEpayMethodsDuringOptionReload(t *testing.T) {
+	db, _, _, _ := setupSubscriptionEpay(t)
+	previous := common.OptionMap
+	common.OptionMap = maps.Clone(model.CurrentRequestPolicy().Options)
+	t.Cleanup(func() { common.OptionMap = previous })
+	const methods = `[{"type":"alipay"},{"type":"wxpay"},{"type":"qqpay"}]`
+	require.NoError(t, db.Create(&model.Option{Key: "PayMethods", Value: methods}).Error)
+	require.NoError(t, model.LoadOptionsFromDatabase())
+
+	// Reloading the same list must not temporarily disable Epay for
+	// checkout or expose an empty list in the wallet.
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/topup/info", nil)
+	var available bool
+	var readers sync.WaitGroup
+	readers.Go(func() { available = operation_setting.ContainsPayMethod("alipay") })
+	readers.Go(func() { GetTopUpInfo(ctx) })
+	err := model.LoadOptionsFromDatabase()
+	readers.Wait()
+	require.NoError(t, err)
+	assert.True(t, available)
+	var response struct {
+		Data struct {
+			Enabled bool                `json:"enable_online_topup"`
+			Methods []map[string]string `json:"pay_methods"`
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+	assert.True(t, response.Data.Enabled)
+	require.GreaterOrEqual(t, len(response.Data.Methods), 3)
+	assert.Equal(t, "alipay", response.Data.Methods[0]["type"])
+	assert.Equal(t, "wxpay", response.Data.Methods[1]["type"])
+	assert.Equal(t, "qqpay", response.Data.Methods[2]["type"])
 }
 
 // epayCallbackCase is one callback sent to every Epay callback endpoint.
@@ -221,7 +257,7 @@ func setupEpayCallbackTest(t *testing.T) {
 	originalSignType := paymentSetting.EpaySignType
 	originalMerchantPrivateKey := paymentSetting.EpayMerchantPrivateKey
 	originalPlatformPublicKey := paymentSetting.EpayPlatformPublicKey
-	originalPayMethods := operation_setting.PayMethods
+	originalPayMethods := operation_setting.PayMethods2JsonString()
 	originalServerAddress := system_setting.ServerAddress
 	originalDB := model.DB
 	t.Cleanup(func() {
@@ -231,13 +267,13 @@ func setupEpayCallbackTest(t *testing.T) {
 		paymentSetting.EpaySignType = originalSignType
 		paymentSetting.EpayMerchantPrivateKey = originalMerchantPrivateKey
 		paymentSetting.EpayPlatformPublicKey = originalPlatformPublicKey
-		operation_setting.PayMethods = originalPayMethods
+		assert.NoError(t, operation_setting.UpdatePayMethodsByJsonString(originalPayMethods))
 		system_setting.ServerAddress = originalServerAddress
 		model.DB = originalDB
 	})
 	operation_setting.PayAddress = "https://pay.example.com"
 	operation_setting.EpayId = "epay_id"
-	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}}
+	require.NoError(t, operation_setting.UpdatePayMethodsByJsonString(`[{"type":"alipay"}]`))
 	system_setting.ServerAddress = "https://dashboard.example.com"
 	model.DB = nil
 }
@@ -366,7 +402,7 @@ func TestDisabledEpayCompletesNoOrderFromASignedCallback(t *testing.T) {
 	paymentSetting := operation_setting.GetPaymentSetting()
 	paymentSetting.EpaySignType = operation_setting.EpaySignTypeMD5
 	operation_setting.EpayKey = "test-key"
-	operation_setting.PayMethods = nil
+	require.NoError(t, operation_setting.UpdatePayMethodsByJsonString("null"))
 	require.False(t, isEpayWebhookEnabled())
 
 	params := map[string]string{
@@ -575,7 +611,7 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 
 	setupEpayCallbackTest(t)
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
 	operation_setting.GetPaymentSetting().EpaySignType = operation_setting.EpaySignTypeMD5
 	operation_setting.EpayKey = "test-key"
 	price := operation_setting.Price
@@ -636,6 +672,93 @@ func TestEpayChargesTheAmountItsCallbackAccepts(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusPending, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
 	assert.Equal(t, "success", notify("6.94"))
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo(tradeNo).Status)
+	var log model.Log
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeTopup).First(&log).Error)
+	assert.Contains(t, log.Content, "payment amount: 6.94")
+}
+
+func TestEpayTopUpQuoteMatchesCheckoutAndHistory(t *testing.T) {
+	setupEpayCallbackTest(t)
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}))
+	user := model.User{Username: "epay-price", Group: "default", Status: common.UserStatusEnabled, AffCode: "price-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	settings := operation_setting.GetPaymentSetting()
+	oldDiscount, oldPrice := settings.AmountDiscount, operation_setting.Price
+	oldDisplay, oldRatio := operation_setting.GetGeneralSetting().QuotaDisplayType, common.TopupGroupRatio2JSONString()
+	t.Cleanup(func() {
+		settings.AmountDiscount, operation_setting.Price = oldDiscount, oldPrice
+		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplay
+		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldRatio))
+	})
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"default":1}`))
+	settings.AmountDiscount = map[int]float64{5: 0.73}
+	operation_setting.Price = 0.009
+	_, _, err := quoteEpayTopUp(1, "default")
+	require.Error(t, err)
+	operation_setting.Price = 0.01
+	paid, _, err := quoteEpayTopUp(1, "default")
+	require.NoError(t, err)
+	assert.Equal(t, "0.01", epayMoney(paid))
+	operation_setting.Price = 1.50
+	paid, original, err := quoteEpayTopUp(5, "default")
+	require.NoError(t, err)
+	assert.Equal(t, "5.48", epayMoney(paid))
+	assert.Equal(t, "7.50", epayMoney(original))
+	// Initialize dialect-specific identifiers for the group lookup, then keep
+	// the log database chosen by the test fixture.
+	logDB, master := model.LOG_DB, common.IsMasterNode
+	t.Setenv("LOG_SQL_DSN", "")
+	common.IsMasterNode = false
+	err = model.InitLogDB()
+	model.LOG_DB, common.IsMasterNode = logDB, master
+	require.NoError(t, err)
+	previousMinimum := operation_setting.MinTopUp
+	t.Cleanup(func() { operation_setting.MinTopUp = previousMinimum })
+	operation_setting.MinTopUp = 1
+	settings.EpaySignType = operation_setting.EpaySignTypeMD5
+	operation_setting.EpayKey = "test-key"
+	request := func(handler gin.HandlerFunc, route, payload string) map[string]string {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Set("id", user.Id)
+		ctx.Request = httptest.NewRequest(http.MethodPost, route, strings.NewReader(payload))
+		handler(ctx)
+		var result map[string]string
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+		return result
+	}
+	quote := request(RequestAmount, "/api/user/amount", `{"amount":5}`)
+	assert.Equal(t, "5.48", quote["data"])
+	assert.Equal(t, "7.50", quote["original_amount"])
+	for _, quoted := range []string{"5.47", "5.49", ""} {
+		result := request(RequestEpay, "/api/user/pay", `{"amount":5,"payment_method":"alipay","expected_money":"`+quoted+`"}`)
+		assert.Equal(t, "error", result["message"])
+		assert.Equal(t, "The payment amount changed. Review the new price and confirm again.", result["message_key"])
+	}
+	var orders int64
+	require.NoError(t, db.Model(&model.TopUp{}).Count(&orders).Error)
+	require.Zero(t, orders)
+	for _, tradeNo := range []string{"EPAYDIRECT", "EPAYMANUAL"} {
+		require.NoError(t, db.Create(&model.TopUp{
+			UserId: user.Id, Amount: 5, Money: paid, TradeNo: tradeNo, PaymentMethod: "alipay",
+			PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusPending,
+		}).Error)
+		if tradeNo == "EPAYMANUAL" {
+			require.NoError(t, model.ManualCompleteTopUp(tradeNo, "127.0.0.1", common.NewRequestId()))
+		} else {
+			_, err := model.RechargeEpay(tradeNo, "alipay", "127.0.0.1")
+			require.NoError(t, err)
+		}
+	}
+	var logs []model.Log
+	require.NoError(t, model.LOG_DB.Where("user_id = ? AND type = ?", user.Id, model.LogTypeTopup).Find(&logs).Error)
+	require.Len(t, logs, 2)
+	for _, log := range logs {
+		assert.Contains(t, log.Content, "5.48")
+	}
 }
 
 // fakeStripeAPI stands in for the Stripe API: it serves Checkout Session retrievals from sessions,
@@ -801,9 +924,11 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 	require.NoError(t, db.Create(&payer).Error)
 	fullWallet := model.User{Username: "stripe-full", Status: common.UserStatusEnabled, AffCode: "stripe-full-aff", Quota: common.MaxWalletQuota}
 	require.NoError(t, db.Create(&fullWallet).Error)
-	plan := model.SubscriptionPlan{Title: "Stripe plan", PriceAmount: 20, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, StripePriceId: "price_plan", TotalAmount: 1000}
+	plan := model.SubscriptionPlan{Title: "Stripe plan", PriceAmount: 20, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, StripePriceId: "price_previous", TotalAmount: 1000}
 	require.NoError(t, db.Create(&plan).Error)
-	model.InvalidateSubscriptionPlanCache(plan.Id)
+	// This node last saw the old Stripe price before another node updated the plan and took the order.
+	cacheSubscriptionPlan(t, plan.Id)
+	require.NoError(t, db.Model(&plan).Update("stripe_price_id", "price_plan").Error)
 	now := time.Now().Unix()
 	for _, order := range []model.TopUp{
 		{UserId: payer.Id, Amount: 10, Money: 10, TradeNo: "ref_paid", PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending, CreateTime: now},
@@ -1227,9 +1352,11 @@ func TestCreemWebhookCreditsOnlyCheckoutsThatBuyTheOrder(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.SubscriptionPlan{}, &model.UserSubscription{}))
 	payer := model.User{Username: "creem-payer", Status: common.UserStatusEnabled, AffCode: "creem-payer-aff"}
 	require.NoError(t, db.Create(&payer).Error)
-	plan := model.SubscriptionPlan{Title: "Creem plan", PriceAmount: 20, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, CreemProductId: "prod_plan", TotalAmount: 1000}
+	plan := model.SubscriptionPlan{Title: "Creem plan", PriceAmount: 20, Currency: "USD", DurationUnit: "month", DurationValue: 1, Enabled: true, CreemProductId: "prod_small", TotalAmount: 1000}
 	require.NoError(t, db.Create(&plan).Error)
-	model.InvalidateSubscriptionPlanCache(plan.Id)
+	// A stale product in the local cache cannot settle a new order for a different product.
+	cacheSubscriptionPlan(t, plan.Id)
+	require.NoError(t, db.Model(&plan).Update("creem_product_id", "prod_plan").Error)
 	now := time.Now().Unix()
 	for _, tradeNo := range []string{"ref_creem", "ref_old", "ref_rotated", "ref_repriced"} {
 		money := 100.0

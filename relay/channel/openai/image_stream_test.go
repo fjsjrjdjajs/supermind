@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
@@ -210,6 +211,38 @@ func TestOpenaiImageStreamHandlerForwardsSSEAndUsage(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `data: [DONE]`)
 	require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	require.Equal(t, 3.0, float64(billedImageCount(info)), "streams without completed events keep the requested count")
+}
+
+func TestOpenaiImageStreamMalformedEvent(t *testing.T) {
+	const broken = "data: {\"type\":\n\n"
+	const complete = `data: {"type":"image_generation.completed","b64_json":"image-data","usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}` + "\n\n"
+	const providerError = `data: {"type":"error","code":"provider_error","message":"provider failed"}` + "\n\n"
+	const done = "data: [DONE]\n\n"
+	for _, tc := range []struct {
+		name, tail, code string
+	}{
+		{"before done", broken + done, "stream_interrupted"},
+		{"provider failure then EOF", providerError, "provider_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder, resp, info := newImageTestContext(t, broken+complete+tc.tail, "text/event-stream", true)
+			requestImages(info, 3)
+			usage, err := OpenaiImageStreamHandler(c, info, resp)
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 7, usage.TotalTokens)
+			assert.Equal(t, 1, billedImageCount(info))
+			output := recorder.Body.String()
+			assert.Contains(t, output, complete)
+			assert.NotContains(t, output, broken)
+			assert.Equal(t, 1, strings.Count(output, "event: error\n"))
+			assert.Equal(t, 1, strings.Count(output, tc.code))
+			assert.Equal(t, strings.HasSuffix(tc.tail, done), strings.HasSuffix(output, done))
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			assert.True(t, status.ResponseFailed())
+		})
+	}
 }
 
 func TestOpenaiImageStreamHandlerUsesCompletedEventCount(t *testing.T) {

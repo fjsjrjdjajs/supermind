@@ -48,6 +48,7 @@ export const subscriptionPlanSchema = z.object({
 export type SubscriptionPlan = z.infer<typeof subscriptionPlanSchema>
 
 export interface PlanRecord {
+  epay_money?: string
   plan: SubscriptionPlan
 }
 
@@ -89,11 +90,14 @@ export interface PlanPayload {
 }
 
 export interface SubscriptionPayRequest {
+  expected_price: number
+  expected_money?: string
   plan_id: number
   payment_method?: string
 }
 
 export interface SubscriptionPayResponse {
+  code?: string
   success: boolean
   message?: string
   data?: {

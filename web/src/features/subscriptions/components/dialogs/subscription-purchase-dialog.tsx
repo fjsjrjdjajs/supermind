@@ -30,6 +30,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Separator } from '@/components/ui/separator'
+import { formatCurrency } from '@/features/wallet/lib/format'
+import { subscriptionBalanceCost } from '@/features/wallet/lib/payment'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuota } from '@/lib/format'
@@ -44,7 +46,7 @@ import {
   paySubscriptionBalance,
 } from '../../api'
 import { formatDuration, formatResetPeriod } from '../../lib'
-import type { PlanRecord } from '../../types'
+import type { PlanRecord, SubscriptionPayResponse } from '../../types'
 
 interface PaymentMethod {
   type: string
@@ -63,6 +65,7 @@ interface Props {
   purchaseLimit?: number
   purchaseCount?: number
   userQuota?: number
+  onPlanChanged?: () => void
   onPurchaseSuccess?: () => void | Promise<void>
 }
 
@@ -97,27 +100,37 @@ export function SubscriptionPurchaseDialog(props: Props) {
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
       : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
-  const balanceCost = Math.max(
-    0,
-    Math.ceil(Number(plan.price_amount || 0) * quotaPerUnit)
-  )
+  const balanceCost = subscriptionBalanceCost(plan.price_amount, quotaPerUnit)
   const userQuota = Math.max(0, Number(props.userQuota || 0))
   const allowBalancePay = plan.allow_balance_pay !== false
-  const insufficientBalance = userQuota < balanceCost
+  const insufficientBalance = balanceCost === null || userQuota < balanceCost
   const limitReached =
     (props.purchaseLimit || 0) > 0 &&
     (props.purchaseCount || 0) >= (props.purchaseLimit || 0)
 
+  // A fast response can clear paying while the closing dialog is still mounted.
+  const paymentDisabled = !props.open || paying || limitReached
+
+  const quote = { plan_id: plan.id, expected_price: plan.price_amount }
+  const epayMoney = props.plan?.epay_money
+  const handlePaymentFailure = (res: SubscriptionPayResponse) => {
+    handleServerError(res, t('Payment request failed'))
+    if (res.code === 'PRICE_CHANGED' || res.code === 'PLAN_DISABLED') {
+      props.onOpenChange(false)
+      props.onPlanChanged?.()
+    }
+  }
+
   const handlePayStripe = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionStripe({ plan_id: plan.id })
+      const res = await paySubscriptionStripe(quote)
       if (res.message === 'success' && res.data?.pay_link) {
         window.open(res.data.pay_link, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
       } else {
-        handleServerError(res, t('Payment request failed'))
+        handlePaymentFailure(res)
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
@@ -129,13 +142,13 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const handlePayCreem = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionCreem({ plan_id: plan.id })
+      const res = await paySubscriptionCreem(quote)
       if (res.message === 'success' && res.data?.checkout_url) {
         window.open(res.data.checkout_url, '_blank')
         toast.success(t('Payment page opened'))
         props.onOpenChange(false)
       } else {
-        handleServerError(res, t('Payment request failed'))
+        handlePaymentFailure(res)
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
@@ -149,12 +162,13 @@ export function SubscriptionPurchaseDialog(props: Props) {
   const handlePayWaffoPancake = async () => {
     setPaying(true)
     try {
-      const res = await paySubscriptionWaffoPancake({ plan_id: plan.id })
+      const res = await paySubscriptionWaffoPancake(quote)
       if (res.message === 'success' && res.data?.checkout_url) {
         toast.success(t('Redirecting to payment page...'))
         window.location.href = res.data.checkout_url
+        props.onOpenChange(false)
       } else {
-        handleServerError(res, t('Payment request failed'))
+        handlePaymentFailure(res)
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
@@ -175,7 +189,8 @@ export function SubscriptionPurchaseDialog(props: Props) {
     setPaying(true)
     try {
       const res = await paySubscriptionEpay({
-        plan_id: plan.id,
+        ...quote,
+        expected_money: epayMoney,
         payment_method: selectedEpayMethod,
       })
       if (res.message === 'success' && res.url) {
@@ -198,7 +213,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
         toast.success(t('Payment initiated'))
         props.onOpenChange(false)
       } else {
-        handleServerError(res, t('Payment request failed'))
+        handlePaymentFailure(res)
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
@@ -214,13 +229,13 @@ export function SubscriptionPurchaseDialog(props: Props) {
     }
     setPaying(true)
     try {
-      const res = await paySubscriptionBalance({ plan_id: plan.id })
+      const res = await paySubscriptionBalance(quote)
       if (res.success) {
         toast.success(t('Subscription purchased successfully'))
         void props.onPurchaseSuccess?.()
         props.onOpenChange(false)
       } else {
-        handleServerError(res, t('Payment request failed'))
+        handlePaymentFailure(res)
       }
     } catch (error) {
       handleServerError(error, t('Payment request failed'))
@@ -311,7 +326,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
             <span className='text-muted-foreground'>
               {t('Charged from balance')}
             </span>
-            <span>{formatQuota(balanceCost)}</span>
+            <span>{balanceCost === null ? '—' : formatQuota(balanceCost)}</span>
           </div>
           <div className='flex items-center justify-between gap-2 text-xs'>
             <span className='text-muted-foreground'>{t('Available')}</span>
@@ -334,7 +349,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
             variant='outline'
             onClick={handlePayBalance}
             disabled={
-              paying || limitReached || !allowBalancePay || insufficientBalance
+              paymentDisabled || !allowBalancePay || insufficientBalance
             }
           >
             {t('Pay with Balance')}
@@ -353,7 +368,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayStripe}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Stripe
                   </Button>
@@ -363,7 +378,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayCreem}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Creem
                   </Button>
@@ -373,7 +388,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     variant='outline'
                     className='flex-1'
                     onClick={handlePayWaffoPancake}
-                    disabled={paying || limitReached}
+                    disabled={paymentDisabled}
                   >
                     Waffo Pancake
                   </Button>
@@ -389,14 +404,18 @@ export function SubscriptionPurchaseDialog(props: Props) {
                   }))}
                   value={selectedEpayMethod}
                   onValueChange={(v) => v !== null && setSelectedEpayMethod(v)}
-                  disabled={limitReached}
+                  disabled={paymentDisabled}
                   className='flex-1'
                 />
                 <Button
                   onClick={handlePayEpay}
-                  disabled={paying || !selectedEpayMethod || limitReached}
+                  disabled={
+                    paymentDisabled || !selectedEpayMethod || !epayMoney
+                  }
                 >
-                  {t('Pay')}
+                  {epayMoney
+                    ? t('Pay {{amount}}', { amount: formatCurrency(epayMoney) })
+                    : t('Pay')}
                 </Button>
               </div>
             )}

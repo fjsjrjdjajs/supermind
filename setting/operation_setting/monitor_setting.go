@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/setting/config"
 )
 
@@ -34,32 +35,36 @@ var monitorSetting = MonitorSetting{
 }
 
 func init() {
-	// Register with the global configuration manager.
+	// Export the same startup defaults as the channel test scheduler sees.
+	monitorSetting = *GetMonitorSetting()
 	config.GlobalConfig.Register("monitor_setting", &monitorSetting)
 }
 
 func GetMonitorSetting() *MonitorSetting {
+	common.OptionMapRWMutex.RLock()
+	settings := monitorSetting
+	common.OptionMapRWMutex.RUnlock()
 	if os.Getenv("CHANNEL_TEST_FREQUENCY") != "" {
 		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_TEST_FREQUENCY"))
 		if err == nil && frequency > 0 {
-			monitorSetting.AutoTestChannelEnabled = true
-			monitorSetting.AutoTestChannelMinutes = float64(frequency)
-			monitorSetting.ChannelTestMode = ChannelTestModeScheduledAll
+			settings.AutoTestChannelEnabled = true
+			settings.AutoTestChannelMinutes = float64(frequency)
+			settings.ChannelTestMode = ChannelTestModeScheduledAll
 		}
 	}
 	if enabled, ok := os.LookupEnv("CHANNEL_TEST_ENABLED"); ok {
 		parsed, err := strconv.ParseBool(enabled)
 		if err == nil {
-			monitorSetting.AutoTestChannelEnabled = parsed
+			settings.AutoTestChannelEnabled = parsed
 		}
 	}
-	switch monitorSetting.ChannelTestMode {
+	switch settings.ChannelTestMode {
 	case ChannelTestModeAutoBanOnly, ChannelTestModePassiveRecovery:
 	default:
-		monitorSetting.ChannelTestMode = ChannelTestModeScheduledAll
+		settings.ChannelTestMode = ChannelTestModeScheduledAll
 	}
-	monitorSetting.ChannelTestConcurrency = NormalizeChannelTestConcurrency(monitorSetting.ChannelTestConcurrency)
-	return &monitorSetting
+	settings.ChannelTestConcurrency = NormalizeChannelTestConcurrency(settings.ChannelTestConcurrency)
+	return &settings
 }
 
 func NormalizeChannelTestConcurrency(concurrency int) int {

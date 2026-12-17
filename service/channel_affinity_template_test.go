@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,17 +239,11 @@ func TestGetPreferredChannelByAffinity_RequestHeaderKeySource(t *testing.T) {
 		_, _ = cache.DeleteMany([]string{cacheKeySuffix})
 	})
 
-	setting := operation_setting.GetChannelAffinitySetting()
-	originalRules := setting.Rules
-	setting.Rules = append([]operation_setting.ChannelAffinityRule{rule}, originalRules...)
-	t.Cleanup(func() {
-		setting.Rules = originalRules
-	})
-
 	rec := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(rec)
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	ctx.Request.Header.Set("X-Affinity-Key", affinityValue)
+	RequestPolicy(ctx).Affinity.Rules = []operation_setting.ChannelAffinityRule{rule}
 
 	channelID, found := GetPreferredChannelByAffinity(ctx, "gpt-5", "default")
 	require.True(t, found)
@@ -259,6 +254,80 @@ func TestGetPreferredChannelByAffinity_RequestHeaderKeySource(t *testing.T) {
 	require.Equal(t, "request_header", meta.KeySourceType)
 	require.Equal(t, "X-Affinity-Key", meta.KeySourceKey)
 	require.Equal(t, buildChannelAffinityKeyHint(affinityValue), meta.KeyHint)
+}
+
+func useRequestPolicyOptions(t *testing.T, options map[string]string) {
+	t.Helper()
+	previousOptions := common.OptionMap
+	previous := model.CurrentRequestPolicy()
+	common.OptionMap = maps.Clone(previous.Options)
+	restore := map[string]string{}
+	for key := range options {
+		restore[key] = previous.Options[key]
+	}
+	t.Cleanup(func() {
+		assert.NoError(t, model.UpdateRequestPolicyOptions(restore))
+		common.OptionMap = previousOptions
+	})
+	require.NoError(t, model.UpdateRequestPolicyOptions(options))
+}
+
+func TestChannelAffinityDuringOptionReload(t *testing.T) {
+	db := useNodeSync(t)
+	require.NoError(t, db.Create(&model.Channel{Id: 7, Name: "disabled", Key: "test", Status: common.ChannelStatusAutoDisabled}).Error)
+	useRequestPolicyOptions(t, map[string]string{
+		"channel_affinity_setting.enabled":                  "true",
+		"channel_affinity_setting.session_mode":             "strict",
+		"channel_affinity_setting.default_ttl_seconds":      "41",
+		"channel_affinity_setting.switch_on_success":        "false",
+		"channel_affinity_setting.keep_on_channel_disabled": "true",
+		"channel_affinity_setting.rules":                    `[{"name":"reload","model_regex":["^test-model$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"session_mode":"inherit","include_rule_name":true}]`,
+	})
+	newRequest := func() *gin.Context {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", t.Name())
+		return ctx
+	}
+
+	// A full sync rewrites even unchanged rules while requests are in flight.
+	first := newRequest()
+	t.Cleanup(func() { ClearCurrentChannelAffinityCache(first) })
+	reloaded := make(chan error)
+	go func() { reloaded <- model.LoadOptionsFromDatabase() }()
+	stats := GetChannelAffinityCacheStats()
+	_, found := GetPreferredChannelByAffinity(first, "test-model", "default")
+	require.NoError(t, <-reloaded)
+	require.False(t, found)
+	assert.Contains(t, stats.ByRuleName, "reload")
+	assert.True(t, ShouldSkipRetryAfterChannelAffinityFailure(first))
+
+	require.NoError(t, model.UpdateOptionsBulk(map[string]string{
+		"channel_affinity_setting.session_mode":             "prefer",
+		"channel_affinity_setting.default_ttl_seconds":      "73",
+		"channel_affinity_setting.switch_on_success":        "true",
+		"channel_affinity_setting.keep_on_channel_disabled": "false",
+	}))
+	first.Set("channel_id", 9)
+	RecordChannelAffinity(first, 7)
+	// The first request still has a strict binding and must retain it even
+	// when the selected channel is unavailable.
+	_, _, selectionErr := SelectChannelForRequest(first, "test-model", &RetryParam{Ctx: first, TokenGroup: "default", ModelName: "test-model"})
+	require.NotNil(t, selectionErr)
+	assert.Equal(t, "strict_session_binding_unavailable", selectionErr.Message)
+	for _, tc := range []struct {
+		ctx    *gin.Context
+		strict bool
+		ttl    int64
+	}{{first, true, 41}, {newRequest(), false, 73}} {
+		channelID, found := GetPreferredChannelByAffinity(tc.ctx, "test-model", "default")
+		require.True(t, found)
+		assert.Equal(t, 7, channelID, "the original request keeps its switch-on-success setting")
+		assert.Equal(t, tc.strict, ShouldSkipRetryAfterChannelAffinityFailure(tc.ctx))
+		meta, ok := GetChannelAffinityStatsContext(tc.ctx)
+		require.True(t, ok)
+		assert.Equal(t, tc.ttl, meta.TTLSeconds)
+	}
 }
 
 func TestClearCurrentChannelAffinityCache(t *testing.T) {
@@ -291,8 +360,7 @@ func TestClearCurrentChannelAffinityCache(t *testing.T) {
 func TestChannelAffinityHitCodexTemplatePassHeadersEffective(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	setting := operation_setting.GetChannelAffinitySetting()
-	require.NotNil(t, setting)
+	setting := model.CurrentChannelRoutingPolicy().Affinity
 
 	var codexRule *operation_setting.ChannelAffinityRule
 	for i := range setting.Rules {
@@ -401,9 +469,6 @@ func TestMidjourneyPolicyAcceptance(t *testing.T) {
 }
 
 func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
-	setting := operation_setting.GetChannelAffinitySetting()
-	previous := *setting
-	t.Cleanup(func() { *setting = previous })
 	for _, globalMode := range []string{"", "off", "prefer", "strict"} {
 		for _, tc := range []struct {
 			name, mode, expected string
@@ -435,7 +500,6 @@ func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
 				require.NoError(t, err)
 				snapshot, err := model.BuildRequestPolicy(map[string]string{"RetryTimes": "2", "channel_affinity_setting.enabled": "true", "channel_affinity_setting.session_mode": globalMode, "channel_affinity_setting.rules": string(encoded)})
 				require.NoError(t, err)
-				*setting = snapshot.Affinity
 				key := t.Name()
 				cacheKey := buildChannelAffinityCacheKeySuffix(rule, "test-model", "default", key)
 				cache := getChannelAffinityCache()
@@ -445,6 +509,7 @@ func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
 				ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 				ctx.Request.Header.Set("X-Session", key)
 				state := RequestPolicy(ctx)
+				state.ChannelRoutingPolicy = snapshot.ChannelRoutingPolicy
 				channelID, found := GetPreferredChannelByAffinity(ctx, "test-model", "default")
 				assert.Equal(t, expected != "off", found)
 				if found {

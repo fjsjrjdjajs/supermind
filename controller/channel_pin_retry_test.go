@@ -133,14 +133,9 @@ func TestChannelAffinityRetryPriorities(t *testing.T) {
 				}
 			}
 			db := modelManagementDB(t, dialect.kind, dsn)
-			previousRetryTimes := common.RetryTimes
 			previousGroups := setting.UserUsableGroups2JSONString()
 			previousMaxGroups := setting.GetMaxTokenAutoGroups()
-			affinity := operation_setting.GetChannelAffinitySetting()
-			previousAffinity := *affinity
 			t.Cleanup(func() {
-				common.RetryTimes = previousRetryTimes
-				*affinity = previousAffinity
 				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(previousGroups))
 				require.NoError(t, setting.UpdateMaxTokenAutoGroups(fmt.Sprint(previousMaxGroups)))
 			})
@@ -183,15 +178,16 @@ func TestChannelAffinityRetryPriorities(t *testing.T) {
 					{name: "skip empty group", mode: "prefer", binding: 27, retries: 1, autoGroups: []string{"empty", "default"}, want: []int{27, 24, 27}},
 				} {
 					t.Run(fmt.Sprintf("cache=%t/%s", cached, tc.name), func(t *testing.T) {
-						common.RetryTimes = tc.retries
-						*affinity = operation_setting.ChannelAffinitySetting{
+						ctx := newPinRetryContext()
+						policy := service.RequestPolicy(ctx)
+						policy.RetryTimes = tc.retries
+						policy.Affinity = operation_setting.ChannelAffinitySetting{
 							Enabled: true, DefaultTTLSeconds: 60, MaxEntries: 100,
 							Rules: []operation_setting.ChannelAffinityRule{{
 								Name: t.Name(), ModelRegex: []string{"^" + modelName + "$"}, SessionMode: tc.mode,
 								KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Session"}},
 							}},
 						}
-						ctx := newPinRetryContext()
 						ctx.Request.Header.Set("X-Session", t.Name())
 						group := "default"
 						common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
@@ -213,7 +209,7 @@ func TestChannelAffinityRetryPriorities(t *testing.T) {
 						retry := &service.RetryParam{Ctx: ctx, TokenGroup: group, ModelName: modelName}
 						upstreamErr := types.NewOpenAIError(errors.New("upstream failure"), types.ErrorCodeBadResponseStatusCode, http.StatusInternalServerError)
 						var attempts []int
-						for ; retry.GetRetry() <= common.RetryTimes; retry.IncreaseRetry() {
+						for ; retry.GetRetry() <= policy.RetryTimes; retry.IncreaseRetry() {
 							if len(attempts) > 0 {
 								var err error
 								channel, _, err = service.CacheGetRandomSatisfiedChannel(retry)
@@ -225,7 +221,7 @@ func TestChannelAffinityRetryPriorities(t *testing.T) {
 							service.AppendUsedChannel(ctx, channel.Id)
 							attempts = append(attempts, channel.Id)
 							require.LessOrEqual(t, len(attempts), len(tc.want), "retry budget must not increase")
-							if service.DecideRelayRetry(ctx, upstreamErr, common.RetryTimes-retry.GetRetry()).Action != "retry" {
+							if service.DecideRelayRetry(ctx, upstreamErr, policy.RetryTimes-retry.GetRetry()).Action != "retry" {
 								break
 							}
 						}
@@ -267,9 +263,6 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Create(&channels[i]).Error)
 				require.NoError(t, channels[i].AddAbilities(db))
 			}
-			affinity := operation_setting.GetChannelAffinitySetting()
-			previousAffinity := *affinity
-			t.Cleanup(func() { *affinity = previousAffinity })
 			for _, cached := range []bool{false, true} {
 				for _, keep := range []bool{false, true} {
 					for _, tc := range []struct {
@@ -291,8 +284,8 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 								"channel_affinity_setting.rules":                    fmt.Sprintf(`[{"name":"session","model_regex":[".*"],"key_sources":[{"type":"request_header","key":"X-Session"}],"session_mode":%q}]`, tc.ruleMode),
 							})
 							require.NoError(t, err)
-							*affinity = snapshot.Affinity
 							seed := newPinRetryContext()
+							service.RequestPolicy(seed).ChannelRoutingPolicy = snapshot.ChannelRoutingPolicy
 							seed.Request.Header.Set("X-Session", t.Name())
 							_, found := service.GetPreferredChannelByAffinity(seed, "policy-test", "default")
 							require.False(t, found)
@@ -304,6 +297,7 @@ func TestRequestPolicyRoutingDatabaseMatrix(t *testing.T) {
 							require.Equal(t, 1, bound)
 
 							request := newPinRetryContext()
+							service.RequestPolicy(request).ChannelRoutingPolicy = snapshot.ChannelRoutingPolicy
 							request.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"policy-test"}`))
 							request.Request.Header.Set("Content-Type", "application/json")
 							request.Request.Header.Set("X-Session", t.Name())

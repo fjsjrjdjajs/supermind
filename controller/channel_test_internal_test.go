@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -364,6 +365,44 @@ func TestSelectChannelsForAutomaticTestAutoBanOnlyUsesEligibleChannels(t *testin
 	require.Len(t, selected, 2)
 	require.Equal(t, 1, selected[0].Id)
 	require.Equal(t, 3, selected[1].Id)
+}
+
+func TestChannelHealthSettingsDuringOptionReload(t *testing.T) {
+	t.Setenv("CHANNEL_TEST_FREQUENCY", "")
+	t.Setenv("CHANNEL_TEST_ENABLED", "")
+	db := modelManagementDB(t, "sqlite", "")
+	previous := model.CurrentRequestPolicy().Options
+	maps.Copy(common.OptionMap, previous)
+	options := []model.Option{
+		{Key: "AutomaticEnableChannelEnabled", Value: "true"},
+		{Key: "ChannelDisableThreshold", Value: "0.25"},
+		{Key: "monitor_setting.channel_test_mode", Value: "scheduled_all"},
+		{Key: operation_setting.ChannelTestConcurrencyOptionKey, Value: "2"},
+	}
+	t.Cleanup(func() {
+		for _, option := range options {
+			option.Value = previous[option.Key]
+			assert.NoError(t, db.Save(&option).Error)
+		}
+		assert.NoError(t, model.LoadOptionsFromDatabase())
+	})
+	require.NoError(t, db.Create(&options).Error)
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	running := operation_setting.GetMonitorSetting()
+	require.NoError(t, db.Save(&model.Option{Key: operation_setting.ChannelTestConcurrencyOptionKey, Value: "7"}).Error)
+
+	reloaded := make(chan error)
+	go func() { reloaded <- model.LoadOptionsFromDatabase() }()
+	enabled := service.ShouldEnableChannel(nil, common.ChannelStatusAutoDisabled)
+	monitor := operation_setting.GetMonitorSetting()
+	channels := []*model.Channel{{Status: common.ChannelStatusManuallyDisabled}}
+	summary := performChannelTests(t.Context(), channels, 1, true, monitor.ChannelTestConcurrency, nil)
+	require.NoError(t, <-reloaded)
+
+	assert.True(t, enabled)
+	assert.Empty(t, summary, "manually disabled channels remain untouched")
+	assert.Equal(t, 2, running.ChannelTestConcurrency)
+	assert.Equal(t, 7, operation_setting.GetMonitorSetting().ChannelTestConcurrency)
 }
 
 func TestRunChannelTestWorkersHonorsConfiguredConcurrency(t *testing.T) {

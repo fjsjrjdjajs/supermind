@@ -45,7 +45,7 @@ export function updateAssistantMessageWithError(
 }
 
 /**
- * Update the message with this key, preserving the array when absent.
+ * Keep the original history when a late update no longer applies.
  */
 export function updateMessageByKey(
   messages: Message[],
@@ -55,8 +55,11 @@ export function updateMessageByKey(
   const index = messages.findIndex((message) => message.key === key)
   if (index === -1) return messages
 
+  const message = updater(messages[index])
+  if (message === messages[index]) return messages
+
   const updated = [...messages]
-  updated[index] = updater(messages[index])
+  updated[index] = message
   return updated
 }
 

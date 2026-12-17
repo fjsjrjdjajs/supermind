@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -45,6 +45,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 interface PlaygroundInputProps {
   config: PlaygroundConfig
   onSubmit: (text: string, images: string[]) => void
+  onDraftChange?: (hasDraft: boolean) => void
   onStop?: () => void
   disabled?: boolean
   isGenerating?: boolean
@@ -78,6 +79,7 @@ interface PlaygroundInputProps {
 export function PlaygroundInput({
   config,
   onSubmit,
+  onDraftChange,
   onStop,
   disabled,
   isGenerating,
@@ -100,6 +102,11 @@ export function PlaygroundInput({
   const selectorDisabled =
     disabled || (modelsUnavailable && !hasModelsInOtherGroups)
   const [text, setText] = useState('')
+  const [hasAttachments, setHasAttachments] = useState(false)
+  const hasDraft = hasAttachments || text.trim() !== ''
+  useLayoutEffect(() => {
+    onDraftChange?.(hasDraft)
+  }, [hasDraft, onDraftChange])
   const textareaId = useId()
   // Enter submits the form even while the Send button is disabled.
   const hasModel = isModelAvailable(models, modelValue, isModelLoading)
@@ -129,6 +136,7 @@ export function PlaygroundInput({
         groupClassName='bg-card overflow-hidden rounded-lg'
         maxFileSize={MAX_IMAGE_BYTES}
         maxFiles={MAX_IMAGES}
+        onAttachmentsChange={setHasAttachments}
         multiple
         onError={(error) => toast.error(error.message)}
         onSubmit={handleSubmit}

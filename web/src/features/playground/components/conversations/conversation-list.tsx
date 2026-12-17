@@ -51,6 +51,7 @@ export interface ConversationListProps {
   activeId: number | null
   /** While an answer arrives, the chat stays on its conversation. */
   disabled?: boolean
+  deleteDisabled?: boolean
   onSelect: (id: number) => void
   onNew: () => void
   onDelete: (id: number) => void
@@ -161,7 +162,7 @@ export function ConversationList(props: ConversationListProps) {
                   variant='ghost'
                   size='icon-xs'
                   aria-label={t('Delete conversation: {{title}}', { title })}
-                  disabled={props.disabled && active}
+                  disabled={props.deleteDisabled || (props.disabled && active)}
                   onClick={() => setPendingDelete(conversation)}
                   className='text-muted-foreground hover:text-destructive absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100'
                 >
@@ -207,6 +208,10 @@ export function ConversationList(props: ConversationListProps) {
 
       <ConfirmDialog
         destructive
+        disabled={
+          props.deleteDisabled ||
+          (props.disabled && pendingDelete?.id === props.activeId)
+        }
         open={pendingDelete !== null}
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null)

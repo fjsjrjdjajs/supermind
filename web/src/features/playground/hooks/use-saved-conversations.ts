@@ -77,8 +77,12 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
   const listKey = useMemo(() => savedConversationsQueryKey(userId), [userId])
 
   const [activeId, setActiveId] = useState<number | null>(null)
+  // A fresh composer belongs to an actual conversation switch. The first
+  // save assigns an id without switching, and two new chats both have no id.
+  const [composerKey, setComposerKey] = useState(0)
   const [issue, setIssue] = useState<SaveIssue | null>(null)
   const [isLoadingConversation, setIsLoadingConversation] = useState(true)
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const saverRef = useRef<ConversationSaver | null>(null)
   const loadRef = useRef(0)
@@ -169,6 +173,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
       })
       saverRef.current = saver
       stopArriving()
+      setComposerKey((key) => key + 1)
       setActiveId(activation.id)
       if (activation.remember !== false) {
         saveActiveConversationId(activation.id)
@@ -181,11 +186,15 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     [keepInList, stopArriving]
   )
 
-  const showNewConversation = useCallback(() => {
+  const cancelPendingLoad = useCallback(() => {
     loadRef.current++
+  }, [])
+
+  const showNewConversation = useCallback(() => {
+    cancelPendingLoad()
     setIsLoadingConversation(false)
     activate({ id: null, revision: 0, messages: [] })
-  }, [activate])
+  }, [activate, cancelPendingLoad])
 
   /**
    * Saves what the open conversation still has waiting before another opens.
@@ -210,8 +219,6 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     async (id: number, quietWhenMissing = false) => {
       const load = ++loadRef.current
       if (!(await leaveOpenConversation(load))) return
-      saverRef.current?.dispose()
-      saverRef.current = null
       setIsLoadingConversation(true)
       try {
         const conversation = await getSavedConversation(id)
@@ -228,8 +235,11 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
           void queryClient.invalidateQueries({ queryKey: listKey })
         }
         if (!(missing && quietWhenMissing)) handleServerError(error)
-        // Only a conversation that is gone stops opening on the next visit.
-        activate({ id: null, revision: 0, messages: [], remember: missing })
+        // A failed switch keeps the open conversation, its draft and saver.
+        // On initial load there is no previous conversation to return to.
+        if (!saverRef.current) {
+          activate({ id: null, revision: 0, messages: [], remember: missing })
+        }
       } finally {
         if (load === loadRef.current) setIsLoadingConversation(false)
       }
@@ -253,7 +263,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     const timer = window.setTimeout(() => {
       const legacy = takeLegacyMessages()
       if (legacy) {
-        loadRef.current++
+        cancelPendingLoad()
         setIsLoadingConversation(false)
         let saved = false
         const saver = activate({
@@ -284,6 +294,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     }, 0)
     return () => {
       window.clearTimeout(timer)
+      cancelPendingLoad()
       const saver = saverRef.current
       saverRef.current = null
       const arriving = arrivingRef.current
@@ -361,18 +372,29 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
 
   const deleteConversation = useCallback(
     async (id: number) => {
-      if (id === activeId) {
-        saverRef.current?.discard()
-        saverRef.current = null
-        showNewConversation()
-      }
+      const deleting = id === activeId ? saverRef.current : null
+      const load = deleting ? ++loadRef.current : null
+      setIsDeleting(true)
+      if (deleting) setIsLoadingConversation(true)
       try {
         await deleteSavedConversation(id)
       } catch (error) {
         if (getServerErrorStatus(error) !== 404) {
+          if (load === loadRef.current) setIsLoadingConversation(false)
           handleServerError(error)
           return
         }
+      } finally {
+        setIsDeleting(false)
+      }
+      if (
+        deleting &&
+        load === loadRef.current &&
+        deleting === saverRef.current
+      ) {
+        deleting.discard()
+        saverRef.current = null
+        showNewConversation()
       }
       queryClient.setQueryData<SavedConversation[]>(listKey, (list) =>
         list?.filter((conversation) => conversation.id !== id)
@@ -383,9 +405,11 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
 
   return {
     conversationsQuery,
+    composerKey,
     activeId,
     issue,
     isLoadingConversation,
+    isDeleting,
     scheduleSave,
     openConversation: (id: number) => openConversation(id),
     startNewConversation,

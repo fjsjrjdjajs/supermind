@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -99,6 +100,8 @@ func GetModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	// Hash only persisted metadata, before adding live channel details.
+	m.RecordVersion = model.MetadataRecordVersion(&m, nil, nil)
 	if err := enrichModels([]*model.Model{&m}); err != nil {
 		common.ApiError(c, err)
 		return
@@ -138,20 +141,12 @@ func CreateModelMeta(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	// Check for a name conflict.
-	if dup, err := model.IsModelNameDuplicated(0, m.ModelName); err != nil {
-		common.ApiError(c, err)
-		return
-	} else if dup {
-		common.ApiErrorT(c, "Model name already exists")
-		return
-	}
-
 	if err := m.Insert(); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	model.RefreshPricing()
+	m.RecordVersion = model.MetadataRecordVersion(&m, nil, nil)
 	m.HasMetadata = m.Id > 0
 	common.ApiSuccess(c, &m)
 }
@@ -171,16 +166,19 @@ func UpdateModelMeta(c *gin.Context) {
 	}
 
 	if statusOnly {
+		m.RecordVersion = ""
 		if m.Status != 0 && m.Status != 1 {
 			common.ApiErrorMsg(c, "invalid catalog visibility")
 			return
 		}
-		// Update only the status to avoid clearing unrelated fields.
-		if err := model.DB.Model(&model.Model{}).Where("id = ?", m.Id).Update("status", m.Status).Error; err != nil {
+		if err := m.SetVisibility(); err != nil {
+			if errors.Is(err, model.ErrModelConflict) {
+				common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("Model not found"), gin.H{"code": "MODEL_CONFLICT"})
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}
-		model.BumpSyncTopic(model.SyncTopicModels)
 	} else {
 		name, err := common.NormalizeCatalogName(m.ModelName)
 		if err != nil {
@@ -192,19 +190,15 @@ func UpdateModelMeta(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		// Check for a name conflict.
-		if dup, err := model.IsModelNameDuplicated(m.Id, m.ModelName); err != nil {
-			common.ApiError(c, err)
-			return
-		} else if dup {
-			common.ApiErrorT(c, "Model name already exists")
-			return
-		}
-
 		if err := m.Update(); err != nil {
+			if errors.Is(err, model.ErrModelConflict) {
+				common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("This model was changed in another session. Reopen the form and try again."), gin.H{"code": "MODEL_CONFLICT"})
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}
+		m.RecordVersion = model.MetadataRecordVersion(&m, nil, nil)
 	}
 	model.RefreshPricing()
 	m.HasMetadata = m.Id > 0

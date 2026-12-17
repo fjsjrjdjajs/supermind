@@ -56,7 +56,7 @@ func insertSubscriptionOrderForPaymentGuardTest(t *testing.T, tradeNo string, us
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.NoError(t, order.Insert())
+	require.NoError(t, DB.Create(order).Error)
 }
 
 func insertTopUpForPaymentGuardTest(t *testing.T, tradeNo string, userID int, paymentProvider string) {
@@ -553,7 +553,7 @@ func TestPurchaseSubscriptionWithBalanceReadsThePlanFromTheDatabase(t *testing.T
 	require.NoError(t, err)
 	require.True(t, stale.Enabled, "the fixture needs a stale cached plan")
 
-	err = PurchaseSubscriptionWithBalance(301, plan.Id)
+	err = PurchaseSubscriptionWithBalance(301, plan.Id, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not enabled")
 	var count int64

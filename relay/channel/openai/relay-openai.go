@@ -102,8 +102,6 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	return helper.ObjectData(c, lastStreamResponse)
 }
 
-const interruptedStreamCode = "stream_interrupted"
-
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.SuperMindError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, common.LogText("invalid response or response body"))
@@ -122,6 +120,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var usage = &dto.Usage{}
 	var lastStreamData string
 	var secondLastStreamData string // Some compatible gateways send complete usage in the penultimate event.
+	var malformed, malformedTail bool
 	observations := chatStreamObservations{seen: make(map[string]struct{})}
 	if req, ok := info.Request.(*dto.GeneralOpenAIRequest); ok && req != nil && req.N != nil && *req.N > 1 && info.RelayFormat == types.RelayFormatOpenAI {
 		observations.expected = *req.N
@@ -129,39 +128,57 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		// Only valid events can displace the buffered content and usage.
+		malformedTail = info.RelayFormat == types.RelayFormatOpenAI && !validStreamEvent(data, sr)
+		if malformedTail {
+			malformed = true
+			return
+		}
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog(common.LogText("error handling stream format: %s", err.Error()))
 				sr.Error(err)
 			}
+			secondLastStreamData = lastStreamData
 		}
-		if len(data) > 0 {
-			if lastStreamData != "" {
-				secondLastStreamData = lastStreamData
-			}
-
-			lastStreamData = data
-			observations.observeStreamChoices(info, data)
-			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
-				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
-				sr.Error(err)
-			}
+		lastStreamData = data
+		observations.observeStreamChoices(info, data)
+		if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
+			logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
+			sr.Error(err)
 		}
 	})
 
 	info.StreamStatus.RequireTerminal()
-	// Handle the final response.
-	shouldSendLastResp := true
-	invalidTail := false
-	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
-		&containStreamUsage, info, &shouldSendLastResp); err != nil {
-		logger.LogError(c, common.LogText("error handling last response: %s", err.Error()))
-		// A truncated final JSON line would break the client parser before
-		// it could read the error event. Keep valid provider extensions.
-		var raw common.RawMessage
-		if info.RelayFormat == types.RelayFormatOpenAI && common.UnmarshalJsonStr(lastStreamData, &raw) != nil {
-			shouldSendLastResp = false
-			invalidTail = lastStreamData != ""
+	usageFrame := lastStreamData
+	shouldSendLastResp := lastStreamData != ""
+	var last dto.ChatCompletionsStreamResponse
+	if shouldSendLastResp {
+		if err := common.UnmarshalJsonStr(lastStreamData, &last); err != nil {
+			logger.LogError(c, common.LogText("error handling last response: %s", err.Error()))
+			last = dto.ChatCompletionsStreamResponse{}
+			if malformedTail {
+				// Try just the usage envelope when unrelated metadata is incompatible.
+				secondLastStreamData = lastStreamData
+			}
+		} else {
+			responseId, createAt, model = last.Id, last.Created, last.Model
+			systemFingerprint = last.GetSystemFingerprint()
+		}
+	}
+
+	// After damage, a prompt-only snapshot is insufficient if we received output.
+	needOutput := malformed && responseTextBuilder.Len() > 0
+	if service.ValidUsage(last.Usage) {
+		usage = dto.MergeUsageNonZero(usage, last.Usage)
+		containStreamUsage = !needOutput || usage.CompletionTokens > 0
+		if info.RelayFormat == types.RelayFormatOpenAI && (!info.ShouldIncludeUsage || !containStreamUsage) {
+			// Filter only usage from a mixed event. Its tool calls and finish
+			// reason still belong to the client.
+			shouldSendLastResp = len(last.Choices) > 0
+			if shouldSendLastResp {
+				lastStreamData, _ = ojson.Delete(lastStreamData, "usage")
+			}
 		}
 	}
 
@@ -172,44 +189,45 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		outcome := info.StreamStatus.OutcomeSnapshot()
 		interrupted := outcome.Response == relaycommon.ResponseOutcomeUnknown &&
 			(outcome.EndReason == relaycommon.StreamEndReasonEOF || outcome.EndReason == relaycommon.StreamEndReasonScannerErr || outcome.EndReason == relaycommon.StreamEndReasonTimeout)
-		// Reformatting and usage filtering can remove the provider's error.
-		hiddenError := !observations.priorError && (invalidTail || (observations.lastError && !shouldSendLastResp))
-		if (interrupted || hiddenError) && outcome.EndReason != relaycommon.StreamEndReasonClientGone && c.Request.Context().Err() == nil {
-			info.StreamStatus.MarkFailed(interruptedStreamCode, string(types.ErrorTypeUpstreamError), http.StatusBadGateway)
+		// Don't replace an error the client already received. A provider
+		// error in a filtered final usage frame still needs a visible error.
+		hiddenError := !observations.priorError && observations.lastError && !shouldSendLastResp
+		if interrupted || hiddenError || (malformed && outcome.Response != relaycommon.ResponseOutcomeFailed) {
+			markStreamInterrupted(c, info)
 		}
 	}
 
 	// Some compatible gateways send cumulative usage in the penultimate event, then an empty final event.
 	// Use that snapshot only if the final event has no valid usage.
-	usageFrame := lastStreamData
 	if !containStreamUsage && secondLastStreamData != "" {
 		var streamResp struct {
 			Usage *dto.Usage `json:"usage"`
 		}
-		err := common.Unmarshal([]byte(secondLastStreamData), &streamResp)
-		if err == nil && streamResp.Usage != nil &&
-			streamResp.Usage.PromptTokens > 0 &&
-			(streamResp.Usage.CompletionTokens > 0 || streamResp.Usage.TotalTokens > 0) {
-			usage = dto.MergeUsageNonZero(usage, streamResp.Usage)
-			containStreamUsage = true
-			usageFrame = secondLastStreamData
-
-			if common.DebugEnabled {
-				logger.LogDebug(c, "usage extracted from second last SSE: PromptTokens=%d, CompletionTokens=%d, TotalTokens=%d, InputTokens=%d, OutputTokens=%d",
-					usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens,
-					usage.InputTokens, usage.OutputTokens)
+		err := common.UnmarshalJsonStr(secondLastStreamData, &streamResp)
+		prior := streamResp.Usage
+		if err == nil && prior != nil && prior.PromptTokens > 0 {
+			if prior.CompletionTokens > 0 || (!needOutput && prior.TotalTokens > 0) {
+				usage = dto.MergeUsageNonZero(usage, prior)
+				containStreamUsage = true
+				usageFrame = secondLastStreamData
+			} else if needOutput && usage.PromptTokens == 0 {
+				// Estimate only the missing output, retaining the actual input.
+				usage = dto.MergeUsageNonZero(usage, prior)
+				usageFrame = secondLastStreamData
 			}
 		}
 	}
 
-	if info.RelayFormat == types.RelayFormatOpenAI {
-		if shouldSendLastResp {
-			_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
-		}
+	if info.RelayFormat == types.RelayFormatOpenAI && shouldSendLastResp {
+		_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
 	}
 
 	if !containStreamUsage {
-		usage = service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+		prompt := info.GetEstimatePromptTokens()
+		if usage.PromptTokens > 0 {
+			prompt = usage.PromptTokens
+		}
+		usage = dto.MergeUsageNonZero(usage, service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, prompt))
 		usage.CompletionTokens += toolCount * 7
 	}
 

@@ -400,6 +400,35 @@ describe('useSavedConversations', () => {
     expect(listSavedConversations).toHaveBeenCalledTimes(1)
   })
 
+  test.each(['read', 'delete'])(
+    'after a failed %s the original conversation can still save',
+    async (operation) => {
+      const { result, replaceMessages } = await renderWithOpenConversation()
+      const failure = new AxiosError('Network Error', 'ERR_NETWORK')
+      if (operation === 'read') {
+        vi.mocked(getSavedConversation).mockRejectedValueOnce(failure)
+        await act(() => result.current.openConversation(OTHER_ID))
+      } else {
+        vi.mocked(deleteSavedConversation).mockRejectedValueOnce(failure)
+        await act(() => result.current.deleteConversation(LAST_SHOWN_ID))
+      }
+      expect(handleServerError).toHaveBeenCalledWith(failure)
+      expect(result.current.activeId).toBe(LAST_SHOWN_ID)
+      expect(result.current.isLoadingConversation).toBe(false)
+      expect(replaceMessages).toHaveBeenCalledTimes(1)
+      vi.mocked(updateSavedConversation).mockResolvedValueOnce(
+        summary({ id: LAST_SHOWN_ID, title: 'Updated', revision: 4 })
+      )
+      act(() => result.current.scheduleSave(messages('Updated')))
+      await act(() => result.current.startNewConversation())
+      expect(updateSavedConversation).toHaveBeenCalledWith(
+        LAST_SHOWN_ID,
+        3,
+        expect.objectContaining({ title: 'Updated' })
+      )
+    }
+  )
+
   test('deleting the open conversation starts a new chat', async () => {
     store(ACTIVE_KEY, LAST_SHOWN_ID)
     const open = summary({ id: LAST_SHOWN_ID, title: 'Question', revision: 3 })

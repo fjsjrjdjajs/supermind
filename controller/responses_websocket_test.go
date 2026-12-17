@@ -281,6 +281,7 @@ func TestResponsesWSRequestRunnerSharesRedisSuccessLimitWithHTTP(t *testing.T) {
 
 type responsesWSBillingTest struct {
 	httpUpstream http.HandlerFunc
+	httpRetries  atomic.Pointer[int]
 	httpDone     chan struct{}
 	user         *model.User
 	token        *model.Token
@@ -417,6 +418,9 @@ func newResponsesWSBillingTest(t *testing.T, expression string, handle func(*web
 	engine.POST("/v1/responses", middleware.TokenAuth(), middleware.ModelRequestRateLimit(), middleware.Distribute(), func(c *gin.Context) {
 		defer func() { fixture.httpDone <- struct{}{} }()
 		c.Set(common.RequestIdKey, "responses-http-billing")
+		if retries := fixture.httpRetries.Load(); retries != nil {
+			service.RequestPolicy(c).RetryTimes = *retries
+		}
 		Relay(c, types.RelayFormatOpenAIResponses)
 	})
 	gateway := httptest.NewServer(engine)
@@ -1013,9 +1017,7 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("request", fixed(0.002))`, func(*websocket.Conn, *http.Request) {})
-			oldRetries := common.RetryTimes
-			common.RetryTimes = 1
-			t.Cleanup(func() { common.RetryTimes = oldRetries })
+			fixture.httpRetries.Store(common.GetPointer(1))
 			var attempts atomic.Int64
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -99,7 +99,6 @@ export function ModelMutateDrawer(props: {
       ? createdModel.model
       : props.currentRow
   const isEditing = Boolean(currentRow?.id)
-  const hasModelName = Boolean(currentRow?.model_name)
   const [section, setSection] = useState<string>(
     props.initialSection ?? 'metadata'
   )
@@ -112,7 +111,16 @@ export function ModelMutateDrawer(props: {
     null
   )
   const [closeConfirm, setCloseConfirm] = useState(false)
-  const loadedKey = useRef('')
+  const formKey = currentRow?.id
+    ? `metadata:${currentRow.id}`
+    : `channel:${currentRow?.model_name ?? ''}`
+  const [loaded, setLoaded] = useState<{
+    key: string
+    model?: Model | null
+  } | null>(null)
+  const ready = loaded !== null && loaded.key === formKey
+  const initialModel = ready ? loaded.model : undefined
+  const modelName = initialModel?.model_name ?? currentRow?.model_name
   const form = useForm({
     resolver: zodResolver(modelFormSchema),
     defaultValues: MODEL_FORM_DEFAULT_VALUES,
@@ -138,8 +146,14 @@ export function ModelMutateDrawer(props: {
       return response.data
     },
     enabled: props.open && isEditing,
+    staleTime: 0,
   })
-  const savedModel = modelQuery.data ?? currentRow
+  // Refresh channel details only for the record this form is editing.
+  const savedModel =
+    initialModel?.record_version &&
+    initialModel.record_version === modelQuery.data?.record_version
+      ? modelQuery.data
+      : initialModel
 
   useEffect(() => {
     if (!props.open) return
@@ -160,36 +174,51 @@ export function ModelMutateDrawer(props: {
     if (!props.open) {
       form.reset(MODEL_FORM_DEFAULT_VALUES)
       setCreatedModel(null)
-      loadedKey.current = ''
+      setLoaded(null)
       return
     }
-    const key = currentRow?.id
-      ? `metadata:${currentRow.id}`
-      : `channel:${currentRow?.model_name ?? ''}`
-    if (loadedKey.current === key || (isEditing && !modelQuery.data)) return
-    form.reset(
-      isEditing && modelQuery.data
-        ? transformModelToFormDefaults(modelQuery.data)
-        : {
-            ...MODEL_FORM_DEFAULT_VALUES,
-            model_name: currentRow?.model_name ?? '',
-          }
-    )
-    loadedKey.current = key
-  }, [props.open, currentRow, isEditing, modelQuery.data, form])
+    // A cached record can predate the change that reopened this drawer.
+    // Once editing starts, keep the draft and its original version together.
+    if (ready) return
+    if (isEditing) {
+      if (modelQuery.fetchStatus !== 'idle' || !modelQuery.isSuccess) return
+      form.reset(transformModelToFormDefaults(modelQuery.data))
+      setLoaded({ key: formKey, model: modelQuery.data })
+      return
+    }
+    form.reset({
+      ...MODEL_FORM_DEFAULT_VALUES,
+      model_name: currentRow?.model_name ?? '',
+    })
+    setLoaded({ key: formKey, model: currentRow })
+  }, [
+    props.open,
+    currentRow,
+    formKey,
+    ready,
+    isEditing,
+    modelQuery.data,
+    modelQuery.isSuccess,
+    modelQuery.fetchStatus,
+    form,
+  ])
 
   const save = useMutation({
     meta: { errorToast: false },
     onMutate: () => form.clearErrors('root.server'),
     mutationFn: async (values: ModelFormValues) => {
-      if (pricingDirty && values.model_name !== currentRow?.model_name) {
+      if (pricingDirty && values.model_name !== modelName) {
         throw new Error(
           t('Save or discard pricing changes before renaming metadata.')
         )
       }
       const payload = transformFormDataToModelPayload(values)
       const response = currentRow?.id
-        ? await updateModel({ ...payload, id: currentRow.id })
+        ? await updateModel({
+            ...payload,
+            id: currentRow.id,
+            record_version: initialModel?.record_version,
+          })
         : await createModel(payload)
       if (!response.success) {
         throw createServerError(response, t('Operation failed'))
@@ -199,6 +228,10 @@ export function ModelMutateDrawer(props: {
     onSuccess: async (response) => {
       form.reset(form.getValues())
       if (response.data?.id) {
+        setLoaded({
+          key: `metadata:${response.data.id}`,
+          model: response.data,
+        })
         if (!currentRow?.id) {
           setCreatedModel({ source: props.currentRow, model: response.data })
         }
@@ -248,7 +281,7 @@ export function ModelMutateDrawer(props: {
         >
           <SheetHeader className={sideDrawerHeaderClassName()}>
             <SheetTitle className='pr-6 break-all'>
-              {hasModelName ? currentRow?.model_name : t('Create Model')}
+              {modelName || t('Create Model')}
             </SheetTitle>
             <SheetDescription>
               {t(
@@ -273,30 +306,30 @@ export function ModelMutateDrawer(props: {
               </TabsTrigger>
               <TabsTrigger
                 value='pricing'
-                disabled={!hasModelName}
+                disabled={!modelName}
                 className='h-auto min-w-0 whitespace-normal'
               >
                 {t('Pricing')}
               </TabsTrigger>
               <TabsTrigger
                 value='connections'
-                disabled={!hasModelName}
+                disabled={!modelName}
                 className='h-auto min-w-0 whitespace-normal'
               >
                 {t('Channels and groups')}
               </TabsTrigger>
             </TabsList>
           </Tabs>
+          {!ready && modelQuery.isError && (
+            <ErrorState
+              description={modelQuery.error.message}
+              onRetry={() => void modelQuery.refetch()}
+            />
+          )}
+          {!ready && !modelQuery.isError && <LoadingState />}
           {props.open && section === 'metadata' && (
             <>
-              {modelQuery.isError ? (
-                <ErrorState
-                  description={modelQuery.error.message}
-                  onRetry={() => void modelQuery.refetch()}
-                />
-              ) : null}
-              {isEditing && modelQuery.isPending && <LoadingState />}
-              {!modelQuery.isError && !(isEditing && modelQuery.isPending) && (
+              {ready && (
                 <Form {...form}>
                   <form
                     id='model-form'
@@ -327,8 +360,7 @@ export function ModelMutateDrawer(props: {
                             <FormDescription>
                               {t('The unique identifier for this model')}
                               {isEditing &&
-                                form.watch('model_name') !==
-                                  currentRow?.model_name && (
+                                form.watch('model_name') !== modelName && (
                                   <span className='text-warning-text mt-1 block'>
                                     {t(
                                       'Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.'
@@ -604,11 +636,7 @@ export function ModelMutateDrawer(props: {
                 <Button
                   form='model-form'
                   type='submit'
-                  disabled={
-                    isSubmitting ||
-                    modelQuery.isError ||
-                    (isEditing && modelQuery.isPending)
-                  }
+                  disabled={isSubmitting || !ready}
                 >
                   {isSubmitting ? t('Saving...') : t('Save metadata')}
                 </Button>

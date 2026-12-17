@@ -10,31 +10,37 @@ import (
 
 const DefaultMaxTokenAutoGroups = 5
 
-var autoGroups = []string{}
+var autoGroups atomic.Value // []string, immutable once published
 
 var DefaultUseAutoGroup = false
 
 var maxTokenAutoGroups atomic.Int64
 
 func init() {
+	autoGroups.Store([]string{})
 	maxTokenAutoGroups.Store(DefaultMaxTokenAutoGroups)
 }
 
 func UpdateAutoGroupsByJsonString(jsonString string) error {
-	autoGroups = make([]string, 0)
-	return common.Unmarshal([]byte(jsonString), &autoGroups)
+	var groups []string
+	if err := common.UnmarshalJsonStr(jsonString, &groups); err != nil {
+		return err
+	}
+	autoGroups.Store(groups)
+	return nil
 }
 
 func AutoGroups2JsonString() string {
-	jsonBytes, err := common.Marshal(autoGroups)
+	jsonBytes, err := common.Marshal(GetAutoGroups())
 	if err != nil {
 		return "[]"
 	}
 	return string(jsonBytes)
 }
 
+// GetAutoGroups returns the current read-only group order.
 func GetAutoGroups() []string {
-	return autoGroups
+	return autoGroups.Load().([]string)
 }
 
 func GetMaxTokenAutoGroups() int {
