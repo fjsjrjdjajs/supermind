@@ -497,10 +497,9 @@ export function ChannelsTable() {
 
   const groupFilterOptions = [
     { label: t('All Groups'), value: 'all' },
-    ...groupOptions.map((option) => ({
-      ...option,
-      label: sensitiveVisible ? option.label : '••••',
-    })),
+    ...groupOptions.map((option) =>
+      sensitiveVisible ? option : { value: option.value, label: '••••' }
+    ),
   ]
 
   return (

@@ -28,13 +28,12 @@ import {
   getOptionLoadErrorMessage,
   shouldClearModelForGroup,
 } from '../lib'
-import type { GroupOption, ModelOption, PlaygroundConfig } from '../types'
+import type { GroupOption, PlaygroundConfig } from '../types'
 
 type UsePlaygroundOptionsParams = {
   currentGroup: string
   currentModel: string
   setGroups: (groups: GroupOption[]) => void
-  setModels: (models: ModelOption[]) => void
   updateConfig: <K extends keyof PlaygroundConfig>(
     key: K,
     value: PlaygroundConfig[K]
@@ -45,7 +44,6 @@ export function usePlaygroundOptions({
   currentGroup,
   currentModel,
   setGroups,
-  setModels,
   updateConfig,
 }: UsePlaygroundOptionsParams) {
   const { t } = useTranslation()
@@ -59,6 +57,7 @@ export function usePlaygroundOptions({
     queryKey: ['playground-models', currentGroup],
     queryFn: () => getUserModels(currentGroup),
     enabled: currentGroup !== '',
+    meta: { errorToast: false, redirectOn500: false },
   })
 
   const {
@@ -73,11 +72,13 @@ export function usePlaygroundOptions({
   // Without a group, the server lists the models of every group the account
   // can use. Asked only when the chosen group has none and there are others,
   // so the chat suggests another group only when one has models.
-  const { data: anyGroupModelsData } = useQuery({
-    queryKey: ['playground-models', 'any-group'],
+  const hasOtherGroups = (groupsData?.length ?? 0) > 1
+  const { data: anyGroupModelsData, isError: isAnyGroupError } = useQuery({
+    // Group names are arbitrary strings, including "any-group".
+    queryKey: ['playground-models', null],
     queryFn: () => getUserModels(''),
-    enabled: modelsData?.length === 0 && (groupsData?.length ?? 0) > 1,
-    meta: { errorToast: false },
+    enabled: modelsData?.length === 0 && hasOtherGroups,
+    meta: { errorToast: false, redirectOn500: false },
   })
 
   useEffect(() => {
@@ -107,7 +108,6 @@ export function usePlaygroundOptions({
   useEffect(() => {
     if (!modelsData) return
 
-    setModels(modelsData)
     const fallback = getModelFallback(modelsData, currentModel)
 
     if (fallback) {
@@ -118,7 +118,7 @@ export function usePlaygroundOptions({
     if (shouldClearModelForGroup(modelsData, currentModel)) {
       updateConfig('model', '')
     }
-  }, [modelsData, currentModel, setModels, updateConfig])
+  }, [modelsData, currentModel, updateConfig])
 
   useEffect(() => {
     if (!groupsData) return
@@ -131,11 +131,18 @@ export function usePlaygroundOptions({
     }
   }, [groupsData, currentGroup, setGroups, updateConfig])
 
+  const hasModelsInOtherGroups =
+    hasOtherGroups && !isAnyGroupError && (anyGroupModelsData?.length ?? 0) > 0
   return {
+    // Only the chosen group's query can supply models for selection and sending.
+    models: modelsData ?? [],
     isLoadingModels,
     // The server answered with no group, or with no model for the chosen one.
     // Undefined data (loading, failed) is not an empty answer.
     areModelsUnavailable: groupsData?.length === 0 || modelsData?.length === 0,
-    hasModelsInOtherGroups: (anyGroupModelsData?.length ?? 0) > 0,
+    hasModelsInOtherGroups,
+    // If the hint fails, the user can still check another group directly.
+    canSwitchGroups:
+      hasModelsInOtherGroups || (hasOtherGroups && isAnyGroupError),
   }
 }

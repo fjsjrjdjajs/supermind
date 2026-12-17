@@ -106,6 +106,25 @@ const topLimitRows: FlowQuotaDataItem[] = [
 ]
 
 describe('dashboard flow data', () => {
+  test('translates the group in the diagram and filter without changing its ID', () => {
+    const result = buildDashboardFlowData([rows[2]], 'quota', {
+      role: 'user',
+      groupLabel: () => 'Основная группа',
+    })
+    expect(
+      result.flow.nodes.find((node) => node.kind === 'group')
+    ).toMatchObject({
+      id: 'group:default',
+      label: 'Основная группа',
+    })
+    expect(
+      result.filterOptions.nodes.find((node) => node.kind === 'group')
+    ).toMatchObject({
+      value: 'group:default',
+      label: 'Основная группа',
+    })
+  })
+
   test('distinguishes missing key IDs from named and deleted keys in the graph and filters', () => {
     const result = buildDashboardFlowData(
       [

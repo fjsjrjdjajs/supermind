@@ -51,5 +51,16 @@ describe('model group selector group detail', () => {
     expect(formatGroupDetail({ description: 'No ratio' }, i18n.t)).toBe(
       'No ratio'
     )
+    expect(formatGroupDetail({ desc: 'Trial', ratio: 0 }, i18n.t)).toBe(
+      'Trial · Ratio: 0'
+    )
+    expect(formatGroupDetail({ ratio: 0 }, i18n.t)).toBe('Ratio: 0')
+    expect(
+      formatGroupDetail({ value: 'default', desc: 'default', ratio: 0 }, i18n.t)
+    ).toBe('Ratio: 0')
+    expect(formatGroupDetail({ ratio: 'auto' }, i18n.t)).toBe('Ratio: Auto')
+    expect(formatGroupDetail({ desc: 'Private', ratio: '' }, i18n.t)).toBe(
+      'Private'
+    )
   })
 })

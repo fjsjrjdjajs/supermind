@@ -77,6 +77,7 @@ import { RelatedPolicyLink } from '@/features/system-settings/request-policies/r
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { getGroupLabel } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -90,7 +91,7 @@ import {
   getApiKey,
   getTokenAutoGroups,
 } from '../api'
-import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { DEFAULT_GROUP, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
   getApiKeyFormSchema,
   type ApiKeyFormValues,
@@ -176,18 +177,32 @@ export function ApiKeysMutateDrawer({
   const models = modelsData?.data || []
   const groups = useMemo<ApiKeyGroupOption[]>(
     () =>
-      Object.entries(groupsData?.data || {}).map(([key, info]) => ({
-        value: key,
-        label: key,
-        desc: info.desc ? translateServerText(t, info.desc) : key,
-        ratio: info.ratio,
-      })),
+      Object.entries(groupsData?.data || {})
+        .filter(([key]) => key !== DEFAULT_GROUP)
+        .map(([key, info]) => ({
+          value: key,
+          label: getGroupLabel(key, t),
+          desc:
+            info.desc && info.desc !== key
+              ? translateServerText(t, info.desc)
+              : undefined,
+          ratio: info.ratio,
+        })),
     [groupsData, t]
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
+  const autoGroupOptions = useMemo(
+    () =>
+      groups.filter(
+        ({ value }) =>
+          value !== 'auto' &&
+          groupsData?.data?.[value]?.auto_selectable !== false
+      ),
+    [groups, groupsData]
+  )
   const availableAutoGroupNames = useMemo(
-    () => groups.filter((group) => group.value !== 'auto').map((g) => g.value),
-    [groups]
+    () => autoGroupOptions.map((g) => g.value),
+    [autoGroupOptions]
   )
   const globalAutoGroups = useMemo(() => {
     const available = new Set(availableAutoGroupNames)
@@ -282,6 +297,10 @@ export function ApiKeysMutateDrawer({
     isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
   const isFormInitialized = initializedTarget === formTarget
   const selectedGroup = form.watch('group')
+  // An existing pin must remain reversible until the user saves the draft.
+  const onlyMainGroup = groups.length === 1 && groups[0]?.value === 'default'
+  const showGroup =
+    !onlyMainGroup || !!selectedGroup || (isUpdate && !!apiKeyData?.data?.group)
 
   // The form stays inert until its data loads. A drawer that opens before then
   // focuses itself and hands focus to the first field once the form is ready,
@@ -300,21 +319,17 @@ export function ApiKeysMutateDrawer({
 
   // Never move an existing key to another group when editing an unrelated field.
   useEffect(() => {
-    if (isUpdate || groups.length === 0) return
+    if (!isFormInitialized || isUpdate || groups.length === 0) return
     const currentGroup = selectedGroup
     if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
-      const fallback =
-        groups.find((g) => g.value === 'default')?.value ??
-        groups[0]?.value ??
-        ''
-      form.setValue('group', fallback)
+      form.setValue('group', DEFAULT_GROUP)
       if (currentGroup === 'auto') {
         form.setValue('auto_groups', [])
         form.setValue('auto_groups_mode', 'inherit')
         form.setValue('cross_group_retry', false)
       }
     }
-  }, [groups, form, selectedGroup, isUpdate])
+  }, [groups, form, selectedGroup, isUpdate, isFormInitialized])
 
   const saveKeys = async (data: ApiKeyFormValues): Promise<boolean> => {
     setIsSubmitting(true)
@@ -322,8 +337,17 @@ export function ApiKeysMutateDrawer({
       const basePayload = transformFormDataToPayload(data)
 
       if (isUpdate && currentRow) {
+        // The editor only shows available steps. Omitting an unchanged order
+        // preserves any temporarily unavailable groups on the server.
+        const preserveOrder =
+          form.formState.defaultValues?.group === 'auto' &&
+          data.group === 'auto' &&
+          !form.getFieldState('auto_groups_mode').isDirty &&
+          !form.getFieldState('auto_groups').isDirty
+        const { auto_groups, ...settings } = basePayload
         const result = await updateApiKey({
-          ...basePayload,
+          ...settings,
+          ...(preserveOrder ? {} : { auto_groups }),
           id: currentRow.id,
           // The displayed balance may have changed while the drawer was open.
           preserve_quota:
@@ -482,41 +506,60 @@ export function ApiKeysMutateDrawer({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name='group'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Group')}</FormLabel>
-                    <FormControl>
-                      <ApiKeyGroupCombobox
-                        options={groups}
-                        value={field.value}
-                        onValueChange={(group) => {
-                          field.onChange(group)
-                          if (group === 'auto') {
-                            form.setValue('cross_group_retry', true, {
+              {showGroup && (
+                <FormField
+                  control={form.control}
+                  name='group'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Group')}</FormLabel>
+                      <FormControl>
+                        <ApiKeyGroupCombobox
+                          options={[
+                            {
+                              value: DEFAULT_GROUP,
+                              label: t('Same as account'),
+                            },
+                            ...groups,
+                          ]}
+                          value={field.value}
+                          onValueChange={(group) => {
+                            field.onChange(group)
+                            if (group === 'auto') {
+                              form.setValue('cross_group_retry', true, {
+                                shouldDirty: true,
+                              })
+                              return
+                            }
+                            form.setValue('cross_group_retry', false, {
                               shouldDirty: true,
                             })
-                            return
+                          }}
+                          placeholder={
+                            isUpdate && field.value
+                              ? t('{{group}} (Unavailable)', {
+                                  group: getGroupLabel(field.value, t),
+                                })
+                              : t('Select a group')
                           }
-                          form.setValue('cross_group_retry', false, {
-                            shouldDirty: true,
-                          })
-                        }}
-                        placeholder={
-                          isUpdate && field.value
-                            ? t('{{group}} (Unavailable)', {
-                                group: field.value,
-                              })
-                            : t('Select a group')
-                        }
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                        />
+                      </FormControl>
+                      {field.value !== 'auto' && (
+                        <FormDescription>
+                          {field.value
+                            ? t(
+                                'This key stays linked to this group if your account changes groups. Select “Same as account” to unlink it.'
+                              )
+                            : t(
+                                'This key follows changes to your account group.'
+                              )}
+                        </FormDescription>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               {selectedGroup === 'auto' && (
                 <FormField
@@ -534,7 +577,7 @@ export function ApiKeysMutateDrawer({
                         <AutoGroupOrderEditor
                           value={field.value}
                           mode={autoGroupsMode}
-                          options={groups}
+                          options={autoGroupOptions}
                           globalOptions={globalAutoGroupOptions}
                           maxCount={maxAutoGroups}
                           onChange={(value) => {

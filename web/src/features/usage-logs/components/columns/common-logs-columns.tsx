@@ -49,6 +49,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -574,9 +575,12 @@ export function useCommonLogsColumns(
                           <p>
                             {t('Group')}:{' '}
                             {sensitiveVisible
-                              ? affinity.using_group ||
-                                affinity.selected_group ||
-                                '-'
+                              ? getGroupLabel(
+                                  affinity.using_group ||
+                                    affinity.selected_group ||
+                                    '-',
+                                  t
+                                )
                               : '••••'}
                           </p>
                         </div>

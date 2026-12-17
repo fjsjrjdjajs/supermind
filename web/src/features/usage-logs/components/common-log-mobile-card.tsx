@@ -34,6 +34,7 @@ import {
   formatNumber,
   formatTimestampToDate,
 } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 
 import type { UsageLog } from '../data/schema'
 import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
@@ -119,7 +120,7 @@ export function CommonLogMobileCard<TData>(props: {
     },
     group: {
       label: t('Group'),
-      value: group,
+      value: getGroupLabel(group, t),
       visible: displayable && hasKeyColumn && !!group,
       sensitive: true,
     },
@@ -227,7 +228,7 @@ export function CommonLogMobileCard<TData>(props: {
             if (id === 'group') {
               fieldContent = (
                 <GroupBadge
-                  group={field.value}
+                  group={group}
                   type='text'
                   className='max-w-full text-sm'
                 />
@@ -338,7 +339,7 @@ export function CommonLogMobileCard<TData>(props: {
         footer={
           activeField && (
             <CopyButton
-              value={activeField.value}
+              value={selectedField === 'group' ? group : activeField.value}
               variant='default'
               size='default'
               className='min-h-11 w-full'

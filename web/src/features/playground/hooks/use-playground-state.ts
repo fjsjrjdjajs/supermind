@@ -31,7 +31,6 @@ import type {
   Message,
   PlaygroundConfig,
   ParameterEnabled,
-  ModelOption,
   GroupOption,
 } from '../types'
 import { useSavedConversations } from './use-saved-conversations'
@@ -51,7 +50,6 @@ export function usePlaygroundState() {
 
   const [messages, setMessages] = useState<Message[]>([])
 
-  const [models, setModels] = useState<ModelOption[]>([])
   const [groups, setGroups] = useState<GroupOption[]>([])
 
   const activeComposer = useRef<number | null>(null)
@@ -139,11 +137,9 @@ export function usePlaygroundState() {
     parameterEnabled,
     messages,
     isLoadingMessages: conversations.isLoadingConversation,
-    models,
     groups,
 
     // Setters
-    setModels,
     setGroups,
 
     // Actions

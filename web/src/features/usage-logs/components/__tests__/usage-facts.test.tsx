@@ -92,6 +92,12 @@ function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
 }
 
+test('shows the main group label in request details', () => {
+  const queryClient = renderDetails({})
+  expect(rowValue('Group')).toBe('Main group')
+  queryClient.clear()
+})
+
 test('shows the recorded request and response models in log details', () => {
   const queryClient = renderDetails({
     response_model: {

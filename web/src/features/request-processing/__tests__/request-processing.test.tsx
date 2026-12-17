@@ -153,7 +153,7 @@ beforeEach(() => {
       return { data: { success: true, data: [filterPlugin, taskPlugin] } }
     }
     if (url === '/api/group/') {
-      return { data: { success: true, data: ['default', 'vip', 'svip'] } }
+      return { data: { success: true, data: ['vip', 'svip'] } }
     }
     if (url === '/api/channel/models_enabled') {
       return {
@@ -361,6 +361,22 @@ test('a new instance renders every config field type with the schema defaults pr
   expect(within(dialog).getByRole('textbox', { name: 'Notes' }).tagName).toBe(
     'TEXTAREA'
   )
+})
+
+test('a chosen scope can include default without a configured group ratio', async () => {
+  const put = mockSave()
+  const { user, dialog } = await openNewInstance()
+  await user.click(within(dialog).getByRole('radio', { name: /Chosen groups/ }))
+  await user.click(
+    within(dialog).getByRole('combobox', { name: 'Select groups' })
+  )
+  await user.click(await screen.findByRole('option', { name: 'Main group' }))
+  await user.keyboard('{Escape}')
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  const saved = (put.mock.calls[0][1] as { instances: RequestPluginInstance[] })
+    .instances
+  expect(saved[3]).toMatchObject({ global: false, groups: ['default'] })
 })
 
 test('scope and config values reach the saved list', async () => {

@@ -84,6 +84,7 @@ import type {
   FlowRole,
 } from '@/features/dashboard/types'
 import { formatQuota } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { computeTimeRange } from '@/lib/time'
@@ -373,6 +374,7 @@ export function FlowCharts(props: FlowChartsProps) {
           group: t('Unknown group'),
           node: t('Unknown node'),
         },
+        groupLabel: (group) => getGroupLabel(group, t),
         deletedTokenLabel: (tokenId) => t('Deleted ({{id}})', { id: tokenId }),
         otherNodeLabel: (kind) => t(FLOW_OTHER_NODE_LABEL_KEYS[kind]),
         colorPalette: flowPalette,

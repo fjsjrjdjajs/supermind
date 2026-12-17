@@ -922,6 +922,7 @@ export function processUserChartData(
   const formatVal = (raw: number) => renderQuotaCompat(raw, 2)
 
   const emptyResult: ProcessedUserChartData = {
+    rankedUserCount: 0,
     spec_user_rank: {
       type: 'bar',
       data: [{ id: 'userRankData', values: [] }],
@@ -963,6 +964,15 @@ export function processUserChartData(
     User: username,
     rawQuota: quota,
   }))
+  // The widest formatted value can be a small amount such as "<$0.01".
+  // Reserve space for the label and gap even when a bar fills the axis.
+  const labelWidth =
+    Math.max(
+      ...rankValues.map(({ rawQuota }) => formatVal(rawQuota).length),
+      0
+    ) *
+      8 +
+    12
 
   // The user who spent the most leads in the accent; the rest step down
   // through the neutral in rank order.
@@ -1019,6 +1029,7 @@ export function processUserChartData(
   })
 
   return {
+    rankedUserCount: rankValues.length,
     spec_user_rank: {
       type: 'bar',
       data: [{ id: 'userRankData', values: rankValues }],
@@ -1028,6 +1039,7 @@ export function processUserChartData(
       direction: 'horizontal',
       // A short ranking keeps bars of a readable thickness.
       barMaxWidth: 28,
+      padding: { top: 20, bottom: 20, left: 20, right: labelWidth },
       legends: { visible: false },
       bar: {
         state: { hover: { stroke: colors.text, lineWidth: 1 } },
@@ -1035,8 +1047,17 @@ export function processUserChartData(
       label: {
         visible: true,
         position: 'outside',
+        offset: 6,
         formatMethod: (value: number) => formatVal(value),
-        style: { fontSize: 11 },
+        style: { fontSize: 11, fill: colors.text || undefined, lineWidth: 0 },
+        // VChart otherwise moves the longest bar's label back inside it.
+        overlap: {
+          padding: { top: 0, bottom: 0, left: 0, right: labelWidth },
+          strategy: [],
+          clampForce: false,
+          hideOnHit: true,
+          avoidBaseMark: true,
+        },
       },
       axes: [
         { orient: 'left', type: 'band' },

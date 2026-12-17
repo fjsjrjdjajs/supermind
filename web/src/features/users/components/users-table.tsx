@@ -30,6 +30,7 @@ import {
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { getAccountGroupOptions } from '@/lib/group-options'
 import {
   createServerError,
   requireServerSuccess,
@@ -269,10 +270,7 @@ export function UsersTable() {
           {
             columnId: 'group',
             title: t('User Group'),
-            options: (groupsData?.data ?? []).map((group) => ({
-              label: group,
-              value: group,
-            })),
+            options: getAccountGroupOptions(groupsData?.data, t),
             singleSelect: true,
           },
           {

@@ -32,8 +32,7 @@ import { api } from '@/lib/api'
 import { Route as UsersRoute } from '@/routes/_authenticated/users/index'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { UsersProvider } from '../users-provider'
-import { UsersTable } from '../users-table'
+import { Users } from '../..'
 
 const clients: QueryClient[] = []
 const premiumSearchUrl =
@@ -51,39 +50,39 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
-async function renderUsers(initialEntry = '/users/') {
+async function renderUsers(
+  initialEntry = '/users/',
+  groups = ['default', 'premium']
+) {
+  const account = {
+    id: 2,
+    username: 'premium-user',
+    display_name: '',
+    role: 1,
+    status: 1,
+    quota: 0,
+    used_quota: 0,
+    request_count: 0,
+    group: 'premium',
+    active_subscriptions: [
+      { id: 10, plan_id: 3, title: 'Team monthly' },
+      { id: 11, plan_id: 4, title: '' },
+    ],
+  }
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/group/') {
-      return { data: { success: true, data: ['default', 'premium'] } }
+      return { data: { success: true, data: groups } }
+    }
+    if (url === '/api/user/2') {
+      return { data: { success: true, data: account } }
+    }
+    if (url === '/api/authz/catalog') {
+      return { data: { success: true, data: { resources: [], roles: [] } } }
     }
     if (url.startsWith('/api/subscription/admin/')) {
       return { data: { success: true, data: [] } }
     }
-    return {
-      data: {
-        success: true,
-        data: {
-          items: [
-            {
-              id: 2,
-              username: 'premium-user',
-              display_name: '',
-              role: 1,
-              status: 1,
-              quota: 0,
-              used_quota: 0,
-              request_count: 0,
-              group: 'premium',
-              active_subscriptions: [
-                { id: 10, plan_id: 3, title: 'Team monthly' },
-                { id: 11, plan_id: 4, title: '' },
-              ],
-            },
-          ],
-          total: 1,
-        },
-      },
-    }
+    return { data: { success: true, data: { items: [account], total: 1 } } }
   })
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
@@ -93,9 +92,7 @@ async function renderUsers(initialEntry = '/users/') {
     validateSearch: UsersRoute.options.validateSearch,
     component: () => (
       <TooltipProvider>
-        <UsersProvider>
-          <UsersTable />
-        </UsersProvider>
+        <Users />
       </TooltipProvider>
     ),
   })
@@ -148,6 +145,72 @@ it('searches only the selected user group and lists all users again after the fi
     })
   )
   expect(router.state.location.search).not.toHaveProperty('group')
+})
+
+it('filters by default even if only custom groups are configured', async () => {
+  const user = userEvent.setup()
+  const { get } = await renderUsers('/users/', [
+    'premium',
+    'auto',
+    'Main group',
+  ])
+  await user.click(getGroupFilterTrigger())
+  expect(
+    await screen.findByRole('option', { name: 'Main group (custom)' })
+  ).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'auto' })).not.toBeInTheDocument()
+  await user.type(screen.getByPlaceholderText('User Group'), 'default')
+  await user.click(await screen.findByRole('option', { name: 'Main group' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/user/search?keyword=&group=default&p=1&page_size=20'
+    )
+  )
+})
+
+it('can return a user to default without offering Auto as an account group', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  await renderUsers('/users/', ['premium', 'auto'])
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  await user.click(await screen.findByRole('combobox', { name: 'Group' }))
+  expect(await screen.findByRole('option', { name: 'premium' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: 'auto' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: 'Main group' }))
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put.mock.calls[0][1]).toMatchObject({
+    group: 'default',
+    original_profile: { group: 'premium' },
+  })
+})
+
+it('retains a retired group during a profile edit without making it assignable', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  await renderUsers('/users/', ['default', 'default'])
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  const field = await screen.findByDisplayValue('premium (Unavailable)')
+  await user.click(field)
+  expect(
+    await screen.findByRole('option', { name: 'premium (Unavailable)' })
+  ).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByRole('option', { name: 'Main group' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.type(
+    screen.getByPlaceholderText('Admin notes (only visible to admins)'),
+    'Updated'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put.mock.calls[0][1]).toMatchObject({
+    group: 'premium',
+    remark: 'Updated',
+  })
 })
 
 it('restores the search field and the user query on Back and Forward', async () => {

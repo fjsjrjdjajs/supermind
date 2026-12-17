@@ -413,3 +413,48 @@ func TestSeedreamChannelTestSendsAnImageRequestToArk(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "1024x1024", imageRequest.Size)
 }
+
+func TestManualChannelTestOverload(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		code   string
+		detail string
+	}{
+		{"OpenAI", 503, `{"error":{"code":"server_is_overloaded","type":"server_error","message":"private response"},"request_id":"trace-only"}`, "server_is_overloaded", "HTTP 503 · server_is_overloaded"},
+		{"Anthropic", 529, `{"type":"error","error":{"type":"overloaded_error","message":"private response"},"request_id":"trace-only"}`, "unknown_error", "HTTP 529 · overloaded_error"},
+		{"unrelated pricing code", 529, `{"error":{"type":"overloaded_error","message":"private response","code":"model_price_error"}}`, "overloaded_error", "HTTP 529 · overloaded_error"},
+		{"structured code", 503, `{"error":{"type":"overloaded_error","message":"private response","code":{"detail":"private response"}}}`, "overloaded_error", "HTTP 503 · overloaded_error"},
+		{"unrelated 503", 503, `{"error":{"code":"disabled","message":"overloaded_error"}}`, "disabled", ""},
+		{"unrelated 529", 529, `{"error":{"type":"other","message":"server_is_overloaded"}}`, "unknown_error", ""},
+		{"different status", 401, `{"error":{"type":"overloaded_error","message":"unauthorized"}}`, "unknown_error", ""},
+		{"invalid JSON", 503, `{"error":{"code":"server_is_overloaded"`, string(types.ErrorCodeBadResponseStatusCode), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}
+			err := service.RelayErrorHandler(t.Context(), upstream, true)
+			require.NotNil(t, err)
+			original := err.Error()
+			resp := manualChannelTestFailure(testResult{localErr: err, newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)})
+			assert.Equal(t, original, err.Error())
+			assert.Equal(t, false, resp["success"])
+			assert.Equal(t, 0.0, resp["time"])
+			assert.Equal(t, types.ErrorCode(tc.code), resp["error_code"])
+			if tc.detail == "" {
+				assert.Equal(t, original, resp["message"])
+				assert.NotContains(t, resp, "message_key")
+				assert.NotContains(t, resp, "data")
+				return
+			}
+			assert.Equal(t, gin.H{"error": tc.detail}, resp["data"])
+			assert.Equal(t, "The model service is overloaded (HTTP {{status}}). Try again shortly.", resp["message_key"])
+			assert.Equal(t, map[string]any{"status": tc.status}, resp["message_params"])
+			body, e := common.Marshal(resp)
+			require.NoError(t, e)
+			assert.NotContains(t, string(body), "private response")
+			assert.NotContains(t, string(body), "trace-only")
+			assert.NotContains(t, string(body), "body:")
+		})
+	}
+}

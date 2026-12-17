@@ -57,7 +57,7 @@ interface MultiSelectProps {
   onChange: (values: string[]) => void
   placeholder?: string
   className?: string
-  /** Filter by the displayed labels when they include the original values. */
+  /** Search by both the displayed labels and the original values. */
   searchByLabel?: boolean
   allowCreate?: boolean
   /**
@@ -298,7 +298,12 @@ export function MultiSelect(props: MultiSelectProps) {
       multiple
       items={items}
       itemToStringLabel={
-        props.searchByLabel ? (item) => labelMap.get(item) ?? item : undefined
+        props.searchByLabel
+          ? (item) => {
+              const label = labelMap.get(item)
+              return label && label !== item ? `${label} ${item}` : item
+            }
+          : undefined
       }
       value={props.selected}
       onValueChange={handleValueChange}

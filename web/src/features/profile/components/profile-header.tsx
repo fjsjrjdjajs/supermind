@@ -25,6 +25,7 @@ import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
+import { getGroupLabel } from '@/lib/group-options'
 import { getRoleLabel } from '@/lib/roles'
 
 import { getDisplayName } from '../lib'
@@ -124,11 +125,13 @@ export function ProfileHeader({
                   <span className='truncate'>{profile.email}</span>
                 </>
               )}
-              {profile.group && (
+              {profile.group && profile.group !== 'default' && (
                 <>
                   <span>•</span>
                   <span className='truncate'>
-                    {t('Group: {{group}}', { group: profile.group })}
+                    {t('Group: {{group}}', {
+                      group: getGroupLabel(profile.group, t),
+                    })}
                   </span>
                 </>
               )}

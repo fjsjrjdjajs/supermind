@@ -89,6 +89,7 @@ export interface FlowBuildOptions {
   maskSensitive?: boolean
   // Resolves the label for a token whose record no longer exists (deleted).
   // Lets the caller inject a localized string such as "Deleted (123)".
+  groupLabel?: (group: string) => string
   deletedTokenLabel?: (tokenId: number) => string
   missingLabels?: Partial<Record<FlowNodeKind, string>>
   otherNodeLabel?: (kind: FlowNodeKind) => string
@@ -251,6 +252,7 @@ export interface ProcessedChartData {
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec
+  rankedUserCount: number
   /** Spend of the ranked users over the period, in the display currency. */
   totalQuotaDisplay: string
 }

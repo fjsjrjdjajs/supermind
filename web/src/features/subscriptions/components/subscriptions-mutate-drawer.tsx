@@ -69,6 +69,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { getGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -107,7 +108,7 @@ export function SubscriptionsMutateDrawer({
   const tokensOnly = currencyMeta.kind === 'tokens'
   const currencyLabel = getCurrencyLabel()
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [groupOptions, setGroupOptions] = useState<string[]>([])
+  const [groupNames, setGroupNames] = useState<string[]>([])
   const [creatingPancakeProduct, setCreatingPancakeProduct] = useState(false)
   const [pancakeProducts, setPancakeProducts] = useState<
     { id: string; name: string; status: string }[]
@@ -129,7 +130,7 @@ export function SubscriptionsMutateDrawer({
       getGroups()
         .then((res) => {
           if (res.success) {
-            setGroupOptions(res.data || [])
+            setGroupNames((res.data ?? []).filter((group) => group !== ''))
           } else {
             handleServerError(res)
           }
@@ -414,15 +415,10 @@ export function SubscriptionsMutateDrawer({
                       <FormControl>
                         <Combobox
                           options={[
-                            { value: '__none__', label: t('No Upgrade') },
-                            ...groupOptions.map((g) => ({
-                              value: g,
-                              label: g,
-                            })),
+                            { value: '', label: t('No Upgrade') },
+                            ...getGroupOptions(groupNames, t, field.value),
                           ]}
-                          onValueChange={(v) =>
-                            field.onChange(v === '__none__' ? '' : v)
-                          }
+                          onValueChange={field.onChange}
                           value={field.value || ''}
                           className='w-full'
                           placeholder={t('No Upgrade')}
@@ -443,17 +439,12 @@ export function SubscriptionsMutateDrawer({
                         <Combobox
                           options={[
                             {
-                              value: '__none__',
+                              value: '',
                               label: t('Downgrade to pre-purchase group'),
                             },
-                            ...groupOptions.map((g) => ({
-                              value: g,
-                              label: g,
-                            })),
+                            ...getGroupOptions(groupNames, t, field.value),
                           ]}
-                          onValueChange={(v) =>
-                            field.onChange(v === '__none__' ? '' : v)
-                          }
+                          onValueChange={field.onChange}
                           value={field.value || ''}
                           className='w-full'
                           placeholder={t('Downgrade to pre-purchase group')}

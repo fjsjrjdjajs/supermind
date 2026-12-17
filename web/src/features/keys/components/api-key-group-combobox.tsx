@@ -49,7 +49,10 @@ export type ApiKeyGroupOption = {
   ratio?: number | string
 }
 
-type ApiKeyGroupComboboxProps = {
+type ApiKeyGroupComboboxProps = Pick<
+  React.ComponentProps<'button'>,
+  'id' | 'aria-describedby' | 'aria-invalid'
+> & {
   options: ApiKeyGroupOption[]
   value?: string
   onValueChange: (value: string) => void
@@ -63,6 +66,7 @@ export function ApiKeyGroupCombobox({
   onValueChange,
   placeholder,
   disabled,
+  ...controlProps
 }: ApiKeyGroupComboboxProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -93,10 +97,17 @@ export function ApiKeyGroupCombobox({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setSearchValue('')
+      }}
+    >
       <PopoverTrigger
         render={
           <button
+            {...controlProps}
             type='button'
             role='combobox'
             aria-expanded={open}
@@ -158,7 +169,8 @@ export function ApiKeyGroupCombobox({
                 return (
                   <CommandItem
                     key={option.value}
-                    value={option.value}
+                    // The account group is empty on the wire. cmdk needs a nonempty ID for Enter.
+                    value={`group:${option.value}`}
                     data-auto-group-effect={isAutoOption ? 'option' : undefined}
                     onSelect={() => handleSelect(option.value)}
                     className={cn(

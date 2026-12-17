@@ -19,6 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -26,6 +27,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import type { TaskPluginOption } from '../../api'
+import { handleTestChannel } from '../../lib/channel-actions'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelsProvider, useChannels } from '../channels-provider'
 import { ChannelTestDialog } from '../dialogs/channel-test-dialog'
@@ -128,4 +130,89 @@ test('a built-in channel offers every endpoint', async () => {
   expect(options).toHaveLength(9)
   expect(options).toContain('OpenAI (/v1/chat/completions)')
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
+})
+
+const overload =
+  'The model service is overloaded (HTTP {{status}}). Try again shortly.'
+
+test.each([
+  [503, 'server_is_overloaded', 'server_is_overloaded'],
+  [529, 'unknown_error', 'overloaded_error'],
+] as const)(
+  'shows a short HTTP %i overload notice and copies only the diagnostic code',
+  async (status, errorCode, marker) => {
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const alert = vi.spyOn(toast, 'error')
+    const details = `HTTP ${status} · ${marker}`
+    const summary = overload.replace('{{status}}', String(status))
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        success: false,
+        message_key: overload,
+        message_params: { status },
+        error_code: errorCode,
+        data: { error: details },
+        time: 0,
+      },
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChannelsProvider>
+          <OpenDialog channel={channel(1)} />
+        </ChannelsProvider>
+      </QueryClientProvider>
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Test Connection' })
+    )
+    expect(await screen.findByText(summary)).toBeVisible()
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(alert).toHaveBeenCalledWith(
+      'Channel Test channel model model-a test failed',
+      expect.objectContaining({ description: summary })
+    )
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Details' })
+    expect(within(sheet).getByText(details)).toBeVisible()
+    await user.click(within(sheet).getByRole('button', { name: 'Copy' }))
+    expect(copy).toHaveBeenCalledWith(details)
+  }
+)
+
+test('a silent model check reports a pricing error to the dialog without a toast', async () => {
+  const alert = vi.spyOn(toast, 'error')
+  const complete = vi.fn()
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: false,
+      message: 'Missing price',
+      error_code: 'model_price_error',
+    },
+  })
+  await handleTestChannel(9, { silent: true }, complete)
+  expect(alert).not.toHaveBeenCalled()
+  expect(complete.mock.calls[0].slice(0, 4)).toEqual([
+    false,
+    undefined,
+    'Missing price',
+    'model_price_error',
+  ])
+})
+
+test('reports a lost connection to the gateway separately from a provider error', async () => {
+  const alert = vi.spyOn(toast, 'error')
+  const complete = vi.fn()
+  vi.mocked(api.get).mockRejectedValueOnce({
+    isAxiosError: true,
+    code: 'ERR_NETWORK',
+  })
+  await handleTestChannel(9, {}, complete)
+  const message =
+    'Cannot reach the server. Check your connection and try again.'
+  expect(alert).toHaveBeenCalledWith(
+    'Channel test failed',
+    expect.objectContaining({ description: message })
+  )
+  expect(complete).toHaveBeenCalledWith(false, undefined, message)
 })

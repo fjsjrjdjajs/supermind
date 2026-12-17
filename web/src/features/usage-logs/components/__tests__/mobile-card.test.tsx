@@ -125,6 +125,19 @@ it('shows model mismatch evidence when tapping the mobile model badge', async ()
   expect(within(dialog).getByText('unexpected-model')).toBeVisible()
 })
 
+it('names the main group consistently and copies its actual identifier', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  renderLogs({ logs: [{ ...log, group: 'default' }] })
+  await user.click(screen.getByRole('button', { name: 'Group: Main group' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Group' })
+  expect(within(dialog).getByText('Main group')).toBeVisible()
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Copy to clipboard' })
+  )
+  expect(copy).toHaveBeenCalledWith('default')
+})
+
 it('opens long channel text on tap and copies the complete value', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -196,6 +209,9 @@ it('hides sensitive names and disables full-text inspection when privacy is enab
   renderLogs()
   await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
   expect(screen.queryByText('production-admin')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /Group:/ })
+  ).not.toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: /Channel:/ })
   ).not.toBeInTheDocument()

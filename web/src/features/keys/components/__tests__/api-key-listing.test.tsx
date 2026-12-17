@@ -617,7 +617,7 @@ it('keeps full mobile information without group or quota section headings', asyn
     expect(
       screen.queryByText(ru.translation['Group'], { exact: true })
     ).not.toBeInTheDocument()
-    expect(screen.getByText('default')).toBeInTheDocument()
+    expect(screen.getByText(ru.translation['Main group'])).toBeInTheDocument()
     expect(screen.getByText('1x')).toBeInTheDocument()
     expect(screen.getByText(ru.translation['Models'])).toBeInTheDocument()
     expect(

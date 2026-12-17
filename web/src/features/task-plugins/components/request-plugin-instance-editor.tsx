@@ -42,6 +42,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import type { TaskPluginOption } from '@/features/channels/api'
+import { getGroupOptions } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { resolveModelProvider } from '@/lib/model-provider'
@@ -505,10 +506,8 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
             {scope === 'groups' && (
               <MultiSelect
                 id={`${formId}-groups`}
-                options={props.groups.map((group) => ({
-                  value: group,
-                  label: group,
-                }))}
+                options={getGroupOptions(props.groups, t)}
+                searchByLabel
                 selected={groups}
                 onChange={setGroups}
                 disabled={props.saving}

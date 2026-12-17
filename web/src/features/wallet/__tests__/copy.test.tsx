@@ -136,6 +136,7 @@ const PRO_PLAN = {
     duration_unit: 'month',
     duration_value: 1,
     total_amount: 1000,
+    upgrade_group: 'default',
     enabled: true,
   },
 }
@@ -165,6 +166,19 @@ function renderSubscriptionPlansCard() {
     </QueryClientProvider>
   )
 }
+
+it('translates the main group in subscription benefits when the language changes', async () => {
+  mockSubscriptionApi({
+    billing_preference: 'subscription_first',
+    subscriptions: [],
+  })
+  renderSubscriptionPlansCard()
+  expect(
+    await screen.findByText('Повысить группу: Основная группа')
+  ).toBeVisible()
+  await act(() => i18n.changeLanguage('en'))
+  expect(screen.getByText('Upgrade Group: Main group')).toBeVisible()
+})
 
 it('names the billing preference select and the refresh button in the current language', async () => {
   const now = Math.floor(Date.now() / 1000)

@@ -39,10 +39,12 @@ func GetUserGroups(c *gin.Context) {
 		}
 	}
 	// The user's own group stays usable even when no group ratio is configured for it.
+	// A custom Auto step, unlike a direct selection, requires a configured ratio.
 	if _, ok := usableGroups[userGroup]; !ok && userGroup != "" {
 		usableGroups[userGroup] = map[string]any{
-			"ratio": service.GetUserGroupRatio(userGroup, userGroup),
-			"desc":  userUsableGroups[userGroup],
+			"ratio":           service.GetUserGroupRatio(userGroup, userGroup),
+			"desc":            userUsableGroups[userGroup],
+			"auto_selectable": false,
 		}
 	}
 	if _, ok := userUsableGroups["auto"]; ok {

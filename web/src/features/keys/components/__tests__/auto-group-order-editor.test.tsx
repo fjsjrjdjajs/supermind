@@ -162,9 +162,11 @@ describe('Auto group order editor', () => {
     expect(
       within(container).getByRole('group', { name: 'Auto group order' })
     ).toBeInTheDocument()
-    expect(findButton(container, 'Drag default to reorder').type).toBe('button')
+    expect(findButton(container, 'Drag Main group to reorder').type).toBe(
+      'button'
+    )
 
-    fireEvent.click(findButton(container, 'Move default down'))
+    fireEvent.click(findButton(container, 'Move Main group down'))
     expect(within(container).getByTestId('order')).toHaveTextContent(
       'vip,default'
     )
@@ -353,7 +355,7 @@ describe('Auto group order editor', () => {
 
   test('removing the last custom group does not silently enable inheritance', () => {
     const { container } = render(<Harness initialGroups={['default']} />)
-    fireEvent.click(findButton(container, 'Remove default'))
+    fireEvent.click(findButton(container, 'Remove Main group'))
 
     expect(within(container).getByTestId('order')).toBeEmptyDOMElement()
     expect(within(container).getByTestId('mode')).toHaveTextContent('custom')

@@ -26,6 +26,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks'
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
 import { GroupRatioBadge, type GroupRatio } from './auto-group-visuals'
@@ -43,25 +44,27 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
 
   const group = props.group?.trim() || ''
   if (group !== 'auto') {
+    const label = group ? getGroupLabel(group, t) : t('Same as account')
     const ratio =
       group && typeof props.ratio === 'number' ? props.ratio : undefined
     return (
       <TruncatedCell
         className={isMobile ? 'w-full' : 'max-w-50'}
         tabIndex={0}
-        tooltipContent={group || t('Follow user group')}
+        tooltipContent={
+          group ? label : t('This key follows changes to your account group.')
+        }
         tooltipClassName='break-all'
       >
         <GroupBadge
           group={group}
+          label={label}
           ratio={ratio}
-          ratioLabel={group ? undefined : t('Inherited')}
           type='text'
           className='px-0'
-          containerClassName={cn(
-            isMobile ? 'w-full justify-between' : 'flex-col items-start gap-1',
-            !group && '@max-[70rem]/table:[&>span:first-child]:sr-only'
-          )}
+          containerClassName={
+            isMobile ? 'w-full justify-between' : 'flex-col items-start gap-1'
+          }
         />
       </TruncatedCell>
     )

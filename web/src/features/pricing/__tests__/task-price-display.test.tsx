@@ -618,7 +618,7 @@ it('switches provider group prices, localized conditions and examples, and shows
   expect(within(panel).queryByRole('table')).not.toBeInTheDocument()
 })
 
-function renderModelDetails(target: PricingModel) {
+function renderModelDetails(target: PricingModel, ratio = 2) {
   vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -628,8 +628,8 @@ function renderModelDetails(target: PricingModel) {
     <QueryClientProvider client={client}>
       <ModelDetailsContent
         model={target}
-        groupRatio={{ default: 2 }}
-        usableGroup={{ default: { desc: '', ratio: 2 } }}
+        groupRatio={{ default: ratio }}
+        usableGroup={{ default: { desc: '', ratio } }}
         endpointMap={{}}
         autoGroups={[]}
         priceRate={1}
@@ -639,6 +639,21 @@ function renderModelDetails(target: PricingModel) {
     </QueryClientProvider>
   )
 }
+
+it('keeps the base price and shows a zero group rate in prices and examples', () => {
+  renderModelDetails(
+    {
+      ...model,
+      billing_usage_examples: [{ label: 'Two songs', facts: { clips: 2 } }],
+    },
+    0
+  )
+
+  expect(screen.getByText('0x')).toBeVisible()
+  expect(screen.getByText('$0.22')).toBeVisible()
+  expect(screen.getByText('$0')).toBeVisible()
+  expect(screen.getByText('≈ $0')).toBeVisible()
+})
 
 it('shows the chat token price beside a plugin that cannot use it when ordinary requests still pay it', async () => {
   renderModelDetails({

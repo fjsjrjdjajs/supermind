@@ -28,6 +28,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/ui/empty'
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
 import {
@@ -215,7 +216,8 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
           {props.value.map((group, index) => (
             <AutoGroupOrderItem
               key={group}
-              group={group}
+              group={getGroupLabel(group, t)}
+              value={group}
               index={index}
               count={props.value.length}
               onMove={handleMove}

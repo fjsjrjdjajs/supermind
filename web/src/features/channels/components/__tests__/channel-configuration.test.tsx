@@ -269,7 +269,7 @@ test('a new channel can remove and restore default twice with an empty group dir
     expect(groups).toHaveAttribute('aria-invalid', 'true')
     await waitFor(() => expect(groups).toHaveFocus())
     await user.type(groups, search)
-    const option = await screen.findByRole('option', { name: 'Main (default)' })
+    const option = await screen.findByRole('option', { name: 'Main group' })
     expect(option).toHaveAttribute('aria-selected', 'false')
     await user.keyboard('{ArrowDown}{Enter}')
     await waitFor(() => expect(groups).toHaveAttribute('aria-invalid', 'false'))
@@ -297,9 +297,10 @@ test('custom-only channels can restore a removed legacy group without enabling d
   await user.keyboard('{Backspace}')
   const legacy = await screen.findByRole('option', { name: 'old' })
   expect(legacy).toHaveAttribute('aria-selected', 'false')
-  expect(
-    screen.getByRole('option', { name: 'Main (default)' })
-  ).toHaveAttribute('aria-selected', 'false')
+  expect(screen.getByRole('option', { name: 'Main group' })).toHaveAttribute(
+    'aria-selected',
+    'false'
+  )
   expect(screen.getByRole('option', { name: 'vip' })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -326,7 +327,7 @@ test('an unavailable group directory keeps the saved selection and the editor op
   const groups = await screen.findByRole('combobox', { name: /groups/i })
   await user.click(groups)
   expect(
-    await screen.findByRole('option', { name: 'Main (default)' })
+    await screen.findByRole('option', { name: 'Main group' })
   ).toHaveAttribute('aria-selected', 'false')
   expect(redirect).not.toHaveBeenCalled()
   await user.keyboard('{Escape}')
@@ -412,9 +413,7 @@ async function openTagEditor(batch: boolean) {
 async function selectDefaultTagGroup(user: ReturnType<typeof userEvent.setup>) {
   const groups = await screen.findByRole('combobox', { name: /Select groups/ })
   await user.type(groups, 'Main')
-  await user.click(
-    await screen.findByRole('option', { name: 'Main (default)' })
-  )
+  await user.click(await screen.findByRole('option', { name: 'Main group' }))
 }
 
 test.each([true, false])(
@@ -2051,9 +2050,10 @@ test('a late detail response cannot reopen the channel with access removed by a 
     'aria-selected',
     'true'
   )
-  expect(
-    screen.getByRole('option', { name: 'Main (default)' })
-  ).toHaveAttribute('aria-selected', 'false')
+  expect(screen.getByRole('option', { name: 'Main group' })).toHaveAttribute(
+    'aria-selected',
+    'false'
+  )
 })
 
 test('a failed detail request blocks updating until retry loads the saved channel', async () => {

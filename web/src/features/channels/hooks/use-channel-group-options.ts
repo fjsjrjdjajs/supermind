@@ -19,10 +19,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { getAdminGroupNames, getGroupOptions } from '@/lib/group-options'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getGroups } from '../api'
-import { CHANNEL_FORM_DEFAULT_VALUES, parseGroups } from '../lib/channel-form'
+import { parseGroups } from '../lib/channel-form'
 
 export function useChannelGroupOptions(
   enabled = true,
@@ -39,14 +40,10 @@ export function useChannelGroupOptions(
 
   return useMemo(() => {
     // Removing a chip changes access in the draft, never the available choices.
-    const groups = new Set([
-      ...CHANNEL_FORM_DEFAULT_VALUES.group,
+    const groups = getAdminGroupNames([
       ...(data?.data ?? []),
       ...parseGroups(savedGroups),
     ])
-    return [...groups].map((value) => ({
-      value,
-      label: value === 'default' ? t('Main (default)') : value,
-    }))
+    return getGroupOptions(groups, t)
   }, [data, savedGroups, t])
 }

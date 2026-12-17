@@ -32,8 +32,7 @@ export function getModelFallback(
 
 /**
  * Whether the chat can send with this model: the list of the chosen group has
- * finished loading and holds it. While another group's list loads, `models`
- * still holds the previous group's models.
+ * finished loading and holds it.
  */
 export function isModelAvailable(
   models: ModelOption[],
