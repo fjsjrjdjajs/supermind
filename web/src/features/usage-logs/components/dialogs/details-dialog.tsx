@@ -57,6 +57,7 @@ import {
   formatTokens,
   formatUseTime,
 } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -643,7 +644,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
           {(props.log.group || other?.group) && (
             <DetailRow
               label={t('Group')}
-              value={props.log.group || other?.group || ''}
+              value={getGroupLabel(props.log.group || other?.group || '', t)}
               mono
             />
           )}

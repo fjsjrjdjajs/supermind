@@ -348,7 +348,9 @@ describe('pricing controls', () => {
         .filter((button) => button.hasAttribute('aria-pressed'))
         .map((button) => button.textContent)
     ).toEqual(['All Types1', 'Chat1'])
-    expect(screen.getByRole('button', { name: /^default\s*x1$/ })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^Main group\s*x1$/ })
+    ).toBeVisible()
     // No model is enabled in the premium group.
     expect(screen.queryByRole('button', { name: /^premium/ })).toBeNull()
     // No vendor and no tag: those sections would offer "All" alone.

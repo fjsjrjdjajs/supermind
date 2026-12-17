@@ -40,6 +40,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
 import { formatGroupDetail } from './model-group-selector/group-detail'
@@ -107,6 +108,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     () => groups.find((group) => group.value === selectedGroup),
     [groups, selectedGroup]
   )
+  const showGroups = !(groups.length === 1 && groups[0]?.value === 'default')
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
     if (!query) {
@@ -188,9 +190,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       <span className='min-w-0 truncate text-xs'>
         {currentModel?.label || t('Model')}
       </span>
-      <span className='bg-muted text-muted-foreground text-2xs hidden max-w-20 shrink-0 rounded px-1.5 py-0.5 sm:inline-flex'>
-        {currentGroup?.label || t('Group')}
-      </span>
+      {showGroups && (
+        <span className='bg-muted text-muted-foreground text-2xs hidden max-w-32 shrink-0 truncate rounded px-1.5 py-0.5 sm:block'>
+          {currentGroup ? getGroupLabel(currentGroup.label, t) : t('Group')}
+        </span>
+      )}
       <CaretUpDownIcon className='text-muted-foreground ml-auto size-3.5 shrink-0 opacity-60' />
     </Button>
   )
@@ -231,7 +235,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               type='button'
             >
               <span className='min-w-0 truncate font-medium'>
-                {group.label}
+                {getGroupLabel(group.label, t)}
               </span>
               <CheckIcon
                 className={cn(
@@ -321,10 +325,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           : modelGroupSelectorLayoutClasses.desktopContent
       }
     >
-      {renderGroupList()}
+      {showGroups && renderGroupList()}
       <div
         className={cn(
           'min-w-0 overflow-hidden rounded-lg border',
+          !showGroups && 'col-span-full',
           !isMobile && modelGroupSelectorLayoutClasses.modelColumn
         )}
       >

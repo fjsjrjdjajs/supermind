@@ -25,37 +25,101 @@ import { SubscriptionsMutateDrawer } from '../components/subscriptions-mutate-dr
 import { SubscriptionsProvider } from '../components/subscriptions-provider'
 import { PLAN_FORM_DEFAULTS } from '../lib'
 
+function renderPlanEditor(groups: string[] = [], downgradeGroup = '') {
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) => ({
+    data: { success: true, data: url === '/api/group' ? groups : [] },
+  }))
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(
+    <SubscriptionsProvider>
+      <SubscriptionsMutateDrawer
+        open
+        onOpenChange={vi.fn()}
+        currentRow={{
+          plan: {
+            ...PLAN_FORM_DEFAULTS,
+            id: 7,
+            title: 'Basic',
+            currency: 'USD',
+            allow_balance_pay: true,
+            allow_wallet_overflow: true,
+            downgrade_group: downgradeGroup,
+          },
+        }}
+      />
+    </SubscriptionsProvider>
+  )
+  return { put, user }
+}
+
+test('labels the main group for both plan transitions and submits its ID', async () => {
+  const { put, user } = renderPlanEditor(['default', 'vip'], 'default')
+  await user.click(screen.getByRole('combobox', { name: 'Upgrade Group' }))
+  await user.click(await screen.findByRole('option', { name: 'Main group' }))
+  expect(screen.getByRole('combobox', { name: 'Downgrade Group' })).toHaveValue(
+    'Main group'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+      plan: expect.objectContaining({
+        upgrade_group: 'default',
+        downgrade_group: 'default',
+      }),
+    })
+  )
+})
+
+test.each([true, false])(
+  'distinguishes a group named __none__ from clearing both plan transitions (reset: %s)',
+  async (reset) => {
+    const { put, user } = renderPlanEditor(['__none__', 'default'], 'default')
+    for (const [field, clear] of [
+      ['Upgrade Group', 'No Upgrade'],
+      ['Downgrade Group', 'Downgrade to pre-purchase group'],
+    ]) {
+      const control = screen.getByRole('combobox', { name: field })
+      await user.click(control)
+      await user.click(await screen.findByRole('option', { name: '__none__' }))
+      expect(control).toHaveValue('__none__')
+      if (reset) {
+        await user.click(control)
+        await user.click(await screen.findByRole('option', { name: clear }))
+        expect(control).toHaveValue(clear)
+      }
+    }
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    const expected = reset ? '' : '__none__'
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+        plan: expect.objectContaining({
+          upgrade_group: expected,
+          downgrade_group: expected,
+        }),
+      })
+    )
+  }
+)
+
+test('keeps an unavailable plan group visible without offering it as an upgrade', async () => {
+  const { user } = renderPlanEditor(['vip'], 'default')
+  const downgrade = screen.getByRole('combobox', { name: 'Downgrade Group' })
+  await user.click(screen.getByRole('combobox', { name: 'Upgrade Group' }))
+  expect(await screen.findByRole('option', { name: 'vip' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: /Main group/ })).toBeNull()
+  expect(downgrade).toHaveValue('Main group (Unavailable)')
+})
+
 test.each([
   ['0.25', '1.50', 0.25, 750000],
   ['0', '', 0, 0],
 ] as const)(
   'editing a plan with price %s and quota %s submits numeric amounts',
   async (priceText, quotaText, price, quota) => {
-    vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: [] },
-    })
-    const put = vi
-      .spyOn(api, 'put')
-      .mockResolvedValue({ data: { success: true } })
-    const user = userEvent.setup()
-    render(
-      <SubscriptionsProvider>
-        <SubscriptionsMutateDrawer
-          open
-          onOpenChange={vi.fn()}
-          currentRow={{
-            plan: {
-              ...PLAN_FORM_DEFAULTS,
-              id: 7,
-              title: 'Basic',
-              currency: 'USD',
-              allow_balance_pay: true,
-              allow_wallet_overflow: true,
-            },
-          }}
-        />
-      </SubscriptionsProvider>
-    )
+    const { put, user } = renderPlanEditor()
     const priceField = screen.getByRole('spinbutton', { name: 'Plan Price' })
     const quotaField = screen.getByRole('spinbutton', {
       name: /^Plan allowance \(/,

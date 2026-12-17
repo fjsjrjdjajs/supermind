@@ -141,14 +141,13 @@ it('can filter by default when only vip is configured and hides the group names 
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   await user.click(screen.getByRole('button', { name: /^Group/ }))
   expect(
-    screen.queryByRole('option', { name: /default|vip/i })
+    screen.queryByRole('option', { name: /Main group|default|vip/i })
   ).not.toBeInTheDocument()
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: 'Show' }))
   await user.click(screen.getByRole('button', { name: /^Group/ }))
-  await user.click(
-    await screen.findByRole('option', { name: /Main \(default\)/ })
-  )
+  await user.type(screen.getByPlaceholderText('Group'), 'default')
+  await user.click(await screen.findByRole('option', { name: 'Main group' }))
   await waitFor(() =>
     expect(get).toHaveBeenCalledWith(
       '/api/channel/search',

@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
+import { getGroupLabel } from '@/lib/group-options'
+
 import type { PolicyEvent } from './api'
 import { policyLabel } from './policy-label'
 
@@ -56,7 +58,7 @@ export function PolicyDecisionRecord(props: {
           <p className='text-muted-foreground text-xs break-words'>
             {event.attempt > 0 ? `${t('Attempt')} ${event.attempt} · ` : ''}
             {t('{{value}} ms', { value: event.elapsed_ms })}
-            {event.group ? ` · ${event.group}` : ''}
+            {event.group ? ` · ${getGroupLabel(event.group, t)}` : ''}
             {event.rule ? ` · ${event.rule}` : ''}
             {event.status ? ` · HTTP ${event.status}` : ''}
           </p>

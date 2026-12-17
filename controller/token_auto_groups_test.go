@@ -248,5 +248,15 @@ func TestGetUserGroupsIncludesOwnGroupWithoutRatio(t *testing.T) {
 	require.True(t, response.Success)
 	var data map[string]map[string]any
 	require.NoError(t, common.Unmarshal(response.Data, &data))
-	assert.Equal(t, map[string]map[string]any{"default": {"ratio": float64(1), "desc": "User group"}}, data)
+	assert.Equal(t, map[string]map[string]any{"default": {"ratio": float64(1), "desc": "User group", "auto_selectable": false}}, data)
+
+	// A configured zero is an explicit ratio and is valid for Auto.
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":0}`))
+	ctx, recorder = newAuthenticatedContext(t, http.MethodGet, "/api/user/self/groups", nil, user.Id)
+	GetUserGroups(ctx)
+	response = decodeAPIResponse(t, recorder)
+	require.True(t, response.Success)
+	data = nil
+	require.NoError(t, common.Unmarshal(response.Data, &data))
+	assert.Equal(t, map[string]map[string]any{"default": {"ratio": float64(0), "desc": "User group"}}, data)
 }

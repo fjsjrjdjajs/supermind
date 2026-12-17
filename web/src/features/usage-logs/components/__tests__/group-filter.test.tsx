@@ -125,10 +125,12 @@ it('loads personal groups and filters choices without submitting until Search', 
   const router = await renderFilter()
   const input = screen.getByRole('combobox', { name: 'Group' })
   await userEvent.click(input)
-  expect(await screen.findByRole('option', { name: 'default' })).toBeVisible()
+  expect(
+    await screen.findByRole('option', { name: 'Main group' })
+  ).toBeVisible()
   await userEvent.type(input, 'prem')
   expect(
-    screen.queryByRole('option', { name: 'default' })
+    screen.queryByRole('option', { name: 'Main group' })
   ).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('option', { name: 'premium' }))
   expect(input).toHaveValue('premium')
@@ -149,6 +151,7 @@ it('loads all groups in the administrator view', async () => {
   await renderFilter()
   await userEvent.click(screen.getByRole('combobox', { name: 'Group' }))
   expect(await screen.findByRole('option', { name: 'premium' })).toBeVisible()
+  expect(screen.getByRole('option', { name: 'Main group' })).toBeVisible()
   expect(api.get).toHaveBeenCalledWith('/api/group/')
   expect(api.get).not.toHaveBeenCalledWith('/api/user/self/groups')
 })
@@ -157,9 +160,9 @@ it('confirms a keyboard choice before Enter submits the selected group', async (
   const router = await renderFilter()
   const input = screen.getByRole('combobox', { name: 'Group' })
   await userEvent.click(input)
-  await screen.findByRole('option', { name: 'default' })
+  await screen.findByRole('option', { name: 'Main group' })
   await userEvent.keyboard('{ArrowDown}{Enter}')
-  expect(input).toHaveValue('default')
+  expect(input).toHaveValue('Main group')
   expect(input).toHaveAttribute('aria-expanded', 'false')
   expect(router.state.location.search).not.toHaveProperty('group')
   await userEvent.keyboard('{Enter}')
@@ -209,7 +212,9 @@ it('keeps a selected group visible on focus and can clear it without choosing an
   const input = screen.getByRole('combobox', { name: 'Group' })
   await userEvent.click(input)
   expect(input).toHaveValue('premium')
-  expect(await screen.findByRole('option', { name: 'default' })).toBeVisible()
+  expect(
+    await screen.findByRole('option', { name: 'Main group' })
+  ).toBeVisible()
   await userEvent.clear(input)
   await userEvent.keyboard('{Enter}')
   await waitFor(() =>
@@ -265,7 +270,7 @@ it('lets mobile users select a long group name inside the filter drawer and subm
 })
 
 it.each([1, 10])(
-  'excludes only auto from group choices for role %s',
+  'excludes auto and offers implicit default only to administrators (role %s)',
   async (role) => {
     useAuthStore.getState().auth.setUser({ id: 1, username: 'viewer', role })
     const router = await renderFilter('/usage-logs/common', {
@@ -278,6 +283,9 @@ it.each([1, 10])(
     expect(
       screen.queryByRole('option', { name: 'auto' })
     ).not.toBeInTheDocument()
+    const main = screen.queryByRole('option', { name: 'Main group' })
+    if (role === 10) expect(main).toBeVisible()
+    else expect(main).not.toBeInTheDocument()
     await userEvent.click(option)
     await userEvent.click(screen.getByRole('button', { name: 'Search' }))
     await waitFor(() =>

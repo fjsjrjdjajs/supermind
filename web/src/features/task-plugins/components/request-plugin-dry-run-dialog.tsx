@@ -51,6 +51,7 @@ import type { TaskPluginOption } from '@/features/channels/api'
 import { RequestPluginRecord } from '@/features/usage-logs/components/request-plugin-record'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { getGroupOptions } from '@/lib/group-options'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import { dryRunRequestPlugins } from '../api'
@@ -213,10 +214,10 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
           <Combobox
             id='request-plugin-dry-run-group'
             aria-label={t('Group')}
-            options={props.groups.map((item) => ({ value: item, label: item }))}
+            options={getGroupOptions(props.groups, t)}
             value={group}
             onValueChange={(value) => setGroup(value ?? '')}
-            placeholder={t('Optional, for example: default')}
+            placeholder={t('Optional')}
             allowCustomValue
           />
         </Field>

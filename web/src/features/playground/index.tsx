@@ -51,24 +51,26 @@ function PlaygroundSession() {
     parameterEnabled,
     messages,
     isLoadingMessages,
-    models,
     groups,
     updateMessages,
-    setModels,
     setGroups,
     updateConfig,
     updateParameterEnabled,
     conversations,
   } = usePlaygroundState()
 
-  const { isLoadingModels, areModelsUnavailable, hasModelsInOtherGroups } =
-    usePlaygroundOptions({
-      currentGroup: config.group,
-      currentModel: config.model,
-      setGroups,
-      setModels,
-      updateConfig,
-    })
+  const {
+    models,
+    isLoadingModels,
+    areModelsUnavailable,
+    hasModelsInOtherGroups,
+    canSwitchGroups,
+  } = usePlaygroundOptions({
+    currentGroup: config.group,
+    currentModel: config.model,
+    setGroups,
+    updateConfig,
+  })
   // The gateway refuses a request without a model of the chosen group, so the
   // chat sends nothing until one is chosen.
   const canSend = isModelAvailable(models, config.model, isLoadingModels)
@@ -196,7 +198,7 @@ function PlaygroundSession() {
             onSubmit={handleSendMessage}
             parameterEnabled={parameterEnabled}
             modelsUnavailable={areModelsUnavailable}
-            hasModelsInOtherGroups={hasModelsInOtherGroups}
+            canSwitchGroups={canSwitchGroups}
             leadingTools={<ConversationTools {...conversationListProps} />}
           />
         </div>

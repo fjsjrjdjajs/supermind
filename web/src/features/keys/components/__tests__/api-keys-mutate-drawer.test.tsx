@@ -15,7 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
@@ -88,7 +95,9 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   }
 }
 
-async function renderCreateDrawer() {
+async function renderCreateDrawer(
+  groupCase: 'all' | 'noRatio' | 'mainOnly' = 'all'
+) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -107,11 +116,20 @@ async function renderCreateDrawer() {
     ['user-groups'],
     {
       success: true,
-      data: {
-        auto: { desc: 'Automatic routing', ratio: 'auto' },
-        default: { desc: 'Standard access', ratio: 1 },
-        vip: { desc: 'Priority access', ratio: 2 },
-      },
+      data:
+        groupCase === 'mainOnly'
+          ? {
+              default: { desc: 'User group', ratio: 1, auto_selectable: false },
+            }
+          : {
+              auto: { desc: 'Automatic routing', ratio: 'auto' },
+              default: {
+                desc: 'Standard access',
+                ratio: 1,
+                auto_selectable: groupCase === 'noRatio' ? false : undefined,
+              },
+              vip: { desc: 'Priority access', ratio: 2 },
+            },
     },
     { updatedAt: freshAt }
   )
@@ -211,6 +229,74 @@ afterEach(() => {
 })
 
 describe('API keys mutate drawer Auto group integration', () => {
+  test('omits a redundant selector and inherits when only the main group exists', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer('mainOnly')
+    expect(screen.queryByText('Group')).not.toBeInTheDocument()
+    changeInput(getControlByLabel('Name'), 'personal')
+    fireEvent.click(findButton('Create API Key', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: '',
+      auto_groups: [],
+      cross_group_retry: false,
+    })
+  })
+
+  test('allows pinning the account group without offering it as an invalid Auto step', async () => {
+    installApiFixtures([])
+    await renderCreateDrawer('noRatio')
+    const add = within(getControlByLabel('Auto group order')).getByRole(
+      'combobox'
+    )
+    fireEvent.click(add)
+    expect(
+      screen.queryByRole('option', { name: /Standard access/ })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('option', { name: /Same as account/ })
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /Priority access/ }))
+    const trigger = getControlByLabel('Group')
+    selectComboboxOption(trigger, 'Standard access')
+    expect(trigger).toHaveTextContent('Main group')
+  })
+
+  test('can return from default to the account group by keyboard before creating a key', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer()
+
+    const trigger = getControlByLabel('Group')
+    selectComboboxOption(trigger, 'Standard access')
+    expect(trigger).toHaveTextContent('Main group')
+    fireEvent.click(trigger)
+    const search = screen.getByPlaceholderText('Search')
+    fireEvent.input(search, { target: { value: 'account' } })
+    expect(
+      await screen.findByRole('option', {
+        name: /Same as account/,
+        selected: true,
+      })
+    ).toBeVisible()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(trigger).toHaveTextContent('Same as account')
+    expect(trigger).toHaveAccessibleName('Group')
+    expect(trigger).toHaveAccessibleDescription(
+      'This key follows changes to your account group.'
+    )
+
+    changeInput(getControlByLabel('Name'), 'unassigned')
+    fireEvent.click(findButton('Create API Key', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: '',
+      auto_groups: [],
+      cross_group_retry: false,
+    })
+  })
+
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)
@@ -227,7 +313,7 @@ describe('API keys mutate drawer Auto group integration', () => {
       [
         ...document.querySelectorAll('[data-slot="global-auto-order-name"]'),
       ].map((item) => item.textContent)
-    ).toEqual(['vip', 'default'])
+    ).toEqual(['vip', 'Main group'])
     expect(findButton('Restore global Auto', true).disabled).toBe(true)
 
     changeInput(getControlByLabel('Name'), 'batch')
@@ -287,64 +373,132 @@ describe('API keys mutate drawer Auto group integration', () => {
   })
 })
 
+async function renderEditDrawer(group: string, autoGroups: string[] = []) {
+  installApiFixtures([])
+  const row: ApiKey = {
+    id: 1,
+    name: 'expiring',
+    key: '',
+    status: 1,
+    remain_quota: 3000000,
+    used_quota: 0,
+    unlimited_quota: group === 'auto',
+    expired_time: 2000000000,
+    created_time: 1,
+    accessed_time: 0,
+    group,
+    auto_groups: autoGroups,
+    cross_group_retry: false,
+    model_limits_enabled: false,
+    model_limits: '',
+    allow_ips: '',
+    allow_user_quota_query: true,
+  }
+
+  const get = apiClient.get
+  apiClient.get = async (url) => {
+    if (url === '/api/token/1') return { data: { success: true, data: row } }
+    if (url === '/api/user/self/groups') {
+      return {
+        data: {
+          success: true,
+          data: {
+            vip: { desc: 'Priority access', ratio: 2 },
+            ...(autoGroups.length
+              ? {
+                  auto: { desc: 'Automatic routing', ratio: 'auto' },
+                  default: {
+                    desc: 'User group',
+                    ratio: 1,
+                    auto_selectable: false,
+                  },
+                  team: { desc: 'Team', ratio: 1 },
+                }
+              : {}),
+          },
+        },
+      }
+    }
+    return get(url)
+  }
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const queryClient = new QueryClient()
+  renderedDrawer = { queryClient }
+  render(
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <ApiKeysProvider>
+          <ApiKeysMutateDrawer open currentRow={row} onOpenChange={vi.fn()} />
+        </ApiKeysProvider>
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  await waitFor(() => expect(findButton('Save changes', true)).toBeEnabled())
+  return put
+}
+
+test('requires a decision if no custom Auto steps remain and saves an explicit reset', async () => {
+  const put = await renderEditDrawer('auto', ['default'])
+  const save = findButton('Save changes', true)
+  fireEvent.click(save)
+  expect(
+    await screen.findByText(
+      'Select at least one Auto group or restore global Auto.'
+    )
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.click(findButton('Restore global Auto', true))
+  fireEvent.click(save)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  expect(put.mock.calls[0][1]).toMatchObject({ group: 'auto', auto_groups: [] })
+})
+
+test.each(['rename', 'reorder', 'reset', 'leave'] as const)(
+  'preserves unavailable Auto steps unless the order is explicitly changed (%s)',
+  async (action) => {
+    const put = await renderEditDrawer('auto', ['default', 'team', 'vip'])
+    expect(screen.getByText('2 / 3 groups selected')).toBeVisible()
+    changeInput(getControlByLabel('Name'), 'renamed')
+    if (action === 'reorder') {
+      fireEvent.click(screen.getByRole('button', { name: 'Move team down' }))
+    }
+    if (action === 'reset') {
+      fireEvent.click(findButton('Restore global Auto', true))
+    }
+    if (action === 'leave') {
+      selectComboboxOption(getControlByLabel('Group'), 'Same as account')
+    }
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    const payload = put.mock.calls[0][1]
+    expect(payload).toMatchObject({
+      name: 'renamed',
+      group: action === 'leave' ? '' : 'auto',
+    })
+    if (action === 'rename') {
+      expect(payload).not.toHaveProperty('auto_groups')
+    } else {
+      expect(payload).toHaveProperty(
+        'auto_groups',
+        action === 'reorder' ? ['vip', 'team'] : []
+      )
+    }
+  }
+)
+
 test.each([
   ['retired', 'retired', 'rename'],
   ['retired', 'retired', 'amount'],
   ['retired', 'retired', 'mode'],
   ['auto', 'auto', 'rename'],
   ['retired', 'vip', 'rename'],
+  ['auto', '', 'rename'],
 ])(
   'editing a key with unavailable group %s submits %s after changing %s',
   async (group, expected, edit) => {
-    installApiFixtures([])
-    const row: ApiKey = {
-      id: 1,
-      name: 'expiring',
-      key: '',
-      status: 1,
-      remain_quota: 3000000,
-      used_quota: 0,
-      unlimited_quota: group === 'auto',
-      expired_time: 2000000000,
-      created_time: 1,
-      accessed_time: 0,
-      group,
-      auto_groups: [],
-      cross_group_retry: false,
-      model_limits_enabled: false,
-      model_limits: '',
-      allow_ips: '',
-      allow_user_quota_query: true,
-    }
-
-    const get = apiClient.get
-    apiClient.get = async (url) => {
-      if (url === '/api/token/1') return { data: { success: true, data: row } }
-      if (url === '/api/user/self/groups') {
-        return {
-          data: {
-            success: true,
-            data: { vip: { desc: 'Priority access', ratio: 2 } },
-          },
-        }
-      }
-      return get(url)
-    }
-    const put = vi
-      .spyOn(api, 'put')
-      .mockResolvedValue({ data: { success: true } })
-    const queryClient = new QueryClient()
-    renderedDrawer = { queryClient }
-    render(
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <ApiKeysProvider>
-            <ApiKeysMutateDrawer open currentRow={row} onOpenChange={vi.fn()} />
-          </ApiKeysProvider>
-        </I18nextProvider>
-      </QueryClientProvider>
-    )
-    await waitFor(() => expect(findButton('Save changes', true)).toBeEnabled())
+    const put = await renderEditDrawer(group)
     const trigger = getControlByLabel('Group')
     expect(trigger).toHaveTextContent(group)
     expect(trigger).toHaveTextContent('Unavailable')
@@ -363,6 +517,9 @@ test.each([
         screen.queryByRole('option', { name: /retired/ })
       ).not.toBeInTheDocument()
       fireEvent.click(await screen.findByText('Priority access'))
+    }
+    if (expected === '') {
+      selectComboboxOption(trigger, 'Same as account')
     }
     fireEvent.click(findButton('Save changes', true))
     await waitFor(() =>

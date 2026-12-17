@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
 import { StatusBadge, type StatusBadgeProps } from './status-badge'
@@ -62,7 +63,7 @@ type GroupBadgeProps = Omit<
   containerClassName?: string
 }
 
-function getGroupLabel(params: {
+function getBadgeLabel(params: {
   labelOverride?: string
   groupName?: string
   isAutoGroup: boolean
@@ -92,9 +93,9 @@ export function GroupBadge(props: GroupBadgeProps) {
   const isAutoGroup = groupName === 'auto'
   const isEmptyGroup = !groupName
   const isSpecialGroup = isAutoGroup || isEmptyGroup
-  const label = getGroupLabel({
+  const label = getBadgeLabel({
     labelOverride,
-    groupName,
+    groupName: groupName && getGroupLabel(groupName, t),
     isAutoGroup,
     isEmptyGroup,
     t,
@@ -104,6 +105,10 @@ export function GroupBadge(props: GroupBadgeProps) {
     <StatusBadge
       {...badgeProps}
       copyable={copyable}
+      copyText={
+        badgeProps.copyText ??
+        (copyable && !labelOverride && !isSpecialGroup ? groupName : undefined)
+      }
       label={label}
       showDot={showDot ?? (isSpecialGroup ? false : undefined)}
       variant={isSpecialGroup ? 'neutral' : undefined}

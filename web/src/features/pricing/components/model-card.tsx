@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader } from '@/components/ui/card'
+import { getGroupLabel } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -74,7 +75,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     billingModeLabel === 'Dynamic Pricing' ||
     billingModeLabel === 'Task billing'
   const tags = parseTags(props.model.tags)
-  const groups = props.model.enable_groups || []
+  const groups = (props.model.enable_groups ?? []).map((group) =>
+    getGroupLabel(group, t)
+  )
   const endpoints = props.model.supported_endpoint_types || []
   const modelIconKey = props.model.icon || props.model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null

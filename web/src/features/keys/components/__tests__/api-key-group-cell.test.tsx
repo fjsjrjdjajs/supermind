@@ -115,17 +115,14 @@ describe('API key group table cell', () => {
     }
   )
 
-  test('labels the user group multiplier as inherited without inventing a numeric value', async () => {
+  test('uses the same account option as the drawer without inventing a multiplier', async () => {
     render(<CellHarness group='' />)
-    expect(screen.getByText('User Group')).toBeInTheDocument()
-    expect(screen.getByText('Inherited')).toBeInTheDocument()
-    expect(screen.getByText('Inherited').parentElement).toHaveAttribute(
-      'data-tone',
-      'neutral'
-    )
+    expect(screen.getByText('Same as account')).toBeVisible()
     expect(screen.queryByText('1x')).not.toBeInTheDocument()
     await userEvent.tab()
-    expect(await screen.findByText('Follow user group')).toBeVisible()
+    expect(
+      await screen.findByText('This key follows changes to your account group.')
+    ).toBeVisible()
   })
 
   test('keeps a long group name and exact multiplier available through keyboard focus', async () => {

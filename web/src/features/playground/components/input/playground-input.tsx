@@ -69,11 +69,10 @@ interface PlaygroundInputProps {
   parameterEnabled: ParameterEnabled
   /**
    * The chosen group has no model (or there is no group). Nothing in the
-   * composer works then, so it is all disabled; the model selector stays
-   * open only when another group has models to switch to.
+   * composer works then, but the selector may offer another group.
    */
   modelsUnavailable?: boolean
-  hasModelsInOtherGroups?: boolean
+  canSwitchGroups?: boolean
 }
 
 export function PlaygroundInput({
@@ -95,12 +94,11 @@ export function PlaygroundInput({
   onParameterEnabledChange,
   parameterEnabled,
   modelsUnavailable = false,
-  hasModelsInOtherGroups = false,
+  canSwitchGroups = false,
 }: PlaygroundInputProps) {
   const { t } = useTranslation()
   const composerDisabled = disabled || modelsUnavailable
-  const selectorDisabled =
-    disabled || (modelsUnavailable && !hasModelsInOtherGroups)
+  const selectorDisabled = disabled || (modelsUnavailable && !canSwitchGroups)
   const [text, setText] = useState('')
   const [hasAttachments, setHasAttachments] = useState(false)
   const hasDraft = hasAttachments || text.trim() !== ''

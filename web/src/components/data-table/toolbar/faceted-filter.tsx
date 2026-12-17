@@ -48,6 +48,7 @@ type DataTableFacetedFilterProps<TData, TValue> = {
   options: {
     label: string
     value: string
+    keywords?: string[]
     icon?: React.ComponentType<{ className?: string }>
     iconNode?: React.ReactNode
     count?: number
@@ -128,6 +129,7 @@ export function DataTableFacetedFilter<TData, TValue>({
                 return (
                   <CommandItem
                     key={option.value}
+                    keywords={option.keywords}
                     // aria-selected marks cmdk's highlighted item, so the
                     // choice is announced as checked, like the box shows it.
                     aria-checked={isSelected}

@@ -45,6 +45,7 @@ type FilterDef = {
   options: {
     label: string
     value: string
+    keywords?: string[]
     icon?: React.ComponentType<{ className?: string }>
     iconNode?: React.ReactNode
     count?: number

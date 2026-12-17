@@ -61,6 +61,7 @@ import {
   formatTimestampToDate,
   formatUnitCount,
 } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -546,7 +547,7 @@ export function SubscriptionPlansCard({
                   : `${t('Plan allowance')}: ${t('Unlimited')}`,
                 limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
                 plan.upgrade_group
-                  ? `${t('Upgrade Group')}: ${plan.upgrade_group}`
+                  ? `${t('Upgrade Group')}: ${getGroupLabel(plan.upgrade_group, t)}`
                   : null,
               ].filter(Boolean) as string[]
 

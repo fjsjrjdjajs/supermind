@@ -22,6 +22,7 @@ import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Label } from '@/components/ui/label'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -176,7 +177,10 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
               value={`#${props.log.channel_id}`}
               mono
             />
-            <DetailRow label={t('Group')} value={props.log.group || '-'} />
+            <DetailRow
+              label={t('Group')}
+              value={getGroupLabel(props.log.group || '-', t)}
+            />
             <DetailRow
               label={t('Cost')}
               value={formatLogQuota(props.log.quota)}

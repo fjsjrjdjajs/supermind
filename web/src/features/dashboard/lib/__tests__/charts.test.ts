@@ -293,6 +293,29 @@ describe('dashboard chart colours', () => {
     expect(renderQuotaCompat(0, 2)).toBe('$0.00')
   })
 
+  test('keeps spend labels outside a full-width ranking bar in the theme text colour', () => {
+    const rank = (quota: number) =>
+      processUserChartData(
+        [usage('small', 'alice', quota)],
+        'day',
+        undefined,
+        10,
+        colors
+      ).spec_user_rank
+    const small = rank(1000)
+    expect(small.label.formatMethod(1000)).toBe('<$0.01')
+    expect(small.label.position).toBe('outside')
+    expect(small.label.style.fill).toBe(colors.text)
+    expect(small.label.overlap).toMatchObject({
+      clampForce: false,
+      strategy: [],
+    })
+    expect(small.padding.right).toBeGreaterThanOrEqual(44)
+    expect(rank(987654321000).padding.right).toBeGreaterThan(
+      small.padding.right
+    )
+  })
+
   test('ticks the request count axes in whole numbers', () => {
     const result = processChartData(data, 'day', undefined, undefined, colors)
 

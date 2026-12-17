@@ -97,7 +97,11 @@ export async function createApiKey(
 
 // Update an existing API key
 export async function updateApiKey(
-  data: ApiKeyFormData & { id: number; preserve_quota?: boolean }
+  data: Omit<ApiKeyFormData, 'auto_groups'> & {
+    id: number
+    preserve_quota?: boolean
+    auto_groups?: string[]
+  }
 ): Promise<ApiResponse<ApiKey>> {
   const res = await api.put('/api/token/', data)
   return res.data

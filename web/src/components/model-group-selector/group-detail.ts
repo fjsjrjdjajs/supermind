@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { translateServerText } from '@/lib/server-error-message'
 
 export interface GroupDetailSource {
+  value?: string
   ratio?: number | string
   desc?: string
   description?: string
@@ -32,10 +33,12 @@ export function formatGroupDetail(
   group: GroupDetailSource,
   t: (key: string, options?: Record<string, unknown>) => string
 ): string {
-  const description = group.desc
-    ? translateServerText(t, group.desc)
-    : (group.description ?? '')
-  if (!group.ratio) return description
+  const description =
+    group.desc && group.desc !== group.value
+      ? translateServerText(t, group.desc)
+      : (group.description ?? '')
+  if (group.ratio == null || group.ratio === '') return description
   const value = typeof group.ratio === 'number' ? group.ratio : t('Auto')
-  return `${description} · ${t('Ratio: {{value}}', { value })}`
+  const ratio = t('Ratio: {{value}}', { value })
+  return description.trim() ? `${description} · ${ratio}` : ratio
 }

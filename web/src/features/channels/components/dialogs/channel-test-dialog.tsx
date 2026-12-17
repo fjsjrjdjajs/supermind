@@ -123,6 +123,7 @@ type TestResult = {
   completedAt?: number
   error?: string
   errorCode?: string
+  details?: string
 }
 
 type BatchProgress = {
@@ -602,7 +603,7 @@ function ChannelTestDialogContent({
             stream: effectiveStreamTest || undefined,
             silent,
           },
-          (success, responseTime, error, errorCode) => {
+          (success, responseTime, error, errorCode, details) => {
             const completedAt = Date.now()
             finalResult = {
               status: success ? 'success' : 'error',
@@ -610,6 +611,7 @@ function ChannelTestDialogContent({
               completedAt,
               error,
               errorCode,
+              details,
             }
             updateTestResult(model, finalResult)
           }
@@ -1291,12 +1293,13 @@ function FailureResultContent({
   const modelPriceSummary = t(
     'Model price is not configured. Please complete model pricing in settings.'
   )
-  const { summary, details } = getFailureStatusDisplay({
+  const { summary, details: rawDetails } = getFailureStatusDisplay({
     errorText,
     fallbackSummary: t('Test failed'),
     isModelPriceError,
     modelPriceSummary,
   })
+  const details = result.details || rawDetails
 
   return (
     <div className='flex min-w-0 items-center gap-2 text-xs whitespace-normal'>

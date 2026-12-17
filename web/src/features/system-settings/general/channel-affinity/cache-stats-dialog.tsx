@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { formatTimestampToDate } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getAffinityUsageCache } from './api'
@@ -90,11 +91,12 @@ export function CacheStatsDialog(props: Props) {
         value: (s.rule_name || props.target?.rule_name || '') as string,
       })
     }
-    if (s.using_group || props.target?.using_group) {
-      data.push({
-        key: t('Group'),
-        value: (s.using_group || props.target?.using_group || '') as string,
-      })
+    const group =
+      typeof s.using_group === 'string' && s.using_group
+        ? s.using_group
+        : props.target?.using_group
+    if (group) {
+      data.push({ key: t('Group'), value: getGroupLabel(group, t) })
     }
     if (props.target?.key_hint) {
       data.push({ key: t('Key Summary'), value: props.target.key_hint })

@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -25,10 +25,12 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { SSE } from 'sse.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -58,8 +60,8 @@ async function renderChat(options: {
   savedChat?: boolean
   delayOpen?: Promise<void>
   charge?: Promise<number>
-  // Models of a second group the account can use; no second group if unset.
-  otherGroupModels?: string[]
+  otherGroups?: Record<string, string[]>
+  failModelsFor?: string
 }) {
   // A fresh access token, so the chat request needs no refresh first.
   useAuthStore.setState((state) => ({
@@ -78,21 +80,31 @@ async function renderChat(options: {
     }
     const answer = () => {
       if (url === '/api/user/self/groups') {
-        return options.otherGroupModels
-          ? {
-              default: { desc: 'Default', ratio: 1 },
-              vip: { desc: 'VIP', ratio: 2 },
-            }
-          : { default: { desc: 'Default', ratio: 1 } }
+        return {
+          default: { desc: 'Default', ratio: 1 },
+          ...Object.fromEntries(
+            Object.keys(options.otherGroups ?? {}).map((name) => [
+              name,
+              { desc: name, ratio: 2 },
+            ])
+          ),
+        }
       }
       if (url === '/api/user/models') {
         const { group } = (config as { params: { group: string } }).params
-        if (group === 'vip') return options.otherGroupModels ?? []
+        if (group === options.failModelsFor) {
+          throw Object.assign(new Error('Cannot list models'), { status: 500 })
+        }
         // No group: the models of every group the account can use.
         if (group === '') {
-          return [...options.models, ...(options.otherGroupModels ?? [])]
+          return [
+            ...options.models,
+            ...Object.values(options.otherGroups ?? {}).flat(),
+          ]
         }
-        return options.models
+        return group === 'default'
+          ? options.models
+          : (options.otherGroups?.[group] ?? [])
       }
       if (url === '/api/playground/conversations') {
         return {
@@ -152,16 +164,17 @@ async function renderChat(options: {
     history: createMemoryHistory({ initialEntries: ['/chat'] }),
   })
   await router.load()
+  const redirect = vi.fn()
+  const client = createAppQueryClient(redirect)
+  client.setDefaultOptions({
+    queries: { ...client.getDefaultOptions().queries, retry: false },
+  })
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  return { post }
+  return { post, redirect }
 }
 
 test('switching conversations waits for a decision and never transfers an image', async () => {
@@ -303,7 +316,9 @@ test.each(['delete', 'edit', 'charge', 'model'])(
         name: 'Select model',
       })[0]
       expect(selector).toHaveTextContent('gpt-a')
+      expect(selector).not.toHaveTextContent(/default|Main group/)
       await user.click(selector)
+      expect(screen.queryByText('Model Group')).not.toBeInTheDocument()
       await user.click(await screen.findByRole('option', { name: /gpt-b/ }))
       expect(selector).toHaveTextContent('gpt-b')
     } else {
@@ -380,7 +395,11 @@ test('an admin whose group has no model gets a link to the channels', async () =
 })
 
 test('another group is suggested only when one of them has models', async () => {
-  await renderChat({ role: ROLE.USER, models: [], otherGroupModels: ['gpt-b'] })
+  await renderChat({
+    role: ROLE.USER,
+    models: [],
+    otherGroups: { vip: ['gpt-b'] },
+  })
   const notice = await screen.findByRole('alert')
   await vi.waitFor(() =>
     expect(notice).toHaveTextContent(
@@ -390,7 +409,7 @@ test('another group is suggested only when one of them has models', async () => 
   cleanup()
   vi.mocked(api.get).mockClear()
 
-  await renderChat({ role: ROLE.USER, models: [], otherGroupModels: [] })
+  await renderChat({ role: ROLE.USER, models: [], otherGroups: { vip: [] } })
   const emptyNotice = await screen.findByRole('alert')
   await vi.waitFor(() =>
     expect(api.get).toHaveBeenCalledWith('/api/user/models', {
@@ -424,7 +443,11 @@ test('without a model the whole composer is locked, so nothing looks usable', as
 })
 
 test('the model selector stays open when another group has models to switch to', async () => {
-  await renderChat({ role: ROLE.USER, models: [], otherGroupModels: ['gpt-b'] })
+  await renderChat({
+    role: ROLE.USER,
+    models: [],
+    otherGroups: { vip: ['gpt-b'] },
+  })
   const notice = await screen.findByRole('alert')
   await vi.waitFor(() =>
     expect(notice).toHaveTextContent('choose another group')
@@ -433,6 +456,89 @@ test('the model selector stays open when another group has models to switch to',
   for (const selector of screen.getAllByRole('combobox')) {
     expect(selector).toBeEnabled()
   }
+})
+
+test('a failed group switch keeps the draft but cannot send with the previous model', async () => {
+  const user = userEvent.setup()
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+  const { redirect } = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    otherGroups: { vip: ['gpt-b'] },
+    failModelsFor: 'vip',
+  })
+  await screen.findByRole('region', { name: 'Start a new chat' })
+  const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+  await vi.waitFor(() => expect(selector).toHaveTextContent('gpt-a'))
+  const field = screen.getByRole('textbox', { name: 'Ask anything' })
+  await user.type(field, 'My draft')
+  await user.click(selector)
+  await user.click(await screen.findByRole('button', { name: 'vip' }))
+  await vi.waitFor(() => expect(notify).toHaveBeenCalled())
+
+  expect(
+    screen.queryByRole('option', { name: 'gpt-a' })
+  ).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(selector).not.toHaveTextContent('gpt-a')
+  expect(redirect).not.toHaveBeenCalled()
+  expect(screen.queryByText('No models available')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Code' })).toBeDisabled()
+  for (const send of screen.getAllByRole('button', { name: /Send/ })) {
+    expect(send).toBeDisabled()
+  }
+  await user.click(field)
+  await user.keyboard('{Enter}')
+  expect(SSE).not.toHaveBeenCalled()
+  expect(field).toHaveValue('My draft')
+
+  await user.click(selector)
+  await user.click(await screen.findByRole('button', { name: 'Main group' }))
+  await user.keyboard('{Escape}')
+  await vi.waitFor(() => expect(selector).toHaveTextContent('gpt-a'))
+  expect(screen.getByRole('button', { name: 'Code' })).toBeEnabled()
+})
+
+test('a group named any-group cannot use the combined list of models', async () => {
+  const user = userEvent.setup()
+  await renderChat({
+    role: ROLE.USER,
+    models: [],
+    otherGroups: { 'any-group': [], vip: ['gpt-b'] },
+  })
+  await screen.findByText(/choose another group/)
+  const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+  await user.click(selector)
+  await user.click(await screen.findByRole('button', { name: 'any-group' }))
+  await vi.waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+      params: { group: 'any-group' },
+    })
+  )
+  await user.keyboard('{Escape}')
+  await vi.waitFor(() => expect(selector).toBeEnabled())
+  expect(selector).not.toHaveTextContent('gpt-b')
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toBeDisabled()
+})
+
+test('a failed check for other models still lets the user try another group', async () => {
+  const user = userEvent.setup()
+  const { redirect } = await renderChat({
+    role: ROLE.USER,
+    models: [],
+    otherGroups: { vip: ['gpt-b'] },
+    failModelsFor: '',
+  })
+  const notice = await screen.findByRole('alert')
+  const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+  await vi.waitFor(() => expect(selector).toBeEnabled())
+  expect(notice).not.toHaveTextContent('choose another group')
+  expect(redirect).not.toHaveBeenCalled()
+  await user.click(selector)
+  await user.click(await screen.findByRole('button', { name: 'vip' }))
+  await user.keyboard('{Escape}')
+  await vi.waitFor(() => expect(selector).toHaveTextContent('gpt-b'))
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toBeEnabled()
 })
 
 test('a starter prompt sends once the group has a model', async () => {

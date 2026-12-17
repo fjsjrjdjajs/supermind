@@ -68,7 +68,7 @@ type FlowNodeRank = {
 
 type FlowPathContext = Pick<
   FlowBuildOptions,
-  'deletedTokenLabel' | 'missingLabels'
+  'deletedTokenLabel' | 'missingLabels' | 'groupLabel'
 >
 
 type FlowGraphOptions = {
@@ -224,7 +224,9 @@ function unnamedKeyLabel(tokenID: number, ctx: FlowPathContext): string {
 function groupNode(row: FlowQuotaDataItem, ctx: FlowPathContext): FlowPathNode {
   return {
     id: flowNodeId('group', row.use_group),
-    label: row.use_group || ctx.missingLabels?.group || 'unknown',
+    label: row.use_group
+      ? (ctx.groupLabel?.(row.use_group) ?? row.use_group)
+      : (ctx.missingLabels?.group ?? 'unknown'),
     kind: 'group',
   }
 }

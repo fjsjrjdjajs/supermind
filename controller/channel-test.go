@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -854,6 +855,37 @@ func buildTestRequest(model string, endpointType string, channel *model.Channel,
 	return testRequest
 }
 
+// Keep the original error for automatic channel policies. The manual test
+// only needs a safe diagnostic code when the provider confirms overload.
+func manualChannelTestFailure(result testResult) gin.H {
+	resp := gin.H{"success": false, "message": result.localErr.Error(), "time": 0.0}
+	err := result.newAPIError
+	if err == nil {
+		return resp
+	}
+	resp["error_code"] = err.GetErrorCode()
+	if err.StatusCode != http.StatusServiceUnavailable && err.StatusCode != 529 {
+		return resp
+	}
+	upstream, _ := err.RelayError.(types.OpenAIError)
+	for _, marker := range []string{string(err.GetErrorCode()), upstream.Type} {
+		if marker != "server_is_overloaded" && marker != "overloaded_error" {
+			continue
+		}
+		// An unrelated provider code must not trigger a local action such
+		// as editing model prices. Keep the legacy fallback for a missing code.
+		if err.GetErrorCode() != "unknown_error" {
+			resp["error_code"] = types.ErrorCode(marker)
+		}
+		message := common.NewMessage("The model service is overloaded (HTTP {{status}}). Try again shortly.", map[string]any{"status": err.StatusCode})
+		maps.Copy(resp, message.Fields())
+		resp["message"] = message.Error()
+		resp["data"] = gin.H{"error": fmt.Sprintf("HTTP %d · %s", err.StatusCode, marker)}
+		break
+	}
+	return resp
+}
+
 func TestChannel(c *gin.Context) {
 	channelId, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -895,15 +927,7 @@ func TestChannel(c *gin.Context) {
 		common.SysError(common.LogText("channel #%d test with model %s failed: %s", channel.Id, testModel, testErr.Error()))
 	}
 	if result.localErr != nil {
-		resp := gin.H{
-			"success": false,
-			"message": result.localErr.Error(),
-			"time":    0.0,
-		}
-		if result.newAPIError != nil {
-			resp["error_code"] = result.newAPIError.GetErrorCode()
-		}
-		c.JSON(http.StatusOK, resp)
+		c.JSON(http.StatusOK, manualChannelTestFailure(result))
 		return
 	}
 	tok := time.Now()

@@ -69,7 +69,7 @@ it('wraps a long display name rather than squeezing it between identity badges o
         id: 12,
         username: 'ops',
         display_name: displayName,
-        group: 'default',
+        group: 'support',
         role: 10,
         quota: 10,
         used_quota: 0,
@@ -87,6 +87,7 @@ it('wraps a long display name rather than squeezing it between identity badges o
     'basis-full',
     '[overflow-wrap:anywhere]'
   )
+  expect(screen.getByText('Group: support')).toBeVisible()
   expect(screen.getByText('#12')).toBeVisible()
 })
 
@@ -94,7 +95,7 @@ it('shows who the account is, and leaves the money to the wallet it links to', a
   await renderHeader({ showWalletLink: true })
 
   expect(screen.getByRole('heading', { name: 'Ops' })).toBeVisible()
-  expect(screen.getByText('Group: default')).toBeVisible()
+  expect(screen.queryByText('Group: default')).not.toBeInTheDocument()
   for (const figure of ['Current Balance', 'Total spend', 'API Requests']) {
     expect(screen.queryByText(figure)).not.toBeInTheDocument()
   }

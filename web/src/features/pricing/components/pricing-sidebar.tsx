@@ -26,6 +26,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { getGroupLabel } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
@@ -224,7 +225,7 @@ export const PricingSidebar = memo(function PricingSidebar(
       )
       .map((group) => ({
         value: group,
-        label: group,
+        label: getGroupLabel(group, t),
         suffix: formatGroupRatio(props.groupRatios?.[group]),
       })),
   ]

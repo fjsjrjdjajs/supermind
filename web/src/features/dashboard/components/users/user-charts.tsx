@@ -231,6 +231,9 @@ export function UserCharts(props: UserChartsProps) {
 
               <ChartViewport
                 label={t(chart.labelKey)}
+                className={
+                  chart.value === 'rank' ? 'overflow-y-auto' : undefined
+                }
                 loading={isPending || !themeReady}
                 empty={!userData?.length}
                 error={isError}
@@ -238,6 +241,11 @@ export function UserCharts(props: UserChartsProps) {
                 {themeReady && spec && (
                   <VChart
                     key={`user-${chart.value}-${topUserLimit}-${resolvedTheme}`}
+                    style={
+                      chart.value === 'rank'
+                        ? { minHeight: 40 + chartData.rankedUserCount * 22 }
+                        : undefined
+                    }
                     spec={{
                       ...spec,
                       theme: themeName,

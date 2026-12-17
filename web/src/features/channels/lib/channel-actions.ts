@@ -22,7 +22,10 @@ import { toast } from 'sonner'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatDurationMs } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { getServerMessage } from '@/lib/server-error-message'
+import {
+  getServerErrorMessage,
+  getServerMessage,
+} from '@/lib/server-error-message'
 
 import {
   copyChannel,
@@ -309,7 +312,8 @@ export async function handleTestChannel(
     success: boolean,
     responseTime?: number,
     error?: string,
-    errorCode?: string
+    errorCode?: string,
+    details?: string
   ) => void
 ): Promise<void> {
   const payload =
@@ -344,23 +348,31 @@ export async function handleTestChannel(
     } else {
       const errorMsg =
         getServerMessage(response) || i18next.t(ERROR_MESSAGES.TEST_FAILED)
+      const details = response.data?.error
       if (!options?.silent) {
         handleServerError(response, undefined, {
           title: getChannelTestTitle(false, options),
-          description: response.error_code
-            ? `${errorMsg} (${response.error_code})`
-            : errorMsg,
+          description:
+            response.error_code && !details
+              ? `${errorMsg} (${response.error_code})`
+              : errorMsg,
         })
       }
-      onTestComplete?.(false, responseTime, errorMsg, response.error_code)
+      onTestComplete?.(
+        false,
+        responseTime,
+        errorMsg,
+        response.error_code,
+        details
+      )
     }
-  } catch (_error: unknown) {
-    const err = _error as { response?: { data?: unknown } }
-    const errorMsg =
-      getServerMessage(err?.response?.data) ||
+  } catch (error) {
+    const errorMsg = getServerErrorMessage(
+      error,
       i18next.t(ERROR_MESSAGES.TEST_FAILED)
+    )
     if (!options?.silent) {
-      handleServerError(_error, undefined, {
+      handleServerError(error, undefined, {
         title: getChannelTestTitle(false, options),
         description: errorMsg,
       })
