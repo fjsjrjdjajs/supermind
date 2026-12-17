@@ -30,7 +30,7 @@ import { AxiosError } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { pricingOptions } from '@/features/model-pricing/pricing'
-import { api } from '@/lib/api'
+import { api, type ApiRequestConfig } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { DataTableRowActions } from '../components/data-table-row-actions'
@@ -306,6 +306,114 @@ describe('model pricing entry', () => {
 })
 
 describe('metadata editing', () => {
+  it('distinguishes a pending vendor list from an empty directory and does not claim icon inheritance', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.spyOn(api, 'get').mockImplementation(async () => {
+      await pending
+      return { data: { success: true, data: { items: [], total: 0 } } }
+    })
+    const client = renderModelActions({ ...model, id: 0 })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    const field = await screen.findByRole('combobox', { name: 'Vendor' })
+    expect(field).toBeDisabled()
+    expect(field).toHaveAttribute('placeholder', 'Loading')
+    finish()
+    expect(
+      await screen.findByText('No vendors yet. Add one on the Vendors tab.')
+    ).toBeVisible()
+    expect(field).toBeDisabled()
+    expect(screen.getByText('Default placeholder')).toBeVisible()
+    expect(screen.queryByText(/Inherited from/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeEnabled()
+    client.clear()
+  })
+
+  it('retries an incomplete vendor list and resolves the assigned icon from a later page without losing the draft', async () => {
+    let retry = false
+    vi.spyOn(api, 'get').mockImplementation(
+      async (url, config?: ApiRequestConfig) => {
+        if (url === '/api/models/7') {
+          return { data: { success: true, data: model } }
+        }
+        const page = config?.params?.p ?? 1
+        if (page === 2 && !retry) {
+          return {
+            data: { success: false, message: 'Vendor list unavailable' },
+          }
+        }
+        const vendor =
+          page === 1
+            ? { id: 4, name: 'No icon' }
+            : { id: 3, name: 'Assigned', icon: 'Gemini.Color' }
+        return {
+          data: {
+            success: true,
+            data: { page, page_size: 1, total: 2, items: [vendor] },
+          },
+        }
+      }
+    )
+    const client = renderModelActions()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const field = await screen.findByRole('combobox', { name: 'Vendor' })
+    expect(await screen.findByText('Vendor list unavailable')).toBeVisible()
+    expect(field).toBeDisabled()
+    const description = screen.getByLabelText('Description')
+    await user.type(description, ' draft')
+    retry = true
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Inherited from Assigned')).toBeVisible()
+    expect(field).toHaveValue('Assigned')
+    expect(description).toHaveValue('Original draft')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'No icon' }))
+    expect(screen.getByText('Default placeholder')).toBeVisible()
+    expect(screen.queryByText(/Inherited from/)).not.toBeInTheDocument()
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'No vendor' }))
+    expect(field).toHaveValue('')
+    expect(field).toBeEnabled()
+    client.clear()
+  })
+
+  it('keeps an unresolved vendor until explicitly cleared even with an empty directory', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url === '/api/models/7' ? model : { items: [], total: 0 },
+      },
+    }))
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'vendor does not exist' },
+      })
+      .mockResolvedValueOnce({ data: { success: true } })
+    const client = renderModelActions()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const field = await screen.findByRole('combobox', { name: 'Vendor' })
+    expect(field).toHaveAttribute('placeholder', 'Vendor #3')
+    const save = screen.getByRole('button', { name: 'Save metadata' })
+    await user.click(save)
+    expect(await screen.findByText('vendor does not exist')).toBeVisible()
+    expect(put.mock.calls[0][1]).toMatchObject({ vendor_id: 3 })
+    expect(field).toBeEnabled()
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'No vendor' }))
+    expect(field).toHaveValue('')
+    expect(field).toBeDisabled()
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    expect(put.mock.calls[1][1]).toMatchObject({ vendor_id: 0 })
+    client.clear()
+  })
+
   it('waits for the latest model on reopen and keeps its version with the draft during a refresh', async () => {
     const current = {
       ...model,

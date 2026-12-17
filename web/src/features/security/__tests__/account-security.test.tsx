@@ -144,9 +144,9 @@ it('deletes the account only after 2FA verification and clears authentication an
   )
   await user.type(screen.getByRole('textbox'), 'user')
   await user.click(screen.getByRole('button', { name: 'Delete Account' }))
-  expect(
-    await screen.findByRole('tab', { name: 'Authenticator code' })
-  ).toHaveAttribute('aria-selected', 'true')
+  await screen.findByLabelText('Authenticator code or backup code')
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
   await user.type(
     screen.getByRole('textbox', {
       name: 'Authenticator code or backup code',

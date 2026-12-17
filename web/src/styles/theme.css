@@ -268,11 +268,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --skeleton-highlight: oklch(0.985 0.002 270);
   /* Tables sit in a card frame; every table surface is mixed from the row. */
   --table-row: var(--card);
-  --table-row-hover: color-mix(in oklab, var(--muted) 60%, var(--table-row));
-  --table-header: color-mix(in oklab, var(--foreground) 2.5%, var(--table-row));
+  --table-row-hover: color-mix(in oklab, var(--muted) 75%, var(--table-row));
+  --table-header: color-mix(in oklab, var(--foreground) 4%, var(--table-row));
   --table-header-hover: color-mix(
     in oklab,
-    var(--foreground) 4.5%,
+    var(--foreground) 5%,
     var(--table-row)
   );
   /* Disabled rows: kept subtle so they read as "quiet", not as a colored
@@ -378,7 +378,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --sidebar-border: oklch(1 0 0 / 7%);
   --skeleton-base: var(--muted);
   --skeleton-highlight: color-mix(in oklab, var(--brand) 10%, var(--muted));
-  --table-header: color-mix(in oklab, var(--foreground) 3%, var(--table-row));
+  --table-header: color-mix(in oklab, var(--foreground) 5%, var(--table-row));
   --table-header-hover: color-mix(
     in oklab,
     var(--foreground) 6%,

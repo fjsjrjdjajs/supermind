@@ -64,12 +64,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
 import {
-  requireServerSuccess,
   createServerError,
   getServerErrorMessage,
 } from '@/lib/server-error-message'
 
-import { createModel, updateModel, getModel, getVendors } from '../../api'
+import { createModel, updateModel, getModel } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
 import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
@@ -80,6 +79,7 @@ import {
   type ModelFormValues,
 } from '../../lib/model-form'
 import type { Model } from '../../types'
+import { useVendorDirectory } from '../../vendor-api'
 import { ModelConnections } from '../model-connections'
 
 export function ModelMutateDrawer(props: {
@@ -125,16 +125,26 @@ export function ModelMutateDrawer(props: {
     resolver: zodResolver(modelFormSchema),
     defaultValues: MODEL_FORM_DEFAULT_VALUES,
   })
-  const vendorsQuery = useQuery({
-    queryKey: vendorsQueryKeys.list(),
-    queryFn: async () =>
-      requireServerSuccess(await getVendors({ page_size: 1000 })),
-    enabled: props.open,
-  })
-  const vendors = vendorsQuery.data?.data?.items ?? []
-  const selectedVendor = vendors.find(
-    (vendor) => vendor.id === form.watch('vendor_id')
-  )
+  const vendorsQuery = useVendorDirectory(props.open && section === 'metadata')
+  const vendors = vendorsQuery.data ?? []
+  const vendorId = form.watch('vendor_id')
+  const selectedVendor = vendors.find((vendor) => vendor.id === vendorId)
+  const noVendors = vendorsQuery.isSuccess && vendors.length === 0
+  const vendorOptions = vendors.map((vendor) => ({
+    value: String(vendor.id),
+    label: vendor.name,
+  }))
+  if (vendorId && vendorsQuery.isSuccess) {
+    vendorOptions.unshift({ value: '0', label: t('No vendor') })
+  }
+  let vendorPlaceholder = t('Select vendor')
+  if (vendorId && !selectedVendor) {
+    vendorPlaceholder = t('Vendor #{{id}}', { id: vendorId })
+  } else if (vendorsQuery.isPending) {
+    vendorPlaceholder = t('Loading')
+  } else if (noVendors) {
+    vendorPlaceholder = t('No vendor')
+  }
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
     queryFn: async () => {
@@ -420,20 +430,48 @@ export function ModelMutateDrawer(props: {
                             <FormLabel>{t('Vendor')}</FormLabel>
                             <FormControl>
                               <Combobox
-                                options={vendors.map((vendor) => ({
-                                  value: String(vendor.id),
-                                  label: vendor.name,
-                                }))}
+                                options={vendorOptions}
                                 onValueChange={(value) =>
                                   field.onChange(
                                     value ? Number.parseInt(value) : 0
                                   )
                                 }
-                                value={field.value ? String(field.value) : null}
+                                value={
+                                  selectedVendor ? String(field.value) : null
+                                }
+                                disabled={
+                                  !vendorsQuery.isSuccess ||
+                                  !vendorOptions.length
+                                }
                                 className='w-full'
-                                placeholder={t('Select vendor')}
+                                placeholder={vendorPlaceholder}
+                                emptyText={t('No vendors found')}
                               />
                             </FormControl>
+                            {noVendors && (
+                              <FormDescription>
+                                {t(
+                                  'No vendors yet. Add one on the Vendors tab.'
+                                )}
+                              </FormDescription>
+                            )}
+                            {vendorsQuery.isError && (
+                              <FormDescription role='alert'>
+                                {getServerErrorMessage(
+                                  vendorsQuery.error,
+                                  t('Failed to load vendors')
+                                )}{' '}
+                                <Button
+                                  type='button'
+                                  variant='link'
+                                  size='xs'
+                                  disabled={vendorsQuery.isFetching}
+                                  onClick={() => void vendorsQuery.refetch()}
+                                >
+                                  {t('Retry')}
+                                </Button>
+                              </FormDescription>
+                            )}
                             <FormMessage />
                           </FormItem>
                         )}

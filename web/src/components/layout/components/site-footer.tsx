@@ -15,15 +15,34 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { BookOpenTextIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import { HtmlContent } from '@/components/html-content'
+import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+export function DocumentationLink(props: { href: string }) {
+  const { t } = useTranslation()
+  return (
+    <a
+      href={props.href}
+      target='_blank'
+      rel='noopener noreferrer'
+      className={cn(
+        buttonVariants({ variant: 'link', size: 'xs' }),
+        'bg-brand-subtle hover:bg-accent gap-1.5 focus-visible:-outline-offset-2'
+      )}
+    >
+      <BookOpenTextIcon aria-hidden='true' />
+      {t('Docs')}
+    </a>
+  )
+}
+
 /** Admin-configured footer text and documentation link (System Info settings). */
 export function SiteFooter(props: { className?: string }) {
-  const { t } = useTranslation()
   const footerHtml = useSystemConfigStore((s) => s.config.footerHtml?.trim())
   const docsLink = useSystemConfigStore((s) => s.config.docsLink?.trim())
 
@@ -42,16 +61,7 @@ export function SiteFooter(props: { className?: string }) {
           className='text-muted-foreground w-auto text-xs [&_*]:my-0'
         />
       )}
-      {docsLink && (
-        <a
-          href={docsLink}
-          target='_blank'
-          rel='noopener noreferrer'
-          className='hover:text-foreground underline-offset-4 hover:underline'
-        >
-          {t('Docs')}
-        </a>
-      )}
+      {docsLink && <DocumentationLink href={docsLink} />}
     </footer>
   )
 }

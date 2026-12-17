@@ -66,9 +66,10 @@ type FlowNodeRank = {
   value: number
 }
 
-type FlowPathContext = {
-  deletedTokenLabel?: (tokenId: number) => string
-}
+type FlowPathContext = Pick<
+  FlowBuildOptions,
+  'deletedTokenLabel' | 'missingLabels'
+>
 
 type FlowGraphOptions = {
   topNodeLimit?: number
@@ -126,7 +127,7 @@ const OTHER_FLOW_NODE_IDS: Record<FlowNodeKind, string> = {
 const DEFAULT_OTHER_FLOW_NODE_LABELS: Record<FlowNodeKind, string> = {
   user: 'Other users',
   node: 'Other nodes',
-  token: 'Other tokens',
+  token: 'Other API keys',
   group: 'Other groups',
   model: 'Other models',
   channel: 'Other channels',
@@ -171,20 +172,37 @@ function metricValue(metrics: FlowMetrics, metric: FlowMetric): number {
   return metrics.quota
 }
 
-function userNode(row: FlowQuotaDataItem): FlowPathNode {
+// Keep literal names distinct from missing data, numeric IDs and Other buckets.
+function flowNodeId(kind: FlowNodeKind, name?: string, id?: number): string {
+  if (id !== undefined && id > 0) return `${kind}:${id}`
+  if (!name) return `${kind}#missing`
+  if (id !== undefined || name === '__other__') return `${kind}#name:${name}`
+  return `${kind}:${name}`
+}
+
+function userNode(
+  row: FlowQuotaDataItem,
+  ctx: FlowPathContext = EMPTY_FLOW_PATH_CONTEXT
+): FlowPathNode {
   const userID = numberValue(row.user_id)
   return {
-    id: userID > 0 ? `user:${userID}` : `user:${row.username || 'unknown'}`,
-    label: row.username || (userID > 0 ? `user-${userID}` : 'Unknown User'),
+    id: flowNodeId('user', row.username, userID),
+    label:
+      row.username ||
+      (userID > 0
+        ? `user-${userID}`
+        : (ctx.missingLabels?.user ?? 'Unknown user')),
     kind: 'user',
   }
 }
 
-function nodeNameNode(row: FlowQuotaDataItem): FlowPathNode {
-  const nodeName = row.node_name || 'default-node'
+function nodeNameNode(
+  row: FlowQuotaDataItem,
+  ctx: FlowPathContext
+): FlowPathNode {
   return {
-    id: `node:${nodeName}`,
-    label: nodeName,
+    id: flowNodeId('node', row.node_name),
+    label: row.node_name || ctx.missingLabels?.node || 'default-node',
     kind: 'node',
   }
 }
@@ -192,45 +210,45 @@ function nodeNameNode(row: FlowQuotaDataItem): FlowPathNode {
 function tokenNode(row: FlowQuotaDataItem, ctx: FlowPathContext): FlowPathNode {
   const tokenID = numberValue(row.token_id)
   return {
-    id:
-      tokenID > 0 ? `token:${tokenID}` : `token:${row.token_name || 'unknown'}`,
-    label: row.token_name || deletedTokenLabel(tokenID, ctx),
+    id: flowNodeId('token', row.token_name, tokenID),
+    label: row.token_name || unnamedKeyLabel(tokenID, ctx),
     kind: 'token',
   }
 }
 
-function deletedTokenLabel(tokenID: number, ctx: FlowPathContext): string {
-  if (tokenID <= 0) return 'Unknown Token'
+function unnamedKeyLabel(tokenID: number, ctx: FlowPathContext): string {
+  if (tokenID <= 0) return ctx.missingLabels?.token ?? 'API key not recorded'
   return ctx.deletedTokenLabel?.(tokenID) ?? `token-${tokenID}`
 }
 
-function groupNode(row: FlowQuotaDataItem): FlowPathNode {
-  const useGroup = row.use_group || 'unknown'
+function groupNode(row: FlowQuotaDataItem, ctx: FlowPathContext): FlowPathNode {
   return {
-    id: `group:${useGroup}`,
-    label: useGroup,
+    id: flowNodeId('group', row.use_group),
+    label: row.use_group || ctx.missingLabels?.group || 'unknown',
     kind: 'group',
   }
 }
 
-function modelNode(row: FlowQuotaDataItem): FlowPathNode {
-  const model = row.model_name || 'unknown'
+function modelNode(row: FlowQuotaDataItem, ctx: FlowPathContext): FlowPathNode {
   return {
-    id: `model:${model}`,
-    label: row.model_name || 'Unknown Model',
+    id: flowNodeId('model', row.model_name),
+    label: row.model_name || ctx.missingLabels?.model || 'Unknown model',
     kind: 'model',
   }
 }
 
-function channelNode(row: FlowQuotaDataItem): FlowPathNode {
+function channelNode(
+  row: FlowQuotaDataItem,
+  ctx: FlowPathContext
+): FlowPathNode {
   const channelID = numberValue(row.channel_id)
   return {
-    id:
-      channelID > 0
-        ? `channel:${channelID}`
-        : `channel:${row.channel_name || 'unknown'}`,
+    id: flowNodeId('channel', row.channel_name, channelID),
     label:
-      row.channel_name || (channelID > 0 ? `channel-${channelID}` : 'Unknown'),
+      row.channel_name ||
+      (channelID > 0
+        ? `channel-${channelID}`
+        : (ctx.missingLabels?.channel ?? 'Unknown channel')),
     kind: 'channel',
   }
 }
@@ -574,8 +592,7 @@ function buildTopNodeSets(
   rows: FlowQuotaDataItem[],
   metric: FlowMetric,
   stages: FlowNodeKind[],
-  limit: number | undefined,
-  ctx: FlowPathContext
+  limit: number | undefined
 ): Map<FlowNodeKind, Set<string>> | undefined {
   if (!limit) return undefined
 
@@ -587,7 +604,8 @@ function buildTopNodeSets(
   for (const row of rows) {
     const metrics = rowMetrics(row)
     const value = metricValue(metrics, metric)
-    const path = flowPathForStages(row, stages, ctx)
+    // Resolve ties by the original names, independently of display translations.
+    const path = flowPathForStages(row, stages)
     for (const node of path) {
       const stageTotals = totals.get(node.kind)
       if (!stageTotals) continue
@@ -764,8 +782,7 @@ function buildFlowGraph(
     rows,
     metric,
     stages,
-    normalizeTopNodeLimit(options.topNodeLimit),
-    ctx
+    normalizeTopNodeLimit(options.topNodeLimit)
   )
   const overflowMode = options.overflowMode ?? DEFAULT_FLOW_OVERFLOW_MODE
   const preparedPaths: PreparedFlowPath[] = []
@@ -992,9 +1009,7 @@ export function buildDashboardFlowData(
 ): ProcessedFlowData {
   const role = options.role ?? DEFAULT_FLOW_ROLE
   const palette = options.colorPalette
-  const ctx = {
-    deletedTokenLabel: options.deletedTokenLabel,
-  }
+  const ctx: FlowPathContext = options
   const stages = resolveVisibleStages(role, options.visibleStages)
   const userFilteredRows = filterRows(rows, options)
   const filteredRows = filterRowsByNodes(

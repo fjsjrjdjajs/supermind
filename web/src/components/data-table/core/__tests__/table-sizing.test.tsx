@@ -23,7 +23,7 @@ import {
 import { render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-import { DataTableView } from '../data-table-view'
+import { DataTableView, DISABLED_ROW_DESKTOP } from '@/components/data-table'
 
 type Row = { name: string; note: string }
 
@@ -35,17 +35,32 @@ const NAME_SIZE = 400
 const columns: ColumnDef<Row>[] = [
   { accessorKey: 'name', header: 'Name', size: NAME_SIZE },
   { accessorKey: 'note', header: 'Note' },
-  { id: 'actions', header: 'Actions', cell: () => 'edit' },
+  {
+    id: 'actions',
+    header: 'Actions',
+    cell: () => 'edit',
+    meta: { pinned: 'right' },
+  },
 ]
 
-function Fixture(props: { resizable?: boolean; empty?: boolean }) {
+function Fixture(props: {
+  resizable?: boolean
+  empty?: boolean
+  disabled?: boolean
+}) {
   const table = useReactTable({
     data: props.empty ? [] : rows,
     columns,
     getCoreRowModel: getCoreRowModel(),
     enableColumnResizing: props.resizable,
   })
-  return <DataTableView table={table} applyHeaderSize />
+  return (
+    <DataTableView
+      table={table}
+      applyHeaderSize
+      tableBodyRowClassName={props.disabled ? DISABLED_ROW_DESKTOP : undefined}
+    />
+  )
 }
 
 function nameHeader() {
@@ -57,6 +72,33 @@ function colWidths() {
     (col) => (col as HTMLElement).style.width
   )
 }
+
+it('centres plain headers and the sort control even when its label wraps', () => {
+  render(<Fixture />)
+
+  expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass(
+    'text-center'
+  )
+  const sort = screen.getByRole('button', { name: 'Name' })
+  expect(sort.parentElement).toHaveClass('justify-center')
+  expect(sort).toHaveClass('text-center', 'whitespace-normal')
+  expect(sort).not.toHaveClass('-ms-1')
+})
+
+it('keeps the pinned action on the disabled row background through hover', () => {
+  render(<Fixture disabled />)
+
+  const action = screen.getByRole('cell', { name: 'edit' })
+  expect(action).toHaveClass(
+    'sticky',
+    'bg-table-row',
+    'group-hover:bg-table-row-hover'
+  )
+  expect(action.closest('tr')).toHaveClass(
+    '[--table-row:var(--table-disabled)]',
+    '[--table-row-hover:var(--table-disabled-hover)]'
+  )
+})
 
 it('sizes a fixed table by its content instead of declared sizes', () => {
   render(<Fixture />)

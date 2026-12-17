@@ -24,6 +24,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -31,6 +32,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Dashboard } from '../index'
+import type { FlowQuotaDataItem } from '../types'
 
 vi.mock('@/lib/vchart', () => ({
   VChart: () => <canvas />,
@@ -39,10 +41,15 @@ vi.mock('@/lib/vchart', () => ({
 
 let queryClient: QueryClient | undefined
 
-async function renderAnalytics(path: string, role: number) {
+async function renderAnalytics(
+  path: string,
+  role: number,
+  rows: FlowQuotaDataItem[] = []
+) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role })
-  // The charts read their data; an empty answer is enough for the page frame.
-  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: [] } })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: rows },
+  })
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const dashboard = createRoute({
@@ -100,4 +107,50 @@ test('an administrator also gets the users view', async () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent)
   ).toEqual(['Models', 'Flow', 'Users'])
+})
+
+test('hiding flow details conceals selected key names while keeping the model filter and selection', async () => {
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/flow', ROLE.USER, [
+    {
+      token_id: 7,
+      token_name: 'team-key',
+      use_group: 'qa-team',
+      model_name: 'demo-model',
+      count: 1,
+      quota: 10,
+    },
+  ])
+  const filter = await screen.findByRole(
+    'button',
+    { name: 'Filter by node' },
+    { timeout: 8000 }
+  )
+  await user.click(filter)
+  await user.click(await screen.findByText('team-key'))
+  await user.keyboard('{Escape}')
+  expect(await screen.findByText('API key: team-key')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(screen.queryByText(/team-key/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Filter by node' }))
+  expect(await screen.findByText('demo-model')).toBeVisible()
+  expect(screen.queryByText(/team-key|qa-team/)).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Show sensitive data' }))
+  expect(await screen.findByText('API key: team-key')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'API key' }))
+  expect(screen.queryByText('API key: team-key')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'API key' }))
+  const modelColumn = screen.getByRole('button', { name: 'Model' })
+  await user.click(modelColumn)
+  expect(screen.getByRole('button', { name: 'Group' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  )
+  await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(screen.getByRole('button', { name: 'Filter by node' })).toBeDisabled()
+  await user.click(modelColumn)
+  expect(screen.getByRole('button', { name: 'Filter by node' })).toBeEnabled()
 })

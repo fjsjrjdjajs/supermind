@@ -45,6 +45,7 @@ import type {
 } from '@/features/dashboard/types'
 
 interface FlowNodeFilterControlProps {
+  maskSensitive: boolean
   stages: FlowNodeKind[]
   stageLabels: Record<FlowNodeKind, string>
   metricLabel: string
@@ -79,18 +80,22 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
   const optionsByStage = useMemo(
     () =>
       props.stages
+        .filter((stage) => !props.maskSensitive || stage === 'model')
         .map((stage) => ({
           stage,
           options: props.options.filter((option) => option.kind === stage),
         }))
         .filter((group) => group.options.length > 0),
-    [props.options, props.stages]
+    [props.options, props.stages, props.maskSensitive]
   )
   const selectedOptions = props.selectedNodes.map((filter) => {
     const option = optionLabels.get(flowNodeFilterKey(filter))
     return {
       ...filter,
-      label: option?.label ?? filter.id,
+      label:
+        props.maskSensitive && filter.kind !== 'model'
+          ? '••••'
+          : (option?.label ?? t('No matching results')),
     }
   })
   const selectedCount = selectedOptions.length
@@ -109,6 +114,11 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                 variant='outline'
                 size='sm'
                 aria-label={t('Filter by node')}
+                disabled={
+                  props.maskSensitive &&
+                  !props.stages.includes('model') &&
+                  !selectedCount
+                }
               />
             }
           >

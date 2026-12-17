@@ -286,6 +286,18 @@ describe('notifications a user receives', () => {
     expect(screen.getByText('Notification Method')).toBeInTheDocument()
   })
 
+  it('shows an example without overriding the account email fallback', async () => {
+    const put = mockSave(ROLE.USER, { notify_type: 'email' })
+    const onUpdate = renderNotificationTab(ROLE.USER, { notify_type: 'email' })
+    const email = screen.getByRole('textbox', { name: 'Notification Email' })
+    expect(email).toHaveAttribute('placeholder', 'name@example.com')
+    expect(email).toHaveAccessibleDescription(
+      'Leave empty to use account email'
+    )
+    await save(onUpdate)
+    expect(sentBody(put)).toMatchObject({ notification_email: '' })
+  })
+
   it('an empty threshold shows the site default and saves as the site default', async () => {
     const put = mockSave(ROLE.USER, { notify_type: 'email' })
     const onUpdate = renderNotificationTab(ROLE.USER, { notify_type: 'email' })

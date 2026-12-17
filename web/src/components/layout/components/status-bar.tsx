@@ -28,6 +28,8 @@ import { formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import { DocumentationLink } from './site-footer'
+
 type Connection = 'online' | 'offline' | 'unreachable'
 
 const CONNECTION_DOT: Record<Connection, string> = {
@@ -128,16 +130,7 @@ export function StatusBar(props: { className?: string }) {
           />
         )}
       </div>
-      {docsLink && (
-        <a
-          href={docsLink}
-          target='_blank'
-          rel='noopener noreferrer'
-          className='hover:text-foreground focus-ring shrink-0 rounded-sm px-1 lowercase underline-offset-2 hover:underline'
-        >
-          {t('Docs')}
-        </a>
-      )}
+      {docsLink && <DocumentationLink href={docsLink} />}
       {uptime && (
         <span className='shrink-0 px-1 tabular-nums'>
           <span className='lowercase'>{t('Uptime')}</span> {uptime}

@@ -65,8 +65,10 @@ export {
 export { useDebouncedColumnFilter } from './hooks/use-debounced-column-filter'
 export { useRowEntrance } from './hooks/use-row-entrance'
 
+// Pinned cells inherit both row colours. The inset stripe keeps the first
+// checkbox on the same axis as the header at every cell padding.
 export const DISABLED_ROW_DESKTOP =
-  '[--data-table-card-bg:var(--table-disabled)] hover:[--data-table-card-bg:var(--table-disabled-hover)] data-[state=selected]:![--data-table-card-bg:var(--table-disabled)] data-[state=selected]:hover:![--data-table-card-bg:var(--table-disabled-hover)] [background-color:var(--table-disabled)] hover:[background-color:var(--table-disabled-hover)] [&>td:first-child]:[border-left-color:var(--table-disabled-border)] [&>td:first-child]:border-l-4 [&>td:first-child]:pl-1'
+  '[--data-table-card-bg:var(--table-disabled)] hover:[--data-table-card-bg:var(--table-disabled-hover)] data-[state=selected]:![--data-table-card-bg:var(--table-disabled)] data-[state=selected]:hover:![--data-table-card-bg:var(--table-disabled-hover)] [--table-row:var(--table-disabled)] [--table-row-hover:var(--table-disabled-hover)] bg-table-row hover:bg-table-row-hover data-[slot=table-row]:shadow-[inset_4px_0_0_var(--table-disabled-border)]'
 
 export const DISABLED_ROW_MOBILE =
   '[--data-table-card-bg:var(--table-disabled)] data-[state=selected]:![--data-table-card-bg:var(--table-disabled)] [background-color:var(--table-disabled)]'

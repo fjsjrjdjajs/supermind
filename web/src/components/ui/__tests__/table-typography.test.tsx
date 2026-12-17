@@ -18,7 +18,34 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { render, screen } from '@testing-library/react'
 import { expect, test } from 'vitest'
 
-import { Table, TableBody, TableCell, TableRow } from '../table'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../table'
+
+test('centres the heading while keeping numeric values aligned to the right', () => {
+  render(
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead className='text-right'>Count</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <TableRow>
+          <TableCell className='text-right'>42</TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
+  )
+
+  expect(screen.getByRole('columnheader')).toHaveClass('text-center')
+  expect(screen.getByRole('cell')).toHaveClass('text-right')
+})
 
 // Cells share one size and weight so a table reads as one grid, but keys and
 // IDs keep their monospace face and a badge keeps its own compact type.

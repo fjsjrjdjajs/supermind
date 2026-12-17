@@ -226,6 +226,33 @@ afterEach(async () => {
   await i18n.changeLanguage('en')
 })
 
+it('keeps an unresolved vendor ID visible instead of reporting an unassigned model', async () => {
+  const model = { ...metadata, vendor_id: 3 }
+  await renderList([model])
+  expect(screen.getByText('Vendor #3')).toBeVisible()
+  expect(screen.queryByText('No vendor')).not.toBeInTheDocument()
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        sources: [],
+        target: null,
+        models: [{ ...model, vendor_name: '' }],
+      },
+    },
+  })
+  const user = userEvent.setup()
+  await user.click(
+    screen.getByRole('checkbox', { name: 'Select catalog-only' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Clear vendor' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await user.click(dialog.getByRole('button', { name: 'Preview changes' }))
+  expect(await dialog.findByText('catalog-only')).toBeVisible()
+  expect(dialog.getByText('Vendor #3')).toBeVisible()
+  expect(dialog.getByText('Source vendors: Vendor #3')).toBeVisible()
+})
+
 it('requests channel models and distinguishes catalog policy from availability using compact labels', async () => {
   const { get } = await renderList()
   expect(get).toHaveBeenCalledWith('/api/models/', {

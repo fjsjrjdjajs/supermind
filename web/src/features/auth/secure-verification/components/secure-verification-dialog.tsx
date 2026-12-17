@@ -87,6 +87,87 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
     }
   }
 
+  const fields = (
+    <div className='space-y-2'>
+      {input?.method === 'password' && (
+        <>
+          <Label htmlFor={inputId}>{t('Password')}</Label>
+          <Input
+            id={inputId}
+            type='password'
+            autoComplete='current-password'
+            autoFocus
+            disabled={verifying}
+            value={input.password}
+            onChange={(event) =>
+              props.onInputChange({
+                method: 'password',
+                password: event.target.value,
+              })
+            }
+          />
+        </>
+      )}
+      {input?.method === '2fa' && (
+        <>
+          <Label htmlFor={inputId}>
+            {acceptsBackupCode
+              ? t('Authenticator code or backup code')
+              : t('Authenticator code')}
+          </Label>
+          <Input
+            id={inputId}
+            autoComplete='one-time-code'
+            maxLength={acceptsBackupCode ? 9 : 6}
+            autoFocus
+            disabled={verifying}
+            value={input.code}
+            onChange={(event) =>
+              props.onInputChange({
+                method: '2fa',
+                code: event.target.value,
+              })
+            }
+          />
+          <p className='text-muted-foreground text-sm'>
+            {acceptsBackupCode
+              ? t(
+                  'Enter the 6-digit authenticator code or an unused backup code.'
+                )
+              : t('Enter the 6-digit authenticator code.')}
+          </p>
+        </>
+      )}
+      {input?.method === 'oauth' && (
+        <>
+          <p className='text-muted-foreground text-sm'>
+            {t('Continue with an account already linked to your profile.')}
+          </p>
+          <div className='flex flex-wrap gap-2'>
+            {ready?.requirements.oauth_providers.map((provider) => (
+              <Button
+                key={provider.slug}
+                type='button'
+                disabled={verifying}
+                onClick={() =>
+                  void props.onVerify({
+                    method: 'oauth',
+                    provider: provider.slug,
+                  })
+                }
+              >
+                {verifying && input.provider === provider.slug && (
+                  <CircleNotchIcon className='size-4 animate-spin' />
+                )}
+                {t('Continue with {{name}}', { name: provider.name })}
+              </Button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+
   return (
     <Dialog
       open
@@ -106,7 +187,9 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
           ? t('Verify your identity to finish signing in.')
           : t('Confirm your identity before accessing this sensitive action.'))
       }
-      contentClassName='sm:max-w-md'
+      contentClassName='gap-3 sm:max-w-md'
+      bodyClassName='space-y-2'
+      footerClassName='sm:py-4'
       contentHeight='auto'
       titleClassName='flex items-center gap-2'
       footer={
@@ -146,9 +229,8 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
             event.preventDefault()
             if (canVerify) void props.onVerify()
           }}
-          className='space-y-4 py-2'
         >
-          {!input ? (
+          {!input && (
             <div className='space-y-2 text-sm'>
               <p>{t('No verification method is available for this action.')}</p>
               {/* Only an action that 2FA alone verifies lists no method:
@@ -169,7 +251,9 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
                   )
               )}
             </div>
-          ) : (
+          )}
+          {input && ready.requirements.methods.length === 1 && fields}
+          {input && ready.requirements.methods.length > 1 && (
             <Tabs value={input.method} onValueChange={selectMethod}>
               <TabsList>
                 {ready.requirements.methods.map((option) => (
@@ -182,79 +266,8 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <TabsContent value='password' className='space-y-2'>
-                <Label htmlFor={inputId}>{t('Password')}</Label>
-                <Input
-                  id={inputId}
-                  type='password'
-                  autoComplete='current-password'
-                  autoFocus
-                  disabled={verifying}
-                  value={input.method === 'password' ? input.password : ''}
-                  onChange={(event) =>
-                    props.onInputChange({
-                      method: 'password',
-                      password: event.target.value,
-                    })
-                  }
-                />
-              </TabsContent>
-              <TabsContent value='2fa' className='space-y-2'>
-                <Label htmlFor={inputId}>
-                  {acceptsBackupCode
-                    ? t('Authenticator code or backup code')
-                    : t('Authenticator code')}
-                </Label>
-                <Input
-                  id={inputId}
-                  autoComplete='one-time-code'
-                  maxLength={acceptsBackupCode ? 9 : 6}
-                  autoFocus
-                  disabled={verifying}
-                  value={input.method === '2fa' ? input.code : ''}
-                  onChange={(event) =>
-                    props.onInputChange({
-                      method: '2fa',
-                      code: event.target.value,
-                    })
-                  }
-                />
-                <p className='text-muted-foreground text-sm'>
-                  {acceptsBackupCode
-                    ? t(
-                        'Enter the 6-digit authenticator code or an unused backup code.'
-                      )
-                    : t('Enter the 6-digit authenticator code.')}
-                </p>
-              </TabsContent>
-              <TabsContent value='oauth' className='space-y-2'>
-                <p className='text-muted-foreground text-sm'>
-                  {t(
-                    'Continue with an account already linked to your profile.'
-                  )}
-                </p>
-                <div className='flex flex-wrap gap-2'>
-                  {ready.requirements.oauth_providers.map((provider) => (
-                    <Button
-                      key={provider.slug}
-                      type='button'
-                      disabled={verifying}
-                      onClick={() =>
-                        void props.onVerify({
-                          method: 'oauth',
-                          provider: provider.slug,
-                        })
-                      }
-                    >
-                      {verifying &&
-                        input.method === 'oauth' &&
-                        input.provider === provider.slug && (
-                          <CircleNotchIcon className='size-4 animate-spin' />
-                        )}
-                      {t('Continue with {{name}}', { name: provider.name })}
-                    </Button>
-                  ))}
-                </div>
+              <TabsContent key={input.method} value={input.method}>
+                {fields}
               </TabsContent>
             </Tabs>
           )}

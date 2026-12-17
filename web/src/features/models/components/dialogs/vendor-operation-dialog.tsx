@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,16 +28,15 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
 import { getLobeIcon } from '@/lib/lobe-icon'
-import { createServerError } from '@/lib/server-error-message'
 
-import { getVendors } from '../../api'
-import { vendorsQueryKeys } from '../../lib'
 import {
   applyVendorOperation,
   invalidateVendorData,
   previewVendorOperation,
+  useVendorDirectory,
   vendorErrorMessage,
   type VendorOperation,
+  type VendorOperationPreview,
 } from '../../vendor-api'
 
 // Mount a fresh dialog for each explicit selection. Previewing never writes.
@@ -52,24 +51,12 @@ export function VendorOperationDialog(props: {
     props.selection.target_vendor_id?.toString() ?? ''
   )
   const action = props.selection.action
-  const vendorsQuery = useQuery({
-    queryKey: vendorsQueryKeys.list(),
-    queryFn: async () => {
-      const response = await getVendors({ page_size: 1000 })
-      if (!response.success) {
-        throw createServerError(response, t('Failed to load vendors'))
-      }
-      return response
-    },
-    enabled: action !== 'delete',
-  })
-  const vendorOptions = (vendorsQuery.data?.data?.items ?? []).map(
-    (vendor) => ({
-      value: String(vendor.id),
-      label: vendor.name,
-      icon: getLobeIcon(vendor.icon, 18),
-    })
-  )
+  const vendorsQuery = useVendorDirectory(action !== 'delete')
+  const vendorOptions = (vendorsQuery.data ?? []).map((vendor) => ({
+    value: String(vendor.id),
+    label: vendor.name,
+    icon: getLobeIcon(vendor.icon, 18),
+  }))
   if (action === 'assign') {
     vendorOptions.unshift({
       value: '0',
@@ -113,6 +100,16 @@ export function VendorOperationDialog(props: {
   if (action === 'merge') title = t('Merge vendors')
   if (action === 'delete') title = t('Delete vendors')
   const busy = preview.isPending || apply.isPending
+  const currentVendor = (model: VendorOperationPreview['models'][number]) => {
+    if (model.vendor_name) return model.vendor_name
+    return model.vendor_id
+      ? t('Vendor #{{id}}', { id: model.vendor_id })
+      : t('No vendor')
+  }
+  const sourceNames =
+    action === 'assign'
+      ? [...new Set(preview.data?.models.map(currentVendor))]
+      : preview.data?.sources.map((vendor) => vendor.name)
   const valid =
     action === 'delete' ||
     (target !== '' &&
@@ -228,8 +225,7 @@ export function VendorOperationDialog(props: {
             <div className='space-y-2 rounded-lg border p-3 text-sm'>
               <p>
                 {t('Source vendors')}:{' '}
-                {preview.data.sources.map((vendor) => vendor.name).join(', ') ||
-                  t('No vendor')}
+                {sourceNames?.join(', ') || t('No vendor')}
               </p>
               {action !== 'delete' && (
                 <p>
@@ -276,7 +272,7 @@ export function VendorOperationDialog(props: {
                   {
                     id: 'source',
                     header: t('Current vendor'),
-                    cell: (model) => model.vendor_name || t('No vendor'),
+                    cell: currentVendor,
                   },
                   {
                     id: 'target',

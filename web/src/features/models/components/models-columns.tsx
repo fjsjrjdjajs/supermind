@@ -72,6 +72,10 @@ export function useModelsColumns(
   )
   return useMemo<ColumnDef<Model>[]>(() => {
     const rules = getNameRuleConfig(t)
+    const vendorName = (id?: number) => {
+      if (!id) return t('No vendor')
+      return vendorMap.get(id)?.name ?? t('Vendor #{{id}}', { id })
+    }
     return [
       {
         id: 'select',
@@ -124,7 +128,7 @@ export function useModelsColumns(
                 <div className='text-muted-foreground mt-1 flex min-w-0 items-center gap-2 text-xs'>
                   <span className='truncate' title={vendor?.name}>
                     {model.id > 0
-                      ? (vendor?.name ?? t('No vendor'))
+                      ? vendorName(model.vendor_id)
                       : t('Missing metadata')}
                   </span>
                   {model.name_rule !== 0 && (
@@ -309,9 +313,7 @@ export function useModelsColumns(
         size: 150,
         enableSorting: false,
         cell: ({ row }) => (
-          <TruncatedCell>
-            {vendorMap.get(row.original.vendor_id ?? 0)?.name ?? '—'}
-          </TruncatedCell>
+          <TruncatedCell>{vendorName(row.original.vendor_id)}</TruncatedCell>
         ),
         meta: { mobileHidden: true },
       },

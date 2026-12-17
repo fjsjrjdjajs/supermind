@@ -182,6 +182,7 @@ export function NotificationTab({
                 <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
                 <Input
                   id='notifyEmail'
+                  placeholder={t('name@example.com')}
                   type='email'
                   className='h-9'
                   value={settings.notification_email}

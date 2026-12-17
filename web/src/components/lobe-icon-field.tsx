@@ -103,13 +103,16 @@ export function LobeIconField(props: {
           <p className='text-muted-foreground break-all'>
             {effectiveIcon || t('Default placeholder')}
           </p>
-          {props.allowInheritance && !props.value && (
-            <p className='text-muted-foreground'>
-              {t('Inherited from {{vendor}}', {
-                vendor: props.inheritedName || t('No vendor'),
-              })}
-            </p>
-          )}
+          {props.allowInheritance &&
+            !props.value &&
+            props.inheritedIcon &&
+            props.inheritedName && (
+              <p className='text-muted-foreground'>
+                {t('Inherited from {{vendor}}', {
+                  vendor: props.inheritedName,
+                })}
+              </p>
+            )}
         </div>
       </div>
       {usesCustom && (

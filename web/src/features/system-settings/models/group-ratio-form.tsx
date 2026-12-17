@@ -51,6 +51,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
 import {
   SettingsForm,
@@ -570,16 +571,12 @@ function GroupPricingGuide({ open, onOpenChange }: GroupPricingGuideProps) {
                 {t('Pricing groups')}
               </div>
               <table className='w-full text-sm'>
-                <thead>
-                  <tr className='text-muted-foreground border-b text-xs'>
-                    <th className='px-3 py-1.5 text-left font-medium'>
-                      {t('Group name')}
-                    </th>
-                    <th className='px-3 py-1.5 text-right font-medium'>
-                      {t('Ratio')}
-                    </th>
-                  </tr>
-                </thead>
+                <TableHeader>
+                  <TableRow className='text-xs'>
+                    <TableHead>{t('Group name')}</TableHead>
+                    <TableHead>{t('Ratio')}</TableHead>
+                  </TableRow>
+                </TableHeader>
                 <tbody>
                   <tr className='border-b'>
                     <td className='px-3 py-1.5'>default</td>
