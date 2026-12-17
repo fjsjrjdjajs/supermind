@@ -156,7 +156,7 @@ export function RechargeFormCard({
 
   return (
     <Card className='@container/funds'>
-      <CardHeader className='border-b'>
+      <CardHeader className='border-b @max-sm/funds:flex @max-sm/funds:flex-col @lg/funds:px-5'>
         <CardTitle>
           <h2>{t('Add Funds')}</h2>
         </CardTitle>
@@ -166,7 +166,7 @@ export function RechargeFormCard({
             : t('Add funds with a redemption code')}
         </CardDescription>
         {onOpenBilling ? (
-          <CardAction>
+          <CardAction className='@max-sm/funds:mt-2'>
             <Button variant='outline' size='sm' onClick={onOpenBilling}>
               <ReceiptIcon />
               {t('Order History')}
@@ -174,7 +174,7 @@ export function RechargeFormCard({
           </CardAction>
         ) : null}
       </CardHeader>
-      <CardContent className='flex flex-col gap-5'>
+      <CardContent className='flex flex-col gap-5 @lg/funds:px-5'>
         {topupInfo?.platega && <PlategaPayment settings={topupInfo.platega} />}
         {/* Online Topup Section */}
         {hasAnyTopup ? (
@@ -474,7 +474,7 @@ export function RechargeFormCard({
           <Label htmlFor='redemption-code' className={sectionLabel}>
             {t('Have a Code?')}
           </Label>
-          <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
+          <div className='grid gap-2 @sm/funds:grid-cols-[minmax(0,1fr)_auto]'>
             <Input
               id='redemption-code'
               value={redemptionCode}

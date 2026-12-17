@@ -15,7 +15,12 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CheckCircleIcon, CircleIcon } from '@phosphor-icons/react'
+import {
+  ArrowUpRightIcon,
+  CheckCircleIcon,
+  CircleIcon,
+  SparkleIcon,
+} from '@phosphor-icons/react'
 import { Link } from '@tanstack/react-router'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -24,6 +29,62 @@ import { buttonVariants } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import type { ConsoleSetupItem } from '@/features/dashboard/hooks/use-console-setup'
 import { cn } from '@/lib/utils'
+
+export function FirstSteps(props: {
+  items: ConsoleSetupItem[]
+  showModelsLink: boolean
+}) {
+  const { t } = useTranslation()
+  const next = props.items.find((item) => !item.done && item.link)
+  const checklist = (
+    <ConsoleSetupPanel title={t('Get started')} items={props.items} />
+  )
+  if (!next?.link) return checklist
+
+  let description: string
+  let action: string
+  if (next.id === 'first-request') {
+    description = t(
+      'Choose a model and send a message in chat, or use your API key in your application.'
+    )
+    action = t('Open chat')
+  } else if (next.id === 'api-key') {
+    description = t(
+      'Use an API key to connect your application and set a spending limit.'
+    )
+    action = t('Create an API key')
+  } else {
+    description = t(
+      'Fund your balance, redeem a code or choose a subscription in your wallet.'
+    )
+    action = t('Open wallet')
+  }
+  return (
+    <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
+      <section className='bg-card flex min-w-0 flex-col justify-center gap-3 rounded-lg border p-5 sm:p-7 @min-[60rem]/overview:col-span-2'>
+        <h2 className='text-title flex items-center gap-2 font-medium'>
+          <SparkleIcon className='text-signal size-5 shrink-0' />
+          {next.label}
+        </h2>
+        <p className='text-muted-foreground text-ui max-w-prose'>
+          {description}
+        </p>
+        <div className='mt-2 flex flex-wrap items-center gap-x-4 gap-y-2'>
+          <Link {...next.link} className={buttonVariants()}>
+            {action}
+          </Link>
+          {props.showModelsLink && (
+            <Link to='/pricing' className={buttonVariants({ variant: 'link' })}>
+              {t('View models')}
+              <ArrowUpRightIcon data-icon='inline-end' />
+            </Link>
+          )}
+        </div>
+      </section>
+      {checklist}
+    </div>
+  )
+}
 
 /**
  * A checklist of steps still to do: the super admin's console setup, or a
@@ -60,7 +121,10 @@ export function ConsoleSetupPanel(props: {
         />
         <ul className='flex flex-col'>
           {props.items.map((item) => (
-            <li key={item.id} className='flex h-8 items-center gap-2.5 text-xs'>
+            <li
+              key={item.id}
+              className='text-ui flex min-h-9 items-center gap-2.5 py-1'
+            >
               {item.done ? (
                 <CheckCircleIcon
                   aria-hidden='true'
@@ -74,7 +138,7 @@ export function ConsoleSetupPanel(props: {
               )}
               <span
                 className={cn(
-                  'min-w-0 truncate',
+                  'min-w-0 wrap-anywhere',
                   item.done ? 'text-subtle-foreground' : 'text-foreground'
                 )}
               >

@@ -87,24 +87,22 @@ export function SpendChartPanel(props: {
         props.className
       )}
     >
-      {/* One line in every state, so the legend arriving with the data does
-          not make the header taller on a phone. */}
-      <header className='flex min-h-12 items-center gap-4 border-b px-4 py-2.5 sm:px-5'>
-        <h2 id={headingId} className='text-ui shrink-0 font-semibold'>
+      <header className='flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3 sm:gap-x-4 sm:px-5'>
+        <h2 id={headingId} className='text-title shrink-0 font-medium'>
           {title}
         </h2>
         {leader && !props.statsOff && (
-          <ul className='text-muted-foreground flex min-w-0 items-center gap-3 text-xs'>
+          <ul className='text-muted-foreground flex min-w-0 flex-1 items-center gap-3 text-xs @max-md/overview:order-last @max-md/overview:basis-full'>
             <li className='flex min-w-0 items-center gap-1.5'>
               <span
                 aria-hidden='true'
                 className='size-2 shrink-0 rounded-sm'
                 style={{ backgroundColor: leaderColor }}
               />
-              <span className='truncate font-mono'>{leader.model}</span>
+              <span className='font-mono wrap-anywhere'>{leader.model}</span>
             </li>
             {ranking.rest && (
-              <li className='flex shrink-0 items-center gap-1.5 max-sm:hidden'>
+              <li className='flex shrink-0 items-center gap-1.5'>
                 <span
                   aria-hidden='true'
                   className='size-2 shrink-0 rounded-sm'
@@ -135,7 +133,7 @@ export function SpendChartPanel(props: {
           </Link>
         )}
       </header>
-      <div className='h-64 sm:h-72'>
+      <div className='relative min-h-56 flex-1 sm:min-h-60'>
         <ChartViewport
           fill
           label={title}
@@ -147,7 +145,7 @@ export function SpendChartPanel(props: {
               ? t('Usage statistics are off')
               : t('No spend in this period')
           }
-          className='p-2 sm:p-3'
+          className='absolute inset-0 bg-transparent p-2 sm:px-3'
         >
           {ready && (
             <VChart

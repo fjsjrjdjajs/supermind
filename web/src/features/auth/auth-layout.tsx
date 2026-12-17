@@ -41,7 +41,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
 
   return (
     <div className='bg-background dot-grid halo flex min-h-svh flex-col lg:[--halo-at:72%_46%]'>
-      <header className='flex items-center justify-between gap-4 border-b px-4 py-3 sm:px-8'>
+      <header className='bg-card flex items-center justify-between gap-4 border-b px-4 py-3 sm:px-8'>
         <Link
           to='/'
           aria-label={t('{{name}}, go to home', { name: systemName })}
@@ -69,9 +69,9 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         </div>
       </header>
 
-      <main className='mx-auto grid w-full max-w-md flex-1 items-center gap-8 px-4 py-8 lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-16 lg:px-8'>
+      <main className='mx-auto grid w-full max-w-md flex-1 items-center gap-8 px-4 py-8 lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,28rem)] lg:gap-16 lg:px-8 xl:gap-24'>
         <aside className='hidden lg:block'>
-          <div className='flex flex-col gap-6'>
+          <div className='flex max-w-lg flex-col gap-6'>
             <p className='text-signal text-2xs flex items-center gap-3 font-mono font-medium tracking-[0.08em] uppercase before:h-px before:w-8 before:bg-current'>
               {t('API gateway')}
             </p>
@@ -88,7 +88,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
               )}
             </p>
             <figure className='bg-card min-w-0 overflow-hidden rounded-lg border'>
-              <figcaption className='text-subtle-foreground text-2xs flex h-8 items-center border-b px-4 font-mono'>
+              <figcaption className='bg-muted/60 text-muted-foreground flex h-9 items-center border-b px-4 text-xs font-medium'>
                 {t('Example request')}
               </figcaption>
               <pre className='px-4 py-3 font-mono text-xs leading-6 break-all whitespace-pre-wrap'>
@@ -117,7 +117,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
               console's 32px. Buttons take size='lg'; text fields have no size
               prop, and FormControl overwrites data-slot="input", hence the
               element-level selector. */}
-        <Card className='corners min-w-0 gap-0 overflow-visible p-5 sm:p-8 [&_input:not([type=checkbox]):not([type=radio])]:h-10'>
+        <Card className='corners border-border-strong min-w-0 gap-0 overflow-visible p-5 sm:p-8 [&_input:not([type=checkbox]):not([type=radio])]:h-10'>
           {children}
         </Card>
       </main>

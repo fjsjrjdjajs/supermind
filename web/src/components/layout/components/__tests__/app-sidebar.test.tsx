@@ -22,6 +22,7 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { Search } from '@/components/search'
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { SearchProvider } from '@/context/search-provider'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AppSidebar } from '../app-sidebar'
 
@@ -60,16 +61,54 @@ function renderSidebar() {
 
 afterEach(() => {
   window.innerWidth = 1024
+  useSystemConfigStore.getState().setConfig({ docsLink: undefined })
+})
+
+test('keeps the configured documentation above the account, even in the icon rail', async () => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ docsLink: ' https://docs.example.com ' })
+  renderSidebar()
+  const docs = await screen.findByRole('link', { name: 'Docs' })
+  const profile = screen.getByTestId('profile-dropdown-sidebar')
+  expect(profile.closest('[data-slot=sidebar-footer]')).toContainElement(docs)
+  expect(
+    docs.compareDocumentPosition(profile) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(docs).toHaveAttribute('href', 'https://docs.example.com')
+  expect(docs).toHaveAttribute('target', '_blank')
+  expect(docs).toHaveAttribute('rel', 'noopener noreferrer')
+  const toggle = screen.getByRole('button', {
+    name: 'Toggle Sidebar',
+    expanded: true,
+  })
+  docs.focus()
+  await userEvent.keyboard('{Control>}b{/Control}')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('link', { name: 'Docs' })).toHaveFocus()
+  expect(screen.getByRole('link', { name: 'Docs' })).toHaveClass('focus-ring')
+})
+
+test('omits documentation when the setting is blank', () => {
+  useSystemConfigStore.getState().setConfig({ docsLink: '  ' })
+  renderSidebar()
+  expect(screen.queryByRole('link', { name: 'Docs' })).toBeNull()
 })
 
 test('does not render the sidebar search trigger in the mobile drawer', async () => {
   window.innerWidth = 375
+  useSystemConfigStore
+    .getState()
+    .setConfig({ docsLink: 'https://docs.example.com' })
   renderSidebar()
   await userEvent.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
 
   await waitFor(() => {
     const sidebar = document.querySelector('[data-slot="sidebar"]')
     expect(sidebar).toBeTruthy()
+    expect(
+      within(sidebar as HTMLElement).getByRole('link', { name: 'Docs' })
+    ).toHaveAttribute('href', 'https://docs.example.com')
     expect(
       within(sidebar as HTMLElement).getByRole('button', {
         name: 'Search or command',

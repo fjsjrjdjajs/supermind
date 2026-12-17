@@ -104,7 +104,7 @@ export function ConversationList(props: ConversationListProps) {
     }
     if (groups.length === 0) {
       return (
-        <p className='text-muted-foreground text-ui px-2 py-6 text-center'>
+        <p className='text-muted-foreground text-ui px-2 py-6 text-center text-balance'>
           {query.trim()
             ? t('No conversations match your search.')
             : t('No saved conversations yet.')}
@@ -116,15 +116,15 @@ export function ConversationList(props: ConversationListProps) {
         key={group.key}
         role='group'
         aria-labelledby={`${groupIdPrefix}-${group.key}`}
-        className='grid gap-0.5 pt-3 first:pt-1'
+        className='grid grid-cols-1 gap-1 pt-4 first:pt-3'
       >
         <p
           id={`${groupIdPrefix}-${group.key}`}
-          className='text-subtle-foreground px-2 pb-1 text-xs'
+          className='text-subtle-foreground px-3 text-xs font-medium'
         >
           {groupLabels[group.key]}
         </p>
-        <ul className='grid gap-0.5'>
+        <ul className='grid grid-cols-1 gap-0.5'>
           {group.conversations.map((conversation) => {
             const active = conversation.id === props.activeId
             const title = conversation.title || t('New chat')
@@ -136,20 +136,20 @@ export function ConversationList(props: ConversationListProps) {
                   disabled={props.disabled && !active}
                   onClick={() => props.onSelect(conversation.id)}
                   className={cn(
-                    'focus-ring relative grid w-full min-w-0 gap-0.5 rounded-md py-1.5 ps-2 pe-8 text-start transition-colors disabled:cursor-not-allowed disabled:text-muted-foreground/50',
+                    'focus-ring relative grid w-full min-w-0 gap-0.5 rounded-md py-2 ps-3 pe-8 text-start transition-colors duration-(--motion-feedback) disabled:cursor-not-allowed disabled:text-muted-foreground/50',
                     active
-                      ? 'bg-brand-subtle text-foreground'
+                      ? 'bg-brand-subtle text-foreground font-medium'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground'
                   )}
                 >
                   {active && (
                     <span
                       aria-hidden='true'
-                      className='bg-brand absolute inset-y-1.5 start-0 w-0.5 rounded-full'
+                      className='bg-brand absolute inset-y-3 start-0 w-0.5 rounded-full'
                     />
                   )}
                   <span className='text-ui truncate'>{title}</span>
-                  <span className='text-subtle-foreground text-2xs font-mono tabular-nums'>
+                  <span className='text-subtle-foreground text-2xs font-mono font-normal tabular-nums'>
                     {formatTimestampRelative(
                       conversation.updated_at,
                       'seconds',
@@ -177,15 +177,15 @@ export function ConversationList(props: ConversationListProps) {
   }
 
   return (
-    <div className={cn('flex min-h-0 flex-col', props.className)}>
-      <div className='grid gap-2 p-3'>
+    <div className={cn('flex min-h-0 min-w-0 flex-col', props.className)}>
+      <div className='grid gap-2 border-b p-3'>
         <Button
           variant='outline'
           className='justify-start'
           disabled={props.disabled}
           onClick={props.onNew}
         >
-          <NotePencilIcon />
+          <NotePencilIcon className='text-signal' />
           {t('New chat')}
         </Button>
         <InputGroup>

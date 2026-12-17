@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { ColumnsIcon } from '@phosphor-icons/react'
 import type { Table } from '@tanstack/react-table'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -55,12 +56,13 @@ export function DataTableViewOptions<TData>({
         render={
           <Button
             variant='outline'
-            className='shrink-0'
+            className='shrink-0 @max-sm/toolbar:w-9 @max-sm/toolbar:px-0'
             aria-label={t('Columns')}
           />
         }
       >
-        {t('Columns')}
+        <ColumnsIcon className='hidden @max-sm/toolbar:block' />
+        <span className='@max-sm/toolbar:hidden'>{t('Columns')}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='w-auto min-w-40'>
         <DropdownMenuGroup>

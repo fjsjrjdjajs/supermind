@@ -114,7 +114,7 @@ export function Dialog({
         {footer ? (
           <DialogFooter
             className={cn(
-              'flex-shrink-0 gap-2 sm:-mx-6 sm:-mb-6 sm:justify-end sm:p-6',
+              'flex-shrink-0 gap-2 sm:-mx-6 sm:-mb-6 sm:justify-end sm:px-6 sm:py-4',
               footerClassName
             )}
           >

@@ -111,7 +111,9 @@ let queryClient: QueryClient | undefined
 async function renderOverview(options: {
   role: number
   status?: Record<string, unknown> | Promise<unknown>
-  self?: Promise<unknown>
+  self?: Promise<unknown> | Error
+  emptyUsage?: boolean
+  keyCount?: number | Error
   // The account as another part of the console left it in the cache.
   cachedSelf?: unknown
   subscriptions?: unknown[]
@@ -127,8 +129,12 @@ async function renderOverview(options: {
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     const answer = async () => {
       if (url === '/api/status') return options.status ?? {}
-      if (url === '/api/user/self') return options.self ?? { quota: BALANCE }
+      if (url === '/api/user/self') {
+        if (options.self instanceof Error) throw options.self
+        return options.self ?? { quota: BALANCE }
+      }
       if (url === '/api/data/self') {
+        if (options.emptyUsage) return []
         const params = (config as { params: { start_timestamp: number } })
           .params
         return usageFor(params.start_timestamp, options.laterUsage ?? [])
@@ -144,7 +150,10 @@ async function renderOverview(options: {
         }
       }
       if (url === '/api/channel') return { items: [], total: 0 }
-      if (url.startsWith('/api/token/?')) return { items: [], total: 2 }
+      if (url.startsWith('/api/token/?')) {
+        if (options.keyCount instanceof Error) throw options.keyCount
+        return { items: [], total: options.keyCount ?? 2 }
+      }
       if (url === '/api/data/perf-metrics/summary') return { models: [] }
       if (url === '/api/models/missing') {
         if (options.undescribedModels instanceof Error) {
@@ -252,6 +261,20 @@ test("a user sees the period's figures against the period before, and no setup",
     await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
   ).toBeVisible()
   expect(screen.getByText('default-key')).toBeVisible()
+  const history = screen.getByRole('table', { name: 'Recent requests' })
+  expect(
+    within(history).getByRole('columnheader', { name: 'Model' })
+  ).toBeVisible()
+  expect(
+    within(history).getByRole('columnheader', { name: 'Cost' })
+  ).toBeVisible()
+  expect(
+    within(history).getByRole('cell', { name: 'default-key' })
+  ).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Top up' })).toHaveAttribute(
+    'href',
+    '/wallet'
+  )
 
   expect(screen.queryByText('Console setup')).not.toBeInTheDocument()
   expect(reads((url) => url === '/api/channel')).toHaveLength(0)
@@ -520,6 +543,27 @@ test('a status that cannot be read does not hold the figures or the blocks below
   expect(
     screen.getByRole('heading', { name: 'Console setup', level: 2 })
   ).toBeVisible()
+  expect(reads((url) => url === '/api/status')).toHaveLength(1)
+})
+
+test('super admin setup keeps its checklist without links to hidden modules', async () => {
+  await renderOverview({
+    role: ROLE.SUPER_ADMIN,
+    status: {
+      SidebarModulesAdmin: JSON.stringify({
+        admin: { enabled: false },
+        console: { token: false },
+      }),
+      enable_data_export: false,
+    },
+    keyCount: 0,
+    undescribedModels: ['test-model'],
+  })
+  const setup = within(
+    await screen.findByRole('region', { name: 'Console setup' })
+  )
+  expect(setup.getByText('Channels')).toBeVisible()
+  expect(setup.queryByRole('link')).toBeNull()
 })
 
 test('a page left open moves its window on with the clock, without blanking the figures', async () => {
@@ -591,6 +635,86 @@ test('the blocks below the chart also wait for the status, which decides the con
 
 const NEW_ACCOUNT = { quota: 0, used_quota: 0, request_count: 0 }
 
+test('confirmed first use leads with the next step before empty statistics', async () => {
+  await renderOverview({
+    role: ROLE.USER,
+    self: Promise.resolve({ ...NEW_ACCOUNT, quota: BALANCE }),
+    keyCount: 0,
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
+  })
+  const steps = await screen.findByRole('region', { name: 'Get started' })
+  const balance = screen.getByText('Balance', { selector: 'dt' })
+  expect(
+    steps.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    screen.getByRole('link', { name: 'Create an API key' })
+  ).toHaveAttribute('href', '/keys')
+  expect(screen.queryByRole('region', { name: 'Spend by hour' })).toBeNull()
+  expect(screen.getByText('No requests yet')).toBeVisible()
+})
+
+test('the overview never promotes hidden wallet, chat, model, key or log routes', async () => {
+  await renderOverview({
+    role: ROLE.USER,
+    self: Promise.resolve(NEW_ACCOUNT),
+    keyCount: 0,
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
+    status: {
+      SidebarModulesAdmin: JSON.stringify({
+        chat: { enabled: false },
+        personal: { topup: false },
+        console: { token: false, log: false, pricing: false },
+      }),
+    },
+  })
+  await firstSteps()
+  for (const to of [
+    '/wallet',
+    '/keys',
+    '/chat',
+    '/pricing',
+    '/usage-logs/common',
+  ]) {
+    expect(document.querySelector(`a[href="${to}"]`)).toBeNull()
+  }
+})
+
+test('an outdated profile cannot replace real history with the welcome screen', async () => {
+  await renderOverview({ role: ROLE.USER, self: Promise.resolve(NEW_ACCOUNT) })
+  expect(await screen.findByText('default-key')).toBeVisible()
+  expect(screen.queryByText('Get started')).toBeNull()
+  expect(kpi('Requests').getByText('4')).toBeVisible()
+})
+
+test('a failed key count never prompts the user to create a duplicate key', async () => {
+  await renderOverview({
+    role: ROLE.USER,
+    self: Promise.resolve({ ...NEW_ACCOUNT, quota: BALANCE }),
+    keyCount: new Error('unavailable'),
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
+  })
+  expect(await screen.findByText('No requests yet')).toBeVisible()
+  expect(screen.queryByText('Get started')).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Create an API key' })).toBeNull()
+})
+
+test('a failed refresh cannot confirm the cached zero request count', async () => {
+  await renderOverview({
+    role: ROLE.USER,
+    cachedSelf: NEW_ACCOUNT,
+    self: new Error('Account unavailable'),
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
+  })
+  await screen.findByText('No requests yet')
+  expect(screen.queryByText('Get started')).toBeNull()
+  expect(reads((url) => url.startsWith('/api/token/'))).toHaveLength(0)
+})
+
 async function firstSteps() {
   return within(
     (
@@ -604,6 +728,7 @@ test('a client who has made no request is shown the first steps, each linked to 
     role: ROLE.USER,
     self: Promise.resolve(NEW_ACCOUNT),
     recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
   })
 
   const steps = await firstSteps()
@@ -680,12 +805,18 @@ test.each([
       role: ROLE.USER,
       self: Promise.resolve(self),
       subscriptions,
+      emptyUsage: true,
+      recentLogs: Promise.resolve({ items: [], total: 0 }),
     })
 
     const steps = await firstSteps()
     expect(steps.getByText('2 of 3')).toBeVisible()
-    expect(steps.getByText('Add funds or redeem a code')).toHaveTextContent(
-      'Add funds or redeem a code, Done'
+    expect(screen.getByRole('link', { name: 'Open chat' })).toHaveAttribute(
+      'href',
+      '/chat'
+    )
+    expect(steps.getByText('Balance or subscription')).toHaveTextContent(
+      'Balance or subscription, Done'
     )
     expect(
       steps.queryByRole('link', { name: 'Wallet' })
@@ -697,6 +828,8 @@ test('a step whose page the sidebar hides has no link', async () => {
   await renderOverview({
     role: ROLE.USER,
     self: Promise.resolve(NEW_ACCOUNT),
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
     status: {
       SidebarModulesAdmin: JSON.stringify({ chat: { enabled: false } }),
     },
@@ -718,9 +851,14 @@ test('staff are not shown the first steps, even before a first request', async (
 
 test('the blocks below the chart wait for the account before showing the first steps', async () => {
   const self = deferred<unknown>()
-  await renderOverview({ role: ROLE.USER, self: self.promise })
+  await renderOverview({
+    role: ROLE.USER,
+    self: self.promise,
+    recentLogs: Promise.resolve({ items: [], total: 0 }),
+    emptyUsage: true,
+  })
 
-  await kpi('Spend').findByText('+100% vs previous 24 hours')
+  await kpi('Requests').findByText('0')
   expect(screen.queryByText('Recent requests')).not.toBeInTheDocument()
 
   await act(async () => self.resolve(NEW_ACCOUNT))

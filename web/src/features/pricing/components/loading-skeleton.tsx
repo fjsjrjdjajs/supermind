@@ -77,8 +77,8 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
             <div className='grid grid-cols-1 gap-3 sm:gap-4 @min-[35rem]/model-cards:grid-cols-2 @min-[53rem]/model-cards:grid-cols-3'>
               {Array.from({ length: 6 }, (_, index) => (
                 <Card key={index} className='gap-3'>
-                  <CardHeader className='flex flex-row gap-3'>
-                    <Skeleton className='size-9 shrink-0' />
+                  <CardHeader className='flex flex-row items-center gap-2.5'>
+                    <Skeleton className='size-8 shrink-0' />
                     <div className='flex min-w-0 flex-1 flex-col gap-2'>
                       <Skeleton className='h-5 w-40 max-w-full' />
                       <Skeleton className='h-3 w-20' />
@@ -92,7 +92,7 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
                     </div>
                     <div className='flex flex-col gap-1.5 border-t pt-3'>
                       <Skeleton className='h-4 w-16' />
-                      <div className='grid grid-cols-3 gap-3'>
+                      <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-x-3 gap-y-2'>
                         <Skeleton className='h-10' />
                         <Skeleton className='h-10' />
                         <Skeleton className='h-10' />
@@ -103,9 +103,9 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
                       <Skeleton className='h-4 w-28 max-w-full' />
                     </div>
                   </CardContent>
-                  <CardFooter className='border-0 bg-transparent pt-0'>
-                    <div className='flex w-full items-center justify-between gap-3 border-t pt-2'>
-                      <div className='flex items-start gap-5'>
+                  <CardFooter className='mt-auto py-3'>
+                    <div className='flex w-full min-w-0 flex-wrap items-center justify-between gap-2'>
+                      <div className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2'>
                         <div className='flex w-24 shrink-0 flex-col gap-1'>
                           <Skeleton className='h-4 w-10' />
                           <div className='flex h-3 items-center justify-between'>
@@ -120,7 +120,7 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
                         <Skeleton className='h-8 w-6' />
                         <Skeleton className='size-8' />
                       </div>
-                      <Skeleton className='h-7 w-12' />
+                      <Skeleton className='ml-auto h-4 w-16' />
                     </div>
                   </CardFooter>
                 </Card>

@@ -265,7 +265,11 @@ it.each([false, true])(
     const row = screen
       .getByRole('button', { name: /^Time:/ })
       .closest('[data-slot="log-time-and-timing"]')
-    expect(row).toHaveClass('grid', 'grid-cols-2')
+    expect(row).toHaveClass(
+      'grid',
+      'grid-cols-2',
+      '@max-xs/record:grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)]'
+    )
     expect(
       screen.getByRole('button', { name: /^Time:/ }).parentElement
     ).toHaveClass('flex-col', 'justify-between')

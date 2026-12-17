@@ -190,6 +190,17 @@ describe('channel card layout', () => {
     const list = terms[0].closest('dl')
     expect(list).toHaveClass('grid', 'grid-cols-3')
     expect(terms.map((term) => term.closest('dl'))).toEqual([list, list, list])
+    // On a narrow card the longest translated label may need two lines.
+    // All three values still start on the same row.
+    for (const term of terms) {
+      expect(term).toHaveClass('wrap-anywhere')
+      expect(term.parentElement).toHaveClass('grid-rows-subgrid', 'row-span-2')
+    }
+    const status = within(card).getByText('Not tested').closest('dd')
+    expect(status).not.toHaveClass('font-mono')
+    expect(status).toHaveClass(
+      '[&_[data-slot=status-badge]>span]:whitespace-normal'
+    )
     expect(list?.contains(within(card).getByText('Priority'))).toBe(false)
   })
 })

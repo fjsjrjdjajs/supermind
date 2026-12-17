@@ -1155,6 +1155,7 @@ export function useChannelsColumns(
           return (
             <StatusBadge
               label={formatResponseTime(responseTime, t, locale)}
+              className={responseTime === 0 ? undefined : 'font-mono'}
               variant={config.variant}
               size='sm'
               copyable={false}

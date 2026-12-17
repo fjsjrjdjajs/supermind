@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { ChartBarIcon, CoinsIcon, WalletIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
@@ -23,10 +24,10 @@ import { formatNumber, formatQuota } from '@/lib/format'
 
 import type { UserWalletData } from '../types'
 
-const statsGrid =
-  'grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3'
-const statCell = 'min-w-0 bg-card px-4 py-4 sm:px-5'
-const balanceCell = 'col-span-2 sm:col-span-1'
+const statsGrid = 'grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4'
+const statCell = 'min-w-0 rounded-lg border p-4 sm:px-5'
+const balanceCell =
+  'corners col-span-2 bg-brand-subtle border-brand-border sm:col-span-1'
 
 interface WalletStatsCardProps {
   user: UserWalletData | null
@@ -37,23 +38,27 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const stats: {
+    icon: typeof WalletIcon
     label: string
     value: string
     description: string
     primary?: boolean
   }[] = [
     {
+      icon: WalletIcon,
       label: t('Current Balance'),
       value: formatQuota(props.user?.quota ?? 0),
       description: t('Available for requests'),
       primary: true,
     },
     {
+      icon: CoinsIcon,
       label: t('Total spend'),
       value: formatQuota(props.user?.used_quota ?? 0),
       description: t('Spent on requests, all time'),
     },
     {
+      icon: ChartBarIcon,
       label: t('API Requests'),
       value: formatNumber(props.user?.request_count ?? 0, locale),
       description: t('Total requests made'),
@@ -67,15 +72,16 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
       {stats.map((item) => (
         <div
           key={item.label}
-          className={`${statCell} ${item.primary ? balanceCell : ''}`}
+          className={`${statCell} ${item.primary ? balanceCell : 'bg-card'}`}
         >
-          <dt className='text-subtle-foreground text-2xs font-medium tracking-[0.08em] uppercase'>
+          <dt className='text-muted-foreground sm:text-ui flex items-center gap-2 text-xs font-medium wrap-anywhere'>
+            <item.icon className='size-4 shrink-0 max-sm:hidden' />
             {item.label}
           </dt>
 
-          <dd className='mt-2 font-mono text-xl font-semibold tracking-tight break-all tabular-nums sm:text-2xl'>
+          <dd className='mt-1.5 font-mono text-lg font-semibold tracking-tight wrap-anywhere tabular-nums sm:text-2xl xl:text-[1.75rem]'>
             {props.loading ? (
-              <Skeleton className='inline-block h-[0.8em] w-24 align-middle' />
+              <Skeleton className='inline-block h-[0.8em] w-24 max-w-full align-middle' />
             ) : (
               item.value
             )}

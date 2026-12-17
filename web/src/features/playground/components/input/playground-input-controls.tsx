@@ -101,7 +101,7 @@ export function PlaygroundInputControls({
     )
 
   return (
-    <div className='flex w-full flex-col gap-2.5 md:flex-row md:items-center md:justify-between'>
+    <div className='flex w-full flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center'>
       <div className='flex min-w-0 items-center justify-end md:hidden'>
         {renderSelector()}
       </div>
@@ -113,7 +113,7 @@ export function PlaygroundInputControls({
         </div>
       </div>
 
-      <div className='hidden min-w-0 items-center gap-2 md:flex'>
+      <div className='ms-auto hidden min-w-0 items-center gap-2 md:flex'>
         {renderSelector()}
         {renderSubmitButton()}
       </div>

@@ -57,8 +57,8 @@ function UsageLogsMobileSkeleton(props: { separate: boolean }) {
       aria-busy='true'
       className={
         props.separate
-          ? 'min-w-0 space-y-3'
-          : 'border-border/50 bg-card overflow-hidden rounded-lg border'
+          ? 'flex min-w-0 flex-col gap-2'
+          : 'bg-card overflow-hidden rounded-lg border'
       }
     >
       {[1, 2, 3].map((i) => (
@@ -66,8 +66,8 @@ function UsageLogsMobileSkeleton(props: { separate: boolean }) {
           key={i}
           className={
             props.separate
-              ? 'border-border/60 bg-card space-y-3 rounded-xl border p-3.5'
-              : 'border-border/40 space-y-2.5 border-b p-3 last:border-b-0'
+              ? 'bg-card flex flex-col gap-2 rounded-lg border p-3'
+              : 'flex flex-col gap-2.5 border-b p-3 last:border-b-0'
           }
         >
           <div className='flex items-center justify-between gap-3'>
@@ -133,9 +133,7 @@ function SummaryField<TData>({
   if (!cell) return null
 
   return (
-    <div
-      className={cn('bg-muted/20 min-w-0 rounded-md px-2 py-1.5', className)}
-    >
+    <div className={cn('min-w-0 py-1.5', className)}>
       {label != null && label !== '' && (
         <div className='text-muted-foreground text-2xs mb-1 leading-none font-medium select-none'>
           {label}
@@ -167,7 +165,7 @@ function TaskLogsCard<TData>({
         <CompactCell cell={statusCell} className='shrink-0 text-right' />
       </div>
 
-      <div className='grid grid-cols-2 gap-1.5'>
+      <div className='grid grid-cols-2 gap-x-3 border-t pt-1'>
         {TASK_MOBILE_SUMMARY_FIELDS.map((field) => (
           <SummaryField
             key={field.id}
@@ -204,7 +202,7 @@ function DrawingLogsCard<TData>({
         <CompactCell cell={codeCell} className='shrink-0 text-right' />
       </div>
 
-      <div className='grid grid-cols-2 gap-1.5'>
+      <div className='grid grid-cols-2 gap-x-3 border-t pt-1'>
         <SummaryField label={t('Submit Time')} cell={submitTimeCell} />
         <SummaryField
           label={t('Channel')}
@@ -255,7 +253,7 @@ export function UsageLogsMobileList<TData>({
 
   if (!rows || rows.length === 0) {
     return (
-      <div className='rounded-lg border p-6'>
+      <div className='bg-card rounded-lg border p-6'>
         <Empty className='border-none p-0'>
           <EmptyHeader>
             <EmptyMedia variant='icon'>
@@ -273,8 +271,8 @@ export function UsageLogsMobileList<TData>({
     <div
       className={cn(
         logCategory === 'common'
-          ? 'min-w-0 space-y-3'
-          : 'border-border/50 bg-card overflow-hidden rounded-lg border'
+          ? 'flex min-w-0 flex-col gap-2'
+          : 'bg-card overflow-hidden rounded-lg border'
       )}
     >
       {rows.map((row) => {
@@ -292,8 +290,8 @@ export function UsageLogsMobileList<TData>({
             key={row.id}
             className={cn(
               logCategory === 'common'
-                ? 'border-border/60 bg-card min-w-0 rounded-xl border p-3.5'
-                : 'border-border/40 border-b border-l-2 border-l-transparent p-3 transition-colors last:border-b-0',
+                ? 'bg-card min-w-0 rounded-lg border p-3'
+                : 'border-b border-l-2 border-l-transparent p-3 transition-colors last:border-b-0',
               tintClass
             )}
           >

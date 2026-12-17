@@ -71,7 +71,7 @@ function getPinnedColumnClassName(
     edgeClassName,
     kind === 'header'
       ? '[background-color:var(--table-header-bg,var(--table-header))] group-hover:[background-color:var(--table-header-hover)] z-30'
-      : 'bg-table-row group-hover:bg-table-row-hover group-data-[state=selected]:bg-muted z-10',
+      : 'bg-table-row group-hover:bg-table-row-hover group-has-aria-expanded:bg-table-row-hover group-data-[state=selected]:bg-(--data-table-card-bg,var(--brand-subtle)) z-10',
     pinnedColumn.className,
     kind === 'header'
       ? pinnedColumn.headerClassName

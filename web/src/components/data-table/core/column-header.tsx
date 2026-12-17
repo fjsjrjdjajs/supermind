@@ -64,12 +64,14 @@ export function DataTableColumnHeader<TData, TValue>({
         >
           <span>{title}</span>
           {column.getIsSorted() === 'desc' && (
-            <ArrowDownIcon className='size-3.5' />
+            <ArrowDownIcon className='text-signal size-3.5' />
           )}
           {column.getIsSorted() === 'asc' && (
-            <ArrowUpIcon className='size-3.5' />
+            <ArrowUpIcon className='text-signal size-3.5' />
           )}
-          {!column.getIsSorted() && <CaretSortIcon className='size-3.5' />}
+          {!column.getIsSorted() && (
+            <CaretSortIcon className='text-subtle-foreground size-3.5' />
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align='start'>
           <DropdownMenuItem onClick={() => column.toggleSorting(false)}>

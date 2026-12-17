@@ -103,14 +103,14 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
                 }
               >
                 {titleMeta == null ? (
-                  <h1 className='text-lg leading-8 font-semibold wrap-anywhere'>
+                  <h1 className='text-xl leading-8 font-semibold tracking-tight wrap-anywhere sm:text-2xl sm:leading-8'>
                     {title}
                   </h1>
                 ) : (
                   // The heading names the page as the sidebar does; badges
                   // such as a setting's value sit beside it.
-                  <div className='flex min-w-0 items-center gap-2'>
-                    <h1 className='min-w-0 truncate text-lg leading-8 font-semibold'>
+                  <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+                    <h1 className='min-w-0 text-lg leading-8 font-semibold tracking-tight wrap-anywhere sm:text-2xl sm:leading-8'>
                       {title}
                     </h1>
                     {titleMeta}

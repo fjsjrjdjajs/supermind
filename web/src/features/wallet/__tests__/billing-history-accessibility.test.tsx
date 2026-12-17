@@ -75,12 +75,18 @@ function renderDialog() {
   )
 }
 
-it('gives every button in the billing history a name', async () => {
+it('names the billing history filters and buttons', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(billingPage(1))
   renderDialog()
   await screen.findByText('order-0')
 
   const dialog = screen.getByRole('dialog')
+  expect(
+    within(dialog).getByRole('textbox', { name: 'Search by order number' })
+  ).toBeInTheDocument()
+  expect(
+    within(dialog).getByRole('combobox', { name: 'Rows per page' })
+  ).toBeInTheDocument()
   for (const button of within(dialog).getAllByRole('button')) {
     expect(button).toHaveAccessibleName()
   }

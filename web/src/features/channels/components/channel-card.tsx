@@ -73,13 +73,14 @@ function ChannelCardComponent({
   const responseCell = renderCell('response_time')
   const testCell = renderCell('test_time')
 
-  const labelClass = 'text-muted-foreground text-2xs font-medium select-none'
+  const labelClass =
+    'text-muted-foreground text-2xs font-medium wrap-anywhere select-none'
 
   return (
     <ChannelRowActionsLayoutContext.Provider value='card'>
       <div
         data-state={isSelected ? 'selected' : undefined}
-        className='flex min-w-0 flex-col gap-3'
+        className='@container/channel flex h-full min-w-0 flex-col gap-3 py-1'
       >
         {/* Row 1: selection + type, then the state badge and the actions
           (enable and disable are in the "…" menu, not an icon whose color
@@ -105,9 +106,9 @@ function ChannelCardComponent({
           {/* The name keeps at least 8rem beside the spinners; on a narrower
             card the spinners move together onto the next line. */}
           <div className='flex flex-wrap items-start gap-3'>
-            <div className='min-w-32 flex-1 overflow-hidden text-sm'>
+            <div className='text-title flex min-w-32 flex-1 flex-col gap-1 overflow-hidden'>
               {!isTagRow && (
-                <div className={labelClass}>
+                <div className='text-muted-foreground text-2xs font-mono tabular-nums select-none'>
                   #{sensitiveVisible ? row.original.id : SENSITIVE_MASK}
                 </div>
               )}
@@ -126,26 +127,26 @@ function ChannelCardComponent({
           </div>
           {/* Equal columns: a long label or value wraps or truncates inside
             its own column instead of running into the next one. */}
-          <dl className='grid grid-cols-3 gap-x-3 gap-y-1'>
+          <dl className='grid grid-cols-3 gap-x-2 gap-y-1 border-t pt-3 tabular-nums @xs/channel:gap-x-3'>
             <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
               <dt className={labelClass}>{t('Used / Remaining')}</dt>
-              <dd className='min-w-0 text-sm tabular-nums [&_[data-slot=status-badge]]:!ml-0 [&>div]:ml-0 [&>div]:flex-wrap [&>div]:gap-x-3'>
+              <dd className='min-w-0 font-mono text-xs [&_[data-slot=status-badge]]:!ml-0 [&_button]:max-w-full [&>div]:ml-0 [&>div]:flex-wrap [&>div]:gap-x-3'>
                 {balanceCell ?? (
                   <span className='text-muted-foreground'>-</span>
                 )}
               </dd>
             </div>
-            <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+            <div className='row-span-2 grid min-w-0 grid-rows-subgrid @xs/channel:border-s @xs/channel:ps-3'>
               <dt className={labelClass}>{t('Response')}</dt>
-              <dd className='min-w-0 text-sm tabular-nums [&_[data-slot=status-badge]]:!ml-0'>
+              <dd className='min-w-0 text-xs [&_[data-slot=status-badge]]:!ml-0 [&_[data-slot=status-badge]]:h-auto [&_[data-slot=status-badge]>span]:wrap-anywhere [&_[data-slot=status-badge]>span]:whitespace-normal'>
                 {responseCell ?? (
                   <span className='text-muted-foreground'>-</span>
                 )}
               </dd>
             </div>
-            <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+            <div className='row-span-2 grid min-w-0 grid-rows-subgrid @xs/channel:border-s @xs/channel:ps-3'>
               <dt className={labelClass}>{t('Last Tested')}</dt>
-              <dd className='min-w-0 text-sm [&_[data-slot=status-badge]]:!ml-0'>
+              <dd className='min-w-0 text-xs [&_[data-slot=status-badge]]:!ml-0'>
                 {testCell ?? <span className='text-muted-foreground'>-</span>}
               </dd>
             </div>
@@ -153,9 +154,9 @@ function ChannelCardComponent({
         </StatusBadgeTypeContext.Provider>
 
         {/* Groups retain their compact, full-width footer. */}
-        <div className='min-w-0'>
+        <div className='mt-auto min-w-0'>
           {groups.length > 0 ? (
-            <div className='flex min-w-0 flex-wrap gap-1'>
+            <div className='flex min-w-0 flex-wrap gap-1.5'>
               {groups.map((g) => (
                 <GroupBadge
                   key={g}

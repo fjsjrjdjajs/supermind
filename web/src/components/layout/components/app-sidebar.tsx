@@ -36,9 +36,11 @@ import {
 } from '@/components/ui/sidebar'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { NavGroup } from './nav-group'
 import { SidebarViewHeader } from './sidebar-view-header'
+import { DocumentationLink } from './site-footer'
 import { SystemBrand } from './system-brand'
 
 /**
@@ -62,6 +64,7 @@ export function AppSidebar() {
   const { key, view, navGroups } = useSidebarView()
   const { state, isMobile } = useSidebar()
   const rail = !isMobile && state === 'collapsed'
+  const docsLink = useSystemConfigStore((s) => s.config.docsLink?.trim())
   // Budget for every group open so folding one never moves the other links
   // by resizing them. The icon rail has no section captions.
   const navigationSize = {
@@ -82,14 +85,14 @@ export function AppSidebar() {
       <nav aria-label={t('Sidebar')} className='flex min-h-0 flex-1 flex-col'>
         <SidebarHeader className='relative gap-0 p-0'>
           {/* As tall as the app header, so one hairline runs across both. */}
-          <div className='sidebar-brand-row flex h-(--app-header-height) shrink-0 items-center border-b px-2'>
+          <div className='sidebar-brand-row flex h-(--app-header-height) shrink-0 items-center border-b px-4 group-data-[collapsible=icon]:px-2'>
             <SystemBrand />
           </div>
-          <Search className='sidebar-search mx-2 mt-2 hidden w-auto min-w-0 px-2.5 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
+          <Search className='sidebar-search mx-3 mt-3 hidden w-auto min-w-0 px-2.5 group-data-[collapsible=icon]:mx-2 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
           {view && <SidebarViewHeader view={view} />}
         </SidebarHeader>
 
-        <SidebarContent className='[container-type:size] py-1'>
+        <SidebarContent className='[container-type:size] px-1 py-2 group-data-[collapsible=icon]:px-0'>
           <AnimatePresence mode='wait' initial={false}>
             <motion.div
               key={key}
@@ -117,8 +120,16 @@ export function AppSidebar() {
 
         {/* The account, with language and theme in its menu, sits at the
             foot, so the header is left to the page. */}
-        <SidebarFooter className='border-t px-2 py-1'>
-          <ProfileDropdown variant='sidebar' />
+        <SidebarFooter className='shrink-0 gap-2 px-3 py-1.5 group-data-[collapsible=icon]:px-1.5'>
+          {docsLink && (
+            <DocumentationLink
+              href={docsLink}
+              sidebar={rail ? 'rail' : 'expanded'}
+            />
+          )}
+          <div className='border-t pt-1.5'>
+            <ProfileDropdown variant='sidebar' />
+          </div>
         </SidebarFooter>
 
         <SidebarRail />

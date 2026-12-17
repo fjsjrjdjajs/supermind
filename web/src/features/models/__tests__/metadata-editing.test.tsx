@@ -225,6 +225,7 @@ describe('model pricing entry', () => {
     for (const tab of ['Model metadata', 'Channels and groups', 'Pricing']) {
       expect(screen.getByRole('tab', { name: tab })).toHaveClass(
         'min-w-0',
+        'wrap-anywhere',
         'whitespace-normal'
       )
       await user.click(screen.getByRole('tab', { name: tab }))

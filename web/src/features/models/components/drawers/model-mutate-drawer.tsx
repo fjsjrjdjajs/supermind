@@ -330,7 +330,7 @@ export function ModelMutateDrawer(props: {
           className={sideDrawerContentClassName('sm:max-w-[1280px]')}
         >
           <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle className='pr-6 break-all'>
+            <SheetTitle className='wrap-anywhere'>
               {modelName || t('Create Model')}
             </SheetTitle>
             <SheetDescription>
@@ -347,24 +347,24 @@ export function ModelMutateDrawer(props: {
             }}
             className='shrink-0 px-4'
           >
-            <TabsList className='grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto'>
+            <TabsList className='grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto min-[28rem]:grid-cols-3'>
               <TabsTrigger
                 value='metadata'
-                className='h-auto min-w-0 whitespace-normal'
+                className='h-auto min-w-0 px-1 wrap-anywhere whitespace-normal max-[28rem]:col-span-full max-[28rem]:text-xs'
               >
                 {t('Model metadata')}
               </TabsTrigger>
               <TabsTrigger
                 value='pricing'
                 disabled={!modelName}
-                className='h-auto min-w-0 whitespace-normal'
+                className='h-auto min-w-0 px-1 wrap-anywhere whitespace-normal max-[28rem]:text-xs'
               >
                 {t('Pricing')}
               </TabsTrigger>
               <TabsTrigger
                 value='connections'
                 disabled={!modelName}
-                className='h-auto min-w-0 whitespace-normal'
+                className='h-auto min-w-0 px-1 wrap-anywhere whitespace-normal max-[28rem]:text-xs'
               >
                 {t('Channels and groups')}
               </TabsTrigger>

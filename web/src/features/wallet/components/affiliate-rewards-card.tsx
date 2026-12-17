@@ -75,7 +75,7 @@ export function AffiliateRewardsCard({
   if (loading) {
     return (
       <Card className='@container/referrals py-0'>
-        <CardContent className='grid gap-4 p-4 @3xl/referrals:grid-cols-[minmax(200px,1fr)_auto_minmax(280px,1fr)] @3xl/referrals:items-center'>
+        <CardContent className='grid gap-4 p-4 @lg/referrals:px-5 @5xl/referrals:grid-cols-[minmax(200px,1fr)_auto_minmax(280px,1fr)] @5xl/referrals:items-center'>
           <div>
             <Skeleton className='h-5 w-32' />
             <Skeleton className='mt-2 h-4 w-48' />
@@ -91,7 +91,7 @@ export function AffiliateRewardsCard({
 
   return (
     <Card className='@container/referrals py-0'>
-      <CardContent className='grid gap-4 p-4 @3xl/referrals:grid-cols-[minmax(200px,1fr)_auto_minmax(280px,1fr)] @3xl/referrals:items-center'>
+      <CardContent className='grid gap-4 p-4 @lg/referrals:px-5 @5xl/referrals:grid-cols-[minmax(200px,1fr)_auto_minmax(280px,1fr)] @5xl/referrals:items-center'>
         <div className='min-w-0'>
           <h2 className='text-title truncate font-medium'>
             {t('Referral Program')}
@@ -103,29 +103,29 @@ export function AffiliateRewardsCard({
           </p>
         </div>
 
-        <div className='flex gap-6 @3xl/referrals:text-center'>
+        <div className='flex flex-wrap gap-x-6 gap-y-3 @5xl/referrals:text-center'>
           {[
             [t('Pending'), formatQuota(user?.aff_quota ?? 0)],
             [t('Total Earned'), formatQuota(user?.aff_history_quota ?? 0)],
             [t('Invites'), String(user?.aff_count ?? 0)],
           ].map(([label, value]) => (
             <div key={label}>
-              <div className='text-subtle-foreground text-2xs font-medium tracking-[0.08em] whitespace-nowrap uppercase'>
+              <div className='text-muted-foreground text-xs font-medium'>
                 {label}
               </div>
-              <div className='mt-0.5 font-mono text-sm font-semibold whitespace-nowrap tabular-nums'>
+              <div className='mt-1 font-mono text-sm font-semibold wrap-anywhere tabular-nums'>
                 {value}
               </div>
             </div>
           ))}
         </div>
 
-        <div className='flex items-center gap-2'>
+        <div className='flex min-w-0 flex-wrap items-center gap-2'>
           <Input
             value={affiliateLink}
             readOnly
             aria-label={t('Referral link')}
-            className='min-w-0 flex-1 font-mono text-xs md:text-xs'
+            className='min-w-0 flex-1 basis-32 font-mono text-xs md:text-xs'
           />
           <CopyButton
             value={affiliateLink}

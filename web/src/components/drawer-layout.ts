@@ -24,7 +24,10 @@ export const sideDrawerContentClassName = (className?: string) =>
   cn('flex h-dvh w-full flex-col gap-0 overflow-hidden p-0', className)
 
 export const sideDrawerHeaderClassName = (className?: string) =>
-  cn('border-b px-4 py-3 text-start sm:px-6 sm:py-4', className)
+  cn(
+    'bg-card border-b py-4 ps-4 pe-12 text-start sm:ps-6 sm:pe-14 sm:py-5',
+    className
+  )
 
 export const sideDrawerFormClassName = (className?: string) =>
   cn(
@@ -34,7 +37,7 @@ export const sideDrawerFormClassName = (className?: string) =>
 
 export const sideDrawerFooterClassName = (className?: string) =>
   cn(
-    'grid grid-cols-2 gap-2 border-t px-4 py-3 sm:flex sm:flex-row sm:justify-end sm:px-6 sm:py-4',
+    'bg-card grid grid-cols-2 gap-2 border-t px-4 py-3 max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-8 max-sm:[&>button]:py-1 max-sm:[&>button]:whitespace-normal max-sm:[&>button]:wrap-anywhere sm:flex sm:flex-row sm:flex-wrap sm:justify-end sm:px-6 sm:py-4',
     className
   )
 
@@ -68,20 +71,18 @@ export function SideDrawerSectionHeader(props: {
     'div',
     { className: cn('flex items-start gap-3', props.className) },
     props.icon
-      ? createElement(IconBadge, { tone: 'neutral', size: 'md' }, props.icon)
+      ? createElement(IconBadge, { tone: 'primary', size: 'md' }, props.icon)
       : null,
     createElement(
       'div',
       { className: 'min-w-0 flex-1' },
-      createElement(
-        'h3',
-        { className: 'text-sm leading-none font-semibold tracking-tight' },
-        props.title
-      ),
+      createElement('h3', { className: 'text-ui font-semibold' }, props.title),
       props.description
         ? createElement(
             'p',
-            { className: 'text-muted-foreground mt-1 text-xs leading-5' },
+            {
+              className: 'text-muted-foreground mt-0.5 text-xs leading-relaxed',
+            },
             props.description
           )
         : null

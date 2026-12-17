@@ -91,7 +91,7 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             className='text-muted-foreground text-2xs flex items-center justify-between gap-1'
           >
             <span>{t('Status')}</span>
-            <span className='font-mono'>
+            <span className='text-foreground font-mono'>
               {hasSuccessRate ? `${successRate.toFixed(2)}%` : '—'}
             </span>
           </dt>
@@ -124,21 +124,19 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             tokens, such as an embedding model, reports no throughput, and a
             model nobody called reports neither. */}
         {latencyText !== '—' && (
-          <div title={t('Average latency')} className='shrink-0'>
+          <div title={t('Average latency')} className='max-w-full'>
             <dt className='text-muted-foreground text-2xs'>
               {t('Latency short')}
             </dt>
-            <dd className='mt-1 font-mono whitespace-nowrap'>{latencyText}</dd>
+            <dd className='mt-1 font-mono wrap-anywhere'>{latencyText}</dd>
           </div>
         )}
         {throughputText !== '—' && (
-          <div title={t('Throughput')} className='shrink-0'>
+          <div title={t('Throughput')} className='max-w-full'>
             <dt className='text-muted-foreground text-2xs'>
               {t('Throughput short')}
             </dt>
-            <dd className='mt-1 font-mono whitespace-nowrap'>
-              {throughputText}
-            </dd>
+            <dd className='mt-1 font-mono wrap-anywhere'>{throughputText}</dd>
           </div>
         )}
       </dl>

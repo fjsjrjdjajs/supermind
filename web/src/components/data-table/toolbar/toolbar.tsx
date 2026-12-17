@@ -154,9 +154,9 @@ export type DataTableToolbarProps<TData> = {
 // The search box sizes to the toolbar, not the viewport: a table beside an
 // editor pane has a narrow toolbar on a wide screen.
 const filterPanelClass =
-  '@container/toolbar bg-card min-w-0 rounded-lg border p-2'
+  '@container/toolbar bg-card min-w-0 rounded-lg border p-2.5'
 const actionGroupClass =
-  'ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'
+  'ms-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5 @lg/toolbar:gap-2'
 
 export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const { t } = useTranslation()
@@ -393,7 +393,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         data-slot='data-table-toolbar'
         className={cn(filterPanelClass, 'flex flex-col gap-2', props.className)}
       >
-        <div className='flex flex-wrap items-center gap-2 sm:gap-3'>
+        <div className='flex flex-wrap items-center gap-2'>
           {props.customSearch !== undefined ? props.customSearch : searchInput}
           {props.additionalSearch}
           {filterChips}
@@ -401,12 +401,12 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         </div>
 
         {expanded && hasExpandable && (
-          <div className='flex flex-wrap items-center gap-2 sm:gap-3'>
+          <div className='flex flex-wrap items-center gap-2'>
             {props.expandable}
           </div>
         )}
 
-        <div className='flex flex-wrap items-center gap-2 border-t pt-2 sm:gap-3'>
+        <div className='flex flex-wrap items-center gap-2 border-t pt-2'>
           {props.leftActions}
           <div className={actionGroupClass}>
             {props.preActions}

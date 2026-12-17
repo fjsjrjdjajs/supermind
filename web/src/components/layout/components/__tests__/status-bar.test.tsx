@@ -122,7 +122,7 @@ test('copies the full API address without a trailing slash', async () => {
   expect(await navigator.clipboard.readText()).toBe('https://api.example.com')
 })
 
-test('carries the admin footer text and the docs link on its one line', async () => {
+test('keeps the admin footer and uptime without duplicating sidebar documentation', async () => {
   statusWith({})
   useSystemConfigStore.getState().setConfig({
     footerHtml:
@@ -137,11 +137,6 @@ test('carries the admin footer text and the docs link on its one line', async ()
     'https://acme.example/terms'
   )
   expect(bar.querySelector('script')).toBeNull()
-  const docs = within(bar).getByRole('link', { name: 'Docs' })
-  expect(docs).toHaveAttribute('href', 'https://docs.example.com')
-  expect(docs).toHaveAttribute('target', '_blank')
-  expect(docs).toHaveAttribute('rel', 'noopener noreferrer')
-  expect(docs).toHaveClass('text-signal', 'focus-ring')
-  expect(docs).not.toHaveClass('lowercase')
+  expect(within(bar).queryByRole('link', { name: 'Docs' })).toBeNull()
   expect(await within(bar).findByText('Uptime')).toBeInTheDocument()
 })

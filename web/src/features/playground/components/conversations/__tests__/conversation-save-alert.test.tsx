@@ -49,7 +49,11 @@ describe('ConversationSaveAlert', () => {
     ['failed', ['Retry', 'Discard changes']],
   ] as const)('offers what fits a %s save', (kind, expected) => {
     expect(renderAlert(kind).buttons).toEqual(expected)
-    expect(screen.getByText('Why it failed')).toBeInTheDocument()
+    expect(screen.getByText('Why it failed')).toHaveClass(
+      'overflow-y-auto',
+      'max-h-36'
+    )
+    expect(screen.getByRole('alert')).toHaveClass('wrap-anywhere')
   })
 
   test('reload and discard both drop the unsaved changes', async () => {

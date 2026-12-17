@@ -105,7 +105,10 @@ test('ends the workspace column with the status bar, below the main region, on d
 })
 
 test('shows the admin footer as its own row only on a phone, where the status bar is hidden', () => {
-  useSystemConfigStore.getState().setConfig({ footerHtml: '© 2026 Acme' })
+  useSystemConfigStore.getState().setConfig({
+    footerHtml: '© 2026 Acme',
+    docsLink: 'https://docs.example.com',
+  })
   renderLayout()
 
   const footer = screen
@@ -113,4 +116,13 @@ test('shows the admin footer as its own row only on a phone, where the status ba
     .closest('footer') as HTMLElement
   expect(footer).not.toHaveAccessibleName('Status bar')
   expect(footer).toHaveClass('md:hidden')
+  expect(footer.querySelector('a')).toBeNull()
+})
+
+test('a configured docs link alone leaves no empty phone footer in the workspace', () => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ docsLink: 'https://docs.example.com' })
+  renderLayout()
+  expect(screen.getByRole('main').querySelector('footer')).toBeNull()
 })
