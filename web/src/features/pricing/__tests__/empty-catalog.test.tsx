@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -24,13 +24,16 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Pricing } from '..'
+import { ModelDetails } from '../components'
 
 // The page's details sheet draws charts; the catalog states draw none.
 vi.mock('@/lib/vchart', () => ({
@@ -46,7 +49,10 @@ afterEach(() => {
 
 // The /api/pricing answer; `null` makes the request fail.
 function renderCatalog(options: {
+  redirect?: () => void
   role: number
+  initialEntry?: string
+  waitForPricing?: Promise<void>
   pricing: { data: unknown[]; vendors: unknown[] } | null
 }) {
   useAuthStore.setState((state) => ({
@@ -57,12 +63,20 @@ function renderCatalog(options: {
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/pricing') {
-      if (!options.pricing) throw new Error('network down')
+      await options.waitForPricing
+      if (!options.pricing) {
+        throw Object.assign(new Error('network down'), {
+          response: { status: 500 },
+        })
+      }
       return {
         data: {
           success: true,
           group_ratio: { default: 1 },
           usable_group: { default: 'Default' },
+          supported_endpoint: {
+            openai: { path: '/v1/chat/completions', method: 'POST' },
+          },
           ...options.pricing,
         },
       }
@@ -84,15 +98,21 @@ function renderCatalog(options: {
     getParentRoute: () => authenticated,
     path: '/channels',
   })
+  const details = createRoute({
+    getParentRoute: () => authenticated,
+    path: '/pricing/$modelId/',
+    component: ModelDetails,
+  })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      authenticated.addChildren([pricing, channels]),
+      authenticated.addChildren([pricing, channels, details]),
     ]),
-    history: createMemoryHistory({ initialEntries: ['/pricing/'] }),
+    history: createMemoryHistory({
+      initialEntries: [options.initialEntry ?? '/pricing/'],
+    }),
   })
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  })
+  const queryClient = createAppQueryClient(options.redirect)
+  queryClient.setDefaultOptions({ queries: { retry: false, gcTime: 0 } })
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -114,6 +134,56 @@ test('an empty catalog tells a client that no model is available yet and offers 
   expect(screen.queryByRole('complementary')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Open Channels' })).toBeNull()
+})
+
+test.each(['/pricing/', '/pricing/chat-model/'])(
+  'a model opened from %s has a full-width scrollable area for all API details',
+  async (initialEntry) => {
+    const user = userEvent.setup()
+    renderCatalog({
+      role: ROLE.USER,
+      initialEntry,
+      pricing: {
+        data: [
+          {
+            id: 1,
+            model_name: 'chat-model',
+            enable_groups: ['default'],
+            supported_endpoint_types: ['openai'],
+          },
+        ],
+        vendors: [],
+      },
+    })
+    if (initialEntry === '/pricing/') {
+      await user.click(await screen.findByRole('button', { name: 'Details' }))
+    }
+    await user.click(await screen.findByRole('tab', { name: 'API' }))
+
+    const pane = screen.getByRole('region', { name: 'Model details' })
+    expect(pane).toHaveClass('w-full', 'min-h-0', 'flex-1', 'overflow-y-auto')
+    expect(pane).toHaveAttribute('tabindex', '0')
+    expect(pane).toContainElement(
+      screen.getByRole('button', { name: 'Copy code' })
+    )
+    expect(pane).toContainElement(screen.getByRole('table'))
+  }
+)
+
+test('a direct link to a missing model still allows returning to the catalog', async () => {
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/missing/',
+    pricing: { data: [], vendors: [] },
+  })
+  expect(await screen.findByText('Model not found')).toBeVisible()
+  expect(screen.getByRole('region', { name: 'Model details' })).toHaveClass(
+    'w-full',
+    'overflow-y-auto'
+  )
+  await user.click(screen.getByRole('link', { name: 'Back to Models' }))
+  expect(await screen.findByText('No models available')).toBeVisible()
 })
 
 test('an empty catalog sends an admin to the Channels page', async () => {
@@ -138,9 +208,26 @@ test('a catalog that failed to load offers a retry instead of calling itself emp
   expect(screen.queryByText('No models available')).toBeNull()
 })
 
-test('a catalog with models keeps its search and filters', async () => {
+test('a failed direct link stays on the model page and retries the catalog', async () => {
+  const redirect = vi.fn()
+  const user = userEvent.setup()
   renderCatalog({
     role: ROLE.USER,
+    redirect,
+    initialEntry: '/pricing/gpt-example',
+    pricing: null,
+  })
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(
+    vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/pricing')
+  ).toHaveLength(2)
+  expect(redirect).not.toHaveBeenCalled()
+})
+
+test('a catalog without a vendor named all keeps its models and filters on legacy links', async () => {
+  renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?vendor=all',
     pricing: {
       data: [
         {
@@ -158,5 +245,78 @@ test('a catalog with models keeps its search and filters', async () => {
     await screen.findByRole('textbox', { name: 'Search models' })
   ).toBeVisible()
   expect(screen.getByRole('button', { name: 'Endpoint Type' })).toBeVisible()
+  expect(screen.getByText('chat-model')).toBeVisible()
+  expect(screen.queryByText('Filters active')).toBeNull()
   expect(screen.queryByText('No models available')).toBeNull()
+})
+
+test('a vendor named all stays selected after loading, clears, and can be selected again', async () => {
+  const user = userEvent.setup()
+  let release!: () => void
+  const waitForPricing = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?vendor=all',
+    waitForPricing,
+    pricing: {
+      data: [
+        { id: 1, model_name: 'custom-model', vendor_id: 7 },
+        { id: 2, model_name: 'gpt-model', vendor_id: -1012 },
+      ],
+      vendors: [
+        { id: 7, name: 'all' },
+        { id: -1012, name: 'OpenAI' },
+      ],
+    },
+  })
+  await screen.findByRole('heading', { name: 'Models' })
+  expect(screen.queryByRole('complementary')).toBeNull()
+  release()
+
+  const vendor = await screen.findByRole('button', { name: /^all\s*1$/ })
+  expect(vendor).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('custom-model')).toBeVisible()
+  expect(screen.queryByText('gpt-model')).toBeNull()
+  await user.click(screen.getByRole('button', { name: /^All Vendors\s*2$/ }))
+  expect(screen.getByText('gpt-model')).toBeVisible()
+  expect(screen.getByText('custom-model')).toBeVisible()
+  await user.click(vendor)
+  expect(screen.queryByText('gpt-model')).toBeNull()
+  await user.click(screen.getByRole('button', { name: /^OpenAI\s*1$/ }))
+  expect(screen.getByText('gpt-model')).toBeVisible()
+  expect(screen.queryByText('custom-model')).toBeNull()
+})
+
+test('legacy vendor links match both namesakes while individual buttons count and filter by ID', async () => {
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?vendor=Legacy',
+    pricing: {
+      data: [
+        { id: 1, model_name: 'first', vendor_id: 5 },
+        { id: 2, model_name: 'second', vendor_id: 8 },
+        { id: 3, model_name: 'third', vendor_id: 8 },
+        { id: 4, model_name: 'other' },
+      ],
+      vendors: [
+        { id: 5, name: 'Legacy' },
+        { id: 8, name: 'Legacy' },
+      ],
+    },
+  })
+  const first = await screen.findByRole('button', { name: /^Legacy #5\s*1$/ })
+  const second = screen.getByRole('button', { name: /^Legacy #8\s*2$/ })
+  expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(3)
+  expect(screen.queryByText('other')).toBeNull()
+  await user.click(first)
+  expect(screen.getByText('first')).toBeVisible()
+  expect(screen.queryByText('second')).toBeNull()
+  expect(second).toHaveAttribute('aria-pressed', 'false')
+  await user.click(second)
+  expect(screen.queryByText('first')).toBeNull()
+  expect(screen.getByText('second')).toBeVisible()
+  expect(screen.getByText('third')).toBeVisible()
 })

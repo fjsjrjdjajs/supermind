@@ -46,6 +46,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
   return (
     <QuotaDetailsPopover
       title={detailsTitle}
+      triggerClassName='in-data-[slot=table-cell]:justify-center-safe in-data-[slot=table-cell]:text-center'
       triggerLabel={
         hasQuota
           ? `${t('Available Balance')} ${formattedRemaining}; ${t('Used amount')} ${formattedUsed}`
@@ -71,7 +72,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
               flex layout does not render them. */}
           <span
             data-table-text='secondary'
-            className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal'
+            className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal in-data-[slot=table-cell]:justify-center-safe'
           >
             <span>{t('Used amount')}</span> <span>{formattedUsed}</span>
           </span>

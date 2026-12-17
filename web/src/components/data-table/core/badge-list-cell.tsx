@@ -90,7 +90,11 @@ export function BadgeListCell({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger render={<div className='max-w-full' />}>
+        <TooltipTrigger
+          render={
+            <div className='max-w-full in-data-[slot=table-cell]:w-fit' />
+          }
+        >
           <StatusBadgeList
             items={items}
             max={max}

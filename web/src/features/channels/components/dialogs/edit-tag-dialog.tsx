@@ -22,8 +22,8 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
-import { GroupBadge } from '@/components/group-badge'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { MultiSelect } from '@/components/multi-select'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -34,15 +34,13 @@ import { Separator } from '@/components/ui/separator'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import {
-  editTagChannels,
-  getTagModels,
-  getEnabledModels,
-  getGroups,
-} from '../../api'
-import { channelsQueryKeys } from '../../lib'
+import { editTagChannels, getEnabledModels } from '../../api'
+import { useChannelGroupOptions } from '../../hooks/use-channel-group-options'
+import { useTagModels } from '../../hooks/use-tag-models'
+import { parseModelsList, refreshChannelsAfterTagChange } from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
+import { TagModelsStatus } from '../tag-models-status'
 
 type EditTagDialogProps = {
   open: boolean
@@ -56,65 +54,50 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
   // Form state
   const [newTag, setNewTag] = useState('')
-  const [selectedModels, setSelectedModels] = useState<string[]>([])
+  const [modelDraft, setModelDraft] = useState<string[] | null>(null)
   const [customModel, setCustomModel] = useState('')
   const [modelMapping, setModelMapping] = useState('')
   const [selectedGroups, setSelectedGroups] = useState<string[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Fetch tag models
-  const { data: tagModelsData, isLoading: isLoadingTagModels } = useQuery({
-    queryKey: ['tag-models', currentTag],
-    queryFn: async () =>
-      requireServerSuccess(
-        await (currentTag ? getTagModels(currentTag) : null)
-      ),
-    enabled: open && !!currentTag,
-  })
+  const tagModels = useTagModels(open ? currentTag : null)
 
   // Models already configured on channels
   const { data: enabledModelsData } = useQuery({
     queryKey: ['enabled-models'],
     queryFn: async () => requireServerSuccess(await getEnabledModels()),
     enabled: open,
+    meta: { redirectOn500: false },
   })
 
-  // Fetch groups
-  const { data: groupsData } = useQuery({
-    queryKey: ['groups'],
-    queryFn: async () => requireServerSuccess(await getGroups()),
-    enabled: open,
-  })
-
+  const groupOptions = useChannelGroupOptions(open)
   const availableModels = enabledModelsData?.data || []
-  const availableGroups = groupsData?.data || []
 
-  // Initialize form when tag changes
+  // The server returns the longest model list from a single channel in the tag.
+  const currentModels = parseModelsList(tagModels.models ?? '')
+  const modelSaveBlocked = !!modelDraft?.length && tagModels.models === null
+  const selectedModels = modelDraft ?? currentModels
+  const setSelectedModels = (next: string[]) => {
+    setModelDraft(next.join(',') === currentModels.join(',') ? null : next)
+  }
+
   useEffect(() => {
     if (open && currentTag) {
       setNewTag(currentTag)
       setModelMapping('')
       setSelectedGroups([])
       setCustomModel('')
-
-      // Load tag models
-      if (tagModelsData?.data) {
-        const models = tagModelsData.data.split(',').filter(Boolean)
-        setSelectedModels(models)
-      } else {
-        setSelectedModels([])
-      }
+      setModelDraft(null)
     }
-  }, [open, currentTag, tagModelsData])
+  }, [open, currentTag])
 
   const handleAddCustomModel = () => {
     if (!customModel.trim()) return
 
-    const modelsToAdd = customModel
-      .split(',')
-      .map((m) => m.trim())
-      .filter(Boolean)
-      .filter((m) => !selectedModels.includes(m))
+    const modelsToAdd = parseModelsList(customModel).filter(
+      (model) => !selectedModels.includes(model)
+    )
 
     if (modelsToAdd.length > 0) {
       setSelectedModels([...selectedModels, ...modelsToAdd])
@@ -131,12 +114,6 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
     setSelectedModels(selectedModels.filter((m) => m !== model))
   }
 
-  const handleToggleGroup = (group: string) => {
-    setSelectedGroups((prev) =>
-      prev.includes(group) ? prev.filter((g) => g !== group) : [...prev, group]
-    )
-  }
-
   const validateForm = () => {
     // Validate model mapping if provided
     if (modelMapping.trim()) {
@@ -151,48 +128,36 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
   }
 
   const handleSubmit = async () => {
-    if (!currentTag) return
+    if (!currentTag || modelSaveBlocked) return
     if (!validateForm()) return
 
-    // Check if anything changed
-    const hasChanges =
-      newTag !== currentTag ||
-      modelMapping.trim() ||
-      selectedModels.length > 0 ||
-      selectedGroups.length > 0
+    const params: TagOperationParams = { tag: currentTag }
+    if (newTag && newTag !== currentTag) {
+      params.new_tag = newTag
+    }
+    if (modelMapping.trim()) {
+      params.model_mapping = modelMapping
+    }
+    const models = modelDraft?.join(',')
+    if (models && models !== currentModels.join(',')) {
+      params.models = models
+    }
+    if (selectedGroups.length > 0) {
+      params.groups = selectedGroups.join(',')
+    }
 
-    if (!hasChanges) {
+    if (Object.keys(params).length === 1) {
       toast.warning(t('No changes to save'))
       return
     }
 
     setIsSubmitting(true)
     try {
-      const params: Record<string, string | null> = { tag: currentTag }
-
-      if (newTag && newTag !== currentTag) {
-        params.new_tag = newTag || null
-      }
-
-      if (modelMapping.trim()) {
-        params.model_mapping = modelMapping
-      }
-
-      if (selectedModels.length > 0) {
-        params.models = selectedModels.join(',')
-      }
-
-      if (selectedGroups.length > 0) {
-        params.groups = selectedGroups.join(',')
-      }
-
-      const response = await editTagChannels(
-        params as unknown as TagOperationParams
-      )
+      const response = await editTagChannels(params)
 
       if (response.success) {
         toast.success(t('Tag updated successfully'))
-        queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+        refreshChannelsAfterTagChange(queryClient)
         onOpenChange(false)
       } else {
         handleServerError(response, t('Failed to update tag'))
@@ -231,7 +196,10 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
           <Button variant='outline' onClick={handleClose}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={isSubmitting}>
+          <Button
+            onClick={handleSubmit}
+            disabled={isSubmitting || modelSaveBlocked}
+          >
             {isSubmitting && (
               <CircleNotchIcon className='mr-2 size-4 animate-spin' />
             )}
@@ -269,13 +237,14 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
               </span>
             </Label>
 
-            {isLoadingTagModels ? (
-              <div className='flex items-center gap-2 py-4'>
-                <CircleNotchIcon className='size-4 animate-spin' />
-                <span className='text-muted-foreground text-sm'>
-                  {t('Loading current models...')}
-                </span>
-              </div>
+            {tagModels.models === null ? (
+              <TagModelsStatus
+                failed={tagModels.failed}
+                retry={tagModels.retry}
+                onDiscardDraft={
+                  modelSaveBlocked ? () => setModelDraft(null) : undefined
+                }
+              />
             ) : (
               <>
                 <div className='flex min-h-[60px] flex-wrap gap-2 rounded-md border p-3'>
@@ -396,24 +365,21 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
           {/* Groups */}
           <div className='space-y-2'>
-            <Label>
+            <Label htmlFor='groups'>
               {t('Groups')}
               <span className='text-muted-foreground ml-2 text-xs'>
                 {t("(Override all channels' groups)")}
               </span>
             </Label>
-            <div className='flex min-h-[60px] flex-wrap gap-2 rounded-md border p-3'>
-              {availableGroups.map((group) => (
-                <GroupBadge
-                  key={group}
-                  group={group}
-                  className={`cursor-pointer rounded-sm transition-opacity hover:opacity-70 ${
-                    selectedGroups.includes(group) ? 'bg-muted/70 px-1' : ''
-                  }`}
-                  onClick={() => handleToggleGroup(group)}
-                />
-              ))}
-            </div>
+            <MultiSelect
+              id='groups'
+              options={groupOptions}
+              searchByLabel
+              selected={selectedGroups}
+              onChange={setSelectedGroups}
+              disabled={isSubmitting}
+              placeholder={t('Select groups (leave empty to keep current)')}
+            />
           </div>
         </div>
       </ScrollArea>

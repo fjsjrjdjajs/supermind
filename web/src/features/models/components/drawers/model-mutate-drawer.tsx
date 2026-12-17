@@ -34,7 +34,6 @@ import {
 import { ErrorState } from '@/components/error-state'
 import { JsonEditor } from '@/components/json-editor'
 import { LoadingState } from '@/components/loading-state'
-import { LobeIconField } from '@/components/lobe-icon-field'
 import { TagInput } from '@/components/tag-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -66,11 +65,12 @@ import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
 import {
   createServerError,
   getServerErrorMessage,
+  getServerErrorSources,
 } from '@/lib/server-error-message'
 
 import { createModel, updateModel, getModel } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
-import { modelsQueryKeys, vendorsQueryKeys } from '../../lib'
+import { modelVendorChoice, modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
   modelFormSchema,
   MODEL_FORM_DEFAULT_VALUES,
@@ -78,9 +78,11 @@ import {
   transformFormDataToModelPayload,
   type ModelFormValues,
 } from '../../lib/model-form'
-import type { Model } from '../../types'
-import { useVendorDirectory } from '../../vendor-api'
+import type { Model, ModelVendorPreview, Vendor } from '../../types'
+import { useModelVendorPreview } from '../../vendor-api'
+import { VendorMutateDialog } from '../dialogs/vendor-mutate-dialog'
 import { ModelConnections } from '../model-connections'
+import { ModelVendorFields } from '../model-vendor-fields'
 
 export function ModelMutateDrawer(props: {
   open: boolean
@@ -125,27 +127,37 @@ export function ModelMutateDrawer(props: {
     resolver: zodResolver(modelFormSchema),
     defaultValues: MODEL_FORM_DEFAULT_VALUES,
   })
-  const vendorsQuery = useVendorDirectory(props.open && section === 'metadata')
-  const vendors = vendorsQuery.data ?? []
-  const vendorId = form.watch('vendor_id')
-  const selectedVendor = vendors.find((vendor) => vendor.id === vendorId)
-  const noVendors = vendorsQuery.isSuccess && vendors.length === 0
-  const vendorOptions = vendors.map((vendor) => ({
-    value: String(vendor.id),
-    label: vendor.name,
-  }))
-  if (vendorId && vendorsQuery.isSuccess) {
-    vendorOptions.unshift({ value: '0', label: t('No vendor') })
-  }
-  let vendorPlaceholder = t('Select vendor')
-  if (vendorId && !selectedVendor) {
-    vendorPlaceholder = t('Vendor #{{id}}', { id: vendorId })
-  } else if (vendorsQuery.isPending) {
-    vendorPlaceholder = t('Loading')
-  } else if (noVendors) {
-    vendorPlaceholder = t('No vendor')
-  }
+  const [creatingVendor, setCreatingVendor] = useState(false)
+  const [createdVendor, setCreatedVendor] = useState<Vendor>()
+  const [ruleAtCreation, setRuleAtCreation] = useState<{
+    name: string
+    preview: ModelVendorPreview
+  }>()
+  const draftName = form.watch('model_name').trim()
+  const exact = form.watch('name_rule') === 0
+  const explicitVendor = form.watch('vendor')
+  const previewName =
+    props.open &&
+    ready &&
+    exact &&
+    draftName.length <= 128 &&
+    (!isEditing || explicitVendor === 'auto')
+      ? draftName
+      : ''
+  const preview = useModelVendorPreview(
+    previewName,
+    section === 'metadata',
+    createdVendor?.id
+  )
+  // Creating a directory entry refreshes the automatic name and icon. Only
+  // an explicit review of a conflict should advance the draft's rule version.
+  const source =
+    ruleAtCreation?.name === previewName ? ruleAtCreation.preview : preview.data
+  const inherited = isEditing ? undefined : source?.inherited_rule
+  const vendor = explicitVendor ?? modelVendorChoice(inherited)
+  const visible = form.watch('status') ?? inherited?.status !== 0
   const modelQuery = useQuery({
+    meta: { redirectOn500: false },
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
     queryFn: async () => {
       if (!currentRow?.id) throw new Error(t('Model ID is required'))
@@ -173,6 +185,9 @@ export function ModelMutateDrawer(props: {
     setPricingDirty(false)
     setPendingPricingName(null)
     setCloseConfirm(false)
+    setCreatingVendor(false)
+    setCreatedVendor(undefined)
+    setRuleAtCreation(undefined)
   }, [
     props.open,
     props.initialSection,
@@ -222,6 +237,11 @@ export function ModelMutateDrawer(props: {
           t('Save or discard pricing changes before renaming metadata.')
         )
       }
+      if (pricingDirty && values.name_rule !== (initialModel?.name_rule ?? 0)) {
+        throw new Error(
+          t('Save or discard pricing changes before changing the name rule.')
+        )
+      }
       const payload = transformFormDataToModelPayload(values)
       const response = currentRow?.id
         ? await updateModel({
@@ -229,14 +249,17 @@ export function ModelMutateDrawer(props: {
             id: currentRow.id,
             record_version: initialModel?.record_version,
           })
-        : await createModel(payload)
+        : await createModel({
+            ...payload,
+            inherited_version: source?.inherited_version,
+          })
       if (!response.success) {
         throw createServerError(response, t('Operation failed'))
       }
       return response
     },
-    onSuccess: async (response) => {
-      form.reset(form.getValues())
+    onSuccess: async (response, values) => {
+      form.reset(values)
       if (response.data?.id) {
         setLoaded({
           key: `metadata:${response.data.id}`,
@@ -259,12 +282,29 @@ export function ModelMutateDrawer(props: {
       if (!pricingDirty) props.onOpenChange(false)
     },
     onError: (error) => {
+      const conflict =
+        !isEditing &&
+        exact &&
+        getServerErrorSources(error).some(
+          (source) => source.code === 'MODEL_CONFLICT'
+        )
       form.setError('root.server', {
-        message: getServerErrorMessage(error, t('Operation failed')),
+        type: conflict ? 'inherited' : 'server',
+        message: conflict
+          ? t(
+              'The matching rule changed. Refresh the vendor preview and review your draft.'
+            )
+          : getServerErrorMessage(error, t('Operation failed')),
       })
     },
   })
   const isSubmitting = save.isPending
+  const conflict =
+    form.formState.errors.root?.server?.type === 'inherited' &&
+    save.variables?.model_name === previewName
+  const waitingForPreview =
+    Boolean(previewName) &&
+    (!preview.isSuccess || preview.isFetching || conflict)
   const handleFillEndpointTemplate = (key: string) => {
     const template = ENDPOINT_TEMPLATES[key]
     if (template) {
@@ -344,9 +384,10 @@ export function ModelMutateDrawer(props: {
                   <form
                     id='model-form'
                     inert={isSubmitting}
-                    onSubmit={form.handleSubmit((values) =>
-                      save.mutate(values)
-                    )}
+                    onSubmit={form.handleSubmit((values) => {
+                      if (isSubmitting || waitingForPreview) return
+                      save.mutate({ ...values, vendor, status: visible })
+                    })}
                     className={sideDrawerFormClassName()}
                   >
                     {/* Basic Information */}
@@ -401,80 +442,15 @@ export function ModelMutateDrawer(props: {
                         )}
                       />
 
-                      <FormField
-                        control={form.control}
-                        name='icon'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Icon')}</FormLabel>
-                            <FormControl>
-                              <LobeIconField
-                                key={`${currentRow?.id ?? 'new'}-${props.open}`}
-                                value={field.value ?? ''}
-                                onChange={field.onChange}
-                                allowInheritance
-                                inheritedIcon={selectedVendor?.icon}
-                                inheritedName={selectedVendor?.name}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={form.control}
-                        name='vendor_id'
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel>{t('Vendor')}</FormLabel>
-                            <FormControl>
-                              <Combobox
-                                options={vendorOptions}
-                                onValueChange={(value) =>
-                                  field.onChange(
-                                    value ? Number.parseInt(value) : 0
-                                  )
-                                }
-                                value={
-                                  selectedVendor ? String(field.value) : null
-                                }
-                                disabled={
-                                  !vendorsQuery.isSuccess ||
-                                  !vendorOptions.length
-                                }
-                                className='w-full'
-                                placeholder={vendorPlaceholder}
-                                emptyText={t('No vendors found')}
-                              />
-                            </FormControl>
-                            {noVendors && (
-                              <FormDescription>
-                                {t(
-                                  'No vendors yet. Add one on the Vendors tab.'
-                                )}
-                              </FormDescription>
-                            )}
-                            {vendorsQuery.isError && (
-                              <FormDescription role='alert'>
-                                {getServerErrorMessage(
-                                  vendorsQuery.error,
-                                  t('Failed to load vendors')
-                                )}{' '}
-                                <Button
-                                  type='button'
-                                  variant='link'
-                                  size='xs'
-                                  disabled={vendorsQuery.isFetching}
-                                  onClick={() => void vendorsQuery.refetch()}
-                                >
-                                  {t('Retry')}
-                                </Button>
-                              </FormDescription>
-                            )}
-                            <FormMessage />
-                          </FormItem>
-                        )}
+                      <ModelVendorFields
+                        key={formKey}
+                        choice={vendor}
+                        preview={preview}
+                        previewName={previewName}
+                        inherited={inherited}
+                        visible={visible}
+                        createdVendor={createdVendor}
+                        onCreate={() => setCreatingVendor(true)}
                       />
 
                       <FormField
@@ -622,7 +598,7 @@ export function ModelMutateDrawer(props: {
                             </div>
                             <FormControl>
                               <Switch
-                                checked={field.value}
+                                checked={visible}
                                 onCheckedChange={field.onChange}
                               />
                             </FormControl>
@@ -662,6 +638,23 @@ export function ModelMutateDrawer(props: {
                     <AlertDescription className='break-words'>
                       {form.formState.errors.root.server.message}
                     </AlertDescription>
+                    {conflict && (
+                      <Button
+                        type='button'
+                        variant='outline'
+                        className='w-fit'
+                        disabled={preview.isFetching}
+                        onClick={async () => {
+                          const fresh = await preview.refetch()
+                          if (fresh.isSuccess) {
+                            setRuleAtCreation(undefined)
+                            form.clearErrors('root.server')
+                          }
+                        }}
+                      >
+                        {t('Refresh vendor preview')}
+                      </Button>
+                    )}
                   </Alert>
                 )}
                 <Button
@@ -674,7 +667,7 @@ export function ModelMutateDrawer(props: {
                 <Button
                   form='model-form'
                   type='submit'
-                  disabled={isSubmitting || !ready}
+                  disabled={isSubmitting || !ready || waitingForPreview}
                 >
                   {isSubmitting ? t('Saving...') : t('Save metadata')}
                 </Button>
@@ -736,11 +729,29 @@ export function ModelMutateDrawer(props: {
           {props.open && section === 'connections' && savedModel && (
             <ModelConnections model={savedModel} />
           )}
+          {creatingVendor && (
+            <VendorMutateDialog
+              open
+              onOpenChange={setCreatingVendor}
+              onSelectVendor={(id, created) => {
+                if (created) {
+                  if (!isEditing && source) {
+                    setRuleAtCreation({ name: previewName, preview: source })
+                  }
+                  setCreatedVendor(created)
+                }
+                form.setValue('vendor', id, { shouldDirty: true })
+              }}
+            />
+          )}
         </SheetContent>
       </Sheet>
       <ConfirmDialog
         open={closeConfirm}
-        onOpenChange={setCloseConfirm}
+        onOpenChange={(open) => {
+          setCloseConfirm(open)
+          if (!open) setPendingPricingName(null)
+        }}
         title={t('Discard unsaved changes?')}
         desc={t('Your changes have not been saved.')}
         confirmText={t('Discard changes')}

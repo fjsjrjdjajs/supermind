@@ -97,5 +97,5 @@ export function getDisplayGroupRatio(
  * Replace model placeholder in endpoint path
  */
 export function replaceModelInPath(path: string, modelName: string): string {
-  return path.replaceAll('{model}', modelName)
+  return path.replaceAll('{model}', () => encodeURIComponent(modelName))
 }

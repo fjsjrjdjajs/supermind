@@ -49,7 +49,7 @@ func listModelsMeta(c *gin.Context, keyword, vendor string) {
 	if c.Query("include_channel_models") == "true" {
 		search = model.SearchModelsWithChannels
 	}
-	modelsMeta, total, err := search(keyword, vendor, c.Query("status"), c.Query("sync_official"), offset, limit)
+	modelsMeta, total, err := search(keyword, vendor, c.Query("vendor_mode"), c.Query("status"), c.Query("sync_official"), offset, limit)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -124,6 +124,20 @@ func hideBoundChannels(c *gin.Context, models []*model.Model) {
 	}
 }
 
+func PreviewModelVendor(c *gin.Context) {
+	name, err := common.NormalizeCatalogName(c.Query("model_name"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	preview, err := model.PreviewModelVendor(name)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, preview)
+}
+
 // CreateModelMeta creates a model.
 func CreateModelMeta(c *gin.Context) {
 	var m model.Model
@@ -142,6 +156,10 @@ func CreateModelMeta(c *gin.Context) {
 		return
 	}
 	if err := m.Insert(); err != nil {
+		if errors.Is(err, model.ErrModelConflict) {
+			common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("This model was changed in another session. Reopen the form and try again."), gin.H{"code": "MODEL_CONFLICT"})
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -155,11 +173,15 @@ func CreateModelMeta(c *gin.Context) {
 func UpdateModelMeta(c *gin.Context) {
 	statusOnly := c.Query("status_only") == "true"
 
-	var m model.Model
-	if err := c.ShouldBindJSON(&m); err != nil {
+	var request struct {
+		model.Model
+		VendorID *int `json:"vendor_id"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	m := request.Model
 	if m.Id == 0 {
 		common.ApiErrorT(c, "Missing model ID")
 		return
@@ -190,7 +212,7 @@ func UpdateModelMeta(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
-		if err := m.Update(); err != nil {
+		if err := m.UpdateWithVendor(request.VendorID); err != nil {
 			if errors.Is(err, model.ErrModelConflict) {
 				common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("This model was changed in another session. Reopen the form and try again."), gin.H{"code": "MODEL_CONFLICT"})
 				return
@@ -273,6 +295,9 @@ func BatchDeleteModelMeta(c *gin.Context) {
 func enrichModels(models []*model.Model) error {
 	if len(models) == 0 {
 		return nil
+	}
+	if err := model.FillModelDisplayVendors(models); err != nil {
+		return err
 	}
 	configured, err := model.GetConfiguredModelChannels()
 	if err != nil {

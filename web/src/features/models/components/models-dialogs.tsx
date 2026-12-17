@@ -23,6 +23,7 @@ import { SyncWizardDialog } from './dialogs/sync-wizard-dialog'
 import { VendorMutateDialog } from './dialogs/vendor-mutate-dialog'
 import { ModelMutateDrawer } from './drawers/model-mutate-drawer'
 import { useModels } from './models-provider'
+import { VendorLinkedModels } from './vendor-linked-models'
 
 export function ModelsDialogs() {
   const {
@@ -54,6 +55,7 @@ export function ModelsDialogs() {
 
       {/* Vendor Create/Update Dialog */}
       <VendorMutateDialog
+        linkedModels={VendorLinkedModels}
         key={`${open}-${currentVendor?.id ?? 'new'}`}
         open={open === 'create-vendor' || open === 'update-vendor'}
         onOpenChange={(v) => !v && setOpen(null)}

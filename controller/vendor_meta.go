@@ -95,6 +95,11 @@ func DeleteVendorMeta(c *gin.Context) {
 func vendorAPIError(c *gin.Context, err error) {
 	status := http.StatusBadRequest
 	payload := gin.H{"success": false, "message": err.Error()}
+	var duplicate *model.DuplicateVendorError
+	if errors.As(err, &duplicate) {
+		payload["code"] = "VENDOR_DUPLICATE"
+		payload["data"] = gin.H{"existing_vendor_id": duplicate.ExistingID}
+	}
 	var references *model.VendorReferenceError
 	if errors.Is(err, model.ErrVendorConflict) {
 		status = http.StatusConflict

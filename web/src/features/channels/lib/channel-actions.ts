@@ -63,6 +63,17 @@ export const channelsQueryKeys = {
     [...channelsQueryKeys.detail(id), 'plugin_credentials'] as const,
 }
 
+export function refreshChannelsAfterTagChange(queryClient?: QueryClient) {
+  if (!queryClient) return
+
+  // The drawer can submit cached access groups before a refetch completes.
+  // A tag update can affect channels beyond the currently visible page.
+  const details = channelsQueryKeys.details()
+  queryClient.removeQueries({ queryKey: details, type: 'inactive' })
+  queryClient.invalidateQueries({ queryKey: details })
+  queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+}
+
 function getChannelTestResponseTime(
   response: ChannelTestResponse
 ): number | undefined {
@@ -272,7 +283,7 @@ export async function handleUpdateTagField(
           tag,
         })
       )
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      refreshChannelsAfterTagChange(queryClient)
       onSuccess?.()
     } else {
       handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
@@ -515,7 +526,7 @@ export async function handleBatchSetTag(
     const response = await batchSetChannelTag({ ids, tag })
     if (response.success) {
       toast.success(i18next.t(SUCCESS_MESSAGES.TAG_SET))
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      refreshChannelsAfterTagChange(queryClient)
       onSuccess?.()
     } else {
       handleServerError(response, i18next.t('Failed to set tag'))
@@ -543,7 +554,7 @@ export async function handleEnableTagChannels(
       toast.success(
         i18next.t('Enabled all channels with tag: {{tag}}', { tag })
       )
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      refreshChannelsAfterTagChange(queryClient)
       onSuccess?.()
     } else {
       handleServerError(response, i18next.t('Failed to enable tag channels'))
@@ -567,7 +578,7 @@ export async function handleDisableTagChannels(
       toast.success(
         i18next.t('Disabled all channels with tag: {{tag}}', { tag })
       )
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      refreshChannelsAfterTagChange(queryClient)
       onSuccess?.()
     } else {
       handleServerError(response, i18next.t('Failed to disable tag channels'))

@@ -90,10 +90,10 @@ export function ModelsTable() {
 
   const vendorOptions = useMemo(() => {
     return (vendors ?? []).map((v) => ({
-      label: v.name,
+      label: t('Manual · {{vendor}}', { vendor: v.name }),
       value: String(v.id),
     }))
-  }, [vendors])
+  }, [vendors, t])
 
   // Apply selected vendor from context or filter
   const activeVendorFilter =
@@ -131,6 +131,7 @@ export function ModelsTable() {
     error,
     refetch,
   } = useQuery({
+    meta: { redirectOn500: false },
     // The previous answer stays on screen until the next one arrives, so
     // switching a page, the page size, the search or a filter does not flash the loading state.
     placeholderData: (previousData) => previousData,
@@ -150,7 +151,9 @@ export function ModelsTable() {
           await searchModels({
             include_channel_models: true,
             keyword: globalFilter,
-            vendor: activeVendorFilter,
+            ...(activeVendorFilter === 'auto' || activeVendorFilter === 'none'
+              ? { vendor_mode: activeVendorFilter }
+              : { vendor: activeVendorFilter }),
             status: statusFilterValue,
             square_state: squareState,
             sync_official: syncFilterValue,
@@ -221,6 +224,8 @@ export function ModelsTable() {
       label: `${t('All Vendors')}${vendorCounts?.all ? ` (${vendorCounts.all})` : ''}`,
       value: 'all',
     },
+    { label: t('Automatic'), value: 'auto' },
+    { label: t('No vendor'), value: 'none' },
     ...vendorOptions.map((option) => ({
       label: `${option.label}${vendorCounts?.[option.value] ? ` (${vendorCounts[option.value]})` : ''}`,
       value: option.value,
@@ -282,7 +287,7 @@ export function ModelsTable() {
           },
           {
             columnId: 'vendor_id',
-            title: t('Vendor'),
+            title: t('Vendor assignment'),
             options: vendorFilterOptions,
             singleSelect: true,
           },

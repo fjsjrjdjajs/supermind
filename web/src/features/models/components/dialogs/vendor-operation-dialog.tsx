@@ -29,6 +29,7 @@ import { Combobox } from '@/components/ui/combobox'
 import { Label } from '@/components/ui/label'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
+import { vendorAssignmentLabel } from '../../lib/model-utils'
 import {
   applyVendorOperation,
   invalidateVendorData,
@@ -48,7 +49,9 @@ export function VendorOperationDialog(props: {
   const { t } = useTranslation()
   const client = useQueryClient()
   const [target, setTarget] = useState(
-    props.selection.target_vendor_id?.toString() ?? ''
+    props.selection.target_vendor_auto
+      ? 'auto'
+      : (props.selection.target_vendor_id?.toString() ?? '')
   )
   const action = props.selection.action
   const vendorsQuery = useVendorDirectory(action !== 'delete')
@@ -58,15 +61,23 @@ export function VendorOperationDialog(props: {
     icon: getLobeIcon(vendor.icon, 18),
   }))
   if (action === 'assign') {
-    vendorOptions.unshift({
-      value: '0',
-      label: t('No vendor'),
-      icon: getLobeIcon('', 18),
-    })
+    vendorOptions.unshift(
+      {
+        value: 'auto',
+        label: t('Automatic'),
+        icon: getLobeIcon('', 18),
+      },
+      {
+        value: '0',
+        label: t('No vendor'),
+        icon: getLobeIcon('', 18),
+      }
+    )
   }
   const request: VendorOperation = {
     ...props.selection,
-    target_vendor_id: Number(target),
+    target_vendor_id: target === 'auto' ? 0 : Number(target),
+    ...(action === 'assign' && { target_vendor_auto: target === 'auto' }),
     vendor_ids:
       action === 'merge'
         ? props.selection.vendor_ids?.filter((id) => id !== Number(target))
@@ -101,11 +112,18 @@ export function VendorOperationDialog(props: {
   if (action === 'delete') title = t('Delete vendors')
   const busy = preview.isPending || apply.isPending
   const currentVendor = (model: VendorOperationPreview['models'][number]) => {
+    if (model.vendor_auto && !model.vendor_id) {
+      return vendorAssignmentLabel(t, model.vendor_name, true)
+    }
     if (model.vendor_name) return model.vendor_name
     return model.vendor_id
       ? t('Vendor #{{id}}', { id: model.vendor_id })
       : t('No vendor')
   }
+  const targetVendor =
+    (preview.data?.target_vendor_auto ?? request.target_vendor_auto)
+      ? t('Automatic')
+      : preview.data?.target?.name || t('No vendor')
   const sourceNames =
     action === 'assign'
       ? [...new Set(preview.data?.models.map(currentVendor))]
@@ -134,7 +152,9 @@ export function VendorOperationDialog(props: {
           {!preview.data && (
             <Button
               disabled={
-                !valid || busy || (action !== 'delete' && vendorsQuery.isError)
+                !valid ||
+                busy ||
+                (Boolean(request.target_vendor_id) && vendorsQuery.isError)
               }
               onClick={() => preview.mutate()}
             >
@@ -229,8 +249,7 @@ export function VendorOperationDialog(props: {
               </p>
               {action !== 'delete' && (
                 <p>
-                  {t('Target vendor')}:{' '}
-                  {preview.data.target?.name || t('No vendor')}
+                  {t('Target vendor')}: {targetVendor}
                 </p>
               )}
               <p>
@@ -277,7 +296,7 @@ export function VendorOperationDialog(props: {
                   {
                     id: 'target',
                     header: t('Target vendor'),
-                    cell: () => preview.data?.target?.name || t('No vendor'),
+                    cell: () => targetVendor,
                   },
                 ]}
               />

@@ -143,37 +143,44 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	}
 }
 
-func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
+func TestDashboardReadScopesRequireAdminAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}, &model.Model{}, &model.Vendor{}))
 	engine := gin.New()
 	SetApiRouter(engine)
 	for _, tc := range []struct {
-		name, scope string
-		role, want  int
+		name, scope            string
+		role, metrics, preview int
 	}{
-		{"guest", "", 0, http.StatusUnauthorized},
-		{"member", "log:read", common.RoleCommonUser, http.StatusForbidden},
-		{"admin-profile", "profile:read", common.RoleAdminUser, http.StatusForbidden},
-		{"admin-log", "log:read", common.RoleAdminUser, http.StatusOK},
+		{"guest", "", 0, http.StatusUnauthorized, http.StatusUnauthorized},
+		{"member", "log:read", common.RoleCommonUser, http.StatusForbidden, http.StatusForbidden},
+		{"member-model", "model:read", common.RoleCommonUser, http.StatusForbidden, http.StatusForbidden},
+		{"admin-profile", "profile:read", common.RoleAdminUser, http.StatusForbidden, http.StatusForbidden},
+		{"admin-log", "log:read", common.RoleAdminUser, http.StatusOK, http.StatusForbidden},
+		{"admin-model", "model:read", common.RoleAdminUser, http.StatusForbidden, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/data/perf-metrics/summary", nil)
+			var raw string
 			if tc.role != 0 {
 				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
 				require.NoError(t, model.DB.Create(&user).Error)
 				suffix, err := common.GenerateRandomCharsKey(43)
 				require.NoError(t, err)
-				raw := model.AccessTokenPrefix + suffix
+				raw = model.AccessTokenPrefix + suffix
 				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
 				require.NoError(t, token.SetScopes([]string{tc.scope}))
 				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
-				req.Header.Set("Authorization", "Bearer "+raw)
 			}
-			recorder := httptest.NewRecorder()
-			engine.ServeHTTP(recorder, req)
-			assert.Equal(t, tc.want, recorder.Code)
-			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+			for path, want := range map[string]int{"/api/data/perf-metrics/summary": tc.metrics, "/api/models/vendor-preview?model_name=gpt-example": tc.preview} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				if raw != "" {
+					req.Header.Set("Authorization", "Bearer "+raw)
+				}
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, req)
+				assert.Equal(t, want, recorder.Code, path)
+				assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+			}
 		})
 	}
 }

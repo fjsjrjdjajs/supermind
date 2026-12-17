@@ -43,7 +43,7 @@ function toolbarProps(): PricingToolbarProps {
     viewMode: 'card',
     quotaTypeFilter: 'all',
     endpointTypeFilter: 'all',
-    vendorFilter: 'all',
+    vendorFilter: undefined,
     groupFilter: 'all',
     tagFilter: 'all',
     onSortChange: vi.fn(),
@@ -245,6 +245,7 @@ describe('pricing controls', () => {
     const base: PricingModel = {
       id: 1,
       model_name: 'text-model',
+      vendor_id: 1,
       vendor_name: 'Vendor A',
       billing_mode: 'tiered_expr',
       billing_expr: 'tier("base", p * 1 + c * 1)',
@@ -266,6 +267,7 @@ describe('pricing controls', () => {
         ...base,
         id: 3,
         model_name: 'task-model',
+        vendor_id: 2,
         vendor_name: 'Vendor B',
         tags: 'Video',
         supported_endpoint_types: ['openai-video'],
@@ -285,7 +287,7 @@ describe('pricing controls', () => {
     )
 
     // The section is named once; only its first chip says "All Vendors".
-    expect(screen.getByRole('button', { name: 'Vendors' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Model vendors' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'All Vendors' })).toBeNull()
     expect(
       screen.getByRole('button', { name: /^All Vendors\s*3$/ })
@@ -350,7 +352,7 @@ describe('pricing controls', () => {
     // No model is enabled in the premium group.
     expect(screen.queryByRole('button', { name: /^premium/ })).toBeNull()
     // No vendor and no tag: those sections would offer "All" alone.
-    expect(screen.queryByRole('button', { name: 'Vendors' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Model vendors' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Model Tags' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Pricing Type' })).toBeVisible()
   })
@@ -370,7 +372,7 @@ describe('pricing controls', () => {
         groupFilter='premium'
         endpointTypeFilter='gemini'
         vendors={[{ id: 1, name: 'Vendor A' }]}
-        vendorFilter='Vendor A'
+        vendorFilter={[1]}
         models={[model]}
       />
     )
@@ -399,7 +401,7 @@ describe('pricing controls', () => {
         {...props}
         groups={['default']}
         vendors={[{ id: 1, name: 'OpenAI', icon: 'OpenAI' }]}
-        vendorFilter='OpenAI'
+        vendorFilter={[1]}
         models={[
           { id: 1, model_name: 'chat-model', enable_groups: ['default'] },
         ]}

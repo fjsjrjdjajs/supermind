@@ -43,8 +43,13 @@ import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { getNameRuleConfig } from '../constants'
-import { parseModelTags, formatEndpointsDisplay } from '../lib'
-import { getModelChannelState } from '../lib/model-utils'
+import {
+  parseModelTags,
+  formatEndpointsDisplay,
+  getModelChannelState,
+  modelVendorChoice,
+  vendorAssignmentLabel,
+} from '../lib'
 import type { Model, Vendor } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { DescriptionCell } from './description-cell'
@@ -72,9 +77,17 @@ export function useModelsColumns(
   )
   return useMemo<ColumnDef<Model>[]>(() => {
     const rules = getNameRuleConfig(t)
-    const vendorName = (id?: number) => {
-      if (!id) return t('No vendor')
-      return vendorMap.get(id)?.name ?? t('Vendor #{{id}}', { id })
+    const vendorName = (model: Model) => {
+      const choice = modelVendorChoice(model)
+      if (choice === 'auto') {
+        const name =
+          model.name_rule === 0 ? model.display_vendor?.name : undefined
+        return vendorAssignmentLabel(t, name, true)
+      }
+      if (!choice) return t('No vendor')
+      const name =
+        vendorMap.get(choice)?.name ?? t('Vendor #{{id}}', { id: choice })
+      return model.id ? name : t('Inherited from {{vendor}}', { vendor: name })
     }
     return [
       {
@@ -101,9 +114,15 @@ export function useModelsColumns(
         cell: ({ row }) => {
           const model = row.original
           const vendor = vendorMap.get(model.vendor_id ?? 0)
-          const iconKey = model.icon || vendor?.icon || model.model_name[0]
+          const label = vendorName(model)
+          const automatic =
+            model.name_rule === 0 && modelVendorChoice(model) === 'auto'
+          const iconKey =
+            model.icon ||
+            (automatic ? model.display_vendor?.icon : vendor?.icon) ||
+            model.model_name[0]
           return (
-            <div className='flex max-w-[320px] min-w-0 items-start gap-2.5 py-1'>
+            <div className='flex max-w-[320px] min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit'>
               <span className='mt-1 flex size-6 shrink-0 items-center justify-center'>
                 {getLobeIcon(iconKey, 24)}
               </span>
@@ -126,10 +145,11 @@ export function useModelsColumns(
                   />
                 </div>
                 <div className='text-muted-foreground mt-1 flex min-w-0 items-center gap-2 text-xs'>
-                  <span className='truncate' title={vendor?.name}>
-                    {model.id > 0
-                      ? vendorName(model.vendor_id)
-                      : t('Missing metadata')}
+                  {!model.id && (
+                    <span className='shrink-0'>{t('Missing metadata')}</span>
+                  )}
+                  <span className='truncate' title={label}>
+                    {label}
                   </span>
                   {model.name_rule !== 0 && (
                     <span className='shrink-0'>
@@ -177,7 +197,7 @@ export function useModelsColumns(
           return (
             <Button
               variant='ghost'
-              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal hover:bg-transparent'
+              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal hover:bg-transparent in-data-[slot=table-cell]:justify-center-safe'
               onClick={() => {
                 setCurrentRow(row.original)
                 setOpen('price-model')
@@ -309,11 +329,11 @@ export function useModelsColumns(
       },
       {
         accessorKey: 'vendor_id',
-        header: t('Vendor'),
+        header: t('Model vendor'),
         size: 150,
         enableSorting: false,
         cell: ({ row }) => (
-          <TruncatedCell>{vendorName(row.original.vendor_id)}</TruncatedCell>
+          <TruncatedCell>{vendorName(row.original)}</TruncatedCell>
         ),
         meta: { mobileHidden: true },
       },

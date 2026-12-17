@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -63,26 +64,31 @@ import {
   type VendorFormValues,
 } from '../../types'
 import { invalidateVendorData, vendorErrorMessage } from '../../vendor-api'
-import { VendorLinkedModels } from '../vendor-linked-models'
+import type { VendorLinkedModels } from '../vendor-linked-models'
 
 export function VendorMutateDialog(props: {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentVendor?: Vendor | null
+  linkedModels?: typeof VendorLinkedModels
+  onSelectVendor?: (id: number, created?: Vendor) => void
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const id = props.currentVendor?.id
+  const LinkedModels = props.linkedModels
   const [section, setSection] = useState('details')
   const [confirmClose, setConfirmClose] = useState(false)
   const [loadedKey, setLoadedKey] = useState<number>()
   const ready = loadedKey === (id ?? 0)
   const pendingNavigation = useRef<(() => void) | null>(null)
+  const saving = useRef(false)
   const form = useForm({
     resolver: zodResolver(vendorFormSchema),
     defaultValues: { name: '', description: '', icon: '', version: '' },
   })
   const query = useQuery({
+    meta: { redirectOn500: false },
     queryKey: vendorsQueryKeys.detail(id ?? 0),
     queryFn: async () => {
       if (!id) throw new Error(t('Select a saved vendor.'))
@@ -121,6 +127,7 @@ export function VendorMutateDialog(props: {
     form,
   ])
   const save = useMutation({
+    meta: { errorToast: false, redirectOn500: false },
     mutationFn: async (values: VendorFormValues) => {
       const response = id
         ? await updateVendor({ ...values, id })
@@ -130,15 +137,30 @@ export function VendorMutateDialog(props: {
       }
       return response.data
     },
-    onSuccess: async () => {
+    onSuccess: async (vendor) => {
       await invalidateVendorData(client)
       toast.success(
         id ? t('Vendor updated successfully') : t('Vendor created successfully')
       )
       form.reset(form.getValues())
+      if (!id && vendor?.id) props.onSelectVendor?.(vendor.id, vendor)
       props.onOpenChange(false)
     },
+    onSettled: () => {
+      saving.current = false
+    },
   })
+  const duplicate = isAxiosError<{
+    code: string
+    data?: { existing_vendor_id: number }
+  }>(save.error)
+    ? save.error.response?.data
+    : undefined
+  const existingId =
+    duplicate?.code === 'VENDOR_DUPLICATE' &&
+    form.watch('name').trim() === save.variables?.name
+      ? duplicate.data?.existing_vendor_id
+      : undefined
   const isDirty = form.formState.isDirty
   const vendorName =
     form.formState.defaultValues?.name || props.currentVendor?.name
@@ -160,10 +182,14 @@ export function VendorMutateDialog(props: {
               {id ? vendorName : t('Create Vendor')}
             </SheetTitle>
             <SheetDescription>
-              {t('Manage vendor details and linked model records.')}
+              {props.onSelectVendor
+                ? t(
+                    'The vendor will be saved in the directory immediately. Save the model to link it to this vendor.'
+                  )
+                : t('Manage vendor details and linked model records.')}
             </SheetDescription>
           </SheetHeader>
-          {id && (
+          {id && LinkedModels && (
             <Tabs
               value={section}
               onValueChange={setSection}
@@ -193,9 +219,11 @@ export function VendorMutateDialog(props: {
                       id='vendor-mutate-form'
                       inert={save.isPending}
                       className={sideDrawerFormClassName()}
-                      onSubmit={form.handleSubmit((values) =>
+                      onSubmit={form.handleSubmit((values) => {
+                        if (saving.current) return
+                        saving.current = true
                         save.mutate(values)
-                      )}
+                      })}
                     >
                       <FormField
                         control={form.control}
@@ -284,6 +312,21 @@ export function VendorMutateDialog(props: {
                 )}
               </div>
               <SheetFooter className={sideDrawerFooterClassName()}>
+                {props.onSelectVendor && existingId && (
+                  <Button
+                    variant='outline'
+                    type='button'
+                    onClick={() => {
+                      props.onSelectVendor?.(existingId)
+                      void client.invalidateQueries({
+                        queryKey: vendorsQueryKeys.all,
+                      })
+                      props.onOpenChange(false)
+                    }}
+                  >
+                    {t('Use existing vendor')}
+                  </Button>
+                )}
                 <Button
                   variant='outline'
                   disabled={save.isPending}
@@ -296,13 +339,17 @@ export function VendorMutateDialog(props: {
                   form='vendor-mutate-form'
                   disabled={save.isPending || !ready}
                 >
-                  {save.isPending ? t('Saving...') : t('Save metadata')}
+                  {save.isPending && t('Saving...')}
+                  {!save.isPending &&
+                    (props.onSelectVendor
+                      ? t('Create Vendor')
+                      : t('Save metadata'))}
                 </Button>
               </SheetFooter>
             </>
           )}
-          {props.open && section === 'models' && query.data && (
-            <VendorLinkedModels
+          {props.open && section === 'models' && query.data && LinkedModels && (
+            <LinkedModels
               key={query.data.id}
               vendor={query.data}
               onNavigate={(navigate) => {

@@ -209,7 +209,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
       className='min-h-0 flex-1 gap-4 p-4 sm:p-6'
     >
       <TabsList
-        aria-label={t('Provider source')}
+        aria-label={t('Connection type')}
         className='max-w-full shrink-0 flex-wrap justify-start group-data-horizontal/tabs:h-auto'
       >
         <TabsTrigger value='all' className='h-auto'>
@@ -237,7 +237,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
         className='flex min-h-0 flex-1 flex-col gap-4'
       >
         <Command
-          label={t('Search providers, plugins, or type numbers')}
+          label={t('Search by connection type, plugin, or number')}
           defaultValue={currentProviderId}
           shouldFilter={false}
           className='min-h-0 flex-1 bg-transparent p-0'
@@ -247,11 +247,11 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
             className='placeholder:text-muted-foreground'
             value={search}
             onValueChange={setSearch}
-            placeholder={t('Search providers, plugins, or type numbers')}
-            aria-label={t('Search providers, plugins, or type numbers')}
+            placeholder={t('Search by connection type, plugin, or number')}
+            aria-label={t('Search by connection type, plugin, or number')}
           />
           <CommandList className='mt-3 max-h-none min-h-0 flex-1'>
-            <CommandEmpty>{t('No matching provider')}</CommandEmpty>
+            <CommandEmpty>{t('No matching connection type')}</CommandEmpty>
             <CommandGroup className='p-1 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:gap-2.5 md:[&_[cmdk-group-items]]:grid-cols-2 xl:[&_[cmdk-group-items]]:grid-cols-3'>
               {options.map((option) => (
                 <CommandItem
@@ -372,7 +372,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
                       : undefined
                   }
                   data-checked={currentProviderId === `builtin:${customType}`}
-                  aria-label={t('Use channel type {{type}}', {
+                  aria-label={t('Use connection type {{type}}', {
                     type: customType,
                   })}
                   disabled={props.disabled}
@@ -385,7 +385,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
                     <ChannelTypeLogo type={customType} size={20} />
                   </span>
                   <span className='min-w-0 break-words'>
-                    {t('Use channel type {{type}}', { type: customType })}
+                    {t('Use connection type {{type}}', { type: customType })}
                   </span>
                   {currentProviderId === `builtin:${customType}` && (
                     <Badge>{t('Current')}</Badge>

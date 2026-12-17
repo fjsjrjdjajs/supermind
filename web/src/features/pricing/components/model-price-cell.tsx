@@ -168,7 +168,7 @@ export function ModelPriceCell(props: {
     caption += ` · ${t('{{count}} tiers', { count: dynamic.tierCount })}`
   }
   return (
-    <span className='block w-full max-w-full min-w-0 space-y-1.5'>
+    <span className='block w-full max-w-full min-w-0 space-y-1.5 in-data-[slot=table-cell]:mx-auto in-data-[slot=table-cell]:w-fit'>
       <span
         className={metrics.length > 1 ? 'grid grid-cols-2 gap-x-4' : 'grid'}
       >

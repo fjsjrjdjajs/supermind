@@ -151,6 +151,154 @@ describe('metadata sync preview', () => {
     client.clear()
   })
 
+  it('shows inherited and mode-only changes and requires a separate choice to remove a vendor', async () => {
+    const candidates: MetadataSyncCandidate[] = [
+      {
+        ...preview.candidates[0],
+        inherited_rule: 'new-',
+        local_vendor_auto: true,
+        upstream_vendor_auto: false,
+        fields: [{ field: 'vendor', local: 'Acme', upstream: 'Acme' }],
+        vendor_to_create: undefined,
+      },
+      {
+        ...preview.candidates[1],
+        local_vendor_auto: false,
+        upstream_vendor_auto: false,
+        fields: [
+          { field: 'vendor', local: 'Acme', upstream: '' },
+          { field: 'description', local: '', upstream: 'Updated' },
+        ],
+      },
+    ]
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { ...preview, candidates } },
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: { created_models: [], updated_models: [], created_vendors: [] },
+      },
+    })
+    const client = new QueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <SyncWizardDialog open onOpenChange={() => {}} />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    await user.click(
+      screen.getByRole('button', { name: 'Load metadata preview' })
+    )
+    await user.click(
+      await screen.findByRole('button', { name: /Select all syncable models/ })
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Preview selected changes' })
+    )
+    expect(screen.getByText('Automatic · Acme')).toBeVisible()
+    expect(screen.getAllByText('Manual · Acme')).toHaveLength(2)
+    expect(screen.getByText(/new-.*will no longer apply/)).toBeVisible()
+    const clear = screen.getByRole('checkbox', {
+      name: 'Apply Model vendor for existing-model',
+    })
+    expect(clear).not.toBeChecked()
+    expect(screen.getByText('No vendor')).toBeVisible()
+    await user.click(
+      screen.getByRole('button', { name: 'Select all except vendor removals' })
+    )
+    expect(clear).not.toBeChecked()
+    await user.click(clear)
+    await user.click(
+      screen.getByRole('button', { name: 'Review confirmation' })
+    )
+    expect(screen.getByText(/Automatic · Acme → Manual · Acme/)).toBeVisible()
+    expect(screen.getByText(/Manual · Acme → No vendor/)).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole('button', { name: 'Apply 2 model changes' })
+    )
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/models/sync_upstream',
+        expect.objectContaining({
+          selections: [
+            expect.objectContaining({ fields: ['vendor'] }),
+            expect.objectContaining({ fields: ['description', 'vendor'] }),
+          ],
+        })
+      )
+    )
+    client.clear()
+  })
+
+  it('allows a new preview to be applied after backing out of a failed confirmation', async () => {
+    vi.spyOn(api, 'get')
+      .mockResolvedValueOnce({ data: { success: true, data: preview } })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            ...preview,
+            source: { ...preview.source, version: 'source-v2' },
+          },
+        },
+      })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({ data: { success: false, message: 'Conflict' } })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            created_models: ['new-model'],
+            updated_models: [],
+            created_vendors: [],
+          },
+        },
+      })
+    const client = new QueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <SyncWizardDialog open onOpenChange={() => {}} />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    for (const attempt of [1, 2]) {
+      await user.click(
+        screen.getByRole('button', { name: 'Load metadata preview' })
+      )
+      await user.click(
+        await screen.findByRole('checkbox', { name: 'Select new-model' })
+      )
+      await user.click(
+        screen.getByRole('button', { name: 'Preview selected changes' })
+      )
+      await user.click(
+        screen.getByRole('button', { name: 'Review confirmation' })
+      )
+      const confirm = screen.getByRole('button', {
+        name: 'Apply 1 model changes',
+      })
+      expect(confirm).toBeEnabled()
+      await user.click(confirm)
+      if (attempt === 1) {
+        expect(
+          await screen.findByRole('button', { name: 'Preview again' })
+        ).toBeVisible()
+        expect(confirm).toBeDisabled()
+        await user.click(screen.getByRole('button', { name: 'Back' }))
+        await user.click(screen.getByRole('button', { name: 'Back' }))
+      }
+    }
+    expect(await screen.findByText('Metadata sync completed')).toBeVisible()
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/models/sync_upstream',
+      expect.objectContaining({ source_version: 'source-v2' })
+    )
+    client.clear()
+  })
+
   it('prioritizes syncable models and selects only eligible records across all pages', async () => {
     const syncable: MetadataSyncCandidate[] = Array.from(
       { length: 21 },

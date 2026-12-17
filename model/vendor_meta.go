@@ -29,7 +29,7 @@ type Vendor struct {
 func (v *Vendor) Insert() error {
 	v.Id = 0
 	err := metadataTransaction(func(tx *gorm.DB) error {
-		if err := validateVendorMetadata(tx, v); err != nil {
+		if err := validateVendorMetadata(tx, v, ""); err != nil {
 			return err
 		}
 		now := common.GetTimestamp()
@@ -53,7 +53,7 @@ func (v *Vendor) Update() error {
 		if v.Version != "" && v.Version != VendorRecordVersion(&saved) {
 			return ErrVendorConflict
 		}
-		if err := validateVendorMetadata(tx, v); err != nil {
+		if err := validateVendorMetadata(tx, v, saved.Name); err != nil {
 			return err
 		}
 		v.CreatedTime, v.Status, v.UpdatedTime = saved.CreatedTime, saved.Status, common.GetTimestamp()

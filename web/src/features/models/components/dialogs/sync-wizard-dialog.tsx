@@ -25,6 +25,7 @@ import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -46,6 +47,7 @@ import { createServerError } from '@/lib/server-error-message'
 
 import { previewUpstreamDiff, syncUpstream } from '../../api'
 import { getSyncLocaleOptions } from '../../constants'
+import { vendorAssignmentLabel } from '../../lib/model-utils'
 import type {
   MetadataSyncCandidate,
   MetadataSyncField,
@@ -58,7 +60,7 @@ const FIELD_LABELS: Record<MetadataSyncField, string> = {
   description: 'Description',
   icon: 'Icon',
   tags: 'Tags',
-  vendor: 'Vendor',
+  vendor: 'Model vendor',
   endpoints: 'Custom endpoints',
   name_rule: 'Match Type',
   status: 'Model square visibility',
@@ -70,6 +72,7 @@ const REASON_LABELS = {
   blocked: 'Metadata sync disabled',
   missing_upstream: 'Not found upstream',
   missing_vendor: 'Upstream vendor missing',
+  invalid_inherited_vendor: 'The matching rule refers to a missing vendor.',
 }
 const STEPS = [
   'Select models',
@@ -81,6 +84,16 @@ const PAGE_SIZE = 20
 
 function isMetadataSyncable(item: MetadataSyncCandidate) {
   return item.kind === 'create' || item.kind === 'update'
+}
+
+function removesVendor(item: MetadataSyncCandidate): boolean {
+  return (
+    item.kind === 'update' &&
+    !item.upstream_vendor_auto &&
+    item.fields.some(
+      (field) => field.field === 'vendor' && field.upstream === ''
+    )
+  )
 }
 
 export function SyncWizardDialog(props: {
@@ -101,6 +114,7 @@ export function SyncWizardDialog(props: {
   >({})
   const load = useMutation({
     onMutate: () => {
+      apply.reset()
       setPreview(null)
       setSelection({})
       setStep(0)
@@ -208,6 +222,14 @@ export function SyncWizardDialog(props: {
   const selectedExistingModels = selected.filter(
     (item) => item.kind === 'update'
   )
+  const hasRemovals = selectedExistingModels.some(removesVendor)
+  const canSelectMore = selectedExistingModels.some((item) =>
+    item.fields.some(
+      ({ field }) =>
+        !selection[item.model_name].includes(field) &&
+        (field !== 'vendor' || !removesVendor(item))
+    )
+  )
   const changedFieldCount = selectedExistingModels.reduce(
     (total, item) => total + item.fields.length,
     0
@@ -280,7 +302,14 @@ export function SyncWizardDialog(props: {
       const next = { ...previous }
       for (const item of selectedExistingModels) {
         next[item.model_name] = checked
-          ? item.fields.map((field) => field.field)
+          ? item.fields
+              .map(({ field }) => field)
+              .filter(
+                (field) =>
+                  field !== 'vendor' ||
+                  !removesVendor(item) ||
+                  previous[item.model_name].includes('vendor')
+              )
           : []
       }
       return next
@@ -303,7 +332,27 @@ export function SyncWizardDialog(props: {
     }
     return ''
   }
-  const display = (field: MetadataSyncField, value: string | number) => {
+  const display = (
+    item: MetadataSyncCandidate,
+    change: MetadataSyncCandidate['fields'][number],
+    side: 'local' | 'upstream'
+  ) => {
+    const field = change.field
+    const value = change[side]
+    if (
+      side === 'local' &&
+      item.kind === 'create' &&
+      !(field === 'vendor' && item.inherited_rule)
+    ) {
+      return '—'
+    }
+    if (field === 'vendor') {
+      return vendorAssignmentLabel(
+        t,
+        String(value || ''),
+        side === 'local' ? item.local_vendor_auto : item.upstream_vendor_auto
+      )
+    }
     if (field === 'status') {
       return value === 1 ? t('Shown') : t('Not shown')
     }
@@ -314,6 +363,26 @@ export function SyncWizardDialog(props: {
       )
     }
     return String(value || '—')
+  }
+  const vendorChanges = new Map<string, string>()
+  if (step === 2) {
+    for (const item of selected) {
+      const change = item.fields.find(({ field }) => field === 'vendor')
+      if (
+        !change ||
+        (item.kind !== 'create' &&
+          !selection[item.model_name].includes('vendor'))
+      ) {
+        continue
+      }
+      vendorChanges.set(
+        item.model_name,
+        [
+          display(item, change, 'local'),
+          display(item, change, 'upstream'),
+        ].join(' → ')
+      )
+    }
   }
 
   return (
@@ -371,7 +440,7 @@ export function SyncWizardDialog(props: {
           )}
           {step === 2 && (
             <Button
-              disabled={busy || updates.length === 0}
+              disabled={busy || apply.isError || updates.length === 0}
               onClick={() => apply.mutate(updates)}
             >
               {busy
@@ -629,8 +698,15 @@ export function SyncWizardDialog(props: {
                   },
                   {
                     id: 'vendor',
-                    header: t('Vendor'),
-                    cell: (item) => item.upstream?.vendor || '—',
+                    header: t('Model vendor'),
+                    cell: (item) =>
+                      item.upstream
+                        ? vendorAssignmentLabel(
+                            t,
+                            item.upstream.vendor,
+                            item.upstream_vendor_auto
+                          )
+                        : '—',
                   },
                 ]}
               />
@@ -684,10 +760,12 @@ export function SyncWizardDialog(props: {
                     variant='outline'
                     size='sm'
                     className='h-auto min-h-7 max-w-full py-1.5 whitespace-normal'
-                    disabled={busy || selectedFieldCount === changedFieldCount}
+                    disabled={busy || !canSelectMore}
                     onClick={() => chooseAllFields(true)}
                   >
-                    {t('Select all changed fields')}
+                    {hasRemovals
+                      ? t('Select all except vendor removals')
+                      : t('Select all changed fields')}
                   </Button>
                   <Button
                     variant='ghost'
@@ -713,6 +791,16 @@ export function SyncWizardDialog(props: {
               <h3 className='font-mono text-sm font-semibold break-all'>
                 {item.model_name} · {t(REASON_LABELS[item.kind])}
               </h3>
+              {item.inherited_rule && (
+                <Alert tone='warning' role='note'>
+                  <AlertDescription className='break-words'>
+                    {t(
+                      'The rule {{rule}} will no longer apply after import. This exact record takes precedence, including its visibility and vendor settings.',
+                      { rule: item.inherited_rule }
+                    )}
+                  </AlertDescription>
+                </Alert>
+              )}
               <StaticDataTable
                 data={item.fields}
                 columns={[
@@ -746,6 +834,13 @@ export function SyncWizardDialog(props: {
                     cell: (field) => (
                       <div className='w-44 max-w-60 space-y-1 whitespace-normal'>
                         <span>{t(FIELD_LABELS[field.field])}</span>
+                        {field.field === 'vendor' && removesVendor(item) && (
+                          <p className='text-warning-text text-xs'>
+                            {t(
+                              'Selecting this field removes the vendor and turns off automatic detection.'
+                            )}
+                          </p>
+                        )}
                         {impact(field.field) && (
                           <p className='text-warning-text text-xs'>
                             {impact(field.field)}
@@ -759,9 +854,7 @@ export function SyncWizardDialog(props: {
                     header: t('Current value'),
                     cell: (field) => (
                       <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
-                        {item.kind === 'create'
-                          ? '—'
-                          : display(field.field, field.local)}
+                        {display(item, field, 'local')}
                       </pre>
                     ),
                   },
@@ -770,7 +863,7 @@ export function SyncWizardDialog(props: {
                     header: t('Change To'),
                     cell: (field) => (
                       <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
-                        {display(field.field, field.upstream)}
+                        {display(item, field, 'upstream')}
                       </pre>
                     ),
                   },
@@ -808,8 +901,18 @@ export function SyncWizardDialog(props: {
               {
                 id: 'fields',
                 header: t('Fields'),
-                cell: (item) =>
-                  item.fields.map((field) => t(FIELD_LABELS[field])).join(', '),
+                cell: (item) => (
+                  <div className='max-w-80 break-words whitespace-normal'>
+                    {item.fields
+                      .map((field) => t(FIELD_LABELS[field]))
+                      .join(', ')}
+                    {vendorChanges.has(item.model_name) && (
+                      <p className='text-muted-foreground text-xs'>
+                        {vendorChanges.get(item.model_name)}
+                      </p>
+                    )}
+                  </div>
+                ),
               },
             ]}
           />

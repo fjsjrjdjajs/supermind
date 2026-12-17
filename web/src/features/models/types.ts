@@ -47,6 +47,8 @@ export interface Model {
   icon?: string
   tags?: string
   vendor_id?: number
+  vendor_auto?: boolean
+  display_vendor?: Pick<Vendor, 'name' | 'icon'>
   endpoints?: string
   supported_endpoints?: string[]
   status: number
@@ -74,6 +76,15 @@ export interface Vendor {
   status: number
   created_time: number
   updated_time: number
+}
+
+export interface ModelVendorPreview {
+  auto_vendor?: Model['display_vendor']
+  inherited_rule?: Pick<
+    Model,
+    'model_name' | 'name_rule' | 'vendor_id' | 'vendor_auto' | 'status'
+  >
+  inherited_version: string
 }
 
 /**
@@ -112,6 +123,7 @@ export interface SearchModelsParams {
   include_channel_models?: boolean
   keyword?: string
   vendor?: string // vendor ID to filter by
+  vendor_mode?: 'auto' | 'none'
   status?: string // filter by status
   sync_official?: string // filter by sync_official status
   p?: number
@@ -194,6 +206,7 @@ export type MetadataSyncCandidate = {
     | 'blocked'
     | 'missing_upstream'
     | 'missing_vendor'
+    | 'invalid_inherited_vendor'
   scope: 'site' | 'catalog'
   record_version: string
   fields: Array<{
@@ -203,6 +216,9 @@ export type MetadataSyncCandidate = {
   }>
   upstream?: MetadataSyncValues
   vendor_to_create?: string
+  local_vendor_auto?: boolean
+  upstream_vendor_auto?: boolean
+  inherited_rule?: string
 }
 export type MetadataSyncSource = {
   locale: SyncLocale
@@ -266,20 +282,7 @@ export interface PrefillGroupsResponse {
 /**
  * Model form schema
  */
-export const modelFormSchema = z.object({
-  id: z.number().optional(),
-  model_name: z.string().min(1, 'Model name is required'),
-  description: z.string().default(''),
-  icon: z.string().default(''),
-  tags: z.array(z.string()).default([]),
-  vendor_id: z.number().optional(),
-  endpoints: z.string().default(''),
-  name_rule: z.number().min(0).max(3).default(0),
-  status: z.boolean().default(true),
-  sync_official: z.boolean().default(true),
-})
-
-export type ModelFormValues = z.infer<typeof modelFormSchema>
+export { modelFormSchema, type ModelFormValues } from './lib/model-form'
 
 /**
  * Vendor form schema

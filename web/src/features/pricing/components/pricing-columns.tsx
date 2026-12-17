@@ -108,7 +108,7 @@ export function usePricingColumns(
     // Vendor column
     {
       accessorKey: 'vendor_name',
-      header: t('Vendor'),
+      header: t('Model vendor'),
       cell: ({ row }) => {
         const model = row.original
         if (!model.vendor_name) {

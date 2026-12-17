@@ -60,9 +60,8 @@ export function useUpstreamRatioSyncColumns(
         header: t('Current Price'),
         size: upstreamNames.length === 1 ? 420 : 320,
         minSize: 280,
-        // Offset source cells' checkbox (pl-7) and ui/table's checkbox pr-0 (-mr-3).
         cell: ({ row }) => (
-          <div className='-mr-3 pl-7'>
+          <div className='w-fit max-w-full text-start'>
             <SyncPriceCell values={row.original.prices.current} />
           </div>
         ),

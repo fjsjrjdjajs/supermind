@@ -110,28 +110,42 @@ function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
   )
 }
 
-function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
+type TableColumnProps<Tag extends 'th' | 'td'> = React.ComponentProps<Tag> & {
+  'data-column-id'?: string
+}
+
+// Align only the outer block. In a tight cell safe centring leaves the start
+// of overflowing content reachable. Selection controls keep their own edge.
+const columnContent =
+  '[&>*]:mx-auto [&>.flex]:justify-center-safe [&>.grid]:justify-center-safe'
+
+function TableHead({ className, ...props }: TableColumnProps<'th'>) {
   return (
     <th
       data-slot='table-head'
       className={cn(
         'text-muted-foreground h-8 px-3 py-1.5 @max-[75rem]/table:px-2 @max-[64rem]/table:px-1.5 align-middle font-medium text-balance [&:has([role=checkbox])]:pr-0.5',
         className,
-        // Numeric and action columns can still align their values separately.
-        'text-center'
+        'text-center',
+        props['data-column-id'] !== 'select' && columnContent
       )}
       {...props}
     />
   )
 }
 
-function TableCell({ className, ...props }: React.ComponentProps<'td'>) {
+function TableCell({ className, ...props }: TableColumnProps<'td'>) {
   return (
     <td
       data-slot='table-cell'
       className={cn(
         'px-3 py-2 align-middle @max-[75rem]/table:px-2 @max-[64rem]/table:px-1.5 [&:has([role=checkbox])]:pr-0.5',
-        className
+        className,
+        props['data-column-id'] !== 'select' && [
+          columnContent,
+          // Preserve the internal alignment of paired labels and dates.
+          'text-center [&>.flex-col]:w-fit [&>.grid]:text-start',
+        ]
       )}
       {...props}
     />

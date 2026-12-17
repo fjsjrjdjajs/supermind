@@ -27,7 +27,7 @@ import {
   TableRow,
 } from '../table'
 
-test('centres the heading while keeping numeric values aligned to the right', () => {
+test('centres headings and numeric values on the same axis', () => {
   render(
     <Table>
       <TableHeader>
@@ -44,7 +44,36 @@ test('centres the heading while keeping numeric values aligned to the right', ()
   )
 
   expect(screen.getByRole('columnheader')).toHaveClass('text-center')
-  expect(screen.getByRole('cell')).toHaveClass('text-right')
+  expect(screen.getByRole('cell')).toHaveClass('text-center')
+  expect(screen.getByRole('cell')).not.toHaveClass('text-right')
+})
+
+test('centres action groups and multiline values while preserving label and value alignment inside grids', () => {
+  render(
+    <Table>
+      <TableBody>
+        <TableRow>
+          <TableCell>
+            <div className='flex justify-end'>
+              <button type='button'>Edit</button>
+              <button type='button'>Copy</button>
+            </div>
+          </TableCell>
+          <TableCell>
+            <div className='grid w-fit grid-cols-2'>
+              <span>Created</span>
+              <time>12:34</time>
+              <span>Updated</span>
+              <time>13:45</time>
+            </div>
+          </TableCell>
+        </TableRow>
+      </TableBody>
+    </Table>
+  )
+  const [actions, dates] = screen.getAllByRole('cell')
+  expect(actions).toHaveClass('text-center', '[&>.flex]:justify-center-safe')
+  expect(dates).toHaveClass('[&>*]:mx-auto', '[&>.grid]:text-start')
 })
 
 // Cells share one size and weight so a table reads as one grid, but keys and

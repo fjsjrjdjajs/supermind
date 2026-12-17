@@ -222,7 +222,14 @@ it.each([false, true])(
     expect(id.closest('.truncate')).toBeNull()
     expect(screen.getByText('Enabled → Disabled')).toBeVisible()
     if (mobile) expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    else expect(screen.getByRole('table')).toBeVisible()
+    else {
+      expect(
+        screen.getByRole('cell', { name: /Update API token/ })
+      ).toHaveClass('text-center')
+      expect(id.parentElement).toHaveClass(
+        'in-data-[slot=table-cell]:justify-center-safe'
+      )
+    }
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Details' }))
     const dialog = await screen.findByRole('dialog', { name: 'Log Details' })
@@ -275,6 +282,10 @@ it('uses the shared log toolbar and opens details in a keyboard-accessible dialo
     name: 'Browser client with a long version description',
   })
   expect(clientCell.querySelector('.truncate')).toBeInTheDocument()
+  for (const name of ['GET', '/api/user/self', '200', 'Success', 'Details']) {
+    expect(within(row).getByRole('cell', { name })).toHaveClass('text-center')
+  }
+  expect(clientCell).toHaveClass('[&>*]:mx-auto')
   expect(row.querySelector('details')).not.toBeInTheDocument()
   trigger.focus()
   await userEvent.keyboard('{Enter}')

@@ -822,7 +822,7 @@ export function useChannelsColumns(
       // Type column
       {
         accessorKey: 'type',
-        header: t('Type'),
+        header: t('Connection type'),
         cell: ({ row }) => {
           const isTagRow = isTagAggregateRow(row.original)
 

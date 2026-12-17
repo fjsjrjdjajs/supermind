@@ -235,13 +235,14 @@ func previousRankingTimeRange(config rankingPeriodConfig, currentStart int64) (i
 }
 
 func buildRankingModelMeta() map[string]rankingModelMeta {
-	vendorByID := make(map[int]model.PricingVendor)
-	for _, vendor := range model.GetVendors() {
+	prices, vendors, _ := model.GetPricingCatalog()
+	vendorByID := make(map[int]model.PricingVendor, len(vendors))
+	for _, vendor := range vendors {
 		vendorByID[vendor.ID] = vendor
 	}
 
 	meta := make(map[string]rankingModelMeta)
-	for _, pricing := range model.GetPricing() {
+	for _, pricing := range prices {
 		item := rankingModelMeta{vendor: rankingUnknownVendor}
 		if vendor, ok := vendorByID[pricing.VendorID]; ok {
 			item.vendor = vendor.Name

@@ -490,10 +490,10 @@ export function formatTokenVolume(n: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Mock supported-parameters & rate-limits & misc API metadata
+// API format reference. The catalog does not report per-model parameter support.
 // ---------------------------------------------------------------------------
 
-export type SupportedParameter = {
+export type ParameterExample = {
   name: string
   type:
     | 'number'
@@ -510,7 +510,15 @@ export type SupportedParameter = {
   required?: boolean
 }
 
-const COMMON_CHAT_PARAMS: SupportedParameter[] = [
+const MESSAGES: ParameterExample = {
+  name: 'messages',
+  type: 'array',
+  required: true,
+  descriptionKey: 'Conversation messages with roles and content',
+}
+
+const COMMON_CHAT_PARAMS: ParameterExample[] = [
+  MESSAGES,
   {
     name: 'temperature',
     type: 'number',
@@ -608,7 +616,8 @@ const COMMON_CHAT_PARAMS: SupportedParameter[] = [
   },
 ]
 
-const REASONING_PARAMS: SupportedParameter[] = [
+const REASONING_PARAMS: ParameterExample[] = [
+  MESSAGES,
   {
     name: 'reasoning_effort',
     type: 'enum',
@@ -661,7 +670,7 @@ const REASONING_PARAMS: SupportedParameter[] = [
   },
 ]
 
-const EMBEDDING_PARAMS: SupportedParameter[] = [
+const EMBEDDING_PARAMS: ParameterExample[] = [
   {
     name: 'input',
     type: 'string',
@@ -688,7 +697,7 @@ const EMBEDDING_PARAMS: SupportedParameter[] = [
   },
 ]
 
-const RERANK_PARAMS: SupportedParameter[] = [
+const RERANK_PARAMS: ParameterExample[] = [
   {
     name: 'query',
     type: 'string',
@@ -714,7 +723,7 @@ const RERANK_PARAMS: SupportedParameter[] = [
   },
 ]
 
-const IMAGE_PARAMS: SupportedParameter[] = [
+const IMAGE_PARAMS: ParameterExample[] = [
   {
     name: 'prompt',
     type: 'string',
@@ -758,77 +767,55 @@ const IMAGE_PARAMS: SupportedParameter[] = [
   },
 ]
 
-const VIDEO_PARAMS: SupportedParameter[] = [
-  {
-    name: 'prompt',
-    type: 'string',
-    required: true,
-    descriptionKey: 'Text description of the desired video',
-  },
-  {
-    name: 'duration',
-    type: 'integer',
-    range: '1 ~ 60',
-    descriptionKey: 'Video length in seconds',
-  },
-  {
-    name: 'aspect_ratio',
-    type: 'enum',
-    enumValues: ['16:9', '9:16', '1:1'],
-    defaultValue: '16:9',
-    descriptionKey: 'Output aspect ratio',
-  },
-  {
-    name: 'fps',
-    type: 'integer',
-    range: '8 ~ 60',
-    defaultValue: 24,
-    descriptionKey: 'Frames per second',
-  },
-]
-
-type ApiCategory =
-  | 'reasoning'
-  | 'embedding'
-  | 'rerank'
-  | 'image'
-  | 'video'
-  | 'chat'
-
-/**
- * Refine the broad PROFILE_BY_NAME bucket into an API-shape category. The
- * `image` bucket from `PROFILE_BY_NAME` lumps still-image and video models
- * together (because their performance profiles overlap), and the `embedding`
- * bucket holds rerank models; for the API tab we need to distinguish them so
- * the request-parameter table is accurate.
- */
-function apiCategoryOf(model: PricingModel): ApiCategory {
-  // A rerank model is named after its endpoint, as the server's rule reads
-  // it: matches "rerank-v3.5" and "BAAI/bge-reranker-v2-m3", not "bge-m3".
-  if (/rerank/i.test(model.model_name)) return 'rerank'
-  const profile = PROFILE_BY_NAME(model.model_name)
-  if (profile === 'embedding' || profile === 'reasoning') return profile
-  if (profile === 'image') {
-    return /sora|veo|kling|pika|video|wan-|hunyuanvideo/i.test(model.model_name)
-      ? 'video'
-      : 'image'
-  }
-  return 'chat'
-}
-
-/**
- * Build the list of request parameters that the model accepts. The list is
- * shaped per-modality so reasoning, embedding, image, video and chat models
- * each show their relevant parameter set.
- */
-export function buildSupportedParameters(
+export function getParameterExamples(
+  endpoint: string,
   model: PricingModel
-): SupportedParameter[] {
-  const cat = apiCategoryOf(model)
-  if (cat === 'reasoning') return REASONING_PARAMS
-  if (cat === 'embedding') return EMBEDDING_PARAMS
-  if (cat === 'rerank') return RERANK_PARAMS
-  if (cat === 'image') return IMAGE_PARAMS
-  if (cat === 'video') return VIDEO_PARAMS
-  return COMMON_CHAT_PARAMS
+): ParameterExample[] {
+  switch (endpoint) {
+    case 'openai':
+      return model.capabilities?.includes('reasoning')
+        ? REASONING_PARAMS
+        : COMMON_CHAT_PARAMS
+    case 'openai-response':
+      return [
+        {
+          name: 'input',
+          type: 'string',
+          descriptionKey: 'Text or messages sent to the model',
+        },
+        {
+          name: 'max_output_tokens',
+          type: 'integer',
+          descriptionKey: 'Maximum number of tokens in the response',
+        },
+      ]
+    case 'anthropic':
+      return [
+        MESSAGES,
+        {
+          name: 'max_tokens',
+          type: 'integer',
+          required: true,
+          range: '>= 1',
+          descriptionKey: 'Maximum number of tokens in the response',
+        },
+      ]
+    case 'gemini':
+      return [
+        {
+          name: 'contents',
+          type: 'array',
+          required: true,
+          descriptionKey: 'Messages with text or media parts',
+        },
+      ]
+    case 'embeddings':
+      return EMBEDDING_PARAMS
+    case 'jina-rerank':
+      return RERANK_PARAMS
+    case 'image-generation':
+      return IMAGE_PARAMS
+    default:
+      return []
+  }
 }

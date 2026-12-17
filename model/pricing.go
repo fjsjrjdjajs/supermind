@@ -69,18 +69,22 @@ var (
 	modelSupportEndpointsLock = sync.RWMutex{}
 )
 
-func GetPricing() []Pricing {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		updatePricingLock.Lock()
-		defer updatePricingLock.Unlock()
-		// Double check after acquiring the lock
-		if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-			modelSupportEndpointsLock.Lock()
-			defer modelSupportEndpointsLock.Unlock()
-			updatePricing()
-		}
+// GetPricingCatalog returns one read-only generation. A refresh replaces the
+// slices and endpoint map; models must never be joined to another vendor list.
+func GetPricingCatalog() ([]Pricing, []PricingVendor, map[string]common.EndpointInfo) {
+	updatePricingLock.Lock()
+	defer updatePricingLock.Unlock()
+	if time.Since(lastGetPricingTime) > time.Minute || len(pricingMap) == 0 {
+		modelSupportEndpointsLock.Lock()
+		defer modelSupportEndpointsLock.Unlock()
+		updatePricing()
 	}
-	return pricingMap
+	return pricingMap, vendorsList, supportedEndpointMap
+}
+
+func GetPricing() []Pricing {
+	prices, _, _ := GetPricingCatalog()
+	return prices
 }
 
 func InvalidatePricingCache() {
@@ -89,16 +93,14 @@ func InvalidatePricingCache() {
 
 	pricingMap = nil
 	vendorsList = nil
+	supportedEndpointMap = nil
 	lastGetPricingTime = time.Time{}
 }
 
 // GetVendors returns the vendors used by the pricing API.
 func GetVendors() []PricingVendor {
-	if time.Since(lastGetPricingTime) > time.Minute*1 || len(pricingMap) == 0 {
-		// Refresh the cache before the first lookup.
-		GetPricing()
-	}
-	return vendorsList
+	_, vendors, _ := GetPricingCatalog()
+	return vendors
 }
 
 func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
@@ -210,7 +212,10 @@ func updatePricing() {
 	}
 	// Load model metadata and vendors up front to avoid querying inside the loop.
 	var allMeta []Model
-	_ = DB.Find(&allMeta).Error
+	if err := DB.Order("id").Find(&allMeta).Error; err != nil {
+		common.SysLog(common.LogText("Load model metadata error: %v", err))
+		return
+	}
 	names := make([]string, 0, len(enableAbilities))
 	for _, ability := range enableAbilities {
 		names = append(names, ability.Model)
@@ -219,7 +224,10 @@ func updatePricing() {
 
 	// Preload vendors.
 	var vendors []Vendor
-	_ = DB.Find(&vendors).Error
+	if err := DB.Find(&vendors).Error; err != nil {
+		common.SysLog(common.LogText("Load model vendors error: %v", err))
+		return
+	}
 	vendorMap := make(map[int]*Vendor)
 	for i := range vendors {
 		vendorMap[vendors[i].Id] = &vendors[i]
@@ -447,5 +455,6 @@ func updatePricing() {
 
 // GetSupportedEndpointMap returns the global mapping from endpoints to paths.
 func GetSupportedEndpointMap() map[string]common.EndpointInfo {
-	return supportedEndpointMap
+	_, _, endpoints := GetPricingCatalog()
+	return endpoints
 }

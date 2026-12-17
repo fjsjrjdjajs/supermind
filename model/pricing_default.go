@@ -69,8 +69,7 @@ var defaultVendorIcons = map[string]string{
 	"Azure":        "AzureAI",
 }
 
-// initDefaultVendorMapping infers a vendor for models without metadata.
-func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
+var vendorPatterns = func() []string {
 	patterns := make([]string, 0, len(defaultVendorRules))
 	for pattern := range defaultVendorRules {
 		patterns = append(patterns, pattern)
@@ -81,30 +80,44 @@ func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vend
 		}
 		return strings.Compare(a, b)
 	})
+	return patterns
+}()
+
+// One set of name rules for the catalog, editor and sync previews.
+func AutomaticVendor(modelName string, vendors map[int]*Vendor) *Vendor {
+	lower := strings.ToLower(modelName)
+	for _, pattern := range vendorPatterns {
+		if strings.Contains(lower, pattern) {
+			name := defaultVendorRules[pattern]
+			if saved := FindMetadataVendor(vendors, name); saved != nil {
+				return saved
+			}
+			if id := defaultVendorDisplayIDs[name]; id != 0 {
+				return &Vendor{Id: id, Name: name, Icon: getDefaultVendorIcon(name), Status: 1}
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func initDefaultVendorMapping(metaMap map[string]*Model, vendorMap map[int]*Vendor, enableAbilities []AbilityWithChannel) {
 	for _, ability := range enableAbilities {
-		modelName := ability.Model
-		if _, exists := metaMap[modelName]; exists {
+		name := ability.Model
+		meta := metaMap[name]
+		if meta != nil && !meta.UsesAutoVendor() {
 			continue
 		}
-
-		// Match the model name against the vendor patterns.
-		vendorID := 0
-		modelLower := strings.ToLower(modelName)
-		for _, pattern := range patterns {
-			vendorName := defaultVendorRules[pattern]
-			if strings.Contains(modelLower, pattern) {
-				vendorID = getDisplayVendor(vendorName, vendorMap)
-				break
-			}
+		// Several names can resolve to the same rule. Never mutate the shared row.
+		display := Model{ModelName: name, Status: 1, NameRule: NameRuleExact}
+		if meta != nil {
+			display = *meta
 		}
-
-		// Create display metadata for the model.
-		metaMap[modelName] = &Model{
-			ModelName: modelName,
-			VendorID:  vendorID,
-			Status:    1,
-			NameRule:  NameRuleExact,
+		if v := AutomaticVendor(name, vendorMap); v != nil {
+			display.VendorID = v.Id
+			vendorMap[v.Id] = v
 		}
+		metaMap[name] = &display
 	}
 }
 
@@ -147,27 +160,6 @@ var legacyVendorNames = map[string]string{
 	"ByteDance": "\u5b57\u8282\u8df3\u52a8",
 	"Kuaishou":  "\u5feb\u624b",
 	"Jimeng":    "\u5373\u68a6",
-}
-
-func getDisplayVendor(vendorName string, vendorMap map[int]*Vendor) int {
-	for id, vendor := range vendorMap {
-		if strings.EqualFold(vendor.Name, vendorName) {
-			return id
-		}
-	}
-	if legacyName, ok := legacyVendorNames[vendorName]; ok {
-		for id, vendor := range vendorMap {
-			if vendor.Name == legacyName {
-				return id
-			}
-		}
-	}
-	id := defaultVendorDisplayIDs[vendorName]
-	if id == 0 {
-		return 0
-	}
-	vendorMap[id] = &Vendor{Id: id, Name: vendorName, Status: 1, Icon: getDefaultVendorIcon(vendorName)}
-	return id
 }
 
 // getDefaultVendorIcon returns the default icon for a vendor.
