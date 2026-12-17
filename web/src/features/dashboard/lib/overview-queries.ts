@@ -27,7 +27,7 @@ import type { UsageLog } from '@/features/usage-logs/data/schema'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getUptimeStatus, getUserQuotaDates } from '../api'
-import type { OverviewPeriod } from './overview'
+import { PERIOD_SHAPE, type OverviewPeriod } from './overview'
 
 // The overview starts every read at once (see `OverviewDashboard`); panels
 // that show the same data read the same cache entries. A failed read shows a
@@ -53,10 +53,14 @@ export function overviewUsageQueryOptions(
     ],
     queryFn: async () =>
       requireServerSuccess(
-        await getUserQuotaDates({
-          start_timestamp: range.start,
-          end_timestamp: range.end,
-        })
+        await getUserQuotaDates(
+          {
+            start_timestamp: range.start,
+            end_timestamp: range.end,
+          },
+          false,
+          PERIOD_SHAPE[period].days
+        )
       ).data ?? [],
     staleTime: 60 * 1000,
     // The previous rows stay until the next window's arrive, so neither the
