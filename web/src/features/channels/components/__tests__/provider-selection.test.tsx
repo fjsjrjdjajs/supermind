@@ -558,7 +558,7 @@ test('custom providers have their own tab and keep the search when switching cat
       onSelect={vi.fn()}
     />
   )
-  const tabs = screen.getByRole('tablist', { name: 'Provider source' })
+  const tabs = screen.getByRole('tablist', { name: 'Connection type' })
   expect(within(tabs).getAllByRole('tab')).toHaveLength(5)
   await user.click(within(tabs).getByRole('tab', { name: 'Custom' }))
   const panel = screen.getByRole('tabpanel', { name: 'Custom' })

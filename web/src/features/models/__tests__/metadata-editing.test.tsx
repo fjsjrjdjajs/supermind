@@ -21,6 +21,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
   cleanup,
   act,
   fireEvent,
@@ -31,6 +32,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { api, type ApiRequestConfig } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { DataTableRowActions } from '../components/data-table-row-actions'
@@ -64,10 +66,16 @@ const fixedPricing = (price: number) => ({
   'billing_setting.billing_expr': `tier("request", fixed(${price}))`,
 })
 
-function renderModelActions(currentModel: Model = model, role = 100) {
+function renderModelActions(
+  currentModel: Model = model,
+  role = 100,
+  redirect?: () => void
+) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role })
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  const client = createAppQueryClient(redirect)
+  client.setDefaultOptions({
+    queries: { retry: false },
+    mutations: { retry: false },
   })
   render(
     <QueryClientProvider client={client}>
@@ -250,7 +258,7 @@ describe('model pricing entry', () => {
     const matchedModel = {
       ...model,
       name_rule: 1,
-      matched_models: ['example-concrete'],
+      matched_models: ['example-concrete', 'example-other'],
     }
     const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
       if (url === '/api/models/7') {
@@ -277,6 +285,9 @@ describe('model pricing entry', () => {
       }
       return { data: { success: true, data: { items: [] } } }
     })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
     const client = renderModelActions(matchedModel)
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Pricing' }))
@@ -301,11 +312,467 @@ describe('model pricing entry', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(price).toHaveValue('2')
+
+    await user.click(screen.getByRole('tab', { name: 'Model metadata' }))
+    await user.click(screen.getByRole('radio', { name: 'Exact Match' }))
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    expect(
+      await screen.findByText(
+        'Save or discard pricing changes before changing the name rule.'
+      )
+    ).toBeVisible()
+    expect(put).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('tab', { name: 'Pricing' }))
+    await user.click(screen.getByRole('combobox', { name: 'Select model' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'example-other' })
+    )
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(price).toHaveValue('2')
+    expect(screen.getByRole('combobox', { name: 'Select model' })).toHaveValue(
+      'example-concrete'
+    )
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+    expect(await screen.findByRole('button', { name: 'Edit' })).toBeVisible()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     client.clear()
   })
 })
 
 describe('metadata editing', () => {
+  it('previews the current exact name and ignores a late answer for a previous one', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const get = vi
+      .spyOn(api, 'get')
+      .mockImplementation(async (url, config?: ApiRequestConfig) => {
+        if (url === '/api/vendors/') {
+          return { data: { success: true, data: { items: [] } } }
+        }
+        if (config?.params?.model_name === 'previous') {
+          await pending
+          return {
+            data: {
+              success: true,
+              data: {
+                inherited_version: 'old',
+                inherited_rule: { model_name: 'pre', vendor_id: 2, status: 0 },
+              },
+            },
+          }
+        }
+        return {
+          data: {
+            success: true,
+            data: {
+              inherited_version: 'new',
+              auto_vendor: { name: 'OpenAI', icon: 'OpenAI' },
+            },
+          },
+        }
+      })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true } })
+    const client = renderModelActions({
+      ...model,
+      id: 0,
+      model_name: 'previous',
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        '/api/models/vendor-preview',
+        expect.objectContaining({
+          params: { model_name: 'previous' },
+        })
+      )
+    )
+    const name = screen.getByLabelText('Model Name *')
+    await user.clear(name)
+    await user.type(name, 'gpt-4o-mini')
+    expect(await screen.findByText('Inherited from OpenAI')).toBeVisible()
+    await act(async () => finish())
+    expect(screen.getByRole('combobox', { name: 'Model vendor' })).toHaveValue(
+      'Automatic · OpenAI'
+    )
+    await user.type(screen.getByLabelText('Description'), 'New description')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/models/',
+        expect.objectContaining({
+          model_name: 'gpt-4o-mini',
+          description: 'New description',
+          vendor_auto: true,
+          vendor_id: 0,
+          status: 1,
+          inherited_version: 'new',
+        }),
+        expect.anything()
+      )
+    )
+    client.clear()
+  })
+
+  it('abandons an unfinished preview on close and starts a fresh request when reopening the same name', async () => {
+    let finish!: () => void
+    const previous = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let originalRequest: ApiRequestConfig | undefined
+    vi.spyOn(api, 'get').mockImplementation(
+      async (url, config?: ApiRequestConfig) => {
+        if (url === '/api/vendors/') {
+          return { data: { success: true, data: { items: [] } } }
+        }
+        if (!originalRequest) {
+          originalRequest = config
+          await previous
+          return {
+            data: {
+              success: true,
+              data: { inherited_version: 'old', auto_vendor: { name: 'Old' } },
+            },
+          }
+        }
+        return {
+          data: {
+            success: true,
+            data: { inherited_version: 'fresh', auto_vendor: { name: 'New' } },
+          },
+        }
+      }
+    )
+    const client = renderModelActions({ ...model, id: 0 })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    await waitFor(() => expect(originalRequest).toBeDefined())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(originalRequest?.signal?.aborted).toBe(true))
+    expect(originalRequest?.disableDuplicate).toBe(true)
+    await user.click(
+      await screen.findByRole('button', { name: 'Add metadata' })
+    )
+    const field = await screen.findByRole('combobox', { name: 'Model vendor' })
+    await waitFor(() => expect(field).toHaveValue('Automatic · New'))
+    await act(async () => finish())
+    expect(field).toHaveValue('Automatic · New')
+    client.clear()
+  })
+
+  it('refreshes automatic vendor details after creation while keeping the inherited draft version and visibility', async () => {
+    let created = false
+    const vendor = { id: 8, name: 'OPENAI', icon: 'OpenAI.Color' }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        return {
+          data: { success: true, data: { items: created ? [vendor] : [] } },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            auto_vendor: created ? vendor : { name: 'OpenAI', icon: 'OpenAI' },
+            inherited_version: created ? 'new-rule' : 'draft-rule',
+            inherited_rule: {
+              name_rule: 1,
+              model_name: 'gpt-',
+              vendor_auto: true,
+              status: created ? 1 : 0,
+            },
+          },
+        },
+      }
+    })
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        created = true
+        return { data: { success: true, data: vendor } }
+      }
+      return { data: { success: true } }
+    })
+    const client = renderModelActions({
+      ...model,
+      id: 0,
+      model_name: 'gpt-example',
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    expect(await screen.findByText('Inherited from OpenAI')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Create Vendor' }))
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Create Vendor' })
+    )
+    await user.type(dialog.getByLabelText('Vendor Name *'), 'OPENAI')
+    await user.click(dialog.getByRole('button', { name: 'Create Vendor' }))
+    const field = await screen.findByRole('combobox', { name: 'Model vendor' })
+    expect(field).toHaveValue('OPENAI')
+    await user.click(field)
+    await user.click(
+      await screen.findByRole('option', { name: 'Automatic · OPENAI' })
+    )
+    expect(field).toHaveValue('Automatic · OPENAI')
+    expect(screen.getByText('OpenAI.Color')).toBeVisible()
+    expect(
+      screen.getByRole('switch', { name: 'Model square visibility' })
+    ).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/models/',
+        expect.objectContaining({
+          inherited_version: 'draft-rule',
+          status: 0,
+          vendor_id: 0,
+          vendor_auto: true,
+        }),
+        expect.anything()
+      )
+    )
+    client.clear()
+  })
+
+  it('retains the inherited assignment and visibility until a conflict is explicitly refreshed', async () => {
+    let current = 'v1'
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        return {
+          data: { success: true, data: { items: [{ id: 9, name: 'Acme' }] } },
+        }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            inherited_version: current,
+            inherited_rule: {
+              model_name: 'example-',
+              name_rule: 1,
+              status: 0,
+              vendor_id: current === 'v1' ? 9 : 0,
+              vendor_auto: false,
+            },
+          },
+        },
+      }
+    })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          success: false,
+          code: 'MODEL_CONFLICT',
+          message: 'Rule changed',
+        },
+      })
+      .mockResolvedValueOnce({ data: { success: true } })
+    const client = renderModelActions({ ...model, id: 0 })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    const vendor = await screen.findByRole('combobox', { name: 'Model vendor' })
+    await waitFor(() => expect(vendor).toHaveValue('Acme'))
+    expect(screen.getByText(/example-.*will no longer apply/)).toBeVisible()
+    expect(
+      screen.getByRole('switch', { name: 'Model square visibility' })
+    ).not.toBeChecked()
+    await user.type(screen.getByLabelText('Description'), 'Keep on refresh')
+    current = 'v2'
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['models'] })
+    })
+    const save = screen.getByRole('button', { name: 'Save metadata' })
+    await user.click(save)
+    expect(await screen.findByText(/The matching rule changed/)).toBeVisible()
+    expect(save).toBeDisabled()
+    expect(post.mock.calls[0][1]).toMatchObject({
+      inherited_version: 'v1',
+      vendor_id: 9,
+      vendor_auto: false,
+      status: 0,
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Refresh vendor preview' })
+    )
+    await waitFor(() => expect(vendor).toHaveValue('No vendor'))
+    expect(screen.getByLabelText('Description')).toHaveValue('Keep on refresh')
+    await user.click(save)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1][1]).toMatchObject({
+      inherited_version: 'v2',
+      vendor_id: 0,
+      vendor_auto: false,
+      status: 0,
+    })
+    client.clear()
+  })
+
+  it('keeps the draft on preview failure and allows a manual choice across name changes or a return to automatic', async () => {
+    let retry = false
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        return {
+          data: { success: true, data: { items: [{ id: 9, name: 'Acme' }] } },
+        }
+      }
+      if (!retry) {
+        return { data: { success: false, message: 'Preview unavailable' } }
+      }
+      return { data: { success: true, data: { inherited_version: 'v1' } } }
+    })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true } })
+    const client = renderModelActions({ ...model, id: 0 })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    await user.type(screen.getByLabelText('Description'), 'Draft')
+    expect(await screen.findByText('Preview unavailable')).toBeVisible()
+    const save = screen.getByRole('button', { name: 'Save metadata' })
+    expect(save).toBeDisabled()
+    retry = true
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Vendor not identified')).toBeVisible()
+    const vendor = screen.getByRole('combobox', { name: 'Model vendor' })
+    await user.click(vendor)
+    await user.click(screen.getByRole('option', { name: 'Acme' }))
+    await user.type(screen.getByLabelText('Model Name *'), '-renamed')
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(vendor).toHaveValue('Acme')
+    await user.click(vendor)
+    await user.click(screen.getByRole('option', { name: 'Automatic' }))
+    expect(vendor).toHaveValue('Automatic')
+    await user.click(save)
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      description: 'Draft',
+      vendor_auto: true,
+      vendor_id: 0,
+    })
+    client.clear()
+  })
+
+  it('creates a vendor once above a draft, keeping both forms after rejection and linking only on model save', async () => {
+    const redirect = vi.fn()
+    let refetchFailed = false
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7' && refetchFailed) {
+        throw Object.assign(new Error('Model unavailable'), {
+          response: { status: 500 },
+        })
+      }
+      return {
+        data: {
+          success: true,
+          data: url === '/api/models/7' ? model : { items: [] },
+        },
+      }
+    })
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Cannot create vendor' },
+      })
+      .mockImplementation(async () => {
+        await pending
+        refetchFailed = true
+        return { data: { success: true, data: { id: 8, name: 'Acme' } } }
+      })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const client = renderModelActions(model, 100, redirect)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.type(await screen.findByLabelText('Description'), ' draft')
+    const create = screen.getByRole('button', { name: 'Create Vendor' })
+    await user.click(create)
+    await user.keyboard('{Escape}')
+    expect(screen.getByLabelText('Description')).toHaveValue('Original draft')
+    await user.click(create)
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Create Vendor' })
+    )
+    expect(dialog.getByText(/saved in the directory/)).toBeVisible()
+    const name = dialog.getByLabelText('Vendor Name *')
+    await user.type(name, 'Acme')
+    const submit = dialog.getByRole('button', { name: 'Create Vendor' })
+    await user.click(submit)
+    expect(await dialog.findByText('Cannot create vendor')).toBeVisible()
+    expect(name).toHaveValue('Acme')
+    await user.dblClick(submit)
+    expect(submit).toBeDisabled()
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(put).not.toHaveBeenCalled()
+    finish()
+    const vendor = await screen.findByRole('combobox', { name: 'Model vendor' })
+    expect(vendor).toHaveValue('Acme')
+    expect(client.getQueryState(modelsQueryKeys.detail(7))?.status).toBe(
+      'error'
+    )
+    expect(redirect).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Description')).toHaveValue('Original draft')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1]).toMatchObject({
+      vendor_id: 8,
+      vendor_auto: false,
+    })
+    client.clear()
+  })
+
+  it('offers the existing directory record for a duplicate name without creating another vendor', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data:
+          url === '/api/models/7'
+            ? model
+            : { items: [{ id: 9, name: 'Acme' }] },
+      },
+    }))
+    const post = vi.spyOn(api, 'post').mockRejectedValue(
+      new AxiosError('Duplicate', '400', undefined, undefined, {
+        status: 400,
+        data: {
+          code: 'VENDOR_DUPLICATE',
+          message: 'vendor name already exists',
+          data: { existing_vendor_id: 9 },
+        },
+      } as never)
+    )
+    const client = renderModelActions()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Create Vendor' })
+    )
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Create Vendor' })
+    )
+    await user.type(dialog.getByLabelText('Vendor Name *'), ' acme ')
+    await user.click(dialog.getByRole('button', { name: 'Create Vendor' }))
+    await user.click(
+      await dialog.findByRole('button', { name: 'Use existing vendor' })
+    )
+    expect(
+      await screen.findByRole('combobox', { name: 'Model vendor' })
+    ).toHaveValue('Acme')
+    expect(post).toHaveBeenCalledTimes(1)
+    client.clear()
+  })
+
   it('distinguishes a pending vendor list from an empty directory and does not claim icon inheritance', async () => {
     let finish!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -313,22 +780,31 @@ describe('metadata editing', () => {
     })
     vi.spyOn(api, 'get').mockImplementation(async () => {
       await pending
-      return { data: { success: true, data: { items: [], total: 0 } } }
+      return {
+        data: {
+          success: true,
+          data: { items: [], total: 0, inherited_version: 'v1' },
+        },
+      }
     })
     const client = renderModelActions({ ...model, id: 0 })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Add metadata' }))
-    const field = await screen.findByRole('combobox', { name: 'Vendor' })
-    expect(field).toBeDisabled()
-    expect(field).toHaveAttribute('placeholder', 'Loading')
+    const field = await screen.findByRole('combobox', { name: 'Model vendor' })
+    expect(screen.getByText('Loading vendors…')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeDisabled()
     finish()
     expect(
-      await screen.findByText('No vendors yet. Add one on the Vendors tab.')
+      await screen.findByText('The vendor directory is empty.')
     ).toBeVisible()
-    expect(field).toBeDisabled()
+    expect(field).toBeEnabled()
     expect(screen.getByText('Default placeholder')).toBeVisible()
     expect(screen.queryByText(/Inherited from/)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeEnabled()
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Save metadata' })
+      ).toBeEnabled()
+    )
     client.clear()
   })
 
@@ -360,9 +836,9 @@ describe('metadata editing', () => {
     const client = renderModelActions()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Edit' }))
-    const field = await screen.findByRole('combobox', { name: 'Vendor' })
+    const field = await screen.findByRole('combobox', { name: 'Model vendor' })
     expect(await screen.findByText('Vendor list unavailable')).toBeVisible()
-    expect(field).toBeDisabled()
+    expect(field).toBeEnabled()
     const description = screen.getByLabelText('Description')
     await user.type(description, ' draft')
     retry = true
@@ -376,7 +852,7 @@ describe('metadata editing', () => {
     expect(screen.queryByText(/Inherited from/)).not.toBeInTheDocument()
     await user.click(field)
     await user.click(await screen.findByRole('option', { name: 'No vendor' }))
-    expect(field).toHaveValue('')
+    expect(field).toHaveValue('No vendor')
     expect(field).toBeEnabled()
     client.clear()
   })
@@ -397,8 +873,8 @@ describe('metadata editing', () => {
     const client = renderModelActions()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Edit' }))
-    const field = await screen.findByRole('combobox', { name: 'Vendor' })
-    expect(field).toHaveAttribute('placeholder', 'Vendor #3')
+    const field = await screen.findByRole('combobox', { name: 'Model vendor' })
+    expect(field).toHaveValue('Vendor #3')
     const save = screen.getByRole('button', { name: 'Save metadata' })
     await user.click(save)
     expect(await screen.findByText('vendor does not exist')).toBeVisible()
@@ -406,11 +882,14 @@ describe('metadata editing', () => {
     expect(field).toBeEnabled()
     await user.click(field)
     await user.click(await screen.findByRole('option', { name: 'No vendor' }))
-    expect(field).toHaveValue('')
-    expect(field).toBeDisabled()
+    expect(field).toHaveValue('No vendor')
+    expect(field).toBeEnabled()
     await user.click(save)
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
-    expect(put.mock.calls[1][1]).toMatchObject({ vendor_id: 0 })
+    expect(put.mock.calls[1][1]).toMatchObject({
+      vendor_id: 0,
+      vendor_auto: false,
+    })
     client.clear()
   })
 
@@ -500,7 +979,7 @@ describe('metadata editing', () => {
         .getState()
         .auth.setUser({ id: 2, username: 'admin', role: 10 })
       vi.spyOn(api, 'get').mockResolvedValue({
-        data: { success: true, data: { items: [] } },
+        data: { success: true, data: { items: [], inherited_version: 'v1' } },
       })
       const post = vi.spyOn(api, 'post')
       if (response) {
@@ -540,6 +1019,11 @@ describe('metadata editing', () => {
       const user = userEvent.setup()
       await user.type(screen.getByLabelText('Model Name *'), 'duplicate-model')
       await user.type(screen.getByLabelText('Description'), 'Keep this draft')
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Save metadata' })
+        ).toBeEnabled()
+      )
       await user.click(screen.getByRole('button', { name: 'Save metadata' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Model name already exists'
@@ -554,6 +1038,11 @@ describe('metadata editing', () => {
       )
       await user.clear(screen.getByLabelText('Model Name *'))
       await user.type(screen.getByLabelText('Model Name *'), 'unique-model')
+      await waitFor(() =>
+        expect(
+          screen.getByRole('button', { name: 'Save metadata' })
+        ).toBeEnabled()
+      )
       await user.click(screen.getByRole('button', { name: 'Save metadata' }))
       await waitFor(() =>
         expect(
@@ -628,9 +1117,9 @@ describe('metadata editing', () => {
       )
       const view = render(tree(model, true))
       await waitFor(() =>
-        expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue(
-          'Existing vendor'
-        )
+        expect(
+          screen.getByRole('combobox', { name: 'Model vendor' })
+        ).toHaveValue('Existing vendor')
       )
       fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0])
       expect(close).toHaveBeenCalledWith(false)
@@ -651,12 +1140,14 @@ describe('metadata editing', () => {
           'unassigned-model'
         )
       )
-      expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue('')
+      expect(
+        screen.getByRole('combobox', { name: 'Model vendor' })
+      ).toHaveValue('No vendor')
       fireEvent.click(screen.getByRole('button', { name: 'Save metadata' }))
       await waitFor(() =>
         expect(put).toHaveBeenCalledWith(
           '/api/models/',
-          expect.objectContaining({ id: 8, vendor_id: 0 }),
+          expect.objectContaining({ id: 8, vendor_id: 0, vendor_auto: false }),
           { skipBusinessError: true, skipErrorHandler: true }
         )
       )
@@ -704,7 +1195,7 @@ describe('metadata editing', () => {
     )
     const description = await screen.findByLabelText('Description')
     await waitFor(() => expect(description).toHaveValue('Original'))
-    expect(screen.getByRole('combobox', { name: 'Vendor' })).toHaveValue(
+    expect(screen.getByRole('combobox', { name: 'Model vendor' })).toHaveValue(
       'Existing vendor'
     )
     const user = userEvent.setup()
@@ -721,7 +1212,7 @@ describe('metadata editing', () => {
       screen.queryByRole('combobox', { name: 'Icon' })
     ).not.toBeInTheDocument()
     expect(screen.getByText('Gemini.Color')).toBeVisible()
-    const vendorInput = screen.getByRole('combobox', { name: 'Vendor' })
+    const vendorInput = screen.getByRole('combobox', { name: 'Model vendor' })
     await user.click(vendorInput)
     await user.type(vendorInput, 'Another')
     await user.click(screen.getByRole('option', { name: 'Another vendor' }))
@@ -741,6 +1232,7 @@ describe('metadata editing', () => {
       icon: '',
       model_name: 'example-model',
       vendor_id: 4,
+      vendor_auto: false,
       endpoints: '',
     })
   })

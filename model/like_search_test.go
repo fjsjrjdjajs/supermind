@@ -72,7 +72,7 @@ func TestSearchesMatchWildcardCharactersLiterally(t *testing.T) {
 			assert.Equal(t, int64(1), total)
 			assert.Equal(t, names[0], vendors[0].Name)
 
-			models, total, err := SearchModels(percent, "", "", "", 0, 10)
+			models, total, err := SearchModels(percent, "", "", "", "", 0, 10)
 			require.NoError(t, err)
 			require.Len(t, models, 1)
 			assert.Equal(t, int64(1), total)

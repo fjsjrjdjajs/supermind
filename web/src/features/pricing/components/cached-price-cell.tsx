@@ -91,11 +91,11 @@ export function CachedPriceCell(props: {
     }
 
     return (
-      <div className='max-w-full min-w-0'>
+      <div className='max-w-full min-w-0 in-data-[slot=table-cell]:w-fit'>
         {cacheEntries.map((entry) => (
           <div
             key={entry.field}
-            className='flex flex-wrap items-baseline gap-x-1'
+            className='flex flex-wrap items-baseline gap-x-1 in-data-[slot=table-cell]:justify-center-safe'
           >
             {(cacheEntries.length > 1 || entry.field === 'imageCachePrice') && (
               <span className='text-muted-foreground text-xs'>

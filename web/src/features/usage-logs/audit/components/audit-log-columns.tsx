@@ -74,7 +74,7 @@ export function useAuditLogColumns(
             }
             return (
               <div className='min-w-0 space-y-1'>
-                <div className='flex min-w-0 items-baseline gap-1'>
+                <div className='flex min-w-0 items-baseline gap-1 in-data-[slot=table-cell]:justify-center-safe'>
                   <TruncatedCell
                     className='min-w-0 font-medium'
                     tooltipContent={operation.summary}

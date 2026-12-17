@@ -35,7 +35,7 @@ export function ChannelBasicSection(props: ChannelBasicSectionProps) {
     <SideDrawerSection>
       <SideDrawerSectionHeader
         title={t('Basic Information')}
-        description={t('Name, provider type, and availability.')}
+        description={t('Name, connection type, and availability.')}
         icon={<HardDrivesIcon className='size-4' aria-hidden='true' />}
       />
       {props.children}

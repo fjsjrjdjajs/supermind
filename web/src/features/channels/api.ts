@@ -199,8 +199,14 @@ export async function searchChannels(
 /**
  * Get single channel by ID
  */
-export async function getChannel(id: number): Promise<GetChannelResponse> {
-  const res = await api.get(`/api/channel/${id}`)
+export async function getChannel(
+  id: number,
+  signal: AbortSignal
+): Promise<GetChannelResponse> {
+  const res = await api.get(`/api/channel/${id}`, {
+    signal,
+    disableDuplicate: true,
+  })
   return res.data
 }
 
@@ -697,9 +703,14 @@ export async function editTagChannels(
  * Get models for a specific tag
  */
 export async function getTagModels(
-  tag: string
+  tag: string,
+  signal?: AbortSignal
 ): Promise<{ success: boolean; message?: string; data?: string }> {
-  const res = await api.get('/api/channel/tag/models', { params: { tag } })
+  const res = await api.get('/api/channel/tag/models', {
+    params: { tag },
+    signal,
+    disableDuplicate: true,
+  })
   return res.data
 }
 

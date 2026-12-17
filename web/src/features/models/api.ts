@@ -24,6 +24,7 @@ import type {
   GetVendorsResponse,
   GetVendorResponse,
   Model,
+  ModelVendorPreview,
   Vendor,
   SearchModelsParams,
   SyncUpstreamResponse,
@@ -71,11 +72,23 @@ export async function getModel(id: number): Promise<GetModelResponse> {
  * Create new model
  */
 export async function createModel(
-  data: Partial<Model>
+  data: Partial<Model> & { inherited_version?: string }
 ): Promise<{ success: boolean; message?: string; data?: Model }> {
   const res = await api.post('/api/models/', data, {
     skipBusinessError: true,
     skipErrorHandler: true,
+  })
+  return res.data
+}
+
+export async function previewModelVendor(
+  modelName: string,
+  signal: AbortSignal
+): Promise<{ success: boolean; message?: string; data?: ModelVendorPreview }> {
+  const res = await api.get('/api/models/vendor-preview', {
+    params: { model_name: modelName },
+    signal,
+    disableDuplicate: true,
   })
   return res.data
 }

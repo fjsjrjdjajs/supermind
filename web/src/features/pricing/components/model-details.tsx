@@ -28,15 +28,17 @@ import {
   TimerIcon,
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { Link, useParams, useSearch } from '@tanstack/react-router'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { StaticDataTable } from '@/components/data-table'
 import { sideDrawerContentClassName } from '@/components/drawer-layout'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
 import { GroupBadge } from '@/components/group-badge'
-import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import {
   Sheet,
   SheetContent,
@@ -98,7 +100,12 @@ import {
   taskTierConditions,
   pricingDisplayFallbackKey,
 } from '../lib/task-price-display'
-import type { ModelCapability, PricingModel, TokenUnit } from '../types'
+import type {
+  ModelCapability,
+  PricingData,
+  PricingModel,
+  TokenUnit,
+} from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
@@ -524,7 +531,7 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
 
   if (model.vendor_name) {
     cells.push(
-      <CatalogInfoCell key='provider' label={t('Provider')}>
+      <CatalogInfoCell key='provider' label={t('Model vendor')}>
         <CatalogTextValue>{model.vendor_name}</CatalogTextValue>
       </CatalogInfoCell>
     )
@@ -602,10 +609,10 @@ function ModelHeader(props: { model: PricingModel }) {
   const description = model.description || model.vendor_description || null
 
   return (
-    <header className='pb-4'>
+    <header className='wrap-anywhere'>
       <div className='flex items-center gap-2.5'>
         {modelIcon}
-        <h1 className='font-mono text-xl font-bold tracking-tight sm:text-2xl'>
+        <h1 className='min-w-0 font-mono text-xl font-bold tracking-tight sm:text-2xl'>
           {model.model_name}
         </h1>
         <CopyButton
@@ -619,9 +626,13 @@ function ModelHeader(props: { model: PricingModel }) {
       </div>
       <div className='mt-1 flex flex-wrap items-center gap-1.5 text-xs'>
         {model.vendor_name && (
-          <span className='text-muted-foreground'>{model.vendor_name}</span>
+          <>
+            <span className='text-muted-foreground'>{model.vendor_name}</span>
+            <span className='text-subtle-foreground' aria-hidden>
+              ·
+            </span>
+          </>
         )}
-        <span className='text-subtle-foreground'>·</span>
         <ModelBillingModeBadge model={model} />
       </div>
       {description && (
@@ -1274,7 +1285,7 @@ export interface ModelDetailsContentProps {
   model: PricingModel
   groupRatio: Record<string, number>
   usableGroup: Record<string, { desc: string; ratio: number }>
-  endpointMap: Record<string, { path?: string; method?: string }>
+  endpointMap: PricingData['supported_endpoint']
   autoGroups: string[]
   priceRate: number
   usdExchangeRate: number
@@ -1314,16 +1325,19 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
       <ModelHeader model={props.model} />
 
       <Tabs defaultValue='overview' className='gap-4'>
-        <TabsList className='bg-muted/60 grid w-full grid-cols-3 gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'>
+        <TabsList
+          aria-label={t('Model details')}
+          className='bg-muted/60 grid w-full grid-cols-[1fr_2fr_1fr] gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto @lg/details:grid-cols-3'
+        >
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
             return (
               <TabsTrigger
                 key={value}
                 value={value}
-                className='h-8 min-w-0 gap-1.5 rounded-md px-3 text-xs sm:text-sm'
+                className='h-8 min-w-0 gap-1.5 rounded-md px-1 text-xs @lg/details:px-3 @lg/details:text-sm'
               >
-                <Icon className='size-3.5' />
+                <Icon className='hidden size-3.5 @lg/details:block' />
                 <span className='truncate'>{t(TAB_META[value].labelKey)}</span>
               </TabsTrigger>
             )
@@ -1395,6 +1409,9 @@ export interface ModelDetailsDrawerProps extends ModelDetailsContentProps {
   onOpenChange: (open: boolean) => void
 }
 
+const detailsScrollClassName =
+  'focus-ring visible-scrollbar min-h-0 w-full flex-1 overflow-y-auto overscroll-contain px-4 pb-5 focus-visible:-outline-offset-2 sm:px-6 sm:pb-6'
+
 export function ModelDetailsDrawer(props: ModelDetailsDrawerProps) {
   const { t } = useTranslation()
   const { open, onOpenChange, ...contentProps } = props
@@ -1411,9 +1428,13 @@ export function ModelDetailsDrawer(props: ModelDetailsDrawerProps) {
           <SheetTitle>{props.model.model_name}</SheetTitle>
           <SheetDescription>{t('Model details')}</SheetDescription>
         </SheetHeader>
-        <div className='flex-1 overflow-y-auto px-4 pt-11 pb-5 sm:px-6 sm:pt-12 sm:pb-6'>
+        <section
+          aria-label={t('Model details')}
+          tabIndex={0}
+          className={cn(detailsScrollClassName, 'pt-11 sm:pt-12')}
+        >
           <ModelDetailsContent {...contentProps} />
-        </div>
+        </section>
       </SheetContent>
     </Sheet>
   )
@@ -1423,7 +1444,6 @@ export function ModelDetails() {
   const { t } = useTranslation()
   const { modelId } = useParams({ from: '/_authenticated/pricing/$modelId/' })
   const search = useSearch({ from: '/_authenticated/pricing/$modelId/' })
-  const navigate = useNavigate()
 
   const {
     models,
@@ -1432,6 +1452,8 @@ export function ModelDetails() {
     endpointMap,
     autoGroups,
     isLoading,
+    error,
+    refetch,
     priceRate,
     usdExchangeRate,
   } = usePricingData()
@@ -1444,13 +1466,10 @@ export function ModelDetails() {
     return models.find((m) => m.model_name === modelId) || null
   }, [models, modelId])
 
-  const handleBack = () => {
-    navigate({ to: '/pricing', search })
-  }
-
+  let content: ReactNode
   if (isLoading) {
-    return (
-      <div className='mx-auto max-w-5xl px-4 sm:px-6'>
+    content = (
+      <>
         <Skeleton className='mb-4 h-5 w-16' />
         <div className='space-y-2'>
           <Skeleton className='h-7 w-64' />
@@ -1467,50 +1486,71 @@ export function ModelDetails() {
             <Skeleton key={`section-${key}`} className='h-24 w-full' />
           ))}
         </div>
-      </div>
+      </>
     )
-  }
+  } else if (error && !model) {
+    content = (
+      <ErrorState
+        title={t('Failed to load models')}
+        onRetry={() => void refetch()}
+      />
+    )
+  } else if (!model) {
+    content = (
+      <EmptyState
+        compact
+        title={t('Model not found')}
+        description={t("The model you're looking for doesn't exist.")}
+        action={
+          <Link
+            to='/pricing'
+            search={search}
+            className={buttonVariants({ variant: 'outline', size: 'sm' })}
+          >
+            {t('Back to Models')}
+          </Link>
+        }
+      />
+    )
+  } else {
+    content = (
+      <>
+        <Link
+          to='/pricing'
+          search={search}
+          className={buttonVariants({
+            variant: 'ghost',
+            size: 'sm',
+            className: 'text-muted-foreground mb-3 -ml-2.5',
+          })}
+        >
+          <ArrowLeftIcon className='size-3.5' />
+          {t('Back')}
+        </Link>
 
-  if (!model) {
-    return (
-      <div className='mx-auto max-w-2xl px-4 text-center sm:px-6'>
-        <h2 className='text-title mb-1 font-medium'>{t('Model not found')}</h2>
-        <p className='text-muted-foreground text-ui mb-4'>
-          {t("The model you're looking for doesn't exist.")}
-        </p>
-        <Button onClick={handleBack} variant='outline' size='sm'>
-          {t('Back to Models')}
-        </Button>
-      </div>
+        <ModelDetailsContent
+          model={model}
+          groupRatio={groupRatio || {}}
+          usableGroup={usableGroup || {}}
+          autoGroups={autoGroups || []}
+          priceRate={priceRate ?? 1}
+          usdExchangeRate={usdExchangeRate ?? 1}
+          tokenUnit={tokenUnit}
+          showRechargePrice={search.rechargePrice ?? false}
+          endpointMap={endpointMap}
+        />
+      </>
     )
   }
 
   return (
-    <div className='mx-auto max-w-5xl px-4 sm:px-6'>
-      <Button
-        variant='ghost'
-        size='sm'
-        onClick={handleBack}
-        className='text-muted-foreground hover:text-foreground mb-4 h-auto gap-1 px-0 py-1 text-xs'
-      >
-        <ArrowLeftIcon className='size-3.5' />
-        {t('Back')}
-      </Button>
-
-      <ModelDetailsContent
-        model={model}
-        groupRatio={groupRatio || {}}
-        usableGroup={usableGroup || {}}
-        autoGroups={autoGroups || []}
-        priceRate={priceRate ?? 1}
-        usdExchangeRate={usdExchangeRate ?? 1}
-        tokenUnit={tokenUnit}
-        showRechargePrice={search.rechargePrice ?? false}
-        endpointMap={
-          (endpointMap as Record<string, { path?: string; method?: string }>) ||
-          {}
-        }
-      />
-    </div>
+    <section
+      aria-label={t('Model details')}
+      aria-busy={isLoading}
+      tabIndex={0}
+      className={cn(detailsScrollClassName, 'mx-auto max-w-5xl pt-4 sm:pt-5')}
+    >
+      {content}
+    </section>
   )
 }

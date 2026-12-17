@@ -23,14 +23,64 @@ func (e *VendorReferenceError) Error() string {
 	return "vendors are still referenced by models; transfer or clear their assignments first"
 }
 
-func FindMetadataVendor(vendors map[string]*Vendor, name string) *Vendor {
-	for _, vendor := range vendors {
-		if strings.EqualFold(strings.TrimSpace(vendor.Name), strings.TrimSpace(name)) {
-			return vendor
+// Keep historical names usable without creating another directory entry.
+func canonicalVendorName(name string) string {
+	name = strings.TrimSpace(name)
+	for canonical, legacy := range legacyVendorNames {
+		if name == legacy {
+			return canonical
 		}
 	}
-	return nil
+	return name
 }
+
+// Resolve upstream directory names once, before previewing or applying the import.
+func UpstreamVendorNames(vendors map[string]Vendor) map[string]string {
+	names := make(map[string]string, len(vendors))
+	for name := range vendors {
+		canonical := canonicalVendorName(name)
+		key := strings.ToLower(canonical)
+		previous := names[key]
+		direct := name == canonical
+		priorDirect := previous == canonicalVendorName(previous)
+		if previous == "" || direct && !priorDirect || direct == priorDirect && name < previous {
+			names[key] = name
+		}
+	}
+	return names
+}
+
+func MetadataVendorKey(name string) string { return strings.ToLower(canonicalVendorName(name)) }
+
+func FindMetadataVendor(vendors map[int]*Vendor, name string) *Vendor {
+	name = canonicalVendorName(name)
+	if name == "" {
+		return nil
+	}
+	var match *Vendor
+	for _, v := range vendors {
+		if v.Id <= 0 {
+			continue
+		}
+		direct := strings.EqualFold(strings.TrimSpace(v.Name), name)
+		if !direct && !strings.EqualFold(canonicalVendorName(v.Name), name) {
+			continue
+		}
+		if match == nil {
+			match = v
+			continue
+		}
+		previousDirect := strings.EqualFold(strings.TrimSpace(match.Name), name)
+		if direct && !previousDirect || direct == previousDirect && v.Id < match.Id {
+			match = v
+		}
+	}
+	return match
+}
+
+type DuplicateVendorError struct{ ExistingID int }
+
+func (e *DuplicateVendorError) Error() string { return "vendor name already exists" }
 
 func validateModelVendor(tx *gorm.DB, id int) error {
 	if id == 0 {
@@ -49,7 +99,7 @@ func validateModelVendor(tx *gorm.DB, id int) error {
 	return nil
 }
 
-func validateVendorMetadata(tx *gorm.DB, vendor *Vendor) error {
+func validateVendorMetadata(tx *gorm.DB, vendor *Vendor, previousName string) error {
 	vendor.Name = strings.TrimSpace(vendor.Name)
 	vendor.Icon = strings.TrimSpace(vendor.Icon)
 	if vendor.Name == "" {
@@ -58,14 +108,20 @@ func validateVendorMetadata(tx *gorm.DB, vendor *Vendor) error {
 	if utf8.RuneCountInString(vendor.Name) > 128 || utf8.RuneCountInString(vendor.Icon) > 128 {
 		return errors.New("vendor name and icon must not exceed 128 characters")
 	}
+	// Legacy aliases can coexist. Editing an unrelated field must not merge or reject them.
+	if vendor.Name == previousName {
+		return nil
+	}
 	var others []Vendor
 	if err := tx.Select("id", "name").Where("id <> ?", vendor.Id).Find(&others).Error; err != nil {
 		return err
 	}
-	for _, other := range others {
-		if strings.EqualFold(strings.TrimSpace(other.Name), vendor.Name) {
-			return errors.New("vendor name already exists")
-		}
+	matches := make(map[int]*Vendor, len(others))
+	for i := range others {
+		matches[others[i].Id] = &others[i]
+	}
+	if existing := FindMetadataVendor(matches, vendor.Name); existing != nil {
+		return &DuplicateVendorError{ExistingID: existing.Id}
 	}
 	return nil
 }
@@ -77,11 +133,12 @@ func VendorRecordVersion(v *Vendor) string {
 
 // VendorOperation uses explicit selections for both preview and application.
 type VendorOperation struct {
-	Action          string `json:"action"`
-	VendorIDs       []int  `json:"vendor_ids"`
-	ModelIDs        []int  `json:"model_ids"`
-	TargetVendorID  int    `json:"target_vendor_id"`
-	ExpectedVersion string `json:"expected_version,omitempty"`
+	Action           string `json:"action"`
+	VendorIDs        []int  `json:"vendor_ids"`
+	ModelIDs         []int  `json:"model_ids"`
+	TargetVendorAuto bool   `json:"target_vendor_auto,omitempty"`
+	TargetVendorID   int    `json:"target_vendor_id"`
+	ExpectedVersion  string `json:"expected_version,omitempty"`
 }
 
 type VendorAssignmentModel struct {
@@ -89,16 +146,18 @@ type VendorAssignmentModel struct {
 	ModelName   string `json:"model_name"`
 	NameRule    int    `json:"name_rule"`
 	VendorID    int    `json:"vendor_id"`
+	VendorAuto  bool   `json:"vendor_auto"`
 	VendorName  string `json:"vendor_name"`
 	UpdatedTime int64  `json:"updated_time"`
 }
 
 type VendorOperationPreview struct {
-	Action  string                  `json:"action"`
-	Sources []Vendor                `json:"sources"`
-	Target  *Vendor                 `json:"target"`
-	Models  []VendorAssignmentModel `json:"models"`
-	Version string                  `json:"version"`
+	TargetVendorAuto bool                    `json:"target_vendor_auto"`
+	Action           string                  `json:"action"`
+	Sources          []Vendor                `json:"sources"`
+	Target           *Vendor                 `json:"target"`
+	Models           []VendorAssignmentModel `json:"models"`
+	Version          string                  `json:"version"`
 }
 
 type VendorOperationResult struct {
@@ -109,6 +168,9 @@ type VendorOperationResult struct {
 func buildVendorOperationPreview(db *gorm.DB, operation VendorOperation) (*VendorOperationPreview, error) {
 	if operation.Action != "assign" && operation.Action != "merge" && operation.Action != "delete" {
 		return nil, errors.New("unsupported vendor operation")
+	}
+	if operation.TargetVendorAuto && (operation.Action != "assign" || operation.TargetVendorID != 0) {
+		return nil, errors.New("automatic vendor requires assignment without a saved vendor")
 	}
 	ids := append([]int{}, operation.VendorIDs...)
 	if operation.Action == "assign" {
@@ -123,7 +185,7 @@ func buildVendorOperationPreview(db *gorm.DB, operation VendorOperation) (*Vendo
 			return nil, errors.New("invalid or duplicate selection")
 		}
 	}
-	preview := &VendorOperationPreview{Action: operation.Action, Sources: []Vendor{}, Models: []VendorAssignmentModel{}}
+	preview := &VendorOperationPreview{Action: operation.Action, TargetVendorAuto: operation.TargetVendorAuto, Sources: []Vendor{}, Models: []VendorAssignmentModel{}}
 	var vendors []Vendor
 	if err := db.Session(&gorm.Session{}).Order("id").Find(&vendors).Error; err != nil {
 		return nil, err
@@ -171,7 +233,7 @@ func buildVendorOperationPreview(db *gorm.DB, operation VendorOperation) (*Vendo
 	counts := make(map[int]int64)
 	for _, item := range models {
 		modelVersions = append(modelVersions, MetadataRecordVersion(&item, nil, nil))
-		row := VendorAssignmentModel{ID: item.Id, ModelName: item.ModelName, NameRule: item.NameRule, VendorID: item.VendorID, UpdatedTime: item.UpdatedTime}
+		row := VendorAssignmentModel{ID: item.Id, ModelName: item.ModelName, NameRule: item.NameRule, VendorID: item.VendorID, VendorAuto: item.UsesAutoVendor(), UpdatedTime: item.UpdatedTime}
 		if vendor := byID[item.VendorID]; vendor != nil {
 			row.VendorName = vendor.Name
 			if operation.Action == "assign" && !seen[vendor.Id] {
@@ -221,12 +283,12 @@ func applyVendorOperation(operation VendorOperation) (*VendorOperationResult, er
 			return ErrVendorConflict
 		}
 		for _, item := range preview.Models {
-			if item.VendorID != operation.TargetVendorID {
+			if item.VendorID != operation.TargetVendorID || item.VendorAuto != operation.TargetVendorAuto {
 				result.UpdatedModels = append(result.UpdatedModels, item.ID)
 			}
 		}
 		if len(result.UpdatedModels) > 0 {
-			if err := tx.Model(&Model{}).Where("id IN ?", result.UpdatedModels).Updates(map[string]any{"vendor_id": operation.TargetVendorID, "updated_time": common.GetTimestamp()}).Error; err != nil {
+			if err := tx.Model(&Model{}).Where("id IN ?", result.UpdatedModels).Updates(map[string]any{"vendor_id": operation.TargetVendorID, "vendor_auto": operation.TargetVendorAuto, "updated_time": common.GetTimestamp()}).Error; err != nil {
 				return err
 			}
 		}

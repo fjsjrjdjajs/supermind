@@ -57,6 +57,8 @@ interface MultiSelectProps {
   onChange: (values: string[]) => void
   placeholder?: string
   className?: string
+  /** Filter by the displayed labels when they include the original values. */
+  searchByLabel?: boolean
   allowCreate?: boolean
   /**
    * Label shown for the "create" item in the dropdown.
@@ -68,6 +70,9 @@ interface MultiSelectProps {
   emptyText?: string
   /** Optional `id` to wire labels/aria-describedby to the input. */
   id?: string
+  'aria-invalid'?: React.AriaAttributes['aria-invalid']
+  'aria-describedby'?: string
+  'data-form-root'?: string
   /** Disable the entire control. */
   disabled?: boolean
   /**
@@ -292,6 +297,9 @@ export function MultiSelect(props: MultiSelectProps) {
     <Combobox
       multiple
       items={items}
+      itemToStringLabel={
+        props.searchByLabel ? (item) => labelMap.get(item) ?? item : undefined
+      }
       value={props.selected}
       onValueChange={handleValueChange}
       inputValue={inputValue}
@@ -402,6 +410,9 @@ export function MultiSelect(props: MultiSelectProps) {
         </ComboboxValue>
         <ComboboxChipsInput
           id={props.id}
+          aria-invalid={props['aria-invalid']}
+          aria-describedby={props['aria-describedby']}
+          data-form-root={props['data-form-root']}
           placeholder={
             props.selected.length === 0 && !props.renderSelectedSummary
               ? placeholder

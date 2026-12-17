@@ -253,6 +253,7 @@ describe('vendor management', () => {
         action: 'assign',
         model_ids: [7],
         target_vendor_id: 0,
+        target_vendor_auto: false,
         expected_version: 'preview-v2',
       },
     ])
@@ -260,6 +261,57 @@ describe('vendor management', () => {
       expect(invalidate).toHaveBeenCalledWith({ queryKey: [key] })
     }
   })
+  it('distinguishes both zero-ID modes and discards a preview when the mode changes', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { items: [] } },
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ...preview,
+          sources: [],
+          models: [
+            {
+              ...preview.models[0],
+              vendor_id: 0,
+              vendor_auto: true,
+              vendor_name: '',
+            },
+          ],
+        },
+      },
+    })
+    const client = renderWithClient(
+      <VendorOperationDialog
+        selection={{ action: 'assign', model_ids: [7], target_vendor_id: 0 }}
+        onClose={() => {}}
+      />
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Preview changes' }))
+    expect(await screen.findByRole('cell', { name: 'Automatic' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: 'No vendor' })).toBeVisible()
+    await user.click(screen.getByRole('combobox', { name: 'Target vendor' }))
+    await user.click(await screen.findByRole('option', { name: 'Automatic' }))
+    expect(
+      screen.queryByRole('button', { name: 'Apply changes' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Preview changes' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenLastCalledWith('/api/vendors/operations/preview', {
+        action: 'assign',
+        model_ids: [7],
+        target_vendor_id: 0,
+        target_vendor_auto: true,
+      })
+    )
+    expect(
+      await screen.findAllByRole('cell', { name: 'Automatic' })
+    ).toHaveLength(2)
+    client.clear()
+  })
+
   it('requires an explicit merge target and previews only the remaining source vendors', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: { items: [vendor, target] } },

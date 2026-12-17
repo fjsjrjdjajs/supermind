@@ -61,10 +61,12 @@ export function filterBySearch(
  */
 export function filterByVendor(
   models: PricingModel[],
-  vendor: string
+  vendorIds: readonly number[] | undefined
 ): PricingModel[] {
-  if (vendor === FILTER_ALL) return models
-  return models.filter((m) => m.vendor_name === vendor)
+  if (!vendorIds) return models
+  return models.filter(
+    (m) => m.vendor_id !== undefined && vendorIds.includes(m.vendor_id)
+  )
 }
 
 /**
@@ -213,7 +215,7 @@ export function filterAndSortModels(
   models: PricingModel[],
   filters: {
     search: string
-    vendor: string
+    vendor: readonly number[] | undefined
     group: string
     quotaType: string
     endpointType: string

@@ -119,7 +119,7 @@ export function VendorsTable() {
       size: 250,
       meta: { mobileTitle: true },
       cell: ({ row }) => (
-        <div className='flex min-w-0 items-center gap-2'>
+        <div className='flex min-w-0 items-center gap-2 in-data-[slot=table-cell]:w-fit'>
           <span className='flex size-7 shrink-0 items-center justify-center'>
             {getLobeIcon(row.original.icon, 24)}
           </span>

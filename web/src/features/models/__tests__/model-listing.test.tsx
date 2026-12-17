@@ -152,6 +152,9 @@ async function renderList(
         },
       }
     }
+    if (url === '/api/models/vendor-preview') {
+      return { data: { success: true, data: { inherited_version: 'v1' } } }
+    }
     if (url === '/api/models/7') {
       return { data: { success: true, data: metadata } }
     }
@@ -224,6 +227,31 @@ afterEach(async () => {
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
   await i18n.changeLanguage('en')
+})
+
+it('distinguishes automatic vendors from legacy blanks and never labels a multi-model rule with a single inferred name', async () => {
+  const display_vendor = { name: 'OpenAI', icon: 'OpenAI' }
+  await renderList([
+    { ...channel, model_name: 'gpt-4o', display_vendor },
+    { ...metadata, model_name: 'gpt-4', vendor_auto: true, display_vendor },
+    { ...metadata, id: 8, model_name: 'gpt-4.1' },
+    {
+      ...metadata,
+      id: 9,
+      model_name: 'gpt-',
+      name_rule: 1,
+      matched_count: 2,
+      vendor_auto: true,
+      display_vendor,
+    },
+  ])
+  expect(screen.getAllByText('Automatic · OpenAI')).toHaveLength(2)
+  expect(screen.getByText('Automatic')).toBeVisible()
+  expect(screen.getByText('No vendor')).toBeVisible()
+  expect(screen.getByText('Missing metadata')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: /Vendor assignment/ })
+  ).toBeVisible()
 })
 
 it('keeps an unresolved vendor ID visible instead of reporting an unassigned model', async () => {
@@ -458,6 +486,9 @@ it('prefills and creates metadata only when the user explicitly saves it', async
     'channel-only'
   )
   expect(post).not.toHaveBeenCalled()
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeEnabled()
+  )
   await user.click(screen.getByRole('button', { name: 'Save metadata' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
@@ -859,6 +890,25 @@ it('distinguishes pending and failed pricing requests from an unset price', asyn
   expect(await screen.findByText('Failed to load model pricing')).toBeVisible()
   expect(screen.queryByText('Unset price')).not.toBeInTheDocument()
 })
+
+it.each(['auto', 'none', '19'])(
+  'keeps the %s filter separate from a named vendor search',
+  async (value) => {
+    const { get } = await renderList([metadata], {
+      initialUrl: `/models/metadata?vendor=${encodeURIComponent(JSON.stringify([value]))}`,
+    })
+    const params = get.mock.calls.find(
+      ([url]) => url === '/api/models/search'
+    )?.[1]?.params
+    if (value === '19') {
+      expect(params).toMatchObject({ vendor: '19' })
+      expect(params).not.toHaveProperty('vendor_mode')
+    } else {
+      expect(params).toMatchObject({ vendor_mode: value })
+      expect(params).not.toHaveProperty('vendor')
+    }
+  }
+)
 
 it('filters actual visibility independently of policy and restores filters through browser history', async () => {
   const { get, router } = await renderList([channel], {

@@ -39,6 +39,9 @@ type Model struct {
 	Description        string         `json:"description,omitempty" gorm:"type:text"`
 	Icon               string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
 	Tags               string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
+	VendorAuto         *bool          `json:"vendor_auto,omitempty"`
+	DisplayVendor      *PricingVendor `json:"display_vendor,omitempty" gorm:"-"`
+	InheritedVersion   string         `json:"inherited_version,omitempty" gorm:"-"`
 	VendorID           int            `json:"vendor_id,omitempty" gorm:"index"`
 	Endpoints          string         `json:"endpoints,omitempty" gorm:"type:text"`
 	SupportedEndpoints []string       `json:"supported_endpoints,omitempty" gorm:"-"`
@@ -59,6 +62,10 @@ type Model struct {
 	ConfiguredChannelCount int              `json:"configured_channel_count" gorm:"-"`
 	AvailableChannelCount  int              `json:"available_channel_count" gorm:"-"` // counts BoundChannels, left out for callers that may not read channels
 	SquareState            ModelSquareState `json:"square_state" gorm:"-"`
+}
+
+func (mi *Model) UsesAutoVendor() bool {
+	return mi.VendorID == 0 && mi.VendorAuto != nil && *mi.VendorAuto
 }
 
 // MatchesName applies a metadata rule to a concrete channel model name.
@@ -104,7 +111,7 @@ func resolveModelMetadata(records []Model, names []string) map[string]*Model {
 // to live routes, then aggregates concrete models for metadata rule rows.
 func FillModelSquareStates(rows []*Model, configured map[string][]int, connections []ModelConnection) error {
 	var metadata []Model
-	if err := DB.Find(&metadata).Error; err != nil {
+	if err := DB.Order("id").Find(&metadata).Error; err != nil {
 		return err
 	}
 	nameSet := make(map[string]struct{}, len(configured))
@@ -190,8 +197,8 @@ func GetConfiguredModelChannels() (map[string][]int, error) {
 
 // SearchModelsWithChannels augments metadata with concrete configured names.
 // Synthetic rows never persist and never affect the public pricing catalog.
-func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offset, limit int) ([]*Model, int64, error) {
-	records, _, err := SearchModels(keyword, vendor, status, syncOfficial, 0, -1)
+func SearchModelsWithChannels(keyword, vendor, vendorMode, status, syncOfficial string, offset, limit int) ([]*Model, int64, error) {
+	records, _, err := SearchModels(keyword, vendor, vendorMode, status, syncOfficial, 0, -1)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -216,8 +223,20 @@ func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offs
 			}
 		}
 		sort.Strings(names)
+		rules, err := InheritedModelRules(DB, names)
+		if err != nil {
+			return nil, 0, err
+		}
 		for _, name := range names {
-			records = append(records, &Model{ModelName: name, NameRule: NameRuleExact})
+			row := &Model{ModelName: name, NameRule: NameRuleExact, VendorAuto: new(true)}
+			if rule := rules[name]; rule != nil {
+				row.Icon = rule.Icon
+				row.VendorID, row.VendorAuto = rule.VendorID, new(rule.UsesAutoVendor())
+			}
+			if vendorMode == "auto" && !row.UsesAutoVendor() || vendorMode == "none" && (row.VendorID != 0 || row.UsesAutoVendor()) || vendor == "0" && row.VendorID != 0 {
+				continue
+			}
+			records = append(records, row)
 		}
 	}
 	total := len(records)
@@ -239,6 +258,9 @@ var ErrModelConflict = errors.New("model metadata changed")
 // Check the name under the same metadata lock as the write, including
 // when another session has deleted a record and reused its name.
 func (mi *Model) validateMetadataWrite(tx *gorm.DB) error {
+	if mi.VendorID != 0 && mi.VendorAuto != nil && *mi.VendorAuto {
+		return errors.New("automatic vendor cannot be combined with a saved vendor")
+	}
 	if err := validateModelVendor(tx, mi.VendorID); err != nil {
 		return err
 	}
@@ -265,6 +287,15 @@ func (mi *Model) reloadMetadata(tx *gorm.DB) error {
 
 func (mi *Model) Insert() error {
 	return metadataTransaction(func(tx *gorm.DB) error {
+		if mi.InheritedVersion != "" && mi.NameRule == NameRuleExact {
+			rules, err := InheritedModelRules(tx, []string{mi.ModelName})
+			if err != nil {
+				return err
+			}
+			if mi.InheritedVersion != MetadataRecordVersion(rules[mi.ModelName], nil, nil) {
+				return ErrModelConflict
+			}
+		}
 		if err := mi.validateMetadataWrite(tx); err != nil {
 			return err
 		}
@@ -300,6 +331,11 @@ func (mi *Model) SetVisibility() error {
 }
 
 func (mi *Model) Update() error {
+	return mi.UpdateWithVendor(&mi.VendorID)
+}
+
+// UpdateWithVendor distinguishes omitted legacy fields from an explicit zero.
+func (mi *Model) UpdateWithVendor(vendorID *int) error {
 	return metadataTransaction(func(tx *gorm.DB) error {
 		var saved Model
 		err := lockForUpdate(tx).First(&saved, mi.Id).Error
@@ -312,12 +348,20 @@ func (mi *Model) Update() error {
 		if mi.RecordVersion != "" && mi.RecordVersion != MetadataRecordVersion(&saved, nil, nil) {
 			return ErrModelConflict
 		}
+		if vendorID != nil {
+			mi.VendorID = *vendorID
+		} else if mi.VendorAuto == nil {
+			mi.VendorID = saved.VendorID
+		}
+		if mi.VendorAuto == nil && mi.VendorID == saved.VendorID {
+			mi.VendorAuto = saved.VendorAuto
+		}
 		if err := mi.validateMetadataWrite(tx); err != nil {
 			return err
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		if err := tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error; err != nil {
+			Select("model_name", "description", "icon", "tags", "vendor_id", "vendor_auto", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error; err != nil {
 			return err
 		}
 		return mi.reloadMetadata(tx)
@@ -533,12 +577,18 @@ func GetPreferredModelOwnerChannelTypes(modelNames []string, groups []string) (m
 	return result, nil
 }
 
-func SearchModels(keyword string, vendor string, status string, syncOfficial string, offset int, limit int) ([]*Model, int64, error) {
+func SearchModels(keyword, vendor, vendorMode, status, syncOfficial string, offset, limit int) ([]*Model, int64, error) {
 	var models []*Model
 	db := DB.Model(&Model{})
 	if keyword != "" {
 		like := likeContains(keyword)
-		db = db.Where("model_name LIKE ?"+likeEscape+" OR description LIKE ?"+likeEscape+" OR tags LIKE ?"+likeEscape, like, like, like)
+		db = db.Where("models.model_name LIKE ?"+likeEscape+" OR models.description LIKE ?"+likeEscape+" OR models.tags LIKE ?"+likeEscape, like, like, like)
+	}
+	switch vendorMode {
+	case "auto":
+		db = db.Where("(models.vendor_id = ? OR models.vendor_id IS NULL) AND models.vendor_auto = ?", 0, true)
+	case "none":
+		db = db.Where("(models.vendor_id = ? OR models.vendor_id IS NULL) AND (models.vendor_auto = ? OR models.vendor_auto IS NULL)", 0, false)
 	}
 	if vendor != "" {
 		if vid, err := strconv.Atoi(vendor); err == nil {

@@ -49,7 +49,7 @@ type FilterOption = {
 
 type FilterSectionProps = {
   title: string
-  value: string
+  value: string | readonly string[]
   options: FilterOption[]
   onChange: (value: string) => void
 }
@@ -57,12 +57,12 @@ type FilterSectionProps = {
 export interface PricingSidebarProps {
   quotaTypeFilter: string
   endpointTypeFilter: string
-  vendorFilter: string
+  vendorFilter: readonly number[] | undefined
   groupFilter: string
   tagFilter: string
   onQuotaTypeChange: (value: string) => void
   onEndpointTypeChange: (value: string) => void
-  onVendorChange: (value: string) => void
+  onVendorChange: (id: number | undefined) => void
   onGroupChange: (value: string) => void
   onTagChange: (value: string) => void
   vendors: PricingVendor[]
@@ -122,12 +122,13 @@ function FilterChip(props: {
 }
 
 function FilterSection(props: FilterSectionProps) {
+  const selected = typeof props.value === 'string' ? [props.value] : props.value
   // The first option is "All". An option no model has would only lead to an
   // empty list, so it shows only while selected (an old link can name it), and
   // a section left with "All" alone has nothing to filter by.
   const options = props.options.filter(
     (option, index) =>
-      index === 0 || option.count !== 0 || option.value === props.value
+      index === 0 || option.count !== 0 || selected.includes(option.value)
   )
   if (options.length < 2) return null
 
@@ -145,7 +146,7 @@ function FilterSection(props: FilterSectionProps) {
             <FilterChip
               key={option.value}
               option={option}
-              active={props.value === option.value}
+              active={selected.includes(option.value)}
               onClick={() => props.onChange(option.value)}
             />
           ))}
@@ -160,17 +161,18 @@ export const PricingSidebar = memo(function PricingSidebar(
 ) {
   const { t } = useTranslation()
   const counts = useMemo(() => {
-    const vendors = new Map<string, number>()
+    const vendors = new Map<number, number>()
+    const vendorNames = new Map<string, number>()
+    for (const { name } of props.vendors) {
+      vendorNames.set(name, (vendorNames.get(name) ?? 0) + 1)
+    }
     const groups = new Map<string, number>()
     const tags = new Map<string, number>()
     const endpoints = new Map<string, number>()
     const quotas = { token: 0, request: 0, task: 0 }
     for (const model of props.models) {
-      if (model.vendor_name) {
-        vendors.set(
-          model.vendor_name,
-          (vendors.get(model.vendor_name) ?? 0) + 1
-        )
+      if (model.vendor_id) {
+        vendors.set(model.vendor_id, (vendors.get(model.vendor_id) ?? 0) + 1)
       }
       for (const group of new Set(model.enable_groups ?? [])) {
         groups.set(group, (groups.get(group) ?? 0) + 1)
@@ -186,8 +188,8 @@ export const PricingSidebar = memo(function PricingSidebar(
       const quotaType = getModelQuotaType(model)
       if (quotaType) quotas[quotaType]++
     }
-    return { vendors, groups, tags, endpoints, quotas }
-  }, [props.models])
+    return { vendors, vendorNames, groups, tags, endpoints, quotas }
+  }, [props.models, props.vendors])
   const quotaTypeLabels = getQuotaTypeLabels(t)
   const endpointTypeLabels = getEndpointTypeLabels(t)
 
@@ -198,9 +200,12 @@ export const PricingSidebar = memo(function PricingSidebar(
       count: props.models.length,
     },
     ...props.vendors.map((vendor) => ({
-      value: vendor.name,
-      label: vendor.name,
-      count: counts.vendors.get(vendor.name) ?? 0,
+      value: String(vendor.id),
+      label:
+        counts.vendorNames.get(vendor.name) === 1
+          ? vendor.name
+          : `${vendor.name} #${vendor.id}`,
+      count: counts.vendors.get(vendor.id) ?? 0,
       icon: vendor.icon ? getLobeIcon(vendor.icon, 14) : undefined,
     })),
   ]
@@ -310,10 +315,14 @@ export const PricingSidebar = memo(function PricingSidebar(
           onChange={props.onGroupChange}
         />
         <FilterSection
-          title={t('Vendors')}
-          value={props.vendorFilter}
+          title={t('Model vendors')}
+          value={props.vendorFilter?.map(String) ?? FILTER_ALL}
           options={vendorOptions}
-          onChange={props.onVendorChange}
+          onChange={(value) =>
+            props.onVendorChange(
+              value === FILTER_ALL ? undefined : Number(value)
+            )
+          }
         />
         <FilterSection
           title={t('Model Tags')}

@@ -135,6 +135,30 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
   return get
 }
 
+it('can filter by default when only vip is configured and hides the group names on demand', async () => {
+  const user = userEvent.setup()
+  const get = await renderChannelsPage(() => Promise.resolve())
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  await user.click(screen.getByRole('button', { name: /^Group/ }))
+  expect(
+    screen.queryByRole('option', { name: /default|vip/i })
+  ).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Show' }))
+  await user.click(screen.getByRole('button', { name: /^Group/ }))
+  await user.click(
+    await screen.findByRole('option', { name: /Main \(default\)/ })
+  )
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/search',
+      expect.objectContaining({
+        params: expect.objectContaining({ group: 'default' }),
+      })
+    )
+  )
+})
+
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()
   const get = await renderChannelsPage(() => gate)

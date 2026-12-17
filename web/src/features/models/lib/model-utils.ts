@@ -22,6 +22,28 @@ import { formatTimestampToDate } from '@/lib/format'
 import { getNameRuleConfig } from '../constants'
 import type { NameRule, Model } from '../types'
 
+// Only positive directory IDs are writable. A missing mode on a saved record
+// is a legacy blank, while a channel-only row starts with automatic detection.
+export function modelVendorChoice(
+  model?: Partial<Pick<Model, 'id' | 'vendor_id' | 'vendor_auto'>>
+): number | 'auto' {
+  if (!model) return 'auto'
+  if (model.vendor_id && model.vendor_id > 0) return model.vendor_id
+  const automatic = model.vendor_auto ?? model.id === 0
+  return automatic ? 'auto' : 0
+}
+
+export function vendorAssignmentLabel(
+  t: TFunction,
+  name: string | undefined,
+  automatic: boolean | undefined
+): string {
+  if (automatic) {
+    return name ? t('Automatic · {{vendor}}', { vendor: name }) : t('Automatic')
+  }
+  return name ? t('Manual · {{vendor}}', { vendor: name }) : t('No vendor')
+}
+
 // ============================================================================
 // Time Formatting
 // ============================================================================

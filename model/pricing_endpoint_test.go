@@ -13,14 +13,18 @@ import (
 
 func TestPricingVendorDisplayAndLegacyName(t *testing.T) {
 	vendors := map[int]*Vendor{}
-	assert.Equal(t, -1022, getDisplayVendor("Alibaba", vendors))
-	require.Contains(t, vendors, -1022)
-	assert.Equal(t, "Alibaba", vendors[-1022].Name)
-	assert.Equal(t, "Qwen.Color", vendors[-1022].Icon)
+	v := AutomaticVendor("qwen", vendors)
+	require.NotNil(t, v)
+	assert.Equal(t, -1022, v.Id)
+	assert.Equal(t, "Alibaba", v.Name)
+	assert.Equal(t, "Qwen.Color", v.Icon)
+	assert.Empty(t, vendors)
 
-	legacy := map[int]*Vendor{17: {Id: 17, Name: "\u963f\u91cc\u5df4\u5df4"}}
-	assert.Equal(t, 17, getDisplayVendor("Alibaba", legacy))
-	assert.Len(t, legacy, 1)
+	vendors[17] = &Vendor{Id: 17, Name: "阿里巴巴", Icon: "Custom"}
+	assert.Same(t, vendors[17], AutomaticVendor("Qwen", vendors))
+	vendors[23] = &Vendor{Id: 23, Name: "Alibaba"}
+	vendors[25] = &Vendor{Id: 25, Name: " alibaba "}
+	assert.Same(t, vendors[23], AutomaticVendor("Qwen", vendors))
 }
 
 func resetPricingEndpointTestTables(t *testing.T) {

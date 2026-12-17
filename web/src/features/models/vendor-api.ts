@@ -19,12 +19,41 @@ import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { t } from 'i18next'
 
+import { useDebounce } from '@/hooks/use-debounce'
 import { api } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
-import { getVendors } from './api'
+import { getVendors, previewModelVendor } from './api'
 import { vendorsQueryKeys } from './lib/query-keys'
 import type { Model, Vendor } from './types'
+
+// Keep a draft's preview and inherited version together. Refreshing other
+// model lists (including after creating a vendor) must not advance the version.
+export function useModelVendorPreview(
+  name: string,
+  enabled: boolean,
+  createdVendorId?: number
+) {
+  const debouncedName = useDebounce(name, 250)
+  return useQuery({
+    queryKey: ['model-vendor-preview', name, createdVendorId],
+    enabled: enabled && Boolean(name) && name === debouncedName,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    meta: { errorToast: false, redirectOn500: false },
+    queryFn: async ({ signal }) => {
+      const response = await previewModelVendor(name, signal)
+      if (!response.success || !response.data?.inherited_version) {
+        throw createServerError(
+          response,
+          t('Failed to preview the model vendor')
+        )
+      }
+      return response.data
+    },
+  })
+}
 
 // Model filters and selectors search locally. The server caps each page at
 // 100 vendors, so a single large request can miss an existing assignment.
@@ -42,7 +71,12 @@ export function useVendorDirectory(enabled = true) {
           throw createServerError(response, t('Failed to load vendors'))
         }
         const { items, total, page_size } = response.data
-        if (!items.length) break
+        if (!items?.length) {
+          if (vendors.length < total) {
+            throw new Error(t('Failed to load vendors'))
+          }
+          break
+        }
         vendors.push(...items)
         if (p === 1 && page_size > 0) pages = Math.ceil(total / page_size)
       }
@@ -56,16 +90,23 @@ export type VendorOperation = {
   vendor_ids?: number[]
   model_ids?: number[]
   target_vendor_id?: number
+  target_vendor_auto?: boolean
   expected_version?: string
 }
 export type VendorOperationPreview = {
   action: VendorOperation['action']
   sources: Vendor[]
   target: Vendor | null
+  target_vendor_auto?: boolean
   models: Array<
     Pick<
       Model,
-      'id' | 'model_name' | 'name_rule' | 'vendor_id' | 'updated_time'
+      | 'id'
+      | 'model_name'
+      | 'name_rule'
+      | 'vendor_id'
+      | 'vendor_auto'
+      | 'updated_time'
     > & { vendor_name: string }
   >
   version: string

@@ -30,12 +30,12 @@ import {
   type ViewMode,
 } from '../constants'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
-import type { PricingModel, TokenUnit } from '../types'
+import type { PricingModel, PricingVendor, TokenUnit } from '../types'
 
 type FilterState = {
   search?: string
   sort?: string
-  vendor?: string
+  vendor?: string | number
   group?: string
   quotaType?: string
   endpointType?: string
@@ -52,7 +52,7 @@ function normalizeViewMode(value: unknown): ViewMode {
   return VIEW_MODES.CARD
 }
 
-export function useFilters(models: PricingModel[]) {
+export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   const search = useSearch({ from: '/_authenticated/pricing/' })
   const [filterState, setFilterState] = useState<FilterState>(() => ({
     search: search.search,
@@ -70,7 +70,16 @@ export function useFilters(models: PricingModel[]) {
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
   const sortBy = filterState.sort || SORT_OPTIONS.NAME
-  const vendorFilter = filterState.vendor || FILTER_ALL
+  // Links from rankings carry a name. Resolve it as the catalog loads, keeping
+  // all historical namesakes. A chip selects one ID, including virtual IDs.
+  const vendorFilter = useMemo(() => {
+    const vendor = filterState.vendor
+    if (typeof vendor === 'number') return [vendor]
+    if (!vendor) return undefined
+    const ids = vendors.filter((v) => v.name === vendor).map((v) => v.id)
+    if (vendor === FILTER_ALL && ids.length === 0) return undefined
+    return ids
+  }, [filterState.vendor, vendors])
   const groupFilter = filterState.group || FILTER_ALL
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
   const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
@@ -102,7 +111,7 @@ export function useFilters(models: PricingModel[]) {
     [updateFilters]
   )
   const setVendorFilter = useCallback(
-    (v: string) => updateFilters({ vendor: v === FILTER_ALL ? undefined : v }),
+    (id: number | undefined) => updateFilters({ vendor: id }),
     [updateFilters]
   )
   const setGroupFilter = useCallback(
@@ -170,7 +179,7 @@ export function useFilters(models: PricingModel[]) {
 
   const hasActiveFilters = useMemo(
     () =>
-      vendorFilter !== FILTER_ALL ||
+      vendorFilter !== undefined ||
       groupFilter !== FILTER_ALL ||
       quotaTypeFilter !== QUOTA_TYPES.ALL ||
       endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
@@ -180,7 +189,7 @@ export function useFilters(models: PricingModel[]) {
 
   const activeFilterCount = useMemo(
     () =>
-      (vendorFilter !== FILTER_ALL ? 1 : 0) +
+      (vendorFilter !== undefined ? 1 : 0) +
       (groupFilter !== FILTER_ALL ? 1 : 0) +
       (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
       (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +

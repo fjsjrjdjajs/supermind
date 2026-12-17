@@ -33,7 +33,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { RequestPluginInstance } from '@/features/task-plugins/types'
 import { api } from '@/lib/api'
@@ -47,14 +47,19 @@ import {
   CHANNEL_TYPE_SGLANG,
   CHANNEL_TYPE_VLLM,
 } from '../../constants'
+import { channelsQueryKeys } from '../../lib'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
-import { ChannelsProvider } from '../channels-provider'
+import { ChannelsProvider, useChannels } from '../channels-provider'
+import { EditTagDialog } from '../dialogs/edit-tag-dialog'
+import { TagBatchEditDialog } from '../dialogs/tag-batch-edit-dialog'
 import { ChannelMutateDrawer } from '../drawers/channel-mutate-drawer'
 
 const originalAuth = useAuthStore.getState().auth
 let client: QueryClient
 let editingChannel: Channel
+let configuredGroups: string[] | null
+let tagModels: string | Promise<string | null>
 let pluginOptions: TaskPluginOption[]
 let requestPluginInstances: RequestPluginInstance[]
 const plugins: TaskPluginOption[] = [
@@ -132,6 +137,8 @@ function ConfigurationHarness(props: {
 }
 
 beforeEach(() => {
+  configuredGroups = ['default', 'premium']
+  tagModels = 'custom-model'
   pluginOptions = plugins
   requestPluginInstances = []
   editingChannel = channelSchema.parse({
@@ -186,7 +193,19 @@ beforeEach(() => {
       }
     }
     if (url === '/api/group/') {
-      return { data: { success: true, data: ['default', 'premium'] } }
+      if (!configuredGroups) {
+        throw Object.assign(new Error('Groups unavailable'), {
+          response: { status: 500 },
+        })
+      }
+      return { data: { success: true, data: configuredGroups } }
+    }
+    if (url === '/api/channel/tag/models') {
+      const data = await tagModels
+      return { data: { success: data !== null, data } }
+    }
+    if (url === '/api/channel/models_enabled') {
+      return { data: { success: true, data: ['custom-model'] } }
     }
     if (url === '/api/prefill_group') {
       return { data: { success: true, data: [] } }
@@ -229,6 +248,405 @@ function useWideScreen() {
   } as DOMRect)
 }
 
+test('a new channel can remove and restore default twice with an empty group directory', async () => {
+  configuredGroups = []
+  const user = userEvent.setup()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  render(<ConfigurationHarness />)
+  await user.click(await screen.findByRole('option', { name: /Video A/ }))
+  await user.type(screen.getByLabelText('API Key *'), 'test-key')
+  const groups = await screen.findByRole('combobox', { name: /groups/i })
+  const create = screen.getByRole('button', { name: 'Create Channel' })
+  for (const search of ['default', 'Main']) {
+    await user.click(groups)
+    await user.keyboard('{Backspace}{Escape}')
+    expect(groups).toHaveAttribute('placeholder', 'Select groups')
+    await user.click(create)
+    expect(await screen.findByText('Group is required')).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+    expect(groups).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(groups).toHaveFocus())
+    await user.type(groups, search)
+    const option = await screen.findByRole('option', { name: 'Main (default)' })
+    expect(option).toHaveAttribute('aria-selected', 'false')
+    await user.keyboard('{ArrowDown}{Enter}')
+    await waitFor(() => expect(groups).toHaveAttribute('aria-invalid', 'false'))
+    if (groups.getAttribute('aria-expanded') === 'true') {
+      await user.keyboard('{Escape}')
+    }
+    expect(screen.queryByText('Group is required')).not.toBeInTheDocument()
+  }
+  await user.click(create)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  expect(post.mock.calls[0][1]).toMatchObject({ channel: { group: 'default' } })
+})
+
+test('custom-only channels can restore a removed legacy group without enabling default', async () => {
+  configuredGroups = ['vip', 'vip2', 'vip', 'default']
+  editingChannel.group = 'vip,old'
+  const user = userEvent.setup()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const groups = await screen.findByRole('combobox', { name: /groups/i })
+  await user.click(groups)
+  await user.keyboard('{Backspace}')
+  const legacy = await screen.findByRole('option', { name: 'old' })
+  expect(legacy).toHaveAttribute('aria-selected', 'false')
+  expect(
+    screen.getByRole('option', { name: 'Main (default)' })
+  ).toHaveAttribute('aria-selected', 'false')
+  expect(screen.getByRole('option', { name: 'vip' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await user.click(legacy)
+  await user.click(screen.getByRole('option', { name: 'vip2' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  expect(put.mock.calls[0][1]).toMatchObject({ id: 42, group: 'vip,old,vip2' })
+})
+
+test('an unavailable group directory keeps the saved selection and the editor open', async () => {
+  configuredGroups = null
+  editingChannel.group = 'vip'
+  const redirect = vi.fn()
+  client = createAppQueryClient(redirect)
+  const user = userEvent.setup()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  const groups = await screen.findByRole('combobox', { name: /groups/i })
+  await user.click(groups)
+  expect(
+    await screen.findByRole('option', { name: 'Main (default)' })
+  ).toHaveAttribute('aria-selected', 'false')
+  expect(redirect).not.toHaveBeenCalled()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  expect(put.mock.calls[0][1]).toMatchObject({ group: 'vip' })
+})
+
+test('a saved empty group never grants access implicitly', async () => {
+  editingChannel.group = ''
+  const user = userEvent.setup()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  expect(await screen.findByText('Group is required')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+})
+
+function TagHarness({ batch }: { batch: boolean }) {
+  const { open, setOpen, setCurrentTag } = useChannels()
+  const dialog = batch ? 'tag-batch-edit' : 'edit-tag'
+  const editTag = (tag: string) => {
+    setCurrentTag(tag)
+    setOpen(dialog)
+  }
+  return (
+    <>
+      <button type='button' onClick={() => editTag('test-tag')}>
+        Edit tag
+      </button>
+      <button type='button' onClick={() => editTag('another-tag')}>
+        Edit another tag
+      </button>
+      <TagBatchEditDialog
+        open={open === 'tag-batch-edit'}
+        onOpenChange={() => setOpen(null)}
+      />
+      <EditTagDialog
+        open={open === 'edit-tag'}
+        onOpenChange={() => setOpen(null)}
+      />
+    </>
+  )
+}
+
+async function openTagEditor(batch: boolean) {
+  if (!HTMLElement.prototype.getAnimations) {
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [],
+    })
+    onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+    })
+  }
+  configuredGroups = ['vip']
+  const user = userEvent.setup()
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <TagHarness batch={batch} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Edit tag' }))
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/channel/tag/models',
+      expect.objectContaining({
+        params: { tag: 'test-tag' },
+      })
+    )
+  )
+  return { user, put }
+}
+
+async function selectDefaultTagGroup(user: ReturnType<typeof userEvent.setup>) {
+  const groups = await screen.findByRole('combobox', { name: /Select groups/ })
+  await user.type(groups, 'Main')
+  await user.click(
+    await screen.findByRole('option', { name: 'Main (default)' })
+  )
+}
+
+test.each([true, false])(
+  'tag editing offers default and clearing groups keeps existing access (batch=%s)',
+  async (batch) => {
+    const { user, put } = await openTagEditor(batch)
+    if (batch) {
+      const models = await screen.findByDisplayValue('custom-model')
+      await user.type(models, 'x{Backspace}')
+    } else {
+      await user.type(
+        await screen.findByPlaceholderText('Custom model (comma-separated)'),
+        'extra{Enter}'
+      )
+      await user.click(screen.getByText('extra ×'))
+    }
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put).not.toHaveBeenCalled()
+    await selectDefaultTagGroup(user)
+    await user.keyboard('{Backspace}')
+    await user.type(screen.getByDisplayValue('test-tag'), '-updated')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      new_tag: 'test-tag-updated',
+    })
+  }
+)
+
+test('tag editing preserves the name, mapping and groups while models load', async () => {
+  const pending = deferredResponse<string>()
+  tagModels = pending.promise
+  const { user, put } = await openTagEditor(false)
+  await user.type(await screen.findByDisplayValue('test-tag'), '-updated')
+  await user.click(screen.getByRole('button', { name: 'Clear Mapping' }))
+  await selectDefaultTagGroup(user)
+  pending.resolve('custom-model')
+  await screen.findByText('custom-model ×')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(put.mock.calls[0][1]).toStrictEqual({
+    tag: 'test-tag',
+    new_tag: 'test-tag-updated',
+    groups: 'default',
+    model_mapping: '{}',
+  })
+})
+
+test.each([true, false])(
+  'tag editing ignores the previous tag response and sends only the selected groups (batch=%s)',
+  async (batch) => {
+    const pending = deferredResponse<string>()
+    tagModels = pending.promise
+    const { user, put } = await openTagEditor(batch)
+    await user.keyboard('{Escape}')
+    expect(api.get).toHaveBeenCalledWith('/api/channel/tag/models', {
+      params: { tag: 'test-tag' },
+      disableDuplicate: true,
+      signal: expect.objectContaining({ aborted: true }),
+    })
+    tagModels = 'next-model'
+    await user.click(
+      await screen.findByRole('button', { name: 'Edit another tag' })
+    )
+    if (batch) await screen.findByDisplayValue('next-model')
+    else await screen.findByText('next-model ×')
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/channel/tag/models',
+      expect.objectContaining({
+        params: { tag: 'another-tag' },
+      })
+    )
+    await act(async () => pending.resolve('previous-model'))
+    await selectDefaultTagGroup(user)
+    expect(screen.getByDisplayValue('another-tag')).toBeVisible()
+    if (batch) {
+      expect(screen.getByRole('textbox', { name: 'Models' })).toHaveValue(
+        'next-model'
+      )
+    } else {
+      expect(screen.getByText('next-model ×')).toBeVisible()
+    }
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put.mock.calls[0][0]).toBe('/api/channel/tag')
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'another-tag',
+      groups: 'default',
+    })
+  }
+)
+
+test.each([true, false])(
+  'tag editing retries explicit model changes across a refresh and reloads the saved models when reopened (batch=%s)',
+  async (batch) => {
+    client.setDefaultOptions({ queries: { staleTime: 10000, retry: false } })
+    const { user, put } = await openTagEditor(batch)
+    put.mockResolvedValueOnce({
+      data: { success: false, message: 'Try again' },
+    })
+    if (batch) {
+      await user.type(await screen.findByDisplayValue('custom-model'), ',extra')
+    } else {
+      await user.type(
+        await screen.findByPlaceholderText('Custom model (comma-separated)'),
+        'extra{Enter}'
+      )
+    }
+    const save = screen.getByRole('button', { name: 'Save Changes' })
+    await user.click(save)
+    const update = { tag: 'test-tag', models: 'custom-model,extra' }
+    expect(put.mock.calls[0][1]).toStrictEqual(update)
+    const pending = deferredResponse<string | null>()
+    tagModels = pending.promise
+    void client.invalidateQueries()
+    await screen.findByText('Loading current models...')
+    expect(save).toBeDisabled()
+    pending.resolve(null)
+    await screen.findByText('Failed to load tag data')
+    expect(save).toBeDisabled()
+    tagModels = 'refreshed-model'
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(save).toBeEnabled())
+    tagModels = 'custom-model,extra'
+    await user.click(save)
+    expect(put.mock.calls[1][1]).toStrictEqual(update)
+    await user.click(await screen.findByRole('button', { name: 'Edit tag' }))
+    if (batch) await screen.findByDisplayValue('custom-model,extra')
+    else await screen.findByText('extra ×')
+    await selectDefaultTagGroup(user)
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put.mock.calls[2][1]).toStrictEqual({
+      tag: 'test-tag',
+      groups: 'default',
+    })
+  }
+)
+
+test.each([true, false])(
+  'tag editing refreshes on reopen, hides stale models and can still save groups on error (batch=%s)',
+  async (batch) => {
+    client.setDefaultOptions({ queries: { staleTime: 10000, retry: false } })
+    const { user, put } = await openTagEditor(batch)
+    if (batch) await screen.findByDisplayValue('custom-model')
+    else await screen.findByText('custom-model ×')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    const pending = deferredResponse<string | null>()
+    tagModels = pending.promise
+    await user.click(await screen.findByRole('button', { name: 'Edit tag' }))
+    await screen.findByText('Loading current models...')
+    expect(screen.queryByDisplayValue('custom-model')).not.toBeInTheDocument()
+    expect(screen.queryByText('custom-model ×')).not.toBeInTheDocument()
+    await selectDefaultTagGroup(user)
+    await user.type(screen.getByDisplayValue('test-tag'), '-new')
+    pending.resolve(null)
+    await screen.findByText('Failed to load tag data')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      new_tag: 'test-tag-new',
+      groups: 'default',
+    })
+  }
+)
+
+test.each([true, false])(
+  'tag editing evicts stale channel details before a weight update can restore removed groups (batch=%s)',
+  async (batch) => {
+    client.setDefaultOptions({ queries: { staleTime: 10000, retry: false } })
+    editingChannel.tag = 'test-tag'
+    client.setQueryData(channelsQueryKeys.detail(editingChannel.id), {
+      success: true,
+      data: { ...editingChannel, name: 'Old channel' },
+    })
+    const { user, put } = await openTagEditor(batch)
+    const groups = await screen.findByRole('combobox', {
+      name: /Select groups/,
+    })
+    await user.type(groups, 'vip')
+    await user.click(await screen.findByRole('option', { name: 'vip' }))
+    if (groups.getAttribute('aria-expanded') === 'true') {
+      await user.keyboard('{Escape}')
+    }
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      groups: 'vip',
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    editingChannel.group = 'vip'
+    const pending = deferredResponse<Channel>()
+    const originalGet = vi.mocked(api.get).getMockImplementation()
+    vi.mocked(api.get).mockImplementation(async (url, config) => {
+      if (url === '/api/channel/42') {
+        return { data: { success: true, data: await pending.promise } }
+      }
+      return originalGet?.(url, config)
+    })
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    expect(screen.queryByDisplayValue('Old channel')).not.toBeInTheDocument()
+    pending.resolve(editingChannel)
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+    fireEvent.change(screen.getByLabelText('Weight'), {
+      target: { value: '7' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+    expect(put.mock.calls[1][1]).toMatchObject({
+      id: 42,
+      weight: 7,
+      group: 'vip',
+    })
+  }
+)
+
+test.each([true, false])(
+  'tag editing leaves cleared model lists out of the request (batch=%s)',
+  async (batch) => {
+    const { user, put } = await openTagEditor(batch)
+    if (batch) await user.clear(await screen.findByDisplayValue('custom-model'))
+    else await user.click(await screen.findByText('custom-model ×'))
+    await selectDefaultTagGroup(user)
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      groups: 'default',
+    })
+  }
+)
+
 test('changing built-in providers updates server-provided URL placeholders without replacing the draft address', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness />)
@@ -243,7 +661,9 @@ test('changing built-in providers updates server-provided URL placeholders witho
   expect(address).toHaveValue('')
   await user.type(address, 'https://custom.example')
 
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /^Gemini / }))
   const geminiAddress = screen.getByRole('textbox', { name: 'Base URL' })
   expect(geminiAddress).toHaveAttribute(
@@ -254,7 +674,9 @@ test('changing built-in providers updates server-provided URL placeholders witho
   await user.clear(geminiAddress)
   expect(geminiAddress).toHaveValue('')
 
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /^SuperMind / }))
   expect(screen.getByRole('textbox', { name: 'Base URL' })).toHaveAttribute(
     'placeholder',
@@ -432,7 +854,7 @@ test('selecting a plugin opens a prefilled channel and creates its explicit bind
   render(<ConfigurationHarness />)
   expect(
     screen.getByRole('combobox', {
-      name: 'Search providers, plugins, or type numbers',
+      name: 'Search by connection type, plugin, or number',
     })
   ).toBeVisible()
   expect(
@@ -488,7 +910,9 @@ test('changing plugins preserves credentials and custom settings while applying 
   fireEvent.change(screen.getByLabelText('Priority'), {
     target: { value: '7' },
   })
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(
     screen.getByRole('option', { name: 'Video B Plugin video-b' })
   )
@@ -499,7 +923,9 @@ test('changing plugins preserves credentials and custom settings while applying 
   fireEvent.change(screen.getByDisplayValue('https://b.example'), {
     target: { value: 'https://custom.example' },
   })
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /Video A/ }))
   expect(screen.getByDisplayValue('https://custom.example')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
@@ -511,7 +937,9 @@ test('canceling provider selection or selecting the same provider preserves adju
   render(<ConfigurationHarness />)
   await user.click(await screen.findByRole('option', { name: /Video A/ }))
   await user.click(screen.getByRole('button', { name: 'Clear All' }))
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/Video A/)
   expect(screen.getByRole('option', { name: /Video A/ })).toHaveAttribute(
     'aria-current',
@@ -525,11 +953,15 @@ test('canceling provider selection or selecting the same provider preserves adju
   await user.click(
     screen.getByRole('button', { name: 'Back to configuration' })
   )
-  expect(screen.getByRole('button', { name: 'Change provider' })).toHaveFocus()
+  expect(
+    screen.getByRole('button', { name: 'Change connection type' })
+  ).toHaveFocus()
   expect(
     screen.getByRole('button', { name: 'Configure Models' })
   ).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /Video A/ }))
   expect(
     screen.getByRole('button', { name: 'Configure Models' })
@@ -546,7 +978,9 @@ test.each(['Cancel', 'Escape'])(
     fireEvent.change(screen.getByLabelText('Priority'), {
       target: { value: '8' },
     })
-    await user.click(screen.getByRole('button', { name: 'Change provider' }))
+    await user.click(
+      screen.getByRole('button', { name: 'Change connection type' })
+    )
     if (action === 'Escape') {
       await user.keyboard('{Escape}')
     } else {
@@ -558,7 +992,7 @@ test.each(['Cancel', 'Escape'])(
     ).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByLabelText('Priority')).toHaveValue(8)
     const providerControl = screen.getByRole('button', {
-      name: 'Change provider',
+      name: 'Change connection type',
     })
     expect(providerControl).toHaveFocus()
     expect(providerControl).toHaveTextContent('OpenAI')
@@ -584,7 +1018,9 @@ test('submitting a missing plugin address focuses its field without leaving crea
     screen.getByText('Base URL is required for this channel type')
   ).toBeVisible()
   expect(post).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /Video A/ }))
   await waitFor(() =>
     expect(
@@ -624,7 +1060,7 @@ test('closing a new channel returns focus to the button that opened it', async (
   opener.focus()
   await user.keyboard('{Enter}')
   const search = await screen.findByRole('combobox', {
-    name: 'Search providers, plugins, or type numbers',
+    name: 'Search by connection type, plugin, or number',
   })
   await waitFor(() => expect(search).toHaveFocus())
 
@@ -1016,7 +1452,9 @@ test('loading a replacement plugin preserves an already selected legacy creation
     'draft-model,'
   )
   await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await act(async () => {
     reply.resolve({ data: { success: true, data: [soraPlugin] } })
     await reply.promise
@@ -1406,7 +1844,9 @@ test('quick options show only applicable shortcuts when the provider changes', a
     screen.getByRole('tab', { name: /Connection & Models/ })
   ).toHaveAccessibleName(/Incomplete/)
 
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /^DeepSeek / }))
   quick = within(screen.getByRole('group', { name: 'Quick options' }))
   expect(quick.getAllByRole('switch')).toHaveLength(4)
@@ -1415,7 +1855,9 @@ test('quick options show only applicable shortcuts when the provider changes', a
   ).not.toBeInTheDocument()
   expect(quick.getByRole('switch', { name: 'Pass Through Body' })).toBeChecked()
 
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /Video A/ }))
   quick = within(screen.getByRole('group', { name: 'Quick options' }))
   expect(quick.getAllByRole('switch')).toHaveLength(1)
@@ -1452,7 +1894,9 @@ test('editing opens the shared configuration and omits an unchanged key on updat
   render(<ConfigurationHarness currentRow={channel} />)
   expect(await screen.findByDisplayValue('Existing channel')).toBeVisible()
   expect(screen.queryByLabelText('Type *')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Change provider' })).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Change connection type' })
+  ).toBeVisible()
   expect(screen.getAllByRole('tab')).toHaveLength(4)
   expect(
     screen.getByRole('tab', { name: /Connection & Models/ })
@@ -1488,7 +1932,9 @@ test('editing legacy channels retains the full provider list and saves the origi
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   expect(
     await screen.findByRole('option', { name: 'Sora Plugin sora' })
   ).toBeVisible()
@@ -1533,18 +1979,22 @@ test('opening and reselecting an existing plugin preserves its saved configurati
   expect(screen.getByText('custom-model')).toBeVisible()
   expect(screen.queryByLabelText('Task plugin *')).not.toBeInTheDocument()
   const providerControl = screen.getByRole('button', {
-    name: 'Change provider',
+    name: 'Change connection type',
   })
   await user.click(await within(providerControl).findByText('Video A'))
   await user.click(await screen.findByRole('option', { name: /Video A/ }))
   expect(screen.getByText('custom-model')).toBeVisible()
   expect(screen.getByDisplayValue('https://saved.example')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(
     screen.getByRole('button', { name: 'Back to configuration' })
   )
   expect(screen.getByText('custom-model')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(screen.getByRole('option', { name: /^Video B Plugin/ }))
   expect(screen.getByDisplayValue('Existing channel')).toBeVisible()
   expect(screen.getByDisplayValue('https://saved.example')).toBeVisible()
@@ -1573,6 +2023,39 @@ test('an unavailable plugin keeps its identifier and binding when other fields a
   expect(JSON.parse(payload.setting).task_plugin_key).toBe('removed-plugin')
 })
 
+test('a late detail response cannot reopen the channel with access removed by a tag edit', async () => {
+  const pending = deferredResponse<Channel>()
+  const originalGet = vi.mocked(api.get).getMockImplementation()
+  let first = true
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    if (url === '/api/channel/42' && first) {
+      first = false
+      return { data: { success: true, data: await pending.promise } }
+    }
+    return originalGet?.(url, config)
+  })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} clearRowOnClose />)
+  await user.keyboard('{Escape}')
+  expect(api.get).toHaveBeenCalledWith('/api/channel/42', {
+    disableDuplicate: true,
+    signal: expect.objectContaining({ aborted: true }),
+  })
+  const old = editingChannel
+  editingChannel = { ...old, group: 'vip', name: 'Restricted channel' }
+  await user.click(screen.getByRole('button', { name: 'Open channel' }))
+  await screen.findByDisplayValue('Restricted channel')
+  pending.resolve(old)
+  await user.click(screen.getByRole('combobox', { name: /groups/i }))
+  expect(screen.getByRole('option', { name: 'vip' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(
+    screen.getByRole('option', { name: 'Main (default)' })
+  ).toHaveAttribute('aria-selected', 'false')
+})
+
 test('a failed detail request blocks updating until retry loads the saved channel', async () => {
   const originalGet = vi.mocked(api.get).getMockImplementation()
   let fail = true
@@ -1589,7 +2072,9 @@ test('a failed detail request blocks updating until retry loads the saved channe
     expect(screen.getByText('Failed to load channel')).toBeVisible()
   )
   expect(screen.getByRole('button', { name: 'Update Channel' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: 'Change provider' })).toBeDisabled()
+  expect(
+    screen.getByRole('button', { name: 'Change connection type' })
+  ).toBeDisabled()
   expect(screen.queryByLabelText('Name *')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByDisplayValue('Existing channel')).toBeVisible()
@@ -2236,7 +2721,9 @@ test('an operator without sensitive write permission can discover saved models a
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
-  expect(screen.getByRole('button', { name: 'Change provider' })).toBeDisabled()
+  expect(
+    screen.getByRole('button', { name: 'Change connection type' })
+  ).toBeDisabled()
   expect(screen.getByLabelText('API Key *')).toBeDisabled()
   const quick = within(screen.getByRole('group', { name: 'Quick options' }))
   for (const name of [
@@ -3279,7 +3766,9 @@ test('a login plugin saves without a key, then logs in on the new channel', asyn
   fireEvent.change(screen.getByLabelText('API Key *'), {
     target: { value: 'left-over' },
   })
-  await user.click(screen.getByRole('button', { name: 'Change provider' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Change connection type' })
+  )
   await user.click(
     screen.getByRole('option', { name: /^Account Plugin Plugin/ })
   )
@@ -3540,7 +4029,7 @@ test('a login plugin picked while editing waits for the save before logging in',
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
   const providerControl = await screen.findByRole('button', {
-    name: 'Change provider',
+    name: 'Change connection type',
   })
   await user.click(await within(providerControl).findByText('Video A'))
   await user.click(
@@ -3735,7 +4224,7 @@ test.each([true, false])(
     const user = userEvent.setup()
     render(<ConfigurationHarness currentRow={editingChannel} />)
     await within(
-      await screen.findByRole('button', { name: 'Change provider' })
+      await screen.findByRole('button', { name: 'Change connection type' })
     ).findByText('Relay X')
     const requestTab = screen.getByRole('tab', { name: /Request & Response/ })
     if (relays) {

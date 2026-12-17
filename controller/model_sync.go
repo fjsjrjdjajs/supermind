@@ -61,7 +61,7 @@ type upstreamModel struct {
 	NameRule    int             `json:"name_rule"`
 	Status      int             `json:"status"`
 	Tags        string          `json:"tags"`
-	VendorName  string          `json:"vendor_name"`
+	VendorName  *string         `json:"vendor_name"`
 }
 
 type upstreamVendor struct {
@@ -239,13 +239,16 @@ type metadataSyncField struct {
 }
 
 type metadataSyncCandidate struct {
-	ModelName      string                `json:"model_name"`
-	Kind           string                `json:"kind"`
-	Scope          string                `json:"scope"`
-	RecordVersion  string                `json:"record_version"`
-	Fields         []metadataSyncField   `json:"fields"`
-	Upstream       *model.MetadataValues `json:"upstream,omitempty"`
-	VendorToCreate string                `json:"vendor_to_create,omitempty"`
+	LocalVendorAuto    bool                  `json:"local_vendor_auto"`
+	UpstreamVendorAuto bool                  `json:"upstream_vendor_auto"`
+	InheritedRule      string                `json:"inherited_rule,omitempty"`
+	ModelName          string                `json:"model_name"`
+	Kind               string                `json:"kind"`
+	Scope              string                `json:"scope"`
+	RecordVersion      string                `json:"record_version"`
+	Fields             []metadataSyncField   `json:"fields"`
+	Upstream           *model.MetadataValues `json:"upstream,omitempty"`
+	VendorToCreate     string                `json:"vendor_to_create,omitempty"`
 }
 
 func fetchMetadataCatalog(c *gin.Context, locale string) (metadataSyncSource, map[string]model.MetadataValues, map[string]model.Vendor, error) {
@@ -283,6 +286,7 @@ func fetchMetadataCatalog(c *gin.Context, locale string) (metadataSyncSource, ma
 		}
 		vendors[vendor.Name] = model.Vendor{Name: vendor.Name, Description: vendor.Description, Icon: vendor.Icon, Status: vendor.Status}
 	}
+	vendorNames := model.UpstreamVendorNames(vendors)
 	for _, item := range modelsEnv.Data {
 		if strings.TrimSpace(item.ModelName) == "" {
 			continue
@@ -293,7 +297,13 @@ func fetchMetadataCatalog(c *gin.Context, locale string) (metadataSyncSource, ma
 				endpoints = string(item.Endpoints)
 			}
 		}
-		values := model.MetadataValues{Description: item.Description, Icon: item.Icon, Tags: item.Tags, Vendor: strings.TrimSpace(item.VendorName), Endpoints: endpoints, NameRule: item.NameRule, Status: item.Status}
+		values := model.MetadataValues{Description: item.Description, Icon: item.Icon, Tags: item.Tags, VendorMissing: item.VendorName == nil, Endpoints: endpoints, NameRule: item.NameRule, Status: item.Status}
+		if item.VendorName != nil {
+			values.Vendor = strings.TrimSpace(*item.VendorName)
+			if actual := vendorNames[model.MetadataVendorKey(values.Vendor)]; actual != "" {
+				values.Vendor = actual
+			}
+		}
 		if err := model.ValidateMetadataValues(values); err != nil {
 			return source, nil, nil, fmt.Errorf("model %s: %w", item.ModelName, err)
 		}
@@ -344,9 +354,10 @@ func SyncUpstreamPreview(c *gin.Context) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	vendorByID := make(map[int]*model.Vendor)
-	for _, vendor := range vendors {
-		vendorByID[vendor.Id] = vendor
+	inherited, err := model.InheritedModelRules(model.DB, names)
+	if err != nil {
+		common.ApiError(c, err)
+		return
 	}
 	candidates := make([]metadataSyncCandidate, 0, len(names))
 	for _, name := range names {
@@ -362,17 +373,33 @@ func SyncUpstreamPreview(c *gin.Context) {
 			continue
 		}
 		candidate.Upstream = &up
-		var localVendor *model.Vendor
-		if local != nil {
-			localVendor = vendorByID[local.VendorID]
+		sourceRow := local
+		if local == nil && up.NameRule == model.NameRuleExact {
+			sourceRow = inherited[name]
+			if sourceRow != nil {
+				candidate.InheritedRule = sourceRow.ModelName
+			}
 		}
-		candidate.RecordVersion = model.MetadataRecordVersion(local, localVendor, model.FindMetadataVendor(vendors, up.Vendor))
+		var localVendor *model.Vendor
+		if sourceRow != nil {
+			localVendor = vendors[sourceRow.VendorID]
+			candidate.LocalVendorAuto = sourceRow.UsesAutoVendor()
+		}
+		matched := model.FindMetadataVendor(vendors, up.Vendor)
+		candidate.RecordVersion = model.MetadataRecordVersion(sourceRow, localVendor, matched)
+		if local == nil && up.Vendor == "" && sourceRow != nil && sourceRow.VendorID != 0 && (sourceRow.VendorID < 0 || localVendor == nil) {
+			candidate.Kind = "invalid_inherited_vendor"
+			candidates = append(candidates, candidate)
+			continue
+		}
 		if local != nil && local.SyncOfficial == 0 {
 			candidate.Kind = "blocked"
 			candidates = append(candidates, candidate)
 			continue
 		}
-		if up.Vendor != "" && model.FindMetadataVendor(vendors, up.Vendor) == nil {
+		if matched != nil {
+			up.Vendor = matched.Name
+		} else if up.Vendor != "" {
 			if _, exists := upstreamVendors[up.Vendor]; !exists {
 				candidate.Kind = "missing_vendor"
 				candidates = append(candidates, candidate)
@@ -384,9 +411,28 @@ func SyncUpstreamPreview(c *gin.Context) {
 		if local != nil {
 			candidate.Kind = "update"
 			localValues = model.MetadataValues{Description: local.Description, Icon: local.Icon, Tags: local.Tags, Endpoints: local.Endpoints, NameRule: local.NameRule, Status: local.Status}
-			if localVendor != nil {
-				localValues.Vendor = localVendor.Name
+		}
+		if localVendor != nil {
+			localValues.Vendor = localVendor.Name
+		}
+		if candidate.LocalVendorAuto && up.NameRule == model.NameRuleExact {
+			if v := model.AutomaticVendor(name, vendors); v != nil {
+				localValues.Vendor = v.Name
 			}
+		}
+		// An import without a supplier inherits the matching rule on creation.
+		// Omission on an update leaves the current assignment untouched.
+		if local == nil && up.Vendor == "" {
+			candidate.UpstreamVendorAuto = sourceRow == nil || candidate.LocalVendorAuto
+			up.Vendor = localValues.Vendor
+			if sourceRow == nil && up.NameRule == model.NameRuleExact {
+				if v := model.AutomaticVendor(name, vendors); v != nil {
+					up.Vendor = v.Name
+				}
+			}
+		} else if local != nil && up.VendorMissing {
+			candidate.UpstreamVendorAuto = candidate.LocalVendorAuto
+			up.Vendor = localValues.Vendor
 		}
 		localRaw, _ := common.Marshal(localValues)
 		upRaw, _ := common.Marshal(up)
@@ -394,7 +440,7 @@ func SyncUpstreamPreview(c *gin.Context) {
 		_ = common.Unmarshal(localRaw, &localFields)
 		_ = common.Unmarshal(upRaw, &upFields)
 		for _, field := range model.MetadataSyncFields {
-			if local == nil || localFields[field] != upFields[field] {
+			if local == nil || localFields[field] != upFields[field] || field == "vendor" && candidate.LocalVendorAuto != candidate.UpstreamVendorAuto {
 				candidate.Fields = append(candidate.Fields, metadataSyncField{Field: field, Local: localFields[field], Upstream: upFields[field]})
 			}
 		}

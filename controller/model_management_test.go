@@ -46,7 +46,7 @@ func modelManagementDB(t *testing.T, kind, dsn string) *gorm.DB {
 	require.NoError(t, model.InitDB())
 	database := model.DB
 	model.LOG_DB = database
-	require.NoError(t, database.AutoMigrate(&model.Model{}, &model.Vendor{}, &model.Channel{}, &model.Ability{}, &model.Option{}, &model.User{}, &model.AuditLog{}))
+	require.NoError(t, database.AutoMigrate(&model.Model{}, &model.Vendor{}, &model.Channel{}, &model.Ability{}, &model.Option{}, &model.User{}, &model.AuditLog{}, &model.SystemTask{}))
 	_ = config.UpdateConfigFromMap(config.GlobalConfig.Get("billing_setting"), map[string]string{"billing_mode": "{}", "billing_expr": "{}", "plugin_billing_expr": "{}"})
 	var version string
 	query := "SELECT version()"
@@ -587,8 +587,8 @@ export function parseTaskResult() { return {}; }
 						payload = []upstreamVendor{{Name: "Matrix vendor", Status: 1}}
 					} else {
 						payload = []upstreamModel{
-							{ModelName: "matrix-existing", Description: fmt.Sprintf("Upstream %d", revision.Load()), VendorName: "Matrix vendor", Tags: "changed", Status: 0, Endpoints: []byte(`{"openai":{"path":"/v1/chat/completions","method":"POST"}}`)},
-							{ModelName: "matrix-new", Description: "New model", VendorName: "Matrix vendor", Status: 0, Endpoints: []byte(`{"openai":"/v1/chat/completions"}`)},
+							{ModelName: "matrix-existing", Description: fmt.Sprintf("Upstream %d", revision.Load()), VendorName: new("Matrix vendor"), Tags: "changed", Status: 0, Endpoints: []byte(`{"openai":{"path":"/v1/chat/completions","method":"POST"}}`)},
+							{ModelName: "matrix-new", Description: "New model", VendorName: new(" matrix VENDOR "), Status: 0, Endpoints: []byte(`{"openai":"/v1/chat/completions"}`)},
 							{ModelName: "matrix-blocked", Description: "Do not overwrite", Status: 1},
 							{ModelName: "matrix-catalog", Description: "Catalog only", Status: 1},
 						}
@@ -660,6 +660,15 @@ export function parseTaskResult() { return {}; }
 				require.NoError(t, db.Where("model_name = ?", "matrix-new").First(&created).Error)
 				assert.Equal(t, 1, created.SyncOfficial)
 				assert.Zero(t, created.Status)
+				preview.Data.Candidates = nil
+				modelManagementRequest(t, SyncUpstreamPreview, "GET", "/api/models/sync_upstream/preview?locale=zh", nil, &preview)
+				var repeat string
+				for _, candidate := range preview.Data.Candidates {
+					if candidate.ModelName == created.ModelName {
+						repeat = candidate.Kind
+					}
+				}
+				assert.Equal(t, "unchanged", repeat, "a different capitalization must not create a perpetual diff")
 				afterPricing, err := model.GetModelPricingSnapshot([]string{"matrix-priced"})
 				require.NoError(t, err)
 				assert.Equal(t, beforePricing.Entries, afterPricing.Entries)
@@ -767,8 +776,8 @@ func TestVendorManagementDatabaseMatrix(t *testing.T) {
 				require.NoError(t, db.Create(&channel).Error)
 				require.NoError(t, db.Create(&model.Ability{Model: "gemini-vendor-fixture", Group: "default", ChannelId: channel.Id, Enabled: true}).Error)
 				model.RefreshPricing()
-				model.GetPricing()
-				vendors := model.GetVendors()
+				before, vendors, _ := model.GetPricingCatalog()
+				require.Len(t, before, 1)
 				require.Len(t, vendors, 1)
 				assert.Equal(t, "Google", vendors[0].Name)
 				assert.Equal(t, "Gemini.Color", vendors[0].Icon)
@@ -778,7 +787,22 @@ func TestVendorManagementDatabaseMatrix(t *testing.T) {
 				assert.Zero(t, count)
 				saved := model.Vendor{Name: "Google", Icon: "Gemini.Color"}
 				require.NoError(t, saved.Insert())
-				assert.Equal(t, saved.Id, model.GetVendors()[0].ID)
+				after, directory, _ := model.GetPricingCatalog()
+				require.Len(t, after, 1)
+				require.Len(t, directory, 1)
+				assert.Equal(t, saved.Id, directory[0].ID)
+				assert.Equal(t, directory[0].ID, after[0].VendorID)
+				assert.Equal(t, vendors[0].ID, before[0].VendorID)
+				assert.NotEqual(t, after[0].VendorID, before[0].VendorID)
+				// A failed refresh must not replace a saved assignment with a guessed one.
+				require.NoError(t, db.Callback().Query().Before("gorm:query").Register("fail_vendor_read", func(tx *gorm.DB) {
+					if tx.Statement.Table == "vendors" {
+						_ = tx.AddError(errors.New("injected vendor read failure"))
+					}
+				}))
+				model.RefreshPricing()
+				require.NoError(t, db.Callback().Query().Remove("fail_vendor_read"))
+				assert.Equal(t, saved.Id, model.GetPricing()[0].VendorID)
 				require.NoError(t, saved.Delete())
 				assert.Equal(t, vendors[0].ID, model.GetVendors()[0].ID)
 				require.NoError(t, db.Model(&model.Vendor{}).Count(&count).Error)
@@ -961,6 +985,222 @@ func TestVendorManagementDatabaseMatrix(t *testing.T) {
 					_, err := model.GetVendorByID(models[0].VendorID)
 					require.NoError(t, err)
 				}
+			})
+			t.Run("vendor_modes_after_edit_and_assignment", func(t *testing.T) {
+				const name = "gpt-vendor-mode-fixture"
+				channel := model.Channel{Name: "Local vendor modes", Type: 1, Status: common.ChannelStatusEnabled}
+				require.NoError(t, db.Create(&channel).Error)
+				require.NoError(t, db.Create(&model.Ability{Model: name, Group: "default", ChannelId: channel.Id, Enabled: true}).Error)
+				visibleVendor := func() int {
+					t.Helper()
+					for _, item := range model.GetPricing() {
+						if item.ModelName == name {
+							return item.VendorID
+						}
+					}
+					t.Fatal("model disappeared from catalog")
+					return 0
+				}
+				model.RefreshPricing()
+				initial := visibleVendor()
+				require.Negative(t, initial)
+				var result struct {
+					Success bool
+					Data    model.Model
+				}
+				body := gin.H{"model_name": name, "status": 1, "vendor_auto": true, "description": "Edited"}
+				modelManagementRequest(t, CreateModelMeta, "POST", "/api/models/", body, &result)
+				require.True(t, result.Success)
+				require.Equal(t, initial, visibleVendor(), "adding a description must keep the automatic supplier")
+				assert.Zero(t, result.Data.VendorID)
+				delete(body, "vendor_auto")
+				body["id"] = result.Data.Id
+				body["vendor_id"] = 0
+				body["description"] = "Older client"
+				modelManagementRequest(t, UpdateModelMeta, "PUT", "/api/models/", body, &result)
+				require.True(t, result.Success)
+				assert.Equal(t, initial, visibleVendor())
+
+				manual := model.Vendor{Name: "auto"}
+				require.NoError(t, manual.Insert())
+				body["vendor_id"] = manual.Id
+				modelManagementRequest(t, UpdateModelMeta, "PUT", "/api/models/", body, &result)
+				require.True(t, result.Success)
+				assert.Equal(t, manual.Id, visibleVendor())
+				var filtered struct{ Data struct{ Items []model.Model } }
+				modelManagementRequest(t, SearchModelsMeta, "GET", "/api/models/search?keyword="+name+"&vendor=auto", nil, &filtered)
+				assert.Len(t, filtered.Data.Items, 1, "vendor still searches saved names")
+				delete(body, "vendor_id")
+				modelManagementRequest(t, UpdateModelMeta, "PUT", "/api/models/", body, &result)
+				require.True(t, result.Success)
+				assert.Equal(t, manual.Id, visibleVendor(), "missing ID is not a request to unassign")
+				body["vendor_auto"], body["vendor_id"] = true, manual.Id
+				modelManagementRequest(t, UpdateModelMeta, "PUT", "/api/models/", body, &result)
+				assert.False(t, result.Success)
+				assert.Equal(t, manual.Id, visibleVendor())
+				delete(body, "vendor_auto")
+				body["vendor_id"] = 0
+				modelManagementRequest(t, UpdateModelMeta, "PUT", "/api/models/", body, &result)
+				require.True(t, result.Success)
+				require.Zero(t, visibleVendor())
+
+				operation := gin.H{"action": "assign", "model_ids": []int{body["id"].(int)}, "target_vendor_id": 0, "target_vendor_auto": true}
+				var preview struct{ Data model.VendorOperationPreview }
+				modelManagementRequest(t, PreviewVendorOperation, "POST", "/api/vendors/operations/preview", operation, &preview)
+				require.NotEmpty(t, preview.Data.Version)
+				operation["expected_version"] = preview.Data.Version
+				operation["target_vendor_auto"] = false
+				assert.Equal(t, http.StatusConflict, modelManagementRequest(t, ApplyVendorOperation, "POST", "/api/vendors/operations", operation, nil).Code)
+				operation["target_vendor_auto"] = true
+				require.Equal(t, http.StatusOK, modelManagementRequest(t, ApplyVendorOperation, "POST", "/api/vendors/operations", operation, nil).Code)
+				assert.Equal(t, initial, visibleVendor())
+				assert.Equal(t, http.StatusConflict, modelManagementRequest(t, ApplyVendorOperation, "POST", "/api/vendors/operations", operation, nil).Code)
+			})
+			t.Run("rules_resolve_per_name_and_detect_changes", func(t *testing.T) {
+				rule := model.Model{ModelName: "auto-family-", NameRule: model.NameRulePrefix, Status: 1, VendorAuto: new(true), Icon: "Claude.Color"}
+				require.NoError(t, rule.Insert())
+				names := []string{"auto-family-claude", "auto-family-gemini", "auto-family-xyz"}
+				channel := model.Channel{Name: "Rule channel", Type: 1, Status: common.ChannelStatusEnabled, Models: strings.Join(names, ",")}
+				require.NoError(t, db.Create(&channel).Error)
+				for _, name := range names {
+					require.NoError(t, db.Create(&model.Ability{Model: name, ChannelId: channel.Id, Group: "default", Enabled: true}).Error)
+				}
+				model.RefreshPricing()
+				labels := map[int]string{}
+				for _, v := range model.GetVendors() {
+					labels[v.ID] = v.Name
+				}
+				visible := map[string]string{}
+				for _, v := range model.GetPricing() {
+					visible[v.ModelName] = labels[v.VendorID]
+				}
+				assert.Equal(t, "Anthropic", visible[names[0]])
+				assert.Equal(t, "Google", visible[names[1]])
+				require.Contains(t, visible, names[2])
+				assert.Empty(t, visible[names[2]])
+				var listing struct{ Data struct{ Items []model.Model } }
+				modelManagementRequest(t, SearchModelsMeta, "GET", "/api/models/search?keyword=auto-family-&include_channel_models=true&vendor_mode=auto", nil, &listing)
+				require.Len(t, listing.Data.Items, 4)
+				for _, row := range listing.Data.Items {
+					assert.True(t, row.UsesAutoVendor())
+					assert.Equal(t, rule.Icon, row.Icon, row.ModelName)
+					if row.ModelName == names[0] {
+						require.NotNil(t, row.DisplayVendor)
+						assert.Equal(t, "Anthropic", row.DisplayVendor.Name)
+					}
+				}
+				var preview struct{ Data model.ModelVendorPreview }
+				modelManagementRequest(t, PreviewModelVendor, "GET", "/api/models/vendor-preview?model_name="+names[0], nil, &preview)
+				require.NotNil(t, preview.Data.InheritedRule)
+				require.Equal(t, rule.Id, preview.Data.InheritedRule.Id)
+				require.NotEmpty(t, preview.Data.InheritedVersion)
+				rule.VendorAuto = new(false)
+				require.NoError(t, rule.Update())
+				response := modelManagementRequest(t, CreateModelMeta, "POST", "/api/models/", gin.H{"model_name": names[0], "status": 1, "vendor_auto": true, "inherited_version": preview.Data.InheritedVersion}, nil)
+				assert.Equal(t, http.StatusConflict, response.Code)
+				var count int64
+				require.NoError(t, db.Model(&model.Model{}).Where("model_name = ?", names[0]).Count(&count).Error)
+				assert.Zero(t, count)
+				supplier := model.Vendor{Name: "Alibaba"}
+				require.NoError(t, supplier.Insert())
+				var duplicate struct {
+					Data struct {
+						ID int `json:"existing_vendor_id"`
+					}
+				}
+				response = modelManagementRequest(t, CreateVendorMeta, "POST", "/api/vendors/", gin.H{"name": " 阿里巴巴 "}, &duplicate)
+				assert.Equal(t, http.StatusBadRequest, response.Code)
+				assert.Equal(t, supplier.Id, duplicate.Data.ID)
+				legacy := model.Vendor{Name: "阿里巴巴", Status: 1}
+				require.NoError(t, db.Create(&legacy).Error)
+				legacy.Description = "No rename"
+				assert.NoError(t, legacy.Update())
+				assert.Equal(t, supplier.Id, model.AutomaticVendor("qwen", map[int]*model.Vendor{legacy.Id: &legacy, supplier.Id: &supplier}).Id)
+				old := model.Model{ModelName: "legacy-unassigned-vendor"}
+				require.NoError(t, db.Create(&old).Error)
+				require.NoError(t, db.Model(&old).Update("vendor_id", nil).Error)
+				modelManagementRequest(t, SearchModelsMeta, "GET", "/api/models/search?keyword=legacy-unassigned-vendor&vendor_mode=none", nil, &listing)
+				assert.Len(t, listing.Data.Items, 1)
+			})
+			t.Run("sync_preserves_inherited_and_omitted_vendors", func(t *testing.T) {
+				v := model.Vendor{Name: "Family supplier"}
+				require.NoError(t, v.Insert())
+				rule := model.Model{ModelName: "sync-series-", NameRule: model.NameRulePrefix, Status: 1, VendorID: v.Id}
+				require.NoError(t, rule.Insert())
+				existing := model.Model{ModelName: "gpt-sync-existing", Status: 1, SyncOfficial: 1, VendorAuto: new(true)}
+				require.NoError(t, existing.Insert())
+				const child = "sync-series-gpt"
+				var explicit atomic.Bool
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if strings.HasSuffix(r.URL.Path, "vendors.json") {
+						_, _ = w.Write([]byte("[]"))
+						return
+					}
+					entry := gin.H{"model_name": existing.ModelName, "status": 1}
+					if explicit.Load() {
+						entry["vendor_name"] = ""
+					}
+					encoded, err := common.Marshal([]gin.H{entry, {"model_name": child, "status": 1}})
+					assert.NoError(t, err)
+					_, _ = w.Write(encoded)
+				}))
+				defer upstream.Close()
+				t.Setenv("SYNC_UPSTREAM_BASE", upstream.URL)
+				t.Setenv("SYNC_HTTP_RETRY", "1")
+				preview := func() (string, map[string]metadataSyncCandidate) {
+					t.Helper()
+					var output struct {
+						Success bool
+						Data    struct {
+							Source     metadataSyncSource
+							Candidates []metadataSyncCandidate
+						}
+					}
+					r := modelManagementRequest(t, SyncUpstreamPreview, "GET", "/api/models/sync_upstream/preview", nil, &output)
+					require.True(t, output.Success, r.Body.String())
+					all := map[string]metadataSyncCandidate{}
+					for _, c := range output.Data.Candidates {
+						all[c.ModelName] = c
+					}
+					return output.Data.Source.Version, all
+				}
+				source, candidates := preview()
+				require.Equal(t, "unchanged", candidates[existing.ModelName].Kind)
+				importChild := func(version string, selection metadataSyncCandidate) int {
+					t.Helper()
+					body := gin.H{"source_version": version, "selections": []model.MetadataSyncSelection{{ModelName: child, RecordVersion: selection.RecordVersion, Create: true}}}
+					return modelManagementRequest(t, SyncUpstreamModels, "POST", "/api/models/sync_upstream", body, nil).Code
+				}
+				explicit.Store(true)
+				next, changed := preview()
+				require.NotEqual(t, source, next, "omitted vendor and explicit empty are not interchangeable")
+				require.Equal(t, "update", changed[existing.ModelName].Kind)
+				require.Equal(t, http.StatusConflict, importChild(source, candidates[child]))
+				rule.Description = "Changed after preview"
+				require.NoError(t, rule.Update())
+				require.Equal(t, http.StatusConflict, importChild(next, changed[child]))
+				// A legacy rule can point to an old display ID or a removed supplier.
+				// Neither may become a new persisted relationship during import.
+				for _, broken := range []int{-1012, 987654} {
+					require.NoError(t, db.Model(&rule).Update("vendor_id", broken).Error)
+					brokenSource, rows := preview()
+					assert.Equal(t, "invalid_inherited_vendor", rows[child].Kind)
+					assert.NotEqual(t, http.StatusOK, importChild(brokenSource, rows[child]))
+					var total int64
+					require.NoError(t, db.Model(&model.Model{}).Where("model_name = ?", child).Count(&total).Error)
+					require.Zero(t, total)
+				}
+				require.NoError(t, db.Model(&rule).Update("vendor_id", v.Id).Error)
+				next, changed = preview()
+				require.Equal(t, http.StatusOK, importChild(next, changed[child]))
+				var saved model.Model
+				require.NoError(t, db.Where("model_name = ?", child).First(&saved).Error)
+				assert.Equal(t, v.Id, saved.VendorID)
+				clearBody := gin.H{"source_version": next, "selections": []model.MetadataSyncSelection{{ModelName: existing.ModelName, RecordVersion: changed[existing.ModelName].RecordVersion, Fields: []string{"vendor"}}}}
+				require.Equal(t, http.StatusOK, modelManagementRequest(t, SyncUpstreamModels, "POST", "/api/models/sync_upstream", clearBody, nil).Code)
+				var cleared model.Model
+				require.NoError(t, db.First(&cleared, existing.Id).Error)
+				assert.False(t, cleared.UsesAutoVendor())
 			})
 		})
 	}

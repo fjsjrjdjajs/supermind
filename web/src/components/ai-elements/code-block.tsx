@@ -58,7 +58,8 @@ import {
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
-type CodeBlockProps = HTMLAttributes<HTMLDivElement> & {
+type CodeBlockProps = Omit<HTMLAttributes<HTMLDivElement>, 'title'> & {
+  bodyClassName?: string
   code: string
   collapsedLines?: number
   defaultCollapsed?: boolean
@@ -477,6 +478,7 @@ export const CodeBlockFrame = ({
 )
 
 export const CodeBlock = ({
+  bodyClassName,
   code,
   collapsedLines = 12,
   defaultCollapsed,
@@ -523,7 +525,7 @@ export const CodeBlock = ({
   return (
     <CodeBlockContext.Provider value={{ code, language: displayLanguage }}>
       <CodeBlockFrame
-        bodyClassName='p-0'
+        bodyClassName={bodyClassName ?? 'p-0'}
         bodyMaxHeight={bodyMaxHeight}
         bodyOverlay={
           <>

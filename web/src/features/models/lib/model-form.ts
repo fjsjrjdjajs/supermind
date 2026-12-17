@@ -18,7 +18,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { z } from 'zod'
 
 import type { Model } from '../types'
-import { parseModelTags as parseTagsFromUtils } from './model-utils'
+import {
+  modelVendorChoice,
+  parseModelTags as parseTagsFromUtils,
+} from './model-utils'
 
 // ============================================================================
 // Model Form Schema
@@ -51,10 +54,13 @@ export const modelFormSchema = z.object({
       'Tags must be 255 characters or fewer in total'
     )
     .default([]),
-  vendor_id: z.number(),
+  // Undefined means follow the inherited choice until the admin overrides it.
+  vendor: z
+    .union([z.literal('auto'), z.number().int().nonnegative()])
+    .optional(),
   endpoints: z.string().default(''),
   name_rule: z.number().min(0).max(3).default(0),
-  status: z.boolean().default(true),
+  status: z.boolean().optional(),
   sync_official: z.boolean().default(true),
   enable_groups: z.array(z.string()).default([]),
 })
@@ -66,10 +72,10 @@ export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
   description: '',
   icon: '',
   tags: [],
-  vendor_id: 0,
+  vendor: undefined,
   endpoints: '',
   name_rule: 0,
-  status: true,
+  status: undefined,
   sync_official: true,
   enable_groups: [],
 }
@@ -116,7 +122,7 @@ export function transformModelToFormDefaults(model: Model): ModelFormValues {
     description: model.description || '',
     icon: model.icon || '',
     tags: parseTagsFromUtils(model.tags),
-    vendor_id: model.vendor_id ?? 0,
+    vendor: modelVendorChoice(model),
     endpoints: model.endpoints || '',
     name_rule: model.name_rule || 0,
     status: model.status === 1,
@@ -137,10 +143,11 @@ export function transformFormDataToModelPayload(
     description: formData.description || '',
     icon: formData.icon || '',
     tags: formatTagsArray(formData.tags),
-    vendor_id: formData.vendor_id,
+    vendor_id: typeof formData.vendor === 'number' ? formData.vendor : 0,
+    vendor_auto: (formData.vendor ?? 'auto') === 'auto',
     endpoints: formData.endpoints || '',
     name_rule: formData.name_rule,
-    status: formData.status ? 1 : 0,
+    status: formData.status === false ? 0 : 1,
     sync_official: formData.sync_official ? 1 : 0,
     enable_groups: formData.enable_groups,
   }

@@ -104,7 +104,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
@@ -137,7 +136,6 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   getChannel,
   getChannelDefaultBaseURLs,
-  getGroups,
   getPrefillGroups,
   getTaskPluginOptions,
   refreshCodexCredential,
@@ -160,6 +158,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../../constants'
+import { useChannelGroupOptions } from '../../hooks/use-channel-group-options'
 import { useChannelKeyDisclosure } from '../../hooks/use-channel-key-disclosure'
 import {
   useChannelModelDiscovery,
@@ -591,17 +590,16 @@ export function ChannelMutateDrawer({
     refetch: refetchChannel,
   } = useQuery({
     queryKey: channelsQueryKeys.detail(channelId || 0),
-    queryFn: async () => requireServerSuccess(await getChannel(channelId || 0)),
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(await getChannel(channelId || 0, signal)),
     enabled: open && isEditing && Boolean(channelId),
     meta: { errorToast: false },
   })
 
-  // Fetch available groups
-  const { data: groupsData, isLoading: isLoadingGroups } = useQuery({
-    queryKey: ['groups'],
-    queryFn: async () => requireServerSuccess(await getGroups()),
-    enabled: open && !showProviderPicker,
-  })
+  const groupOptions = useChannelGroupOptions(
+    open && !showProviderPicker,
+    isEditing ? channelData?.data?.group : undefined
+  )
 
   // Fetch prefill model groups
   const { data: prefillGroupsData } = useQuery({
@@ -630,7 +628,6 @@ export function ChannelMutateDrawer({
   const multiKeyMode = formValues.multi_key_mode
   const multiKeyType = formValues.multi_key_type
   const keyMode = formValues.key_mode
-  const currentGroups = formValues.group
   const currentType = formValues.type
   const baseUrlPlaceholder = [CHANNEL_TYPE_VLLM, CHANNEL_TYPE_SGLANG].includes(
     currentType
@@ -779,16 +776,6 @@ export function ChannelMutateDrawer({
     () => prefillGroupsData?.data || [],
     [prefillGroupsData]
   )
-
-  // Transform groups to multi-select options
-  const groupOptions = useMemo(() => {
-    if (!groupsData?.data) return []
-    const allGroups = new Set([...groupsData.data, ...(currentGroups || [])])
-    return [...allGroups].map((group) => ({
-      value: group,
-      label: group,
-    }))
-  }, [groupsData, currentGroups])
 
   // Parse current models as array
   const currentModelsArray = useMemo(
@@ -3638,16 +3625,13 @@ export function ChannelMutateDrawer({
                     </FormDescription>
                   </div>
                   <FormControl>
-                    {isLoadingGroups ? (
-                      <Skeleton className='h-10 w-full' />
-                    ) : (
-                      <MultiSelect
-                        options={groupOptions}
-                        selected={field.value}
-                        onChange={field.onChange}
-                        placeholder={t(FIELD_PLACEHOLDERS.GROUP)}
-                      />
-                    )}
+                    <MultiSelect
+                      options={groupOptions}
+                      searchByLabel
+                      selected={field.value}
+                      onChange={field.onChange}
+                      placeholder={t(FIELD_PLACEHOLDERS.GROUP)}
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
@@ -4977,13 +4961,13 @@ export function ChannelMutateDrawer({
     'Configure the connection and models, then create the channel.'
   )
   if (showProviderPicker && providerTarget) {
-    description = `${t('Current:')} ${providerLabel}`
+    description = `${t('Connection type')}: ${providerLabel}`
   } else if (isEditing) {
     description = t(
       "Update channel configuration and click save when you're done."
     )
   } else if (showProviderPicker) {
-    description = t('Choose a provider or plugin to configure your channel.')
+    description = t('Choose a connection type or plugin for this channel.')
   }
 
   return (
@@ -5016,7 +5000,7 @@ export function ChannelMutateDrawer({
                       aria-label={
                         showProviderPicker
                           ? t('Back to configuration')
-                          : t('Change provider')
+                          : t('Change connection type')
                       }
                       aria-description={providerLabel}
                       title={providerLabel}
@@ -5060,7 +5044,7 @@ export function ChannelMutateDrawer({
                       {!showProviderPicker && (
                         <>
                           <span className='hidden shrink-0 sm:inline'>
-                            {t('Change provider')}
+                            {t('Change connection type')}
                           </span>
                           <CaretDownIcon
                             className='size-4'

@@ -211,7 +211,7 @@ function ResourceCell(props: ResourceCellProps) {
       ? Math.max(0, Math.min(100, props.value))
       : null
   const content = (
-    <div className='flex items-center gap-2'>
+    <div className='flex items-center justify-center-safe gap-2'>
       <RingProgress percent={percent} />
       <span className='text-2xs font-mono tabular-nums'>
         {formatPercent(props.value)}

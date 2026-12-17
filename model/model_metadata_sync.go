@@ -45,13 +45,14 @@ var ErrMetadataSyncConflict = errors.New("metadata changed; preview again before
 var MetadataSyncFields = []string{"description", "icon", "tags", "vendor", "endpoints", "name_rule", "status"}
 
 type MetadataValues struct {
-	Description string `json:"description"`
-	Icon        string `json:"icon"`
-	Tags        string `json:"tags"`
-	Vendor      string `json:"vendor"`
-	Endpoints   string `json:"endpoints"`
-	NameRule    int    `json:"name_rule"`
-	Status      int    `json:"status"`
+	VendorMissing bool   `json:"vendor_missing,omitempty"`
+	Description   string `json:"description"`
+	Icon          string `json:"icon"`
+	Tags          string `json:"tags"`
+	Vendor        string `json:"vendor"`
+	Endpoints     string `json:"endpoints"`
+	NameRule      int    `json:"name_rule"`
+	Status        int    `json:"status"`
 }
 
 type MetadataSyncSelection struct {
@@ -77,7 +78,7 @@ func MetadataRecordVersion(local *Model, localVendor, upstreamVendor *Vendor) st
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-func GetMetadataSyncState(db *gorm.DB) (map[string]*Model, map[string]*Vendor, error) {
+func GetMetadataSyncState(db *gorm.DB) (map[string]*Model, map[int]*Vendor, error) {
 	var models []*Model
 	var vendors []*Vendor
 	if err := db.Session(&gorm.Session{}).Order("id").Find(&models).Error; err != nil {
@@ -87,12 +88,12 @@ func GetMetadataSyncState(db *gorm.DB) (map[string]*Model, map[string]*Vendor, e
 		return nil, nil, err
 	}
 	modelMap := make(map[string]*Model, len(models))
-	vendorMap := make(map[string]*Vendor, len(vendors))
+	vendorMap := make(map[int]*Vendor, len(vendors))
 	for _, item := range models {
 		modelMap[item.ModelName] = item
 	}
 	for _, item := range vendors {
-		vendorMap[item.Name] = item
+		vendorMap[item.Id] = item
 	}
 	return modelMap, vendorMap, nil
 }
@@ -203,9 +204,15 @@ func ApplyMetadataSync(updates []MetadataSyncUpdate, upstreamVendors map[string]
 		if err != nil {
 			return err
 		}
-		vendorByID := make(map[int]*Vendor)
-		for _, vendor := range vendors {
-			vendorByID[vendor.Id] = vendor
+		var names []string
+		for _, update := range updates {
+			if update.Create && update.Values.NameRule == NameRuleExact {
+				names = append(names, update.ModelName)
+			}
+		}
+		inherited, err := InheritedModelRules(tx, names)
+		if err != nil {
+			return err
 		}
 		// Verify the entire selection before any write, including shared vendors.
 		for _, update := range updates {
@@ -213,12 +220,19 @@ func ApplyMetadataSync(updates []MetadataSyncUpdate, upstreamVendors map[string]
 			if local != nil && local.SyncOfficial == 0 {
 				return fmt.Errorf("metadata sync is disabled for %s", update.ModelName)
 			}
-			var localVendor *Vendor
-			if local != nil {
-				localVendor = vendorByID[local.VendorID]
+			source := local
+			if source == nil {
+				source = inherited[update.ModelName]
 			}
-			if MetadataRecordVersion(local, localVendor, FindMetadataVendor(vendors, update.Values.Vendor)) != update.RecordVersion {
+			var localVendor *Vendor
+			if source != nil {
+				localVendor = vendors[source.VendorID]
+			}
+			if MetadataRecordVersion(source, localVendor, FindMetadataVendor(vendors, update.Values.Vendor)) != update.RecordVersion {
 				return fmt.Errorf("%w: %s", ErrMetadataSyncConflict, update.ModelName)
+			}
+			if update.Create && update.Values.Vendor == "" && source != nil && source.VendorID != 0 && (source.VendorID < 0 || localVendor == nil) {
+				return errors.New("inherited vendor does not exist")
 			}
 			if update.Create && local != nil || !update.Create && local == nil {
 				return ErrMetadataSyncConflict
@@ -245,6 +259,19 @@ func ApplyMetadataSync(updates []MetadataSyncUpdate, upstreamVendors map[string]
 				case "status":
 					fields[field] = update.Values.Status
 				case "vendor":
+					if !update.Create && update.Values.VendorMissing {
+						continue
+					}
+					if update.Create && update.Values.Vendor == "" {
+						rule := inherited[update.ModelName]
+						fields["vendor_auto"] = rule == nil || rule.UsesAutoVendor()
+						fields["vendor_id"] = 0
+						if rule != nil {
+							fields["vendor_id"] = rule.VendorID
+						}
+						continue
+					}
+					fields["vendor_auto"] = false
 					vendorID := 0
 					name := update.Values.Vendor
 					if name != "" {
@@ -255,13 +282,13 @@ func ApplyMetadataSync(updates []MetadataSyncUpdate, upstreamVendors map[string]
 								return fmt.Errorf("upstream vendor not found: %s", name)
 							}
 							vendor = &Vendor{Name: name, Description: up.Description, Icon: up.Icon, Status: 1, CreatedTime: common.GetTimestamp(), UpdatedTime: common.GetTimestamp()}
-							if err := validateVendorMetadata(tx, vendor); err != nil {
+							if err := validateVendorMetadata(tx, vendor, ""); err != nil {
 								return err
 							}
 							if err := tx.Create(vendor).Error; err != nil {
 								return err
 							}
-							vendors[name] = vendor
+							vendors[vendor.Id] = vendor
 							result.CreatedVendors = append(result.CreatedVendors, name)
 						}
 						vendorID = vendor.Id

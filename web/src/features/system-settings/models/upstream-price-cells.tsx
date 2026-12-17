@@ -172,7 +172,7 @@ export function SyncSourcePriceCell(props: {
   return (
     <div
       className={cn(
-        'flex min-h-10 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1 -mx-2',
+        'flex min-h-10 w-fit max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1 text-start',
         context.selectedSources[model] === props.source && 'bg-brand-subtle'
       )}
     >
