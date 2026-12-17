@@ -65,6 +65,7 @@ interface ModelsFilterProps {
   currentFilters: DashboardFilters
   onFilterChange: (filters: DashboardFilters) => void
   onReset: () => void
+  maskUsername?: boolean
   titleKey?: string
   descriptionKey?: string
 }
@@ -303,7 +304,12 @@ export function ModelsFilter(props: ModelsFilterProps) {
                 <Input
                   id='username'
                   placeholder={t('Filter by username')}
-                  value={filters.username}
+                  disabled={props.maskUsername}
+                  value={
+                    props.maskUsername && filters.username
+                      ? '••••'
+                      : filters.username
+                  }
                   onChange={(e) => handleChange('username', e.target.value)}
                 />
               </div>

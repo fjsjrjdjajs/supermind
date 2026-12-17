@@ -30,10 +30,11 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
-import { getModels, searchModels, getVendors } from '../api'
+import { getModels, searchModels } from '../api'
 import { DEFAULT_PAGE_SIZE } from '../constants'
-import { modelsQueryKeys, vendorsQueryKeys } from '../lib'
+import { modelsQueryKeys } from '../lib'
 import type { ModelSquareState } from '../types'
+import { useVendorDirectory } from '../vendor-api'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useModelsColumns } from './models-columns'
 import { useModels } from './models-provider'
@@ -85,19 +86,10 @@ export function ModelsTable() {
     []
 
   // Fetch vendors for filter
-  const { data: vendorsData } = useQuery({
-    queryKey: vendorsQueryKeys.list(),
-    queryFn: async () =>
-      requireServerSuccess(await getVendors({ page_size: 1000 })),
-  })
-
-  const vendors = useMemo(
-    () => vendorsData?.data?.items || [],
-    [vendorsData?.data?.items]
-  )
+  const { data: vendors } = useVendorDirectory()
 
   const vendorOptions = useMemo(() => {
-    return vendors.map((v) => ({
+    return (vendors ?? []).map((v) => ({
       label: v.name,
       value: String(v.id),
     }))

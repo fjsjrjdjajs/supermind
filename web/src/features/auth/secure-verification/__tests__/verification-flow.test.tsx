@@ -158,9 +158,9 @@ it('signs a pending login in with 2FA without using authenticated verification e
   const user = userEvent.setup()
   render(<LoginHarness onResult={result} />)
   await user.click(screen.getByRole('button', { name: 'Continue sign-in' }))
-  expect(
-    await screen.findByRole('tab', { name: 'Authenticator code' })
-  ).toHaveAttribute('aria-selected', 'true')
+  await screen.findByLabelText('Authenticator code or backup code')
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  expect(screen.queryByRole('tabpanel')).not.toBeInTheDocument()
   expect(result).not.toHaveBeenCalled()
   await user.type(
     screen.getByLabelText('Authenticator code or backup code'),
@@ -342,6 +342,43 @@ it('shows query errors and reloads requirements only when the user retries', asy
   await waitFor(() => expect(result).toHaveBeenCalledWith(null))
 })
 
+it('offers a choice only when multiple methods are listed and clears input on switch', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...passwordRequirements,
+        methods: [
+          { method: 'password', available: true },
+          { method: '2fa', available: true },
+          { method: 'oauth', available: false },
+        ],
+      },
+    },
+  })
+  const user = userEvent.setup()
+  render(<Harness onResult={vi.fn()} />)
+  await user.click(screen.getByText('Protected action'))
+  const password = await screen.findByRole('tab', { name: 'Password' })
+  expect(password).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('tab', { name: 'Linked account' })).toHaveAttribute(
+    'aria-disabled',
+    'true'
+  )
+  await user.type(
+    screen.getByLabelText('Password', { selector: 'input' }),
+    'draft'
+  )
+  await user.click(screen.getByRole('tab', { name: 'Authenticator code' }))
+  expect(
+    screen.getByLabelText('Authenticator code or backup code')
+  ).toHaveValue('')
+  await user.click(password)
+  expect(screen.getByLabelText('Password', { selector: 'input' })).toHaveValue(
+    ''
+  )
+})
+
 it('returns a proof only after successful verification and clears a rejected password', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: passwordRequirements },
@@ -366,6 +403,8 @@ it('returns a proof only after successful verification and clears a rejected pas
     await screen.findByLabelText('Password', { selector: 'input' }),
     'incorrect'
   )
+  expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  expect(screen.getByText('Password')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Verify' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Wrong password')
   expect(screen.getByLabelText('Password', { selector: 'input' })).toHaveValue(

@@ -203,14 +203,14 @@ function TaskMatrixTable(props: TaskMatrixTableProps) {
         <TableRow>
           {visibleEnumFields.map(([field, definition]) => (
             <TableHead key={field} scope='col'>
-              <span className='block max-w-64 break-words whitespace-normal'>
+              <span className='mx-auto block max-w-64 break-words whitespace-normal'>
                 {taskPriceLabel(definition.description, field, i18n.language)}
               </span>
             </TableHead>
           ))}
           {props.numberFields.map(([field, definition]) => (
             <TableHead key={field} scope='col' className='min-w-40'>
-              <div className='flex items-center justify-between gap-2'>
+              <div className='flex items-center justify-center gap-2'>
                 <div className='flex flex-col gap-0.5'>
                   <span className='max-w-64 break-words whitespace-normal'>
                     {taskPriceLabel(
@@ -238,7 +238,7 @@ function TaskMatrixTable(props: TaskMatrixTableProps) {
             </TableHead>
           ))}
           <TableHead scope='col' className='min-w-40'>
-            <div className='flex items-center justify-between gap-2'>
+            <div className='flex items-center justify-center gap-2'>
               <div className='flex flex-col gap-0.5'>
                 <span>{t('Additional charge')}</span>
                 <span className='text-muted-foreground max-w-48 text-xs font-normal whitespace-normal'>

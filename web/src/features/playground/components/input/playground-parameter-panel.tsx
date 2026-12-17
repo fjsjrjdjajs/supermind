@@ -29,6 +29,7 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -111,7 +112,9 @@ function PlaygroundParameterContent({
           <div
             className={cn(
               'grid gap-2 transition-opacity',
-              compact ? 'py-3 first:pt-1 last:pb-1' : 'content-start py-2',
+              compact
+                ? 'py-3 first:pt-1 last:pb-1'
+                : 'grid-rows-[1fr_auto] py-2',
               (!enabled || disabled) && 'opacity-55'
             )}
             key={control.key}
@@ -201,6 +204,9 @@ function PlaygroundParameterContent({
 export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
   const { t } = useTranslation()
   const isMobile = useIsMobile()
+  const hint = t(
+    'Only enabled parameters with a value are sent. Support varies by model.'
+  )
   const activeCount = PLAYGROUND_PARAMETER_CONTROLS.filter(
     (control) => props.parameterEnabled[control.key]
   ).length
@@ -236,6 +242,7 @@ export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
         >
           <SheetHeader>
             <SheetTitle>{t('Parameter settings')}</SheetTitle>
+            <SheetDescription className='text-xs'>{hint}</SheetDescription>
           </SheetHeader>
           <PlaygroundParameterContent {...props} compact />
         </SheetContent>
@@ -260,9 +267,7 @@ export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
       >
         <div className='flex flex-col gap-1 px-1'>
           <div className='text-sm font-semibold'>{t('Parameter settings')}</div>
-          <div className='text-muted-foreground text-xs leading-4'>
-            {t('Only enabled parameters are sent with the request.')}
-          </div>
+          <div className='text-muted-foreground text-xs leading-4'>{hint}</div>
         </div>
         <PlaygroundParameterContent {...props} />
       </PopoverContent>

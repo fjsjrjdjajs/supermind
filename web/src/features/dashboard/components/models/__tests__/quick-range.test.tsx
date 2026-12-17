@@ -20,6 +20,9 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
+
 import {
   DEFAULT_DASHBOARD_CHART_PREFERENCES,
   EMPTY_DASHBOARD_FILTERS,
@@ -46,6 +49,7 @@ beforeAll(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  useAuthStore.getState().auth.setUser(null)
 })
 
 afterAll(() => {
@@ -98,4 +102,28 @@ it('counts the 30-day quick range by week and keeps it selected on reopen', asyn
   expect(
     screen.getByRole('button', { name: '30 days', pressed: true })
   ).toBeVisible()
+})
+
+it('keeps the active username private while applying a new time range', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'admin', role: ROLE.ADMIN })
+  const user = userEvent.setup()
+  const apply = vi.fn()
+  render(
+    <ModelsFilter
+      maskUsername
+      preferences={DEFAULT_DASHBOARD_CHART_PREFERENCES}
+      currentFilters={{ ...EMPTY_DASHBOARD_FILTERS, username: 'test-user' }}
+      onFilterChange={apply}
+      onReset={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  expect(screen.queryByDisplayValue('test-user')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: '30 days' }))
+  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  expect(apply).toHaveBeenCalledWith(
+    expect.objectContaining({ username: 'test-user' })
+  )
 })

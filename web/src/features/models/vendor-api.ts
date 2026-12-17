@@ -15,14 +15,41 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { QueryClient } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { t } from 'i18next'
 
 import { api } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
+import { getVendors } from './api'
+import { vendorsQueryKeys } from './lib/query-keys'
 import type { Model, Vendor } from './types'
+
+// Model filters and selectors search locally. The server caps each page at
+// 100 vendors, so a single large request can miss an existing assignment.
+export function useVendorDirectory(enabled = true) {
+  return useQuery({
+    queryKey: vendorsQueryKeys.list(),
+    enabled,
+    meta: { redirectOn500: false },
+    queryFn: async () => {
+      const vendors: Vendor[] = []
+      let pages = 1
+      for (let p = 1; p <= pages; p++) {
+        const response = await getVendors({ p, page_size: 100 })
+        if (!response.success || !response.data) {
+          throw createServerError(response, t('Failed to load vendors'))
+        }
+        const { items, total, page_size } = response.data
+        if (!items.length) break
+        vendors.push(...items)
+        if (p === 1 && page_size > 0) pages = Math.ceil(total / page_size)
+      }
+      return vendors
+    },
+  })
+}
 
 export type VendorOperation = {
   action: 'assign' | 'merge' | 'delete'

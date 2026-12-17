@@ -296,14 +296,19 @@ describe('buildChatCompletionPayload', () => {
     expect(payload.web_search_options).toEqual({})
   })
 
-  test('omits web search when disabled', () => {
+  test('omits web search and all six parameter overrides by default', () => {
     const payload = buildChatCompletionPayload(
       [createUserMessage('Hi')],
-      DEFAULT_CONFIG,
+      { ...DEFAULT_CONFIG, seed: 0 },
       DEFAULT_PARAMETER_ENABLED
     )
 
-    expect(payload).not.toHaveProperty('web_search_options')
+    expect(payload).toStrictEqual({
+      model: DEFAULT_CONFIG.model,
+      group: DEFAULT_CONFIG.group,
+      stream: DEFAULT_CONFIG.stream,
+      messages: [{ role: 'user', content: 'Hi' }],
+    })
   })
 
   test('never asks the upstream for a limit of 0 tokens', () => {

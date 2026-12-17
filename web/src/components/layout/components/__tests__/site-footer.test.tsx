@@ -49,4 +49,7 @@ test('renders the sanitized footer and the docs link', () => {
   const link = screen.getByRole('link', { name: 'Docs' })
   expect(link).toHaveAttribute('href', 'https://docs.example.com')
   expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(link).toHaveClass('text-signal', 'focus-ring')
+  expect(link).not.toHaveClass('lowercase')
 })

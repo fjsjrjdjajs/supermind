@@ -106,6 +106,89 @@ const topLimitRows: FlowQuotaDataItem[] = [
 ]
 
 describe('dashboard flow data', () => {
+  test('distinguishes missing key IDs from named and deleted keys in the graph and filters', () => {
+    const result = buildDashboardFlowData(
+      [
+        rows[0],
+        { ...rows[1], token_id: 0, token_name: '' },
+        { ...rows[2], token_name: '' },
+      ],
+      'quota',
+      {
+        role: 'user',
+        missingLabels: { token: 'API-ключ не указан' },
+        deletedTokenLabel: (id) => `Deleted (${id})`,
+      }
+    )
+
+    for (const options of [result.flow.nodes, result.filterOptions.nodes]) {
+      expect(
+        options
+          .filter((node) => node.kind === 'token')
+          .map((node) => node.label)
+          .sort()
+      ).toEqual(['Deleted (22)', 'primary', 'API-ключ не указан'].sort())
+    }
+    expect(result.summary.quota).toBe(220)
+  })
+
+  test('translating a missing key does not change which tied key survives a top limit', () => {
+    const tied = [
+      { ...rows[0], token_name: 'API key team' },
+      { ...rows[0], token_id: 0, token_name: '' },
+    ]
+    const topKey = (label: string) =>
+      buildDashboardFlowData(tied, 'requests', {
+        role: 'user',
+        missingLabels: { token: label },
+        topNodeLimit: 1,
+        overflowMode: 'hide',
+      }).flow.nodes.find((node) => node.kind === 'token')?.id
+
+    const key = topKey('API key not recorded')
+    expect(key).toBeDefined()
+    expect(key).toBe(topKey('API-ключ не указан'))
+  })
+
+  test('keeps literal names separate from missing values, numeric IDs and aggregate labels', () => {
+    const data = [
+      {
+        node_name: 'default-node',
+        token_id: 7,
+        use_group: '__other__',
+        quota: 4,
+      },
+      { token_name: '7', use_group: 'unknown', quota: 2 },
+      { quota: 1 },
+    ]
+    const { flow } = buildDashboardFlowData(data, 'quota', { role: 'root' })
+    for (const [kind, count] of [
+      ['group', 3],
+      ['node', 2],
+      ['token', 3],
+    ] as const) {
+      expect(flow.nodes.filter((node) => node.kind === kind)).toHaveLength(
+        count
+      )
+    }
+
+    const masked = buildDashboardFlowData(data, 'quota', {
+      role: 'root',
+      topNodeLimit: 1,
+      overflowMode: 'aggregate',
+      maskSensitive: true,
+    }).flow
+    expect(
+      masked.nodes
+        .filter((node) => node.kind === 'group')
+        .map((node) => node.label)
+        .sort()
+    ).toEqual(['Other groups', '••••'])
+    expect(
+      masked.links.flatMap((link) => [link.sourceLabel, link.targetLabel])
+    ).not.toContain('__other__')
+  })
+
   test('builds normal user token-group-model flow', () => {
     const result = buildDashboardFlowData(rows.slice(0, 2), 'quota', {
       role: 'user',

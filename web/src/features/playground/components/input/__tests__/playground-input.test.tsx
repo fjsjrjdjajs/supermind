@@ -54,7 +54,7 @@ it('keeps attached images when submitted without text', async () => {
   expect(onSubmit).not.toHaveBeenCalled()
 })
 
-it('names the parameters button with the enabled count it shows', () => {
+it('shows the enabled count and aligns paired controls under their descriptions', async () => {
   render(
     <PlaygroundInput
       config={DEFAULT_CONFIG}
@@ -71,13 +71,15 @@ it('names the parameters button with the enabled count it shows', () => {
     />
   )
 
-  const enabled = Object.values(DEFAULT_PARAMETER_ENABLED).filter(Boolean)
   // Speech input users say what they see: the accessible name must contain the visible count.
-  expect(
-    screen.getByRole('button', {
-      name: `Parameters, ${enabled.length} enabled`,
-    })
-  ).toHaveTextContent(String(enabled.length))
+  const trigger = screen.getByRole('button', { name: 'Parameters, 0 enabled' })
+  expect(trigger).toHaveTextContent('0')
+  const user = userEvent.setup()
+  await user.click(trigger)
+  const seed = await screen.findByRole('switch', { name: 'Enable Seed' })
+  expect(screen.getAllByRole('switch', { checked: false })).toHaveLength(6)
+  expect(seed.closest('.grid')).toHaveClass('grid-rows-[1fr_auto]')
+  expect(screen.getByText(/Support varies by model/)).toBeVisible()
 })
 
 it('is one field: the shared field focus treatment, and a solid footer under the text', () => {

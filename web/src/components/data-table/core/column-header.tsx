@@ -51,14 +51,14 @@ export function DataTableColumnHeader<TData, TValue>({
   }
 
   return (
-    <div className={cn('flex items-center space-x-2', className)}>
+    <div className={cn('flex items-center justify-center', className)}>
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
             <Button
               variant='ghost'
               size='sm'
-              className='data-popup-open:bg-accent -ms-1 h-auto min-h-7 shrink gap-1 px-1 py-1 text-start whitespace-normal'
+              className='data-popup-open:bg-accent -mx-0.5 h-auto min-h-7 shrink gap-1 px-1 py-1 text-center whitespace-normal'
             />
           }
         >

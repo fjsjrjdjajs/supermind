@@ -96,7 +96,7 @@ import { FlowNodeFilterControl } from './flow-node-filter'
 
 interface FlowChartsProps {
   filters?: DashboardFilters
-  // When false, sensitive node labels are masked in the rendered Sankey.
+  // Hide identifying labels in the chart and its filters together.
   sensitiveVisible?: boolean
 }
 
@@ -137,8 +137,9 @@ const FLOW_STAGE_META: Record<
     descKey: 'The deployment node that handled the requests',
   },
   token: {
-    labelKey: 'Token',
-    descKey: 'The API key used for the requests',
+    labelKey: 'API key',
+    descKey:
+      'The API key used for requests. Chat messages have no saved key ID.',
   },
   group: {
     labelKey: 'Group',
@@ -166,7 +167,7 @@ const FLOW_STAGE_LABEL_KEYS: Record<FlowNodeKind, string> = {
 const FLOW_OTHER_NODE_LABEL_KEYS: Record<FlowNodeKind, string> = {
   user: 'Other users',
   node: 'Other nodes',
-  token: 'Other tokens',
+  token: 'Other API keys',
   group: 'Other groups',
   model: 'Other models',
   channel: 'Other channels',
@@ -364,6 +365,14 @@ export function FlowCharts(props: FlowChartsProps) {
         topNodeLimit,
         overflowMode,
         maskSensitive,
+        missingLabels: {
+          token: t('API key not recorded'),
+          user: t('Unknown user'),
+          model: t('Unknown model'),
+          channel: t('Unknown channel'),
+          group: t('Unknown group'),
+          node: t('Unknown node'),
+        },
         deletedTokenLabel: (tokenId) => t('Deleted ({{id}})', { id: tokenId }),
         otherNodeLabel: (kind) => t(FLOW_OTHER_NODE_LABEL_KEYS[kind]),
         colorPalette: flowPalette,
@@ -650,6 +659,8 @@ export function FlowCharts(props: FlowChartsProps) {
           </div>
 
           <FlowNodeFilterControl
+            key={maskSensitive ? 'masked' : 'visible'}
+            maskSensitive={maskSensitive}
             stages={nodeFilterStages}
             stageLabels={FLOW_STAGE_LABEL_KEYS}
             metricLabel={metricLabel}
@@ -666,6 +677,8 @@ export function FlowCharts(props: FlowChartsProps) {
           {isAdmin && (
             <div className='flex min-w-0 flex-col gap-2 sm:flex-row xl:w-[min(24rem,34vw)]'>
               <MultiSelect
+                key={maskSensitive ? 'masked' : 'visible'}
+                disabled={maskSensitive}
                 options={userFilterOptions}
                 selected={selectedUsers}
                 onChange={setSelectedUsers}
@@ -727,7 +740,14 @@ export function FlowCharts(props: FlowChartsProps) {
                             pressed={visible}
                             onPressedChange={() => toggleStage(stage)}
                             aria-label={t(meta.labelKey)}
-                            className={cn('shrink-0', !visible && 'opacity-50')}
+                            aria-disabled={
+                              visible &&
+                              visibleStages.length <= MIN_VISIBLE_STAGES
+                            }
+                            className={cn(
+                              'shrink-0',
+                              !visible && 'text-muted-foreground'
+                            )}
                           />
                         }
                       >
