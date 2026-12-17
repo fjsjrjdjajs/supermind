@@ -50,7 +50,7 @@ func DecideRelayRetry(c *gin.Context, err *types.SuperMindError, retryTimes int)
 	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
 	}
-	if operation_setting.ShouldRetryByStatusCode(code) {
+	if operation_setting.MatchesStatusCodeRanges(RequestPolicy(c).RetryCodes, code) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
 	}
 	return PolicyDecision{Action: "stop", Reason: "status_not_retryable", Source: "global"}

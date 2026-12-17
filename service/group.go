@@ -55,25 +55,17 @@ func IsUserSelectableGroup(userGroup, groupName string) bool {
 
 // GetUserAutoGroup returns the automatic groups available to the user's group.
 func GetUserAutoGroup(userGroup string) []string {
-	autoGroups := make([]string, 0)
-	seen := make(map[string]struct{})
-	for _, group := range setting.GetAutoGroups() {
-		if !IsUserSelectableGroup(userGroup, group) {
-			continue
-		}
-		if _, ok := seen[group]; ok {
-			continue
-		}
-		seen[group] = struct{}{}
-		autoGroups = append(autoGroups, group)
-	}
-	return autoGroups
+	groups := setting.GetAutoGroups()
+	return filterUserAutoGroups(userGroup, groups, len(groups))
 }
 
 // FilterUserTokenAutoGroups applies current permissions before the current
 // per-token limit. It intentionally does not fall back to the global Auto list.
 func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
-	maxCount := setting.GetMaxTokenAutoGroups()
+	return filterUserAutoGroups(userGroup, groups, setting.GetMaxTokenAutoGroups())
+}
+
+func filterUserAutoGroups(userGroup string, groups []string, maxCount int) []string {
 	filtered := make([]string, 0, min(len(groups), maxCount))
 	seen := make(map[string]struct{})
 	for _, group := range groups {
@@ -98,7 +90,9 @@ func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
 func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
 	if !ok {
-		return GetUserAutoGroup(userGroup)
+		// Retries index the inherited order, but must recheck permissions.
+		groups := RequestPolicy(c).autoGroups
+		return filterUserAutoGroups(userGroup, groups, len(groups))
 	}
 	groups, ok := value.([]string)
 	if !ok {

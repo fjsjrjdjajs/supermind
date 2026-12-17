@@ -82,17 +82,22 @@ type ChannelAffinityCacheStats struct {
 	CacheAlgo     string         `json:"cache_algo"`
 }
 
+func channelAffinityCacheLimits() (capacity, defaultTTLSeconds int) {
+	setting := model.CurrentChannelRoutingPolicy().Affinity
+	capacity = setting.MaxEntries
+	if capacity <= 0 {
+		capacity = 100_000
+	}
+	defaultTTLSeconds = setting.DefaultTTLSeconds
+	if defaultTTLSeconds <= 0 {
+		defaultTTLSeconds = 3600
+	}
+	return capacity, defaultTTLSeconds
+}
+
 func getChannelAffinityCache() *cachex.HybridCache[int] {
 	channelAffinityCacheOnce.Do(func() {
-		setting := operation_setting.GetChannelAffinitySetting()
-		capacity := setting.MaxEntries
-		if capacity <= 0 {
-			capacity = 100_000
-		}
-		defaultTTLSeconds := setting.DefaultTTLSeconds
-		if defaultTTLSeconds <= 0 {
-			defaultTTLSeconds = 3600
-		}
+		capacity, defaultTTLSeconds := channelAffinityCacheLimits()
 
 		channelAffinityCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
 			Namespace: cachex.Namespace(channelAffinityCacheNamespace),
@@ -113,15 +118,7 @@ func getChannelAffinityCache() *cachex.HybridCache[int] {
 }
 
 func GetChannelAffinityCacheStats() ChannelAffinityCacheStats {
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return ChannelAffinityCacheStats{
-			Enabled:    false,
-			Total:      0,
-			Unknown:    0,
-			ByRuleName: map[string]int{},
-		}
-	}
+	setting := model.CurrentChannelRoutingPolicy().Affinity
 
 	cache := getChannelAffinityCache()
 	mainCap, _ := cache.Capacity()
@@ -220,10 +217,7 @@ func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
 		return 0, common.NewMessage("rule_name cannot be empty")
 	}
 
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return 0, common.NewMessage("Channel affinity settings are not initialized")
-	}
+	setting := model.CurrentChannelRoutingPolicy().Affinity
 
 	var matchedRule *operation_setting.ChannelAffinityRule
 	for i := range setting.Rules {
@@ -546,17 +540,20 @@ func ApplyChannelAffinityOverrideTemplate(c *gin.Context, paramOverride map[stri
 }
 
 func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup string) (int, bool) {
-	setting := operation_setting.GetChannelAffinitySetting()
+	if c == nil {
+		return 0, false
+	}
 	state := RequestPolicy(c)
-	if setting == nil || !setting.Enabled {
+	setting := &state.Affinity
+	if !setting.Enabled {
 		return 0, false
 	}
 	path := ""
-	if c != nil && c.Request != nil && c.Request.URL != nil {
+	if c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path
 	}
 	userAgent := ""
-	if c != nil && c.Request != nil {
+	if c.Request != nil {
 		userAgent = c.Request.UserAgent()
 	}
 
@@ -670,14 +667,6 @@ func ClearCurrentChannelAffinityCache(c *gin.Context) bool {
 	return false
 }
 
-func ShouldKeepChannelAffinityOnChannelDisabled() bool {
-	setting := operation_setting.GetChannelAffinitySetting()
-	if setting == nil {
-		return false
-	}
-	return setting.KeepOnChannelDisabled
-}
-
 func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int) {
 	if c == nil || channelID <= 0 {
 		return
@@ -725,17 +714,15 @@ func AppendChannelAffinityAdminInfo(c *gin.Context, other *model.LogOther) {
 }
 
 func RecordChannelAffinity(c *gin.Context, channelID int) {
-	if channelID <= 0 {
+	if c == nil || channelID <= 0 {
 		return
 	}
-	setting := operation_setting.GetChannelAffinitySetting()
-	if RequestPolicy(c).SessionMode == "off" {
+	state := RequestPolicy(c)
+	setting := &state.Affinity
+	if state.SessionMode == "off" || !setting.Enabled {
 		return
 	}
-	if setting == nil || !setting.Enabled {
-		return
-	}
-	if setting.SwitchOnSuccess && c != nil {
+	if setting.SwitchOnSuccess {
 		if successChannelID := c.GetInt("channel_id"); successChannelID > 0 {
 			channelID = successChannelID
 		}
@@ -982,17 +969,7 @@ func usageTotalTokens(usage *dto.Usage) int {
 
 func getChannelAffinityUsageCacheStatsCache() *cachex.HybridCache[ChannelAffinityUsageCacheCounters] {
 	channelAffinityUsageCacheStatsOnce.Do(func() {
-		setting := operation_setting.GetChannelAffinitySetting()
-		capacity := 100_000
-		defaultTTLSeconds := 3600
-		if setting != nil {
-			if setting.MaxEntries > 0 {
-				capacity = setting.MaxEntries
-			}
-			if setting.DefaultTTLSeconds > 0 {
-				defaultTTLSeconds = setting.DefaultTTLSeconds
-			}
-		}
+		capacity, defaultTTLSeconds := channelAffinityCacheLimits()
 
 		channelAffinityUsageCacheStatsCache = cachex.NewHybridCache[ChannelAffinityUsageCacheCounters](cachex.HybridCacheConfig[ChannelAffinityUsageCacheCounters]{
 			Namespace: cachex.Namespace(channelAffinityUsageCacheStatsNamespace),

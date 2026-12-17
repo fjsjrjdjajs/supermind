@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -24,7 +25,6 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 
 	originalDB := model.DB
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
-	originalRetryTimes := common.RetryTimes
 	originalAutoGroups := setting.AutoGroups2JsonString()
 	originalUsableGroups := setting.UserUsableGroups2JSONString()
 	originalGroupRatios := ratio_setting.GroupRatio2JSONString()
@@ -36,7 +36,6 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	model.DB = db
 	common.MemoryCacheEnabled = true
-	common.RetryTimes = 0
 
 	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`[]`))
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP"}`))
@@ -46,7 +45,6 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 	t.Cleanup(func() {
 		model.DB = originalDB
 		common.MemoryCacheEnabled = originalMemoryCacheEnabled
-		common.RetryTimes = originalRetryTimes
 		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
 		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsableGroups))
 		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalGroupRatios))
@@ -99,6 +97,7 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	RequestPolicy(ctx).RetryTimes = 0
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
 	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
@@ -127,6 +126,72 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, 2102, second.Id)
 	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+}
+
+func TestAutoGroupRetryBudgetDuringOptionReload(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}))
+	const modelName = "retry-reload"
+	createChannelSelectAutoGroupsChannel(t, db, 2101, "vip", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2102, "default", modelName)
+	model.InitChannelCache()
+
+	previousOptions := common.OptionMap
+	previous := model.CurrentRequestPolicy()
+	common.OptionMap = maps.Clone(previous.Options)
+	option := model.Option{Key: "RetryTimes", Value: "1"}
+	groups := model.Option{Key: "AutoGroups", Value: `["vip","default"]`}
+	t.Cleanup(func() {
+		option.Value = previous.Options[option.Key]
+		assert.NoError(t, db.Save(&option).Error)
+		assert.NoError(t, model.LoadOptionsFromDatabase())
+		common.OptionMap = previousOptions
+	})
+	require.NoError(t, db.Create(&[]model.Option{option, groups}).Error)
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	newRequest := func() *RetryParam {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
+		return &RetryParam{Ctx: ctx, TokenGroup: "auto", ModelName: modelName}
+	}
+
+	inFlight := newRequest()
+	reloaded := make(chan error)
+	go func() { reloaded <- model.LoadOptionsFromDatabase() }()
+	_, group, err := CacheGetRandomSatisfiedChannel(inFlight)
+	require.NoError(t, <-reloaded)
+	require.NoError(t, err)
+	require.Equal(t, "vip", group)
+	inFlight.IncreaseRetry()
+
+	// Change the inherited order while an earlier request is retrying.
+	groups.Value = `["default","vip"]`
+	require.NoError(t, db.Save(&groups).Error)
+	option.Value = "2"
+	require.NoError(t, db.Save(&option).Error)
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	explicit := newRequest()
+	common.SetContextKey(explicit.Ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	for _, tc := range []struct {
+		request *RetryParam
+		groups  []string
+	}{
+		{inFlight, []string{"vip", "default"}},
+		{newRequest(), []string{"default", "default", "default", "vip"}},
+		{explicit, []string{"vip", "vip", "vip", "default"}},
+	} {
+		for _, want := range tc.groups {
+			_, group, err := CacheGetRandomSatisfiedChannel(tc.request)
+			require.NoError(t, err)
+			assert.Equal(t, want, group)
+			tc.request.IncreaseRetry()
+		}
+	}
+
+	// Only the order is pinned. Revoked groups immediately stop being eligible.
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+	assert.Equal(t, []string{"default"}, GetRequestAutoGroups(inFlight.Ctx, "default"))
 }
 
 // A channel pinned by the task a request continues must offer the model in the

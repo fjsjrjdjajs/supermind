@@ -60,7 +60,7 @@ func TestShouldRetryRelayErrorHonorsChannelPinOnChannelError(t *testing.T) {
 func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 	previousDB, previousType := model.DB, common.MainDatabaseType()
 	previousCache, previousRedis := common.MemoryCacheEnabled, common.RedisEnabled
-	previousAutoDisable, previousErrorLog := common.AutomaticDisableChannelEnabled, constant.ErrorLogEnabled
+	previousErrorLog := constant.ErrorLogEnabled
 	previousNotifyLimit := constant.NotifyLimitCount
 	previousClient, previousWorker := httpClient, system_setting.WorkerUrl
 	fetch := system_setting.GetFetchSetting()
@@ -69,7 +69,7 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 		model.DB = previousDB
 		common.SetMainDatabaseType(previousType)
 		common.MemoryCacheEnabled, common.RedisEnabled = previousCache, previousRedis
-		common.AutomaticDisableChannelEnabled, constant.ErrorLogEnabled = previousAutoDisable, previousErrorLog
+		constant.ErrorLogEnabled = previousErrorLog
 		constant.NotifyLimitCount = previousNotifyLimit
 		httpClient, system_setting.WorkerUrl = previousClient, previousWorker
 		*fetch = previousFetch
@@ -84,7 +84,7 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 	model.DB = database
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	common.MemoryCacheEnabled, common.RedisEnabled = false, false
-	common.AutomaticDisableChannelEnabled, constant.ErrorLogEnabled = true, false
+	constant.ErrorLogEnabled = false
 	constant.NotifyLimitCount = 10
 	channel := &model.Channel{Name: "relay-review", Key: "fixture-key", Type: 1, Status: common.ChannelStatusEnabled, Group: "default", Models: "test-model"}
 	require.NoError(t, channel.Insert())
@@ -105,6 +105,7 @@ func TestProcessChannelErrorMasksDisableReasonAndNotification(t *testing.T) {
 	notifyLimitStore.Delete(notifyKey)
 	t.Cleanup(func() { notifyLimitStore.Delete(notifyKey) })
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	RequestPolicy(c).AutoDisable = true
 	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://private.example.com")
 	apiErr := types.NewErrorWithStatusCode(errors.New("upstream https://private.example.com/path?token=review-token api_key:review-secret"), types.ErrorCodeChannelNoAvailableKey, http.StatusUnauthorized)
 	ProcessChannelError(c, types.ChannelError{ChannelId: channel.Id, ChannelName: channel.Name, AutoBan: true}, apiErr, nil)
@@ -195,6 +196,46 @@ func TestUpstreamAddressesMaskOnlyConfiguredAddresses(t *testing.T) {
 	}
 }
 
+func TestRelayErrorPolicyDuringOptionReload(t *testing.T) {
+	useNodeSync(t)
+	useRequestPolicyOptions(t, map[string]string{
+		"AutomaticRetryStatusCodes":      "429",
+		"AutomaticDisableChannelEnabled": "true",
+		"AutomaticDisableStatusCodes":    "401",
+		"AutomaticDisableKeywords":       "  RevokeD  \n\n",
+	})
+	busy := types.NewOpenAIError(errors.New("busy"), types.ErrorCodeBadResponseStatusCode, http.StatusTooManyRequests)
+	unauthorized := types.NewOpenAIError(errors.New("unauthorized"), types.ErrorCodeBadResponseStatusCode, http.StatusUnauthorized)
+	revoked := types.NewOpenAIError(errors.New("key revoked"), types.ErrorCodeBadResponseStatusCode, http.StatusForbidden)
+	first, _ := gin.CreateTestContext(httptest.NewRecorder())
+	reloaded := make(chan error)
+	go func() { reloaded <- model.LoadOptionsFromDatabase() }()
+	retry := ShouldRetryRelayError(first, busy, 1)
+	disableByStatus := ShouldDisableChannel(first, unauthorized)
+	disableByKeyword := ShouldDisableChannel(first, revoked)
+	require.NoError(t, <-reloaded)
+	assert.True(t, retry)
+	assert.True(t, disableByStatus)
+	assert.True(t, disableByKeyword)
+	assert.False(t, ShouldDisableChannel(first, busy))
+	assert.True(t, ShouldDisableChannel(nil, revoked), "requests supermind made itself carry no client input")
+
+	require.NoError(t, model.UpdateRequestPolicyOptions(map[string]string{
+		"AutomaticRetryStatusCodes":      "503",
+		"AutomaticDisableChannelEnabled": "false",
+		"AutomaticDisableStatusCodes":    "",
+		"AutomaticDisableKeywords":       "",
+	}))
+	second, _ := gin.CreateTestContext(httptest.NewRecorder())
+	assert.True(t, ShouldRetryRelayError(first, busy, 1))
+	assert.True(t, ShouldDisableChannel(first, unauthorized))
+	assert.True(t, ShouldDisableChannel(first, revoked))
+	assert.False(t, ShouldRetryRelayError(second, busy, 1))
+	assert.False(t, ShouldDisableChannel(second, unauthorized))
+	assert.False(t, ShouldDisableChannel(second, revoked))
+	assert.False(t, ShouldDisableChannel(nil, revoked))
+}
+
 func TestDecideRelayRetryReasons(t *testing.T) {
 	upstream := func(status int) *types.SuperMindError {
 		return types.NewOpenAIError(errors.New("upstream"), types.ErrorCodeBadResponseStatusCode, status)
@@ -235,14 +276,12 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 }
 
 func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
-	previousAutoDisable := common.AutomaticDisableChannelEnabled
-	common.AutomaticDisableChannelEnabled = true
-	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	c.Set("auto_ban", true)
 	c.Set("channel_id", 7)
 	state := RequestPolicy(c)
+	state.AutoDisable = true
 	state.BeginAttempt(&model.Channel{Id: 7}, "default")
 	apiErr := types.NewOpenAIError(errors.New("invalid credential"), types.ErrorCodeBadResponseStatusCode, http.StatusUnauthorized)
 	RecordPolicyFailure(c, 7, apiErr, DecideRelayRetry(c, apiErr, 0))
@@ -287,9 +326,6 @@ func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 // never disable it, even when their text matches a disable keyword, while
 // upstream credential failures and channel errors still do.
 func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
-	previousAutoDisable := common.AutomaticDisableChannelEnabled
-	common.AutomaticDisableChannelEnabled = true
-	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
 	upstreamKeyErr := types.WithOpenAIError(types.OpenAIError{Message: "Incorrect API key provided", Type: "invalid_request_error", Code: "invalid_api_key"}, http.StatusUnauthorized)
 	for _, tc := range []struct {
 		name        string
@@ -310,6 +346,7 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			RequestPolicy(c).AutoDisable = true
 			assert.Equal(t, tc.source, RelayErrorSource(tc.err))
 			assert.Equal(t, tc.wantDisable, ShouldDisableChannel(c, tc.err))
 			assert.Equal(t, tc.wantRetry, DecideRelayRetry(c, tc.err, 1).Action == "retry")
@@ -332,9 +369,6 @@ func TestShouldDisableChannelIgnoresLocalErrors(t *testing.T) {
 // client's own request contains must not disable the channel for every user,
 // even when the client escaped it in JSON.
 func TestShouldDisableChannelIgnoresKeywordsQuotedFromTheRequest(t *testing.T) {
-	previousAutoDisable := common.AutomaticDisableChannelEnabled
-	common.AutomaticDisableChannelEnabled = true
-	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
 	echoed := types.WithOpenAIError(types.OpenAIError{Message: "Invalid value: 'Permission denied'. Supported values are: 'system', 'user'.", Type: "invalid_request_error"}, http.StatusBadRequest)
 	for _, tc := range []struct {
 		name        string
@@ -348,11 +382,11 @@ func TestShouldDisableChannelIgnoresKeywordsQuotedFromTheRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			RequestPolicy(c).AutoDisable = true
 			storage, err := common.CreateBodyStorage([]byte(tc.body))
 			require.NoError(t, err)
 			c.Set(common.KeyBodyStorage, storage)
 			assert.Equal(t, tc.wantDisable, ShouldDisableChannel(c, echoed))
 		})
 	}
-	assert.True(t, ShouldDisableChannel(nil, echoed), "requests supermind made itself carry no client input")
 }
