@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -48,17 +48,28 @@ export function usePlaygroundConversation({
     null
   )
 
+  // A file read may finish after a message was edited, deleted or priced.
+  // Keep the submitted model and settings but use the latest chat history.
+  const messagesRef = useRef(messages)
+  useLayoutEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
   const handleSendMessage = useCallback(
     (text: string, images?: string[]) => {
       if (!canSend) {
         toast.error(t('Choose a model to send a message'))
         return
       }
-      const nextMessages = appendUserMessagePair(messages, text, images)
+      const nextMessages = appendUserMessagePair(
+        messagesRef.current,
+        text,
+        images
+      )
       updateMessages(nextMessages)
       sendChat(nextMessages)
     },
-    [canSend, messages, updateMessages, sendChat, t]
+    [canSend, updateMessages, sendChat, t]
   )
 
   const handleRegenerateMessage = useCallback(

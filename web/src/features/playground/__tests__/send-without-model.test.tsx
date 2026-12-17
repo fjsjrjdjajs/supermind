@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SSE } from 'sse.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -55,6 +55,9 @@ afterEach(() => {
 async function renderChat(options: {
   role: number
   models: string[]
+  savedChat?: boolean
+  delayOpen?: Promise<void>
+  charge?: Promise<number>
   // Models of a second group the account can use; no second group if unset.
   otherGroupModels?: string[]
 }) {
@@ -68,6 +71,11 @@ async function renderChat(options: {
     },
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    if (url === '/api/playground/conversations/8') await options.delayOpen
+    if (url === '/api/log/self' && options.charge) {
+      const quota = await options.charge
+      return { data: { success: true, data: { items: [{ quota }] } } }
+    }
     const answer = () => {
       if (url === '/api/user/self/groups') {
         return options.otherGroupModels
@@ -86,7 +94,43 @@ async function renderChat(options: {
         }
         return options.models
       }
-      if (url === '/api/playground/conversations') return { items: [] }
+      if (url === '/api/playground/conversations') {
+        return {
+          items: options.savedChat
+            ? [
+                {
+                  id: 8,
+                  title: 'Earlier',
+                  revision: 1,
+                  created_at: 1,
+                  updated_at: 1,
+                },
+              ]
+            : [],
+        }
+      }
+      if (url === '/api/playground/conversations/8') {
+        return {
+          id: 8,
+          revision: 1,
+          title: 'Earlier',
+          messages: [
+            {
+              key: 'q',
+              from: 'user',
+              versions: [{ id: 'v', content: 'Earlier question' }],
+              status: 'complete',
+            },
+            {
+              key: 'a',
+              from: 'assistant',
+              versions: [{ id: 'r', content: 'Earlier answer' }],
+              status: 'complete',
+              requestId: options.charge ? 'req-8' : undefined,
+            },
+          ],
+        }
+      }
       throw new Error(`unexpected read of ${url}`)
     }
     return { data: { success: true, data: answer() } }
@@ -119,6 +163,192 @@ async function renderChat(options: {
   )
   return { post }
 }
+
+test('switching conversations waits for a decision and never transfers an image', async () => {
+  const user = userEvent.setup()
+  await renderChat({ role: ROLE.USER, models: ['gpt-a'], savedChat: true })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const earlier = await history.findByRole('button', { name: /^Earlier/ })
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.upload(
+    screen.getByTitle('Upload files'),
+    new File(['x'], 'draft.png', { type: 'image/png' })
+  )
+  await user.click(earlier)
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(screen.getByAltText('draft.png')).toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalledWith(
+    '/api/playground/conversations/8',
+    expect.anything()
+  )
+  await user.type(prompt(), 'private')
+  await user.click(earlier)
+  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  await screen.findByText('Earlier question')
+  expect(prompt()).toHaveValue('')
+  expect(screen.queryByAltText('draft.png')).not.toBeInTheDocument()
+  expect(SSE).not.toHaveBeenCalled()
+  await user.type(prompt(), 'another draft')
+  await user.click(earlier)
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(prompt()).toHaveValue('another draft')
+})
+
+test.each(['open', 'delete'])(
+  'the same conversation cannot open and be deleted while %s is pending',
+  async (operation) => {
+    const user = userEvent.setup()
+    let release!: () => void
+    const pending = new Promise<void>((done) => {
+      release = done
+    })
+    await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      delayOpen: pending,
+    })
+    const remove = vi.spyOn(api, 'delete').mockImplementation(async () => {
+      await pending
+      return { data: { success: true } }
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const open = await history.findByRole('button', { name: /^Earlier/ })
+    const trash = history.getByRole('button', {
+      name: 'Delete conversation: Earlier',
+    })
+    await vi.waitFor(() => expect(open).toBeEnabled())
+    if (operation === 'open') {
+      await user.click(open)
+      expect(trash).toBeDisabled()
+      await act(async () => release())
+      await screen.findByText('Earlier question')
+      expect(trash).toBeEnabled()
+      expect(remove).not.toHaveBeenCalled()
+    } else {
+      await user.click(trash)
+      const dialog = within(await screen.findByRole('alertdialog'))
+      await user.click(dialog.getByRole('button', { name: 'Delete' }))
+      expect(open).toBeDisabled()
+      expect(
+        screen.getByRole('textbox', { name: 'Ask anything' })
+      ).toBeEnabled()
+      await act(async () => release())
+      await vi.waitFor(() => expect(open).not.toBeInTheDocument())
+      expect(screen.queryByText('Earlier question')).not.toBeInTheDocument()
+    }
+  }
+)
+
+test.each(['delete', 'edit', 'charge', 'model'])(
+  'an image request keeps the submitted model and current history after a %s change',
+  async (change) => {
+    const user = userEvent.setup()
+    let receiveCharge!: (quota: number) => void
+    const charge = new Promise<number>((resolve) => {
+      receiveCharge = resolve
+    })
+    await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a', 'gpt-b'],
+      savedChat: true,
+      charge: change === 'charge' ? charge : undefined,
+    })
+    vi.spyOn(api, 'put').mockResolvedValue({
+      data: { success: true, data: { id: 8, revision: 2, title: 'Earlier' } },
+    })
+    const earlier = await screen.findByRole('button', { name: /^Earlier/ })
+    await vi.waitFor(() => expect(earlier).toBeEnabled())
+    await user.click(earlier)
+    await screen.findByText('Earlier question')
+    const image = new File(['x'], 'image.png', { type: 'image/png' })
+    let finishRead!: (file: Blob) => void
+    const content = new Promise<Blob>((resolve) => {
+      finishRead = resolve
+    })
+    const read = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: () => content,
+    } as Response)
+    await user.upload(screen.getByTitle('Upload files'), image)
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask anything' }),
+      'Next'
+    )
+    await user.keyboard('{Enter}')
+    expect(read).toHaveBeenCalled()
+    expect(SSE).not.toHaveBeenCalled()
+    const log = within(screen.getByRole('log'))
+    if (change === 'delete') {
+      await user.click(log.getAllByRole('button', { name: 'Delete' })[0])
+      expect(log.queryByText('Earlier question')).not.toBeInTheDocument()
+    } else if (change === 'edit') {
+      await user.click(log.getAllByRole('button', { name: 'Edit' })[0])
+      const editor = log.getByRole('textbox', { name: 'Edit' })
+      await user.click(within(editor).getByRole('textbox'))
+      await user.keyboard('{Control>}a{/Control}')
+      await user.paste('Revised')
+      await vi.waitFor(() =>
+        expect(log.getByRole('button', { name: 'Save' })).toBeEnabled()
+      )
+      await user.click(log.getByRole('button', { name: 'Save' }))
+      await log.findByText('Revised')
+    } else if (change === 'model') {
+      const selector = screen.getAllByRole('combobox', {
+        name: 'Select model',
+      })[0]
+      expect(selector).toHaveTextContent('gpt-a')
+      await user.click(selector)
+      await user.click(await screen.findByRole('option', { name: /gpt-b/ }))
+      expect(selector).toHaveTextContent('gpt-b')
+    } else {
+      await act(async () => receiveCharge(5000))
+      await log.findByText(/^Cost:/)
+    }
+    await act(async () => finishRead(image))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+    const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+    const { model, messages } = JSON.parse(request.payload)
+    expect(model).toBe('gpt-a')
+    expect(messages.at(-1).content).toContainEqual({
+      type: 'text',
+      text: 'Next',
+    })
+    if (change === 'charge') {
+      expect(log.getByText(/^Cost:/)).toBeVisible()
+    } else if (change !== 'model') {
+      expect(request.payload).not.toContain('Earlier question')
+      expect(messages[0].content).toBe(
+        change === 'edit' ? 'Revised' : 'Earlier answer'
+      )
+      expect(log.queryByText('Earlier question')).not.toBeInTheDocument()
+    }
+  }
+)
+
+test('New chat confirms a text draft even before the first conversation is saved', async () => {
+  const user = userEvent.setup()
+  await renderChat({ role: ROLE.USER, models: ['gpt-a'] })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const next = history.getByRole('button', { name: 'New chat' })
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'unsent')
+  await user.click(next)
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(prompt()).toHaveValue('unsent')
+  await user.click(next)
+  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  await vi.waitFor(() => expect(prompt()).toHaveValue(''))
+  expect(SSE).not.toHaveBeenCalled()
+})
 
 test('a client whose group has no model is told to ask an administrator, with no prompts to click', async () => {
   await renderChat({ role: ROLE.USER, models: [] })

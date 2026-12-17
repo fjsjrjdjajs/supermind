@@ -15,8 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { getRequestQuota } from '../api'
+import { MESSAGE_ROLES, MESSAGE_STATUS } from '../constants'
 import {
   saveConfig,
   saveParameterEnabled,
@@ -52,10 +54,45 @@ export function usePlaygroundState() {
   const [models, setModels] = useState<ModelOption[]>([])
   const [groups, setGroups] = useState<GroupOption[]>([])
 
+  const activeComposer = useRef<number | null>(null)
   const conversations = useSavedConversations({
-    replaceMessages: setMessages,
+    replaceMessages: (loaded) => {
+      // Stop callbacks from the previous chat even before the next commit.
+      activeComposer.current = null
+      setMessages(loaded)
+
+      // Reloading after the answer was saved can interrupt its cost lookup.
+      // Check just the latest missing charge, even if logging is disabled
+      // and the entire history lacks costs. Opening a chat must not save it.
+      const answer = [...loaded]
+        .reverse()
+        .find(
+          (message) =>
+            message.from === MESSAGE_ROLES.ASSISTANT &&
+            message.status === MESSAGE_STATUS.COMPLETE &&
+            message.requestId &&
+            message.quota === undefined
+        )
+      if (!answer?.requestId) return
+      void getRequestQuota(answer.requestId)
+        .catch(() => undefined)
+        .then((quota) => {
+          if (quota === undefined) return
+          setMessages((current) => {
+            // The same key can occur in another conversation or revision.
+            const index = current.indexOf(answer)
+            if (index === -1) return current
+            const messages = [...current]
+            messages[index] = { ...answer, quota }
+            return messages
+          })
+        })
+    },
   })
-  const { scheduleSave } = conversations
+  const { composerKey, scheduleSave } = conversations
+  useLayoutEffect(() => {
+    activeComposer.current = composerKey
+  }, [composerKey])
 
   // Update config with automatic save
   const updateConfig = useCallback(
@@ -85,12 +122,15 @@ export function usePlaygroundState() {
   const updateMessages = useCallback(
     (updater: MessageStateUpdater) => {
       setMessages((prev) => {
+        // Returning to the same conversation restores the same request and
+        // message IDs. Only the current activation can save its messages.
+        if (composerKey !== activeComposer.current) return prev
         const newMessages = applyMessageStateUpdate(prev, updater)
-        scheduleSave(newMessages)
+        if (newMessages !== prev) scheduleSave(newMessages)
         return newMessages
       })
     },
-    [scheduleSave]
+    [composerKey, scheduleSave]
   )
 
   return {
