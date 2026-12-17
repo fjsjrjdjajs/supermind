@@ -102,6 +102,86 @@ func (w *responsesLifecycleWriter) FlushError() error {
 	return w.flushErr
 }
 
+func TestOaiResponsesStreamMalformedEvent(t *testing.T) {
+	const partial = `data: {"type":"response.output_text.delta","delta":"partial"}` + "\n\n"
+	const broken = "data: {\"type\":\n\n"
+	const result = `"usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[{"type":"image_generation_call","id":"img_1","result":"image-data","status":"completed"}]}}` + "\n\n"
+	const completed = `data: {"type":"response.completed","sequence_number":4,"response":{"id":"resp_1","status":"completed",` + result
+	const incomplete = `data: {"type":"response.incomplete","sequence_number":4,"response":{"id":"resp_1","status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},` + result
+	const done = `data: {"type":"response.done","sequence_number":4,"response":{"id":"resp_1","status":"incomplete",` + result
+	const cancelled = `data: {"type":"response.cancelled","sequence_number":4,"response":{"id":"resp_1","status":"cancelled",` + result
+	const failed = `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"provider_error","message":"provider failed"}}}` + "\n\n"
+	for _, tc := range []struct {
+		name, tail, event, code string
+	}{
+		{"before completion", broken + completed, "response.failed", "stream_interrupted"},
+		{"before incomplete", incomplete, "response.failed", "stream_interrupted"},
+		{"before incomplete done", done, "response.failed", "stream_interrupted"},
+		{"before cancellation", cancelled, "response.failed", "stream_interrupted"},
+		{"empty done", "data: {\"type\":\"response.done\"}\n\n", "error", "stream_interrupted"},
+		{"provider failure", broken + failed, "response.failed", "provider_error"},
+		{"before EOF", "", "error", "stream_interrupted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder, resp, info := newResponsesChatTestContext(t, partial+broken+tc.tail, true)
+			info.RelayFormat = types.RelayFormatOpenAIResponses
+			info.SetEstimatePromptTokens(7)
+			usage, err := OaiResponsesStreamHandler(c, info, resp)
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 7, usage.PromptTokens)
+			assert.Positive(t, usage.CompletionTokens)
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			assert.True(t, status.ResponseFailed())
+			output := recorder.Body.String()
+			assert.Contains(t, output, partial)
+			assert.NotContains(t, output, broken)
+			assert.NotContains(t, output, "response.completed")
+			assert.NotContains(t, output, "response.done")
+			assert.NotContains(t, output, "response.incomplete")
+			assert.NotContains(t, output, "response.cancelled")
+			assert.Equal(t, 2, strings.Count(output, "event: "), "expected one delta and one terminal event")
+			assert.Equal(t, 1, strings.Count(output, "event: "+tc.event+"\n"))
+			assert.Equal(t, 1, strings.Count(output, tc.code))
+			assert.NotContains(t, output, "[DONE]")
+			if strings.Contains(tc.tail, result) {
+				assert.Equal(t, 12, usage.TotalTokens)
+				assert.Contains(t, output, `"status":"failed"`)
+				assert.Contains(t, output, `"sequence_number":4`)
+				assert.Contains(t, output, "image-data")
+				require.NotNil(t, info.ResponsesUsageInfo)
+				require.Contains(t, info.BuiltInTools, dto.BuildInToolImageGeneration)
+				assert.Equal(t, 1, info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolImageGeneration].CallCount)
+			}
+		})
+	}
+}
+
+func TestOaiResponsesStreamMalformedPromptEstimate(t *testing.T) {
+	const prefix = "data: {\"type\":\"response.created\"}\n\ndata: {\n\n"
+	for _, tc := range []struct {
+		name, terminal string
+		prompt         int
+	}{
+		{"EOF", "", 7},
+		{"completion without usage", `data: {"type":"response.done","response":{"status":"completed"}}`, 7},
+		{"explicit provider failure", `data: {"type":"response.failed","response":{"status":"failed"}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, resp, info := newResponsesChatTestContext(t, prefix+tc.terminal+"\n\n", true)
+			info.RelayFormat = types.RelayFormatOpenAIResponses
+			info.SetEstimatePromptTokens(7)
+			usage, err := OaiResponsesStreamHandler(c, info, resp)
+			require.Nil(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, tc.prompt, usage.PromptTokens)
+			assert.Zero(t, usage.CompletionTokens)
+			assert.True(t, info.StreamStatus.ResponseFailed())
+		})
+	}
+}
+
 func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 	oldMode, oldTimeout := gin.Mode(), constant.StreamingTimeout
 	gin.SetMode(gin.TestMode)
@@ -148,8 +228,12 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 				payload = `{"type":"response.output_text.delta","delta":"hello"}`
 			}
 			sse := "data: " + payload + "\n\n"
+			expectedPayload := payload + "\n\n"
+			expectedOutcome := tc.responseStatus
 			if tc.priorError {
 				sse = "data: invalid JSON\n\n" + sse
+				expectedPayload = `"type":"response.failed"`
+				expectedOutcome = "failed"
 			}
 			body := &responsesLifecycleBody{data: strings.NewReader(sse), waiting: make(chan struct{}), closed: make(chan struct{}), closeErr: io.ErrClosedPipe}
 			if tc.closeEOF {
@@ -162,7 +246,7 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
 			writer := &responsesLifecycleWriter{
-				ResponseRecorder: httptest.NewRecorder(), body: body, needle: payload + "\n\n",
+				ResponseRecorder: httptest.NewRecorder(), body: body, needle: expectedPayload,
 				cancelBeforeFlush: tc.cancelBeforeFlush, waitForCleanup: tc.cancel || tc.scannerError,
 				failWrite: tc.failWrite, writeErr: errors.New("downstream write failed"),
 			}
@@ -191,7 +275,7 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 			require.NotNil(t, usage)
 			require.NotNil(t, info.StreamStatus)
 			assert.Equal(t, tc.wantEnd, info.StreamStatus.EndReason)
-			assert.Equal(t, tc.responseStatus, info.StreamStatus.ResponseOutcome())
+			assert.Equal(t, expectedOutcome, info.StreamStatus.ResponseOutcome())
 			log := service.GenerateTextOtherInfo(c, info, 0).Snapshot()["stream_status"].(map[string]any)
 			assert.Equal(t, tc.wantError, log["status"] == "error")
 			if tc.responseStatus != "" {
@@ -203,7 +287,7 @@ func TestOaiResponsesStreamHandlerCompletionLifecycle(t *testing.T) {
 				assert.Equal(t, 1, info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolImageGeneration].CallCount)
 			}
 			if tc.failWrite == 0 {
-				assert.Contains(t, writer.Body.String(), payload+"\n\n")
+				assert.Contains(t, writer.Body.String(), expectedPayload)
 			} else {
 				assert.ErrorIs(t, info.StreamStatus.EndError, writer.writeErr)
 			}

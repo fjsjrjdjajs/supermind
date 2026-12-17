@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/logger"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relay/helper"
@@ -187,8 +188,9 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 	}
 	streamErr := (*types.SuperMindError)(nil)
-	// upstreamFailed records a response.failed / response.error event and
-	// failedUsage the usage it reported, if any.
+	openAIChat := info.RelayFormat == types.RelayFormatOpenAI
+	var malformed bool
+	// Preserve the usage reported by an explicit upstream error, if any.
 	upstreamFailed := false
 	var failedUsage *dto.Usage
 
@@ -268,6 +270,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			stopStream(sr, streamErr)
 			return
 		}
+		if openAIChat && !validStreamEvent(data, sr) {
+			malformed = true
+			return
+		}
 
 		var streamResp dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResp); err != nil {
@@ -276,20 +282,32 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
+		var responseStatus string
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
+			if openAIChat {
+				_ = common.Unmarshal(streamResp.Response.Status, &responseStatus)
+			}
 		}
-		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" {
+		if streamResp.Type == "response.error" || streamResp.Type == "response.failed" || (openAIChat && (streamResp.Type == "error" || responseStatus == "failed")) {
 			upstreamFailed = true
 			if streamResp.Response != nil {
 				failedUsage = streamResp.Response.Usage
-				if oaiErr := streamResp.Response.GetOpenAIError(); oaiErr != nil && oaiErr.Type != "" {
+				if oaiErr := streamResp.Response.GetOpenAIError(); oaiErr != nil && (openAIChat || oaiErr.Type != "") {
 					streamErr = types.WithOpenAIError(*oaiErr, http.StatusInternalServerError)
-					stopStream(sr, streamErr)
-					return
 				}
 			}
-			streamErr = types.NewOpenAIError(fmt.Errorf("responses stream error: %s", streamResp.Type), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			if streamErr == nil && openAIChat && (streamResp.Code != "" || streamResp.Message != "") {
+				streamErr = types.WithOpenAIError(types.OpenAIError{
+					Code: streamResp.Code, Message: streamResp.Message, Param: streamResp.Param,
+				}, http.StatusInternalServerError)
+			}
+			if streamErr == nil {
+				streamErr = types.NewOpenAIError(fmt.Errorf("responses stream error: %s", streamResp.Type), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			}
+			// Stop records the message in the public stream status before the
+			// client response is formatted. Apply the same redaction here.
+			streamErr.SetMessage(streamErr.ToOpenAIError(common.UpstreamAddresses(c)...).Message)
 			stopStream(sr, streamErr)
 			return
 		}
@@ -308,10 +326,17 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	})
 
-	if streamErr != nil {
-		if !upstreamFailed || state.UsageText() == "" {
-			return nil, streamErr
+	if streamErr != nil && (!upstreamFailed || state.UsageText() == "") {
+		// The controller handles retryable failures before any output.
+		return nil, streamErr
+	}
+	if openAIChat {
+		if malformed && streamErr == nil {
+			markStreamInterrupted(c, info)
 		}
+		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	}
+	if streamErr != nil {
 		// The upstream failed after output reached the client: bill the
 		// delivered output (upstream usage when reported, otherwise the
 		// estimate) and send the client the same error the failed request
@@ -340,7 +365,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 		logger.LogError(c, common.LogText("responses stream failed after output was delivered, billing the delivered output: %s", streamErr.Error()))
 		streamErr.SetMessage(common.MessageWithRequestId(streamErr.Error(), c.GetString(common.RequestIdKey)))
-		if info.RelayFormat == types.RelayFormatClaude {
+		if openAIChat {
+			failure := streamErr.ToOpenAIError(common.UpstreamAddresses(c)...)
+			finishOpenAIChatStream(c, info, &failure)
+		} else if info.RelayFormat == types.RelayFormatClaude {
 			c.JSON(streamErr.StatusCode, gin.H{"type": "error", "error": streamErr.ToClaudeError(common.UpstreamAddresses(c)...)})
 		} else {
 			c.JSON(streamErr.StatusCode, gin.H{"error": streamErr.ToOpenAIError(common.UpstreamAddresses(c)...)})
@@ -372,7 +400,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return usage, nil
 		}
 	}
-	if info.RelayFormat == types.RelayFormatOpenAI && info.ShouldIncludeUsage && usage != nil {
+	if openAIChat && info.ShouldIncludeUsage && usage != nil {
 		if err := helper.ObjectData(c, helper.GenerateFinalUsageResponse(responseId, createAt, info.UpstreamModelName, *usage)); err != nil {
 			writeFailed(err)
 			if streamErr != nil {
@@ -382,8 +410,8 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 
-	if info.RelayFormat == types.RelayFormatOpenAI {
-		helper.Done(c)
+	if openAIChat {
+		finishOpenAIChatStream(c, info, nil)
 	}
 	return usage, nil
 }

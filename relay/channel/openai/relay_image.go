@@ -1,7 +1,6 @@
 package openai
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/logger"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relay/helper"
@@ -141,13 +141,19 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 	usage := &dto.Usage{}
 	var lastStreamData []byte
 	var completedImages int64
+	var malformed bool
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if !validStreamEvent(data, sr) {
+			malformed = true
+			return
+		}
 		raw := common.StringToByteSlice(data)
 		lastStreamData = raw
 		if isOpenAIImageStreamErrorEvent(raw) {
-			// Record the error as a soft error; the scanner drives the final
-			// EndReason. HasErrors() flags the failure for logging/handling.
+			// The provider error is forwarded below. Keep counting any
+			// delivered images without appending another error at the end.
+			info.StreamStatus.MarkFailed("upstream_error", string(types.ErrorTypeUpstreamError), http.StatusBadGateway)
 			sr.Error(fmt.Errorf("%s", extractOpenAIImageStreamErrorMessage(raw)))
 		}
 		var chunk struct {
@@ -168,6 +174,10 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		}
 	})
 
+	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	if malformed {
+		sendInterruptedEvent(c, info)
+	}
 	// StreamScannerHandler consumes the upstream [DONE]; re-emit it so the
 	// client still receives a terminal data: [DONE].
 	if info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonDone {
@@ -212,27 +222,21 @@ func writeOpenaiImageStreamChunk(c *gin.Context, data []byte) error {
 // "data:" payload. A payload carrying just a "message" key is deliberately NOT
 // treated as an error to avoid false positives.
 func isOpenAIImageStreamErrorEvent(data []byte) bool {
-	if !json.Valid(data) {
-		return false
-	}
 	var payload struct {
-		Type  string          `json:"type"`
-		Error json.RawMessage `json:"error"`
+		Type  string            `json:"type"`
+		Error common.RawMessage `json:"error"`
 	}
 	if err := common.Unmarshal(data, &payload); err != nil {
 		return false
 	}
 	payloadType := strings.ToLower(strings.TrimSpace(payload.Type))
-	return payloadType == "error" || payloadType == "upstream_error" || len(payload.Error) > 0
+	return payloadType == "error" || payloadType == "upstream_error" || (len(payload.Error) > 0 && common.GetJsonType(payload.Error) != "null")
 }
 
 func extractOpenAIImageStreamErrorMessage(data []byte) string {
-	if len(data) == 0 || !json.Valid(data) {
-		return "upstream image stream returned error event"
-	}
 	var payload struct {
-		Message string          `json:"message"`
-		Error   json.RawMessage `json:"error"`
+		Message string            `json:"message"`
+		Error   common.RawMessage `json:"error"`
 	}
 	if err := common.Unmarshal(data, &payload); err != nil {
 		return "upstream image stream returned error event"

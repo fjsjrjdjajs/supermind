@@ -1,8 +1,11 @@
 package openai
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
@@ -14,10 +17,70 @@ import (
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
 
-	"github.com/samber/lo"
-
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 )
+
+const (
+	interruptedStreamCode    = "stream_interrupted"
+	interruptedStreamMessage = "The upstream stream ended before the response was complete."
+)
+
+// Check the wire data independently of the DTO. A provider can supply valid
+// JSON with fields the gateway doesn't understand, even on an error event.
+func validStreamEvent(data string, sr *helper.StreamResult) bool {
+	if utf8.ValidString(data) && ojson.Valid(data) {
+		return true
+	}
+	sr.Error(errors.New("invalid JSON in upstream stream"))
+	return false
+}
+
+func markStreamInterrupted(c *gin.Context, info *relaycommon.RelayInfo) bool {
+	if c.Request.Context().Err() != nil || info.StreamStatus.OutcomeSnapshot().EndReason == relaycommon.StreamEndReasonClientGone {
+		return false
+	}
+	info.StreamStatus.MarkFailed(interruptedStreamCode, string(types.ErrorTypeUpstreamError), http.StatusBadGateway)
+	return true
+}
+
+// Responses and Images use named SSE events. Chat Completions sends its
+// error envelope after the final usage frame.
+func sendInterruptedEvent(c *gin.Context, info *relaycommon.RelayInfo) {
+	if info.StreamStatus.ResponseFailed() || !markStreamInterrupted(c, info) {
+		return
+	}
+	event := dto.ResponsesStreamResponse{Type: "error", Code: interruptedStreamCode, Message: interruptedStreamMessage}
+	data, err := common.Marshal(event)
+	if err == nil {
+		err = helper.ResponseChunkData(c, event, string(data))
+	}
+	if err != nil {
+		info.StreamStatus.RecordError(err.Error())
+	}
+}
+
+// Both native and converted Chat Completions streams end with [DONE].
+// A provider error takes precedence over a local interruption.
+func finishOpenAIChatStream(c *gin.Context, info *relaycommon.RelayInfo, failure *types.OpenAIError) {
+	if c.Request.Context().Err() != nil {
+		return
+	}
+	if failure == nil && info.StreamStatus.OutcomeSnapshot().ErrorCode == interruptedStreamCode {
+		failure = &types.OpenAIError{
+			Message: interruptedStreamMessage,
+			Type:    string(types.ErrorTypeUpstreamError),
+			Code:    interruptedStreamCode,
+		}
+	}
+	if failure != nil {
+		if err := helper.ObjectData(c, gin.H{"error": failure}); err != nil {
+			info.StreamStatus.RecordError(err.Error())
+			return
+		}
+	}
+	helper.Done(c)
+}
 
 // Helper functions.
 func HandleStreamFormat(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
@@ -162,34 +225,6 @@ func processCompletionsStreamResponse(streamResponse dto.CompletionsStreamRespon
 	}
 }
 
-func handleLastResponse(lastStreamData string, responseId *string, createAt *int64,
-	systemFingerprint *string, model *string, usage **dto.Usage,
-	containStreamUsage *bool, info *relaycommon.RelayInfo,
-	shouldSendLastResp *bool) error {
-
-	var lastStreamResponse dto.ChatCompletionsStreamResponse
-	if err := common.Unmarshal(common.StringToByteSlice(lastStreamData), &lastStreamResponse); err != nil {
-		return err
-	}
-
-	*responseId = lastStreamResponse.Id
-	*createAt = lastStreamResponse.Created
-	*systemFingerprint = lastStreamResponse.GetSystemFingerprint()
-	*model = lastStreamResponse.Model
-
-	if service.ValidUsage(lastStreamResponse.Usage) {
-		*containStreamUsage = true
-		*usage = dto.MergeUsageNonZero(*usage, lastStreamResponse.Usage)
-		if !info.ShouldIncludeUsage {
-			*shouldSendLastResp = lo.SomeBy(lastStreamResponse.Choices, func(choice dto.ChatCompletionsStreamResponseChoice) bool {
-				return choice.Delta.GetContentString() != "" || choice.Delta.GetReasoningContent() != ""
-			})
-		}
-	}
-
-	return nil
-}
-
 func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStreamData string,
 	responseId string, createAt int64, model string, systemFingerprint string,
 	usage *dto.Usage, containStreamUsage bool) {
@@ -201,14 +236,7 @@ func HandleFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, lastStream
 			response.SetSystemFingerprint(systemFingerprint)
 			_ = helper.ObjectData(c, response)
 		}
-		if info.StreamStatus.OutcomeSnapshot().ErrorCode == interruptedStreamCode && c.Request.Context().Err() == nil {
-			_ = helper.ObjectData(c, gin.H{"error": types.OpenAIError{
-				Message: "The upstream stream ended before the response was complete.",
-				Type:    string(types.ErrorTypeUpstreamError),
-				Code:    interruptedStreamCode,
-			}})
-		}
-		helper.Done(c)
+		finishOpenAIChatStream(c, info, nil)
 
 	case types.RelayFormatClaude:
 		var streamResponse dto.ChatCompletionsStreamResponse
