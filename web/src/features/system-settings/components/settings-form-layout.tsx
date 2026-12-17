@@ -49,7 +49,7 @@ const settingsSwitchRowClassName =
   'flex min-w-0 flex-row items-center justify-between gap-4 py-2 [&_[data-slot=switch]]:shrink-0'
 
 const settingsGridClassName =
-  'grid min-w-0 gap-x-6 gap-y-5 @3xl/settings:grid-cols-2 @3xl/settings:[&>[data-settings-form-span=full]]:col-span-full [&>[data-slot=form-item]]:min-w-0 @3xl/settings:[&>[data-slot=form-item]:has(textarea)]:col-span-full @3xl/settings:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-full'
+  'grid min-w-0 gap-x-8 gap-y-5 @3xl/settings:gap-y-6 @3xl/settings:grid-cols-2 @3xl/settings:[&>[data-settings-form-span=full]]:col-span-full [&>[data-slot=form-item]]:min-w-0 @3xl/settings:[&>[data-slot=form-item]:has(textarea)]:col-span-full @3xl/settings:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-full'
 
 export function SettingsFormGrid(props: SettingsFormGridProps) {
   return (
@@ -155,7 +155,7 @@ export function SettingsControlGroup({
     <div
       data-settings-form-span='full'
       className={cn(
-        'bg-muted/20 min-w-0 space-y-3 rounded-lg border px-3 py-2.5',
+        'bg-muted/50 min-w-0 space-y-3 rounded-lg border px-4 py-3',
         className
       )}
       {...props}
@@ -168,7 +168,13 @@ export function SettingsControlChildren({
   ...props
 }: SettingsControlChildrenProps) {
   return (
-    <div className={cn('ml-2 min-w-0 border-l pl-3', className)} {...props} />
+    <div
+      className={cn(
+        'border-brand-border ms-1 min-w-0 border-s-2 ps-4',
+        className
+      )}
+      {...props}
+    />
   )
 }
 

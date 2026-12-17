@@ -32,9 +32,9 @@ const route = getRouteApi('/_authenticated/usage-logs/$section')
 
 function UsageMetric(props: { label: string; value: string | number }) {
   return (
-    <div className='flex min-w-0 flex-col gap-0.5'>
+    <div className='flex min-w-0 flex-col gap-0.5 px-1.5 @lg/toolbar:px-4'>
       <dt className='text-muted-foreground text-xs'>{props.label}</dt>
-      <dd className='text-sm leading-tight font-semibold tabular-nums'>
+      <dd className='font-mono text-sm leading-tight font-semibold [overflow-wrap:anywhere] tabular-nums'>
         {props.value}
       </dd>
     </div>
@@ -71,7 +71,7 @@ export function CommonLogsStats() {
 
   if (isLoading) {
     return (
-      <div className='grid w-full max-w-xs grid-cols-3 gap-3'>
+      <div className='grid w-full grid-cols-3 gap-3 @lg/toolbar:max-w-xs'>
         <Skeleton className='h-9' />
         <Skeleton className='h-9' />
         <Skeleton className='h-9' />
@@ -80,7 +80,7 @@ export function CommonLogsStats() {
   }
 
   return (
-    <dl className='flex min-w-0 flex-wrap gap-x-5 gap-y-2'>
+    <dl className='grid min-w-0 grid-cols-3 divide-x text-center @max-sm/toolbar:grid-cols-[auto_auto_auto] @lg/toolbar:flex @lg/toolbar:text-start @lg/toolbar:[&>div:first-child]:ps-0'>
       <UsageMetric
         label={t('Spend')}
         value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}

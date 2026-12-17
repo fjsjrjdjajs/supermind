@@ -325,7 +325,7 @@ function SidebarInset({ className, ...props }: React.ComponentProps<'main'>) {
       tabIndex={-1}
       data-slot='sidebar-inset'
       className={cn(
-        'bg-background dot-grid relative flex w-full flex-1 flex-col',
+        'bg-background relative flex w-full flex-1 flex-col',
         className
       )}
       {...props}

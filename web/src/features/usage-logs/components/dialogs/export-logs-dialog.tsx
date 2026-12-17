@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CircleNotchIcon } from '@phosphor-icons/react'
+import { CircleNotchIcon, DownloadSimpleIcon } from '@phosphor-icons/react'
 import { getRouteApi } from '@tanstack/react-router'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -152,8 +152,15 @@ export function ExportLogsDialog(props: { disabled?: boolean }) {
       open={open}
       onOpenChange={handleOpenChange}
       trigger={
-        <Button type='button' variant='outline' disabled={props.disabled}>
-          {t('Export')}
+        <Button
+          type='button'
+          variant='outline'
+          disabled={props.disabled}
+          aria-label={t('Export')}
+          className='@max-sm/toolbar:w-9 @max-sm/toolbar:px-0'
+        >
+          <DownloadSimpleIcon className='hidden @max-sm/toolbar:block' />
+          <span className='@max-sm/toolbar:hidden'>{t('Export')}</span>
         </Button>
       }
       title={t('Export logs')}

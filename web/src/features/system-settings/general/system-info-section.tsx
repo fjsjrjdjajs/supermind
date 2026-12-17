@@ -165,6 +165,9 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
             />
             <FormDirtyIndicator isDirty={isDirty} />
             <SettingsFormGrid>
+              <h2 className='text-ui col-span-full font-semibold'>
+                {t('Site & Branding')}
+              </h2>
               <FormField
                 control={form.control}
                 name='SystemName'
@@ -176,6 +179,26 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     </FormControl>
                     <FormDescription>
                       {t('The name displayed across the application')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='Logo'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Logo URL')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder={t('https://example.com/logo.png')}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('URL to your logo image (optional)')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -225,29 +248,9 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
               <FormField
                 control={form.control}
-                name='Logo'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Logo URL')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder={t('https://example.com/logo.png')}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('URL to your logo image (optional)')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
                 name='general_setting.docs_link'
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem className='col-span-full'>
                     <FormLabel>{t('Documentation Link')}</FormLabel>
                     <FormControl>
                       <Input
@@ -285,7 +288,11 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                   </FormItem>
                 )}
               />
-
+            </SettingsFormGrid>
+            <SettingsFormGrid className='border-t pt-5'>
+              <h2 className='text-ui col-span-full font-semibold'>
+                {t('Terms and privacy')}
+              </h2>
               <FormField
                 control={form.control}
                 name='legal.user_agreement'

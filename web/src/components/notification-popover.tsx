@@ -140,9 +140,11 @@ function EmptyState({
   description?: string
 }) {
   return (
-    <Empty className='min-h-48 border-0 p-4'>
+    <Empty className='min-h-36 border-0 p-4'>
       <EmptyHeader>
-        <EmptyMedia variant='icon'>{icon}</EmptyMedia>
+        <EmptyMedia variant='icon' className='bg-brand-subtle text-signal'>
+          {icon}
+        </EmptyMedia>
         <EmptyTitle>{title}</EmptyTitle>
         {description ? (
           <EmptyDescription>{description}</EmptyDescription>
@@ -184,7 +186,7 @@ function NoticeContent({
   }
 
   return (
-    <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
+    <ScrollArea className='h-[clamp(8rem,calc(100dvh-17rem),28rem)] pe-3 wrap-anywhere'>
       <RichContent breaks content={notice} />
     </ScrollArea>
   )
@@ -224,7 +226,7 @@ function AnnouncementsContent({
   }
 
   return (
-    <ScrollArea className='h-[min(52vh,28rem)] pr-3'>
+    <ScrollArea className='h-[clamp(8rem,calc(100dvh-17rem),28rem)] pe-3 wrap-anywhere'>
       <div className='flex flex-col'>
         {announcements.map((item, idx) => {
           const announcementKey = getAnnouncementRenderKey(item)
@@ -255,7 +257,7 @@ function AnnouncementsContent({
                     ) : null}
 
                     {absoluteTime ? (
-                      <div className='text-muted-foreground text-xs'>
+                      <div className='text-subtle-foreground text-xs tabular-nums'>
                         {relativeTime ? `${relativeTime} • ` : null}
                         {absoluteTime}
                       </div>
@@ -313,10 +315,12 @@ export function NotificationPopover({
       <PopoverContent
         align='end'
         sideOffset={8}
-        className='w-[min(26rem,calc(100vw-1rem))] gap-3 p-3'
+        className='border-border-strong max-h-[var(--available-height)] w-[min(26rem,calc(100vw-1rem))] gap-4 overflow-y-auto overscroll-contain rounded-xl p-3 sm:p-4 [&>*]:shrink-0'
       >
-        <PopoverHeader className='gap-1 px-1'>
-          <PopoverTitle>{t('System Announcements')}</PopoverTitle>
+        <PopoverHeader className='gap-1'>
+          <PopoverTitle className='text-title tracking-tight'>
+            {t('System Announcements')}
+          </PopoverTitle>
           <p className='text-muted-foreground text-xs'>
             {t('Latest platform updates and notices')}
           </p>
@@ -326,7 +330,7 @@ export function NotificationPopover({
           value={activeTab}
           onValueChange={onTabChange as (value: string) => void}
         >
-          <TabsList className='grid w-full grid-cols-2'>
+          <TabsList className='[&_[data-active]]:bg-brand-subtle! [&_[data-active]]:text-signal! grid w-full grid-cols-2'>
             <TabsTrigger value='notice' className='gap-1.5'>
               <BellIcon className='size-3.5' />
               {t('Notice')}
@@ -350,8 +354,12 @@ export function NotificationPopover({
           </TabsContent>
         </Tabs>
 
-        <div className='flex justify-end'>
-          <Button size='sm' onClick={() => onOpenChange(false)}>
+        <div className='bg-muted/50 -mx-3 -mb-3 flex justify-end border-t px-3 py-2.5 sm:-mx-4 sm:-mb-4 sm:px-4'>
+          <Button
+            size='sm'
+            variant='outline'
+            onClick={() => onOpenChange(false)}
+          >
             {t('Close')}
           </Button>
         </div>

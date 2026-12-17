@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CaretDownIcon, CircleNotchIcon } from '@phosphor-icons/react'
+import {
+  CaretDownIcon,
+  CircleNotchIcon,
+  FunnelSimpleIcon,
+} from '@phosphor-icons/react'
 import type { Table } from '@tanstack/react-table'
 import { useState, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -125,7 +129,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
     >
       {advancedOpen ? t('Collapse') : t('Expand')}
       {activeAdvancedCount > 0 && (
-        <Badge className='text-2xs ml-0.5 size-5 justify-center p-0'>
+        <Badge tone='brand' className='ml-0.5 size-5 p-0 font-mono'>
           {activeAdvancedCount}
         </Badge>
       )}
@@ -154,18 +158,20 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                   aria-label={t('Filter')}
                   className={cn(
                     'text-muted-foreground hover:text-foreground gap-1 px-2',
-                    props.compactMobile && 'min-h-9 gap-1.5',
+                    props.compactMobile &&
+                      'min-h-9 gap-1.5 @max-[22rem]/toolbar:min-w-9 @max-[22rem]/toolbar:gap-0.5 @max-[22rem]/toolbar:px-1',
                     activeMobileFilterCount > 0 &&
                       'text-signal hover:text-signal'
                   )}
                 >
-                  {t('Filter')}
+                  <FunnelSimpleIcon className='hidden @max-[22rem]/toolbar:block' />
+                  <span className='@max-[22rem]/toolbar:hidden'>
+                    {t('Filter')}
+                  </span>
                   {activeMobileFilterCount > 0 && (
                     <Badge
-                      className={cn(
-                        !props.compactMobile &&
-                          'ml-0.5 size-5 justify-center p-0 text-2xs'
-                      )}
+                      tone='brand'
+                      className='size-5 p-0 font-mono @max-[22rem]/toolbar:size-4'
                     >
                       {activeMobileFilterCount}
                     </Badge>
@@ -177,6 +183,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 onClick={props.onSearch}
                 disabled={props.searchLoading}
                 aria-busy={props.searchLoading}
+                className='@max-[22rem]/toolbar:px-1.5'
               >
                 {props.searchLoading && (
                   <CircleNotchIcon className='animate-spin' />
@@ -189,7 +196,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           }
         >
           {props.compactMobile ? (
-            <div className='flex min-w-0 flex-col gap-2.5'>
+            <div className='flex min-w-0 flex-col gap-2'>
               {props.stats}
               <div className='w-full min-w-0 [&_button]:min-h-9'>
                 {props.mobilePinnedFilters}
@@ -248,7 +255,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   return (
     <div
       data-slot='data-table-toolbar'
-      className={cn('bg-card min-w-0 rounded-lg border p-2', props.className)}
+      className={cn(
+        '@container/toolbar bg-card min-w-0 rounded-lg border p-2.5',
+        props.className
+      )}
     >
       <div className='flex flex-wrap items-start gap-2'>
         <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
@@ -267,7 +277,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
         </div>
       )}
 
-      <div className='mt-2 flex flex-wrap items-center gap-2 border-t pt-2'>
+      <div className='mt-2.5 flex flex-wrap items-center gap-2 border-t pt-2.5'>
         {props.stats}
         <div className='ms-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
           {props.actionStart}

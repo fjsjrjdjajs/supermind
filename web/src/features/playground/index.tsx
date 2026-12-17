@@ -136,7 +136,7 @@ function PlaygroundSession() {
     <div className='@container/playground flex size-full min-h-0 overflow-hidden'>
       <aside
         aria-label={t('Conversations')}
-        className='bg-background hidden w-64 shrink-0 border-r @4xl/playground:flex'
+        className='bg-card hidden w-64 shrink-0 border-r @4xl/playground:flex'
       >
         <ConversationList {...conversationListProps} className='flex-1' />
       </aside>
@@ -160,8 +160,8 @@ function PlaygroundSession() {
           />
         </div>
 
-        {/* Input area: center content and constrain to the same container width */}
-        <div className='mx-auto w-full max-w-4xl'>
+        {/* Keep part of the chat visible even with an unsaved draft and attachments. */}
+        <div className='visible-scrollbar mx-auto max-h-[calc(100%-4rem)] min-h-0 w-full max-w-4xl overflow-y-auto overscroll-contain'>
           {/* An empty chat shows the notice in place of its prompts. */}
           {noModelsNotice && messages.length > 0 && !isLoadingMessages && (
             <div className='px-4 pb-2'>{noModelsNotice}</div>

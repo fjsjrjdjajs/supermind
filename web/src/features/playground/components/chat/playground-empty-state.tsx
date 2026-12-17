@@ -52,19 +52,19 @@ export function PlaygroundEmptyState({
   return (
     <section
       aria-labelledby='playground-empty-title'
-      className='flex min-h-[min(520px,calc(100svh-18rem))] items-center justify-center px-1 py-8 md:py-12'
+      className='flex min-h-[min(520px,calc(100svh-18rem))] items-center justify-center py-3 md:py-12'
     >
-      <div className='grid w-full max-w-2xl gap-5'>
-        <div className='grid gap-2'>
+      <div className='grid w-full max-w-xl gap-6'>
+        <div className='grid justify-items-center gap-2 text-center'>
           <h2
             id='playground-empty-title'
-            className='font-mono text-xl font-semibold tracking-tight text-balance md:text-2xl'
+            className='font-mono text-2xl font-semibold tracking-tight text-balance md:text-[1.625rem]'
           >
             {t('Start a new chat')}
             <TerminalCaret />
           </h2>
           {!notice && (
-            <p className='text-muted-foreground max-w-lg text-sm leading-6 text-pretty'>
+            <p className='text-muted-foreground max-w-md text-sm leading-6 text-balance'>
               {t(
                 'Test a model with a starter prompt, or write your own request below.'
               )}
@@ -73,13 +73,13 @@ export function PlaygroundEmptyState({
         </div>
 
         {notice ?? (
-          <div className='grid gap-2 sm:grid-cols-2'>
+          <div className='grid gap-2 sm:grid-cols-2 sm:gap-3'>
             {starterPrompts.map(({ icon: Icon, text }) => {
               const prompt = t(text)
 
               return (
                 <Button
-                  className='h-auto min-h-11 justify-start gap-2 px-3 py-2.5 text-left whitespace-normal'
+                  className='bg-card hover:border-brand-border h-auto min-h-11 justify-start gap-3 px-4 py-2.5 text-left whitespace-normal sm:min-h-14'
                   disabled={promptsDisabled}
                   key={text}
                   onClick={() => onSelectPrompt(prompt)}
@@ -87,7 +87,7 @@ export function PlaygroundEmptyState({
                 >
                   <Icon
                     aria-hidden='true'
-                    className='text-muted-foreground size-4'
+                    className='text-muted-foreground group-hover/button:text-signal group-focus-visible/button:text-signal size-5'
                   />
                   <span>{prompt}</span>
                 </Button>

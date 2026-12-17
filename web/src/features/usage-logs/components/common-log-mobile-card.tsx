@@ -150,7 +150,7 @@ export function CommonLogMobileCard<TData>(props: {
       cacheWrite > 0)
 
   return (
-    <div className='min-w-0 space-y-2.5 text-sm leading-5'>
+    <div className='text-ui @container/record flex min-w-0 flex-col gap-2'>
       <div className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2'>
         {fields.model.visible && (
           <div className='min-w-0 flex-[1_1_10rem]'>
@@ -170,7 +170,7 @@ export function CommonLogMobileCard<TData>(props: {
         )}
       </div>
       <div
-        className='grid min-w-0 grid-cols-2 items-stretch gap-x-3'
+        className='grid min-w-0 grid-cols-2 items-stretch gap-x-3 @max-xs/record:grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)]'
         data-slot='log-time-and-timing'
       >
         {fields.time.visible && (
@@ -187,7 +187,7 @@ export function CommonLogMobileCard<TData>(props: {
               aria-label={`${t('Time')}: ${fields.time.value}`}
               aria-haspopup='dialog'
               onClick={() => setSelectedField('time')}
-              className='text-muted-foreground h-auto min-h-6 px-0 py-0 text-xs font-normal whitespace-normal tabular-nums'
+              className='text-muted-foreground h-auto min-h-6 max-w-full px-0 py-0 font-mono text-xs font-normal whitespace-normal tabular-nums'
             >
               {dayjs.unix(log.created_at).format('MM-DD HH:mm:ss')}
             </Button>
@@ -221,7 +221,7 @@ export function CommonLogMobileCard<TData>(props: {
         )}
       </div>
       {visibleMetadata.length > 0 && (
-        <div className='grid min-w-0 grid-cols-2 gap-x-4 gap-y-0.5'>
+        <div className='grid min-w-0 grid-cols-2 gap-x-3 gap-y-0.5 border-t pt-1.5'>
           {visibleMetadata.map((id) => {
             const field = fields[id]
             let fieldContent = <span className='truncate'>{field.value}</span>
@@ -230,7 +230,7 @@ export function CommonLogMobileCard<TData>(props: {
                 <GroupBadge
                   group={group}
                   type='text'
-                  className='max-w-full text-sm'
+                  className='text-ui max-w-full'
                 />
               )
             } else if (id === 'token') {
@@ -239,13 +239,16 @@ export function CommonLogMobileCard<TData>(props: {
                   label={field.value}
                   copyable={false}
                   icon={KeyIcon}
-                  className='border-border/60 bg-muted/30 text-foreground max-w-full rounded-md border px-1.5 py-0.5 text-sm'
+                  className='text-foreground max-w-full font-mono text-xs'
                 />
               )
             }
             return (
-              <div key={id} className='flex min-w-0 items-center gap-2'>
-                <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere]'>
+              <div
+                key={id}
+                className='flex min-w-0 items-center gap-1.5 @max-sm/record:flex-col @max-sm/record:items-stretch @max-sm/record:gap-0'
+              >
+                <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere] @max-sm/record:max-w-full'>
                   {id === 'user' ? (
                     <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
                       <AvatarFallback
@@ -271,7 +274,7 @@ export function CommonLogMobileCard<TData>(props: {
                     aria-label={`${field.label}: ${field.value}`}
                     aria-haspopup='dialog'
                     onClick={() => setSelectedField(id)}
-                    className='text-foreground h-auto min-h-8 min-w-0 flex-1 shrink justify-start px-0 py-1 text-left text-sm font-normal'
+                    className='text-foreground h-auto min-h-8 min-w-0 flex-1 shrink justify-start px-0 py-1 text-left font-normal'
                   >
                     {fieldContent}
                   </Button>
@@ -295,13 +298,13 @@ export function CommonLogMobileCard<TData>(props: {
         <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]'>
           <span>
             {t('Input')}{' '}
-            <span className='text-foreground tabular-nums'>
+            <span className='text-foreground font-mono tabular-nums'>
               {formatNumber(log.prompt_tokens, locale)}
             </span>
           </span>
           <span>
             {t('Output')}{' '}
-            <span className='text-foreground tabular-nums'>
+            <span className='text-foreground font-mono tabular-nums'>
               {formatNumber(log.completion_tokens, locale)}
             </span>
           </span>
@@ -318,14 +321,14 @@ export function CommonLogMobileCard<TData>(props: {
         </div>
       )}
       {contentCell && (
-        <div className='relative min-w-0 border-t pt-2 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button]:text-sm [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
+        <div className='[&_button]:text-ui relative flex min-w-0 items-center border-t pt-1.5 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
           {flexRender(
             contentCell.column.columnDef.cell,
             contentCell.getContext()
           )}
           <CaretRightIcon
             aria-hidden='true'
-            className='text-muted-foreground pointer-events-none absolute top-4 right-0 size-4'
+            className='text-muted-foreground pointer-events-none absolute right-0 size-4'
           />
         </div>
       )}

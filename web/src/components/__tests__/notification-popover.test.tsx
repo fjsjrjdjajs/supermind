@@ -117,6 +117,17 @@ async function renderAnnouncements(language: string) {
   )
 }
 
+test('keeps announcements and the close action reachable on short screens', async () => {
+  await renderAnnouncements('ru')
+  const close = await screen.findByRole('button', { name: 'Закрыть' })
+  const panel = close.closest('[data-slot=popover-content]')
+  expect(panel).toHaveClass(
+    'max-h-[var(--available-height)]',
+    'overflow-y-auto'
+  )
+  expect(panel).toContainElement(screen.getByText('Weeks'))
+})
+
 test.each([
   ['en', ['Just now', '3 minutes ago', '2 days ago', '3 weeks ago']],
   ['ru', ['Только что', '3 минуты назад', '2 дня назад', '3 недели назад']],

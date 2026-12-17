@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CaretRightIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon } from '@phosphor-icons/react'
 import { memo, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -170,7 +170,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 <div
                   key={entry.key}
                   className={cn(
-                    'flex min-w-0 flex-col gap-1',
+                    'row-span-2 grid min-w-0 grid-cols-1 grid-rows-subgrid gap-y-1',
                     dynamicSummary.isTaskUsage && 'col-span-full'
                   )}
                 >
@@ -179,9 +179,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                       {label}
                     </span>
                   )}
-                  <span className='flex flex-wrap items-baseline gap-x-1 font-mono text-sm font-semibold tabular-nums'>
-                    <span>{entry.formattedRange ?? entry.formatted}</span>
-                    <span className='text-muted-foreground text-xs font-normal whitespace-nowrap'>
+                  <span className='text-title row-start-2 flex min-w-0 flex-wrap items-baseline gap-x-1 self-start font-mono font-semibold tracking-tight tabular-nums'>
+                    <span className='min-w-0 wrap-anywhere'>
+                      {entry.formattedRange ?? entry.formatted}
+                    </span>
+                    <span className='text-muted-foreground min-w-0 text-xs font-normal tracking-normal wrap-anywhere'>
                       {' '}
                       / {unitLabel}
                     </span>
@@ -240,14 +242,14 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:border-border-strong h-full min-w-0 gap-3 transition-colors'>
-      <CardHeader className='flex flex-row items-start gap-3'>
+    <Card className='hover:border-border-strong focus-within:border-brand-border h-full min-w-0 gap-3 transition-colors duration-(--motion-feedback)'>
+      <CardHeader className='flex flex-row items-center gap-2.5'>
         <div
           aria-hidden
-          className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-md border'
+          className='flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md'
         >
           {modelIcon || (
-            <span className='text-muted-foreground text-sm font-bold'>
+            <span className='bg-muted text-muted-foreground flex size-full items-center justify-center font-mono text-sm font-semibold'>
               {initial}
             </span>
           )}
@@ -255,12 +257,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <div className='min-w-0 flex-1'>
           {/* The name is what a request sends, so it is never cut: a long
               one takes as many lines as it needs. */}
-          <h3 className='font-mono text-sm leading-snug font-semibold [overflow-wrap:anywhere]'>
+          <h3 className='font-mono text-sm leading-snug font-medium wrap-anywhere'>
             {props.model.model_name}
           </h3>
           {props.model.vendor_name && (
             <p
-              className='text-muted-foreground mt-1 truncate text-xs'
+              className='text-muted-foreground mt-0.5 truncate text-xs'
               title={props.model.vendor_name}
             >
               {props.model.vendor_name}
@@ -270,7 +272,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <CopyButton
           value={props.model.model_name}
           tooltip={t('Copy model name')}
-          className='size-7'
+          className='text-muted-foreground size-7'
           iconClassName='size-3.5'
         />
       </CardHeader>
@@ -289,7 +291,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
               >
                 <span className='shrink-0'>{t('Tags')}</span>
-                <span className='truncate' title={tags.join(', ')}>
+                <span
+                  className='text-foreground truncate'
+                  title={tags.join(', ')}
+                >
                   {tags.slice(0, 2).join(', ')}
                 </span>
                 {tags.length > 2 && (
@@ -321,7 +326,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
                 ` · ${t('Not configured for some providers')}`}
             </span>
           )}
-          <div className='grid grid-cols-[repeat(auto-fit,minmax(88px,1fr))] gap-x-3 gap-y-2'>
+          <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,6rem),1fr))] gap-x-3 gap-y-2'>
             {priceSummary}
           </div>
         </div>
@@ -373,15 +378,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
-        <ModelPerfBadge perf={props.perf} className='border-t pt-2'>
+      <CardFooter className='mt-auto py-3'>
+        <ModelPerfBadge perf={props.perf}>
           <Button
-            variant='ghost'
+            variant='link'
             size='sm'
+            className='ml-auto px-0 has-data-[icon=inline-end]:pr-0'
             onClick={() => props.onClick(props.model.model_name || '')}
           >
             {t('Details')}
-            <CaretRightIcon aria-hidden className='size-3.5' />
+            <ArrowRightIcon aria-hidden data-icon='inline-end' />
           </Button>
         </ModelPerfBadge>
       </CardFooter>

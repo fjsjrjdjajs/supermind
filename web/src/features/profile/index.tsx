@@ -46,7 +46,7 @@ export function Profile() {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Profile')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
-        <div className='@container/profile flex w-full flex-col gap-4'>
+        <div className='@container/profile flex w-full flex-col gap-6'>
           <ProfileHeader
             profile={profile}
             loading={loading}
@@ -55,12 +55,12 @@ export function Profile() {
 
           <section
             aria-labelledby='profile-settings'
-            className='flex flex-col gap-2'
+            className='flex flex-col gap-3'
           >
             <h2 id='profile-settings' className='text-title font-medium'>
               {t('Settings')}
             </h2>
-            <div className='bg-card rounded-lg border p-4'>
+            <div className='bg-card rounded-lg border p-4 @3xl/profile:p-5'>
               {loading ? (
                 <div className='flex flex-col gap-4'>
                   {['notifications', 'threshold', 'preferences'].map((key) => (

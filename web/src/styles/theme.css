@@ -255,8 +255,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --syntax-link: var(--info);
   --syntax-invalid: var(--destructive);
 
-  /* Sidebar shares the canvas: navigation is structure, not a separate world. */
-  --sidebar: #f9fafb;
+  /* Match the sidebar to the panel surface in both themes. */
+  --sidebar: var(--card);
   --sidebar-foreground: oklch(0.2 0.01 270);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -369,7 +369,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --chart-7-text: var(--chart-7);
   --chart-8-text: var(--chart-8);
 
-  --sidebar: #08080b;
+  --sidebar: var(--card);
   --sidebar-foreground: #ececf2;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);

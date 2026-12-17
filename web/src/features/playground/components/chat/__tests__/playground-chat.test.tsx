@@ -43,6 +43,21 @@ it('reveals hidden older messages on demand', async () => {
   ).not.toBeInTheDocument()
 })
 
+it('wraps long request IDs inside a failed answer on narrow screens', () => {
+  const content = 'Request failed: 20261209170846806461900a7048955utinMGnE'
+  const message: Message = {
+    key: 'error',
+    from: 'assistant',
+    versions: [{ id: 'v1', content }],
+    status: 'error',
+  }
+  render(<PlaygroundChat messages={[message]} />)
+
+  const alert = screen.getByRole('alert')
+  expect(alert).toHaveTextContent(content)
+  expect(alert).toHaveClass('wrap-anywhere')
+})
+
 it('keeps the edit draft when the history changes while editing', () => {
   const messages: Message[] = [
     {

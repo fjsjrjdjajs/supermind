@@ -113,10 +113,11 @@ export function BillingHistoryDialog({
       >
         <div className='min-h-0 space-y-3'>
           {/* Search and Filter Bar */}
-          <div className='flex items-center gap-2'>
-            <div className='relative flex-1'>
+          <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
+            <div className='relative min-w-0 sm:flex-1'>
               <MagnifyingGlassIcon className='text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2' />
               <Input
+                aria-label={t('Search by order number')}
                 placeholder={t('Search by order number')}
                 value={keyword}
                 onChange={(e) => handleSearch(e.target.value)}
@@ -135,7 +136,10 @@ export function BillingHistoryDialog({
                 value !== null && handlePageSizeChange(Number.parseInt(value))
               }
             >
-              <SelectTrigger className='h-9 shrink-0 tabular-nums'>
+              <SelectTrigger
+                aria-label={t('Rows per page')}
+                className='shrink-0 tabular-nums data-[size=default]:h-9 max-sm:w-full'
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>

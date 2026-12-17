@@ -28,8 +28,6 @@ import { formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DocumentationLink } from './site-footer'
-
 type Connection = 'online' | 'offline' | 'unreachable'
 
 const CONNECTION_DOT: Record<Connection, string> = {
@@ -67,8 +65,8 @@ function displayAddress(address: string): string {
  * IDE-style status bar under the workspace. It only shows what the app
  * already knows: whether `/api/status` answered on its last check (and
  * whether the browser is online), the API address to configure clients with,
- * how long the server has been running, and the admin footer text and docs
- * link (System Info settings) on one line between them, so the desktop
+ * how long the server has been running, and the admin footer text
+ * between them, so the desktop
  * workspace ends in a single bar.
  */
 export function StatusBar(props: { className?: string }) {
@@ -78,7 +76,6 @@ export function StatusBar(props: { className?: string }) {
   const now = useMinuteClock()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const footerHtml = useSystemConfigStore((s) => s.config.footerHtml?.trim())
-  const docsLink = useSystemConfigStore((s) => s.config.docsLink?.trim())
 
   let connection: Connection = 'online'
   if (!online) connection = 'offline'
@@ -130,7 +127,6 @@ export function StatusBar(props: { className?: string }) {
           />
         )}
       </div>
-      {docsLink && <DocumentationLink href={docsLink} />}
       {uptime && (
         <span className='shrink-0 px-1 tabular-nums'>
           <span className='lowercase'>{t('Uptime')}</span> {uptime}

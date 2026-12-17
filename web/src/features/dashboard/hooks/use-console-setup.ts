@@ -27,6 +27,7 @@ import {
   modelsWithoutMetadataCountQueryOptions,
   uptimeQueryOptions,
 } from '@/features/dashboard/lib/overview-queries'
+import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 
 export interface ConsoleSetupItem {
@@ -39,24 +40,21 @@ export interface ConsoleSetupItem {
   action?: string
 }
 
-function contentSection(
-  section: string
-): NonNullable<ConsoleSetupItem['link']> {
-  return { to: '/system-settings/content/$section', params: { section } }
-}
-
 /**
  * Models the catalog lists without a description of their own. The count
  * leads while any are left; a failed read shows the step as not done.
  */
 function modelMetadataItem(
   undescribed: number | undefined,
+  visible: boolean,
   t: TFunction
 ): ConsoleSetupItem {
-  const link: NonNullable<ConsoleSetupItem['link']> = {
-    to: '/models/$section',
-    params: { section: 'metadata' },
-  }
+  const link: ConsoleSetupItem['link'] = visible
+    ? {
+        to: '/models/$section',
+        params: { section: 'metadata' },
+      }
+    : undefined
   if (!undescribed) {
     return {
       id: 'model-metadata',
@@ -87,6 +85,7 @@ export function useConsoleSetup(enabled: boolean): {
 } {
   const { t } = useTranslation()
   const { status, error: statusError } = useStatus()
+  const isVisible = useSidebarModuleVisibility()
   const isOn = (flag: unknown) => Boolean(status) && flag !== false
   const uptimeOn = isOn(status?.uptime_kuma_enabled)
   const channels = useQuery({ ...channelCountQueryOptions, enabled })
@@ -109,20 +108,24 @@ export function useConsoleSetup(enabled: boolean): {
     firstAnswerPending(uptime)
   const listed = (key: string) =>
     Array.isArray(status?.[key]) && (status[key] as unknown[]).length > 0
+  const contentSection = (section: string): ConsoleSetupItem['link'] =>
+    isVisible('/system-settings')
+      ? { to: '/system-settings/content/$section', params: { section } }
+      : undefined
 
   const items: ConsoleSetupItem[] = [
     {
       id: 'channels',
       label: t('Channels'),
       done: (channels.data ?? 0) > 0,
-      link: { to: '/channels' },
+      link: isVisible('/channels') ? { to: '/channels' } : undefined,
     },
-    modelMetadataItem(undescribed.data, t),
+    modelMetadataItem(undescribed.data, isVisible('/models/metadata'), t),
     {
       id: 'api-keys',
       label: t('API Keys'),
       done: (apiKeys.data ?? 0) > 0,
-      link: { to: '/keys' },
+      link: isVisible('/keys') ? { to: '/keys' } : undefined,
     },
     {
       id: 'statistics',

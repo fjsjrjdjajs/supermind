@@ -21,10 +21,18 @@ import { Link } from '@tanstack/react-router'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { StaticDataTable } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { RECENT_REQUEST_COUNT } from '@/features/dashboard/lib/overview-queries'
 import { ModelBadge } from '@/features/usage-logs/components/model-badge'
 import type { UsageLog } from '@/features/usage-logs/data/schema'
@@ -37,13 +45,11 @@ import {
 } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-const ROW_CLASS =
-  'grid h-10 grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3 px-4 text-xs sm:grid-cols-[6.5rem_minmax(0,1fr)_5.5rem] sm:px-5 md:grid-cols-[7.5rem_minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1fr)_5.5rem]'
-
 /** The latest requests the signed-in user made, with a way to the full log. */
 export function RecentRequestsPanel(props: {
   className?: string
   query: UseQueryResult<UsageLog[]>
+  showLogsLink: boolean
 }) {
   const { t, i18n } = useTranslation()
   const headingId = useId()
@@ -55,11 +61,14 @@ export function RecentRequestsPanel(props: {
     body = (
       <ul role='status' aria-label={t('Loading...')} className='divide-y'>
         {Array.from({ length: RECENT_REQUEST_COUNT }, (_, index) => (
-          <li key={index} className={ROW_CLASS}>
-            <Skeleton className='hidden h-3 w-20 sm:block' />
+          <li
+            key={index}
+            className='flex h-10 items-center justify-between gap-3 px-4 sm:px-5'
+          >
+            <Skeleton className='hidden h-3 w-20 @2xl/recent:block' />
             <Skeleton className='h-5 w-40 max-w-full' />
-            <Skeleton className='hidden h-3 w-16 md:block' />
-            <Skeleton className='hidden h-3 w-24 md:block' />
+            <Skeleton className='hidden h-3 w-16 @2xl/recent:block' />
+            <Skeleton className='hidden h-3 w-24 @2xl/recent:block' />
             <Skeleton className='h-3 w-14' />
           </li>
         ))}
@@ -79,32 +88,65 @@ export function RecentRequestsPanel(props: {
     )
   } else {
     body = (
-      <ol className='divide-y'>
-        {logs.map((log) => (
-          <li key={log.id} className={ROW_CLASS}>
-            <time
-              dateTime={new Date(log.created_at * 1000).toISOString()}
-              title={formatTimestampToDate(log.created_at)}
-              className='text-subtle-foreground hidden truncate sm:block'
+      <StaticDataTable
+        className='rounded-none border-0'
+        tableProps={{ 'aria-labelledby': headingId }}
+        tableClassName='table-fixed @max-2xl/recent:[&_td]:p-0 @max-2xl/recent:[&_td]:text-start'
+      >
+        <TableHeader className='bg-transparent @max-2xl/recent:sr-only'>
+          <TableRow>
+            <TableHead className='w-[18%]'>{t('Time')}</TableHead>
+            <TableHead className='w-[25%]'>{t('Model')}</TableHead>
+            <TableHead className='w-[17%]'>{t('Key')}</TableHead>
+            <TableHead className='w-[23%]'>
+              {t('Tokens, input → output')}
+            </TableHead>
+            <TableHead>{t('Cost')}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody className='@max-2xl/recent:[&>tr]:h-auto'>
+          {logs.map((log) => (
+            <TableRow
+              key={log.id}
+              className='@max-2xl/recent:grid @max-2xl/recent:grid-cols-[minmax(0,1fr)_minmax(0,40%)] @max-2xl/recent:items-center @max-2xl/recent:gap-x-2 @max-2xl/recent:py-2'
             >
-              {formatTimestampRelative(log.created_at, 'seconds', locale)}
-            </time>
-            <span className='flex min-w-0'>
-              <ModelBadge modelName={log.model_name} className='max-w-full' />
-            </span>
-            <span className='text-muted-foreground hidden truncate md:block'>
-              {log.token_name}
-            </span>
-            <span className='text-muted-foreground hidden truncate font-mono tabular-nums md:block'>
-              {formatNumber(log.prompt_tokens, locale)} →{' '}
-              {formatNumber(log.completion_tokens, locale)}
-            </span>
-            <span className='text-right font-mono tabular-nums'>
-              {formatLogQuota(log.quota)}
-            </span>
-          </li>
-        ))}
-      </ol>
+              <TableCell className='text-subtle-foreground @max-2xl/recent:col-start-2 @max-2xl/recent:row-start-2'>
+                <time
+                  dateTime={new Date(log.created_at * 1000).toISOString()}
+                  title={formatTimestampToDate(log.created_at)}
+                  className='block @max-2xl/recent:text-end'
+                >
+                  {formatTimestampRelative(
+                    log.created_at,
+                    'seconds',
+                    locale,
+                    'short'
+                  )}
+                </time>
+              </TableCell>
+              <TableCell className='@max-2xl/recent:col-start-1 @max-2xl/recent:row-start-1'>
+                <ModelBadge
+                  modelName={log.model_name}
+                  wrapText='full'
+                  className='max-w-full border-transparent bg-transparent px-0'
+                />
+              </TableCell>
+              <TableCell className='text-muted-foreground wrap-anywhere @max-2xl/recent:col-start-1 @max-2xl/recent:row-start-2'>
+                {log.token_name}
+              </TableCell>
+              <TableCell className='text-muted-foreground font-mono wrap-anywhere @max-2xl/recent:hidden'>
+                {formatNumber(log.prompt_tokens, locale)} →{' '}
+                {formatNumber(log.completion_tokens, locale)}
+              </TableCell>
+              <TableCell className='font-mono wrap-anywhere @max-2xl/recent:col-start-2 @max-2xl/recent:row-start-1'>
+                <span className='block @max-2xl/recent:text-end'>
+                  {formatLogQuota(log.quota)}
+                </span>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </StaticDataTable>
     )
   }
 
@@ -112,28 +154,30 @@ export function RecentRequestsPanel(props: {
     <section
       aria-labelledby={headingId}
       className={cn(
-        'bg-card flex min-w-0 flex-col overflow-hidden rounded-lg border',
+        'bg-card @container/recent flex min-w-0 flex-col overflow-hidden rounded-lg border px-4 pb-1 sm:px-5',
         props.className
       )}
     >
-      <header className='flex min-h-12 items-center gap-3 border-b px-4 py-2.5 sm:px-5'>
-        <h2 id={headingId} className='text-ui font-semibold'>
+      <header className='flex min-h-12 flex-wrap items-center justify-between gap-x-2 py-2.5'>
+        <h2 id={headingId} className='text-title font-medium'>
           {t('Recent requests')}
         </h2>
-        <Link
-          to='/usage-logs/$section'
-          params={{ section: 'common' }}
-          className={cn(
-            buttonVariants({
-              variant: 'link',
-              size: 'sm',
-              className: 'ml-auto px-0 has-data-[icon=inline-end]:pr-0',
-            })
-          )}
-        >
-          {t('All usage logs')}
-          <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
-        </Link>
+        {props.showLogsLink && (
+          <Link
+            to='/usage-logs/$section'
+            params={{ section: 'common' }}
+            className={cn(
+              buttonVariants({
+                variant: 'link',
+                size: 'sm',
+                className: 'ml-auto px-0 has-data-[icon=inline-end]:pr-0',
+              })
+            )}
+          >
+            {t('All usage logs')}
+            <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
+          </Link>
+        )}
       </header>
       {body}
     </section>

@@ -21,10 +21,12 @@ import {
   type ColumnDef,
 } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
 import { getResolvedColumnClassName } from '../../core/column-pinning'
 import { DataTablePage } from '../data-table-page'
+import { MobileCardList } from '../mobile-card-list'
 
 const rows = [{ id: 1, name: 'Production gateway' }]
 
@@ -35,12 +37,16 @@ const columns: ColumnDef<(typeof rows)[number]>[] = [
 function Fixture(props: {
   toolbar?: React.ReactNode
   viewMode?: 'table' | 'card'
+  mobileList?: boolean
 }) {
   const table = useReactTable({
     data: rows,
     columns,
     getCoreRowModel: getCoreRowModel(),
   })
+  if (props.mobileList) {
+    return <MobileCardList table={table} enableRowSelection />
+  }
   return (
     <DataTablePage
       table={table}
@@ -105,12 +111,30 @@ describe('data table frame', () => {
 
     expect(className).toContain('bg-table-row')
     expect(className).toContain('group-hover:bg-table-row-hover')
+    expect(className).toContain(
+      'group-data-[state=selected]:bg-(--data-table-card-bg,var(--brand-subtle))'
+    )
     // A border on a sticky cell stays with the collapsed table grid and
     // scrolls away; an inset shadow travels with the cell.
     expect(className).toContain('shadow-[inset_1px_0_0_var(--border)]')
     expect(className).not.toContain('border-s')
     expect(className).not.toContain('hsl(')
     expect(className).not.toContain('bg-background')
+  })
+
+  test('a phone row highlights on selection and clears when the page is deselected', async () => {
+    const user = userEvent.setup()
+    render(<Fixture mobileList />)
+    const checkbox = screen.getByRole('checkbox', { name: 'Select row 1' })
+    await user.click(checkbox)
+    expect(checkbox).toBeChecked()
+    const selectedRow = screen
+      .getByText('Production gateway')
+      .closest('[data-state=selected]')
+    expect(selectedRow).toContainElement(checkbox)
+    await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+    expect(checkbox).not.toBeChecked()
+    expect(selectedRow).not.toHaveAttribute('data-state', 'selected')
   })
 
   test('a column pinned on the left is edged on its trailing side', () => {

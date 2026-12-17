@@ -27,6 +27,8 @@ import { renderQuotaCompat } from '@/features/dashboard/lib/charts'
 import { rankModelSpend } from '@/features/dashboard/lib/overview'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { getLobeIcon } from '@/lib/lobe-icon'
+import { resolveModelProvider } from '@/lib/model-provider'
 import {
   accentSeriesColors,
   useChartTheme,
@@ -118,30 +120,46 @@ export function ModelSpendPanel(props: {
     )
   } else {
     body = (
-      <ol className='flex flex-col gap-3'>
-        {entries.map((entry) => (
-          <li key={entry.key} className='flex flex-col gap-1.5'>
-            <div className='flex items-baseline justify-between gap-3 text-xs'>
-              <span
-                className={
-                  entry.mono ? 'min-w-0 truncate font-mono' : 'min-w-0 truncate'
-                }
-              >
-                {entry.label}
-              </span>
-              <span className='text-muted-foreground shrink-0 font-mono tabular-nums'>
-                {renderQuotaCompat(entry.quota, 2)} ·{' '}
-                {percent.format(entry.share)}
-              </span>
-            </div>
-            <Progress
-              aria-hidden='true'
-              value={entry.share * 100}
-              className='[&_[data-slot=progress-indicator]]:bg-current'
-              style={{ color: entry.color }}
-            />
-          </li>
-        ))}
+      <ol className='flex flex-1 flex-col justify-between gap-4'>
+        {entries.map((entry) => {
+          const icon = entry.mono
+            ? resolveModelProvider(entry.label)?.icon
+            : undefined
+          return (
+            <li key={entry.key} className='flex flex-col gap-2'>
+              <div className='text-ui flex flex-wrap items-center gap-x-3 gap-y-1'>
+                <span className='flex min-w-0 items-center gap-2'>
+                  {icon && (
+                    <span aria-hidden='true' className='shrink-0'>
+                      {getLobeIcon(icon, 18)}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      entry.mono ? 'font-mono wrap-anywhere' : undefined
+                    }
+                  >
+                    {entry.label}
+                  </span>
+                </span>
+                <span className='ml-auto flex min-w-0 gap-3 font-mono tabular-nums'>
+                  <span className='wrap-anywhere'>
+                    {renderQuotaCompat(entry.quota, 2)}
+                  </span>
+                  <span className='text-muted-foreground min-w-10 text-end'>
+                    {percent.format(entry.share)}
+                  </span>
+                </span>
+              </div>
+              <Progress
+                aria-hidden='true'
+                value={entry.share * 100}
+                className='[&_[data-slot=progress-indicator]]:bg-current'
+                style={{ color: entry.color }}
+              />
+            </li>
+          )
+        })}
       </ol>
     )
   }
@@ -151,15 +169,12 @@ export function ModelSpendPanel(props: {
       aria-labelledby={headingId}
       className='bg-card flex min-w-0 flex-col overflow-hidden rounded-lg border'
     >
-      <header className='flex min-h-12 items-center gap-3 border-b px-4 py-2.5 sm:px-5'>
-        <h2 id={headingId} className='text-ui font-semibold'>
-          {t('Models')}
+      <header className='flex min-h-12 items-center gap-3 px-4 pt-3 sm:px-5'>
+        <h2 id={headingId} className='text-title font-medium'>
+          {t('Spend by model')}
         </h2>
-        <span className='text-muted-foreground ml-auto text-xs'>
-          {t('Share of spend')}
-        </span>
       </header>
-      <div className='flex flex-1 flex-col p-4 sm:px-5'>{body}</div>
+      <div className='flex flex-1 flex-col px-4 pt-4 pb-5 sm:px-5'>{body}</div>
     </section>
   )
 }

@@ -77,7 +77,10 @@ async function renderMobileFilter() {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
       success: true,
-      data: url === '/api/user/self/groups' ? {} : { quota: 0, rpm: 0, tpm: 0 },
+      data:
+        url === '/api/user/self/groups'
+          ? {}
+          : { quota: 617283900, rpm: 75, tpm: 12345 },
     },
   }))
   const root = createRootRoute()
@@ -174,6 +177,15 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
 it('keeps all quick actions visible without opening a menu', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
+  const metrics = (await screen.findByText('Spend')).closest('dl')
+  expect(metrics).toHaveClass(
+    'grid',
+    'grid-cols-3',
+    '@max-sm/toolbar:grid-cols-[auto_auto_auto]'
+  )
+  expect(metrics).toHaveTextContent('12345')
+  expect(metrics).toHaveTextContent('RPM')
+  expect(metrics).toHaveTextContent('TPM')
   for (const name of ['Hide', 'Filter', 'Search', 'Export', 'Columns']) {
     expect(screen.getByRole('button', { name })).toBeVisible()
   }

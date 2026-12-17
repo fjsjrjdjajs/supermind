@@ -50,11 +50,13 @@ export function ConversationSaveAlert(props: ConversationSaveAlertProps) {
   )
 
   return (
-    <Alert tone='warning'>
+    <Alert tone='warning' className='wrap-anywhere'>
       <WarningIcon />
       <AlertTitle>{t('This conversation is not saved.')}</AlertTitle>
       <AlertDescription>
-        <div>{getServerErrorMessage(props.issue.error)}</div>
+        <div className='visible-scrollbar max-h-36 overflow-y-auto'>
+          {getServerErrorMessage(props.issue.error)}
+        </div>
         <div className='mt-2 flex flex-wrap gap-2'>
           {kind === 'stale' && action(t('Reload'), props.onDiscard)}
           {(kind === 'stale' || kind === 'missing') &&

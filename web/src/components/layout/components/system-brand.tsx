@@ -93,7 +93,7 @@ function SidebarBrand(props: { name: string; logo: string }) {
           <div className={cn(LOGO_TILE, 'size-6 rounded-md')}>
             <img src={props.logo} alt='' className='size-full object-cover' />
           </div>
-          <span className='min-w-0 truncate text-sm font-semibold tracking-tight group-data-[collapsible=icon]:hidden'>
+          <span className='min-w-0 truncate text-lg font-semibold tracking-tight group-data-[collapsible=icon]:hidden'>
             {props.name}
           </span>
         </SidebarMenuButton>

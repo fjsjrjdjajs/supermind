@@ -15,15 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { PlusIcon } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { FadeIn } from '@/components/page-transition'
-import { buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useConsoleSetup } from '@/features/dashboard/hooks/use-console-setup'
 import { useGetStarted } from '@/features/dashboard/hooks/use-get-started'
@@ -41,6 +39,7 @@ import {
   recentRequestsQueryOptions,
   uptimeQueryOptions,
 } from '@/features/dashboard/lib/overview-queries'
+import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 import { ROLE } from '@/lib/roles'
 import { PERIOD_LABEL_KEYS } from '@/lib/time'
@@ -54,7 +53,7 @@ import {
 } from '../../hooks/use-status-data'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
-import { ConsoleSetupPanel } from './console-setup-panel'
+import { ConsoleSetupPanel, FirstSteps } from './console-setup-panel'
 import { FAQPanel } from './faq-panel'
 import { ModelSpendPanel } from './model-spend-panel'
 import { OverviewKpis } from './overview-kpis'
@@ -102,6 +101,7 @@ export function OverviewDashboard() {
   const isAdmin = Boolean(role && role >= ROLE.ADMIN)
   const isSuperAdmin = role === ROLE.SUPER_ADMIN
   const { status, error: statusError } = useStatus()
+  const isVisible = useSidebarModuleVisibility()
 
   const periods = availableOverviewPeriods(status?.log_max_range_days)
   const period =
@@ -153,7 +153,17 @@ export function OverviewDashboard() {
   if (!lowerRevealed && !lowerPending) setLowerRevealed(true)
 
   const showSetup = setup.items.some((item) => !item.done)
-  const showGetStarted = getStarted.show
+  // A stale account counter must never displace activity already on screen.
+  const showGetStarted =
+    lowerRevealed &&
+    getStarted.show &&
+    recentRequests.isSuccess &&
+    recentRequests.data.length === 0 &&
+    (statsOff ||
+      (usage.isSuccess &&
+        previousUsage.isSuccess &&
+        !usage.data.length &&
+        !previousUsage.data.length))
   const showPerformance =
     isAdmin && (performance.data?.data.models.length ?? 0) > 0
   const showUptime = uptimeOn && (uptime.data?.length ?? 0) > 0
@@ -174,7 +184,11 @@ export function OverviewDashboard() {
 
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Overview')}</SectionPageLayout.Title>
+      <SectionPageLayout.Title>
+        <span className='text-2xl tracking-tight sm:text-[1.625rem]'>
+          {t('Overview')}
+        </span>
+      </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         {periods.length > 1 && (
           <Tabs value={period} onValueChange={handlePeriodChange}>
@@ -191,67 +205,60 @@ export function OverviewDashboard() {
             </TabsList>
           </Tabs>
         )}
-        <Link
-          to='/wallet'
-          className={cn(
-            buttonVariants({
-              size: 'sm',
-              variant: 'outline',
-              className: 'max-sm:px-2',
-            })
-          )}
-        >
-          <PlusIcon aria-hidden='true' data-icon='inline-start' />
-          <span className='max-sm:sr-only'>{t('Add Funds')}</span>
-        </Link>
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        <div className='flex flex-col gap-4'>
+        <div className='@container/overview flex flex-col gap-4'>
+          {showGetStarted && (
+            <FirstSteps
+              items={getStarted.items}
+              showModelsLink={Boolean(status) && isVisible('/pricing')}
+            />
+          )}
           <OverviewKpis
+            firstUse={showGetStarted}
             period={period}
             window={window}
             usage={usage}
             previousUsage={previousUsage}
             statsOff={statsOff}
           />
-          <div className='grid gap-4 xl:grid-cols-3'>
-            <SpendChartPanel
-              className='xl:col-span-2'
-              period={period}
-              window={window}
-              usage={usage}
-              statsOff={statsOff}
-            />
-            <ModelSpendPanel usage={usage} statsOff={statsOff} />
-          </div>
+          {!showGetStarted && (
+            <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
+              <SpendChartPanel
+                className='@min-[60rem]/overview:col-span-2'
+                period={period}
+                window={window}
+                usage={usage}
+                statsOff={statsOff}
+              />
+              <ModelSpendPanel usage={usage} statsOff={statsOff} />
+            </div>
+          )}
           {lowerRevealed && (
             <FadeIn className='flex flex-col gap-4'>
               {/* The panels of this row stretch to the taller one, as the
                   chart and the model share above do. */}
-              <div className='grid gap-4 xl:grid-cols-3'>
+              <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
                 <RecentRequestsPanel
                   className={
-                    showSetup || showGetStarted
-                      ? 'xl:col-span-2'
-                      : 'xl:col-span-3'
+                    showSetup
+                      ? '@min-[60rem]/overview:col-span-2'
+                      : '@min-[60rem]/overview:col-span-3'
                   }
                   query={recentRequests}
+                  showLogsLink={isVisible('/usage-logs/common')}
                 />
                 {showSetup && <ConsoleSetupPanel items={setup.items} />}
-                {showGetStarted && (
-                  <ConsoleSetupPanel
-                    title={t('Get started')}
-                    items={getStarted.items}
-                  />
-                )}
               </div>
               {(showMainColumn || showSideColumn) && (
-                <div className='grid items-start gap-4 xl:grid-cols-3'>
+                <div className='grid items-start gap-4 @min-[60rem]/overview:grid-cols-3'>
                   {showMainColumn && (
                     <div
                       className={cn(
                         'flex min-w-0 flex-col gap-4',
-                        showSideColumn ? 'xl:col-span-2' : 'xl:col-span-3'
+                        showSideColumn
+                          ? '@min-[60rem]/overview:col-span-2'
+                          : '@min-[60rem]/overview:col-span-3'
                       )}
                     >
                       {showPerformance && <PerformanceHealthPanel />}
@@ -263,7 +270,7 @@ export function OverviewDashboard() {
                     <div
                       className={cn(
                         'flex min-w-0 flex-col gap-4',
-                        !showMainColumn && 'xl:col-span-3'
+                        !showMainColumn && '@min-[60rem]/overview:col-span-3'
                       )}
                     >
                       {showUptime && <UptimePanel />}

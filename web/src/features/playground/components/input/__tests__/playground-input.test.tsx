@@ -19,8 +19,11 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
+import { Button } from '@/components/ui/button'
+
 import { DEFAULT_CONFIG, DEFAULT_PARAMETER_ENABLED } from '../../../constants'
 import { PlaygroundInput } from '../playground-input'
+import { PlaygroundInputControls } from '../playground-input-controls'
 
 it('keeps attached images when submitted without text', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('data:image/png;base64,AA==')
@@ -82,6 +85,35 @@ it('shows the enabled count and aligns paired controls under their descriptions'
   expect(screen.getByText(/Support varies by model/)).toBeVisible()
 })
 
+it('lets the model and Send wrap together when a sidebar narrows the chat', () => {
+  const model = 'provider/long-context-instruct-model-2026-09-01'
+  render(
+    <PlaygroundInputControls
+      groups={[{ label: 'Production', value: 'production', ratio: 1 }]}
+      groupValue='production'
+      hasModel
+      models={[{ label: model, value: model }]}
+      modelValue={model}
+      onGroupChange={vi.fn()}
+      onModelChange={vi.fn()}
+      text='Hello'
+      tools={<Button type='button'>Parameters</Button>}
+    />
+  )
+
+  const desktopGroup = screen
+    .getAllByRole('combobox', { name: 'Select model' })
+    .find((selector) =>
+      selector.parentElement?.querySelector('[type=submit]')
+    )?.parentElement
+  expect(desktopGroup?.parentElement).toContainElement(
+    screen.getByRole('button', { name: 'Parameters' })
+  )
+  expect(desktopGroup).toHaveTextContent(model)
+  expect(desktopGroup?.querySelector('[type=submit]')).toBeEnabled()
+  expect(desktopGroup?.parentElement).toHaveClass('md:flex-row', 'md:flex-wrap')
+})
+
 it('is one field: the shared field focus treatment, and a solid footer under the text', () => {
   render(
     <PlaygroundInput
@@ -101,6 +133,7 @@ it('is one field: the shared field focus treatment, and a solid footer under the
 
   const field = screen.getByRole('textbox').closest('[data-slot=input-group]')
   expect(field).toBeInTheDocument()
+  expect(screen.getByRole('textbox')).toHaveClass('max-h-[min(12rem,27dvh)]')
   // The group's own focus rule draws the ring; a second focus-within ring or a
   // drop shadow would make the composer a card around a field.
   expect(field).not.toHaveClass('focus-within:ring-2')

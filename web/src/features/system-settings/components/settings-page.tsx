@@ -68,15 +68,13 @@ function SettingsPageFrame(props: SettingsPageFrameProps) {
       titleStatusContainer={titleStatusContainer}
     >
       <SectionPageLayout stackActionsOnMobile>
-        <SectionPageLayout.Title>
-          <span className='inline-flex max-w-full min-w-0 items-center gap-2 align-middle'>
-            <span className='truncate'>{props.title}</span>
-            <span
-              ref={setTitleStatusContainer}
-              className='inline-flex min-w-0 shrink-0 items-center'
-            />
-          </span>
-        </SectionPageLayout.Title>
+        <SectionPageLayout.Title>{props.title}</SectionPageLayout.Title>
+        <SectionPageLayout.TitleMeta>
+          <span
+            ref={setTitleStatusContainer}
+            className='inline-flex min-w-0 items-center empty:hidden'
+          />
+        </SectionPageLayout.TitleMeta>
         <SectionPageLayout.Actions>
           <div
             ref={setActionsContainer}

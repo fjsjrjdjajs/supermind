@@ -39,7 +39,7 @@ interface ModelBadgeProps {
   actualModel?: string
   responseModel?: LogOtherData['response_model']
   className?: string
-  wrapText?: boolean
+  wrapText?: boolean | 'full'
   onInspect?: () => void
 }
 
@@ -78,7 +78,10 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
         <span
           className={
             props.wrapText
-              ? 'line-clamp-3 leading-5 [overflow-wrap:anywhere]'
+              ? cn(
+                  'leading-5 [overflow-wrap:anywhere]',
+                  props.wrapText !== 'full' && 'line-clamp-3'
+                )
               : 'whitespace-nowrap'
           }
         >

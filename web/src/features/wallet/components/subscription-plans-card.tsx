@@ -237,7 +237,7 @@ export function SubscriptionPlansCard({
   return (
     <>
       <Card className='@container/plans gap-0 py-0'>
-        <CardHeader className='border-b py-4'>
+        <CardHeader className='border-b py-4 @lg/plans:px-5'>
           <CardTitle>
             {/* Wallet sections are second-level headings under the page title. */}
             <h2>{t('Subscription Plans')}</h2>
@@ -248,7 +248,7 @@ export function SubscriptionPlansCard({
         </CardHeader>
 
         {/* My subscriptions & billing preference */}
-        <div className='border-b p-4'>
+        <div className='border-b p-4 @lg/plans:px-5'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
             <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <span className='text-sm font-medium'>
@@ -554,7 +554,7 @@ export function SubscriptionPlansCard({
               return (
                 <li
                   key={plan.id}
-                  className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6'
+                  className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6 @lg/plans:px-5'
                 >
                   <div className='flex min-w-0 flex-col gap-1.5'>
                     <div className='flex flex-wrap items-center gap-2'>
@@ -585,8 +585,8 @@ export function SubscriptionPlansCard({
                     </ul>
                   </div>
 
-                  <div className='flex items-center justify-between gap-4 @lg/plans:justify-end'>
-                    <span className='font-mono text-lg font-semibold tabular-nums'>
+                  <div className='flex flex-wrap items-center justify-between gap-4 @lg/plans:justify-end'>
+                    <span className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
                       ${price}
                     </span>
                     {reached ? (

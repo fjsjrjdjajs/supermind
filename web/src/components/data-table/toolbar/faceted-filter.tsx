@@ -86,20 +86,34 @@ export function DataTableFacetedFilter<TData, TValue>({
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant='outline' size='sm' className='h-8 border-dashed' />
+          <Button
+            variant='outline'
+            className={cn(
+              'max-w-full gap-1.5 px-2.5',
+              selectedValues.size > 0
+                ? 'border-brand-border'
+                : 'text-muted-foreground'
+            )}
+          />
         }
       >
         <PlusCircledIcon className='size-4' />
         {title}
-        {selectedValues?.size > 0 && (
+        {selectedValues.size > 0 && (
           <>
-            <Separator orientation='vertical' className='mx-2 h-4' />
-            <Badge className='rounded-sm px-1 font-normal lg:hidden'>
+            <Separator
+              orientation='vertical'
+              className='h-4 data-vertical:self-center'
+            />
+            <Badge
+              tone='brand'
+              className='font-mono tabular-nums @3xl/toolbar:hidden'
+            >
               {selectedValues.size}
             </Badge>
-            <div className='hidden space-x-1 lg:flex'>
+            <div className='hidden min-w-0 gap-1 @3xl/toolbar:flex'>
               {selectedValues.size > 2 ? (
-                <Badge className='rounded-sm px-1 font-normal'>
+                <Badge tone='brand'>
                   {selectedValues.size} {t('selected')}
                 </Badge>
               ) : (
@@ -108,9 +122,10 @@ export function DataTableFacetedFilter<TData, TValue>({
                   .map((option) => (
                     <Badge
                       key={option.value}
-                      className='rounded-sm px-1 font-normal'
+                      tone='brand'
+                      className='min-w-0 shrink'
                     >
-                      {t(option.label)}
+                      <span className='truncate'>{t(option.label)}</span>
                     </Badge>
                   ))
               )}

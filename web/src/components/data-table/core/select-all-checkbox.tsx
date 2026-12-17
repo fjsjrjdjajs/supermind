@@ -27,6 +27,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 export function DataTableSelectAllCheckbox<TData>(props: {
   table: Table<TData>
   className?: string
+  /** A surrounding label already supplies the visible and accessible name. */
+  labelledByParent?: boolean
 }) {
   const { t } = useTranslation()
   const { table } = props
@@ -37,15 +39,17 @@ export function DataTableSelectAllCheckbox<TData>(props: {
         indeterminate={table.getIsSomePageRowsSelected()}
         disabled={table.getRowModel().rows.length === 0}
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label={t('Select all')}
+        aria-label={props.labelledByParent ? undefined : t('Select all')}
         className={props.className}
       />
-      <span
-        aria-hidden='true'
-        className='ms-2 hidden in-data-[layout=stacked]:inline'
-      >
-        {t('Select all')}
-      </span>
+      {!props.labelledByParent && (
+        <span
+          aria-hidden='true'
+          className='ms-2 hidden in-data-[layout=stacked]:inline'
+        >
+          {t('Select all')}
+        </span>
+      )}
     </>
   )
 }

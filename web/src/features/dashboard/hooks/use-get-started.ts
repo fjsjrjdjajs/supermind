@@ -51,7 +51,13 @@ export function useGetStarted(enabled: boolean): {
     !self.isFetching ||
     self.failureCount > 0 ||
     (self.data?.request_count ?? 0) > 0
-  const account = enabled && settled ? self.data : undefined
+  const account =
+    enabled &&
+    self.isFetchedAfterMount &&
+    self.isSuccess &&
+    self.failureCount === 0
+      ? self.data
+      : undefined
   const show = account?.request_count === 0
   const apiKeys = useQuery({ ...apiKeyCountQueryOptions, enabled: show })
   const subscription = useQuery({
@@ -63,7 +69,9 @@ export function useGetStarted(enabled: boolean): {
   const pending =
     !settled ||
     (show && (firstAnswerPending(apiKeys) || firstAnswerPending(subscription)))
-  if (!account || !show) return { items: [], show: false, pending }
+  if (!account || !show || !apiKeys.isSuccess || !subscription.isSuccess) {
+    return { items: [], show: false, pending }
+  }
 
   const step = (to: '/wallet' | '/keys' | '/chat', action: string) =>
     isVisible(to) ? { link: { to }, action } : {}
@@ -74,7 +82,9 @@ export function useGetStarted(enabled: boolean): {
   const items: ConsoleSetupItem[] = [
     {
       id: 'funds',
-      label: t('Add funds or redeem a code'),
+      label: funded
+        ? t('Balance or subscription')
+        : t('Add funds or redeem a code'),
       done: funded,
       ...step('/wallet', t('Wallet')),
     },

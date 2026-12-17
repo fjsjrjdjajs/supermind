@@ -92,10 +92,33 @@ describe('model cards', () => {
       'Performance metrics for the last 24 hours'
     )
     expect(metrics).toHaveClass('flex-wrap')
-    expect(
-      within(metrics).getByRole('button', { name: 'Details' })
-    ).toBeVisible()
+    const details = within(metrics).getByRole('button', { name: 'Details' })
+    expect(details).toBeVisible()
+    expect(details).toHaveClass('ml-auto')
   })
+
+  it('aligns prices below wrapping labels and keeps amounts and units inside their column', () => {
+    render(
+      <ModelCard
+        model={pricingModel()}
+        selectedGroup='default'
+        tokenUnit='M'
+        onClick={vi.fn()}
+      />
+    )
+    const prices = within(screen.getByRole('group', { name: 'Pricing' }))
+    for (const [label, amount] of [
+      ['Input', '$2'],
+      ['Output', '$6'],
+    ]) {
+      const column = prices.getByText(label).parentElement
+      if (!column) throw new Error('Expected the price column')
+      expect(column).toHaveClass('grid-rows-subgrid', 'row-span-2')
+      expect(within(column).getByText(amount)).toHaveClass('wrap-anywhere')
+      expect(within(column).getByText('/ 1M')).toHaveClass('wrap-anywhere')
+    }
+  })
+
   it('shows separate generic and image cache prices including a free image cache', () => {
     render(
       <CachedPriceCell

@@ -126,7 +126,7 @@ export function PlaygroundInput({
   }
 
   return (
-    <div className='grid shrink-0 gap-4 px-1 md:pb-4'>
+    <div className='grid shrink-0 grid-cols-1 px-2 pb-2 md:px-4 md:pb-4'>
       <PromptInput
         accept='image/*'
         className='relative'
@@ -150,7 +150,7 @@ export function PlaygroundInput({
           <label
             htmlFor={textareaId}
             aria-hidden='true'
-            className='text-brand shrink-0 cursor-text ps-4 pt-3.5 font-mono text-sm leading-6 select-none'
+            className='text-signal shrink-0 cursor-text ps-3 pt-3.5 font-mono text-base leading-6 font-medium select-none md:ps-4'
           >
             &gt;
           </label>
@@ -161,7 +161,7 @@ export function PlaygroundInput({
             autoCorrect='off'
             autoCapitalize='off'
             spellCheck={false}
-            className='min-h-20 ps-2.5 pe-4 pt-3.5 pb-3 leading-6 md:min-h-24'
+            className='max-h-[min(12rem,27dvh)] min-h-[min(5rem,15dvh)] ps-2.5 pe-4 pt-3.5 pb-3 leading-6 md:min-h-[min(6rem,15dvh)] md:text-base md:leading-6 [@media(max-height:28rem)]:max-h-14'
             disabled={composerDisabled}
             onChange={(event) => setText(event.target.value)}
             placeholder={t('Ask anything')}
@@ -169,7 +169,7 @@ export function PlaygroundInput({
           />
         </div>
 
-        <PromptInputFooter className='border-t px-3 py-2'>
+        <PromptInputFooter className='bg-muted border-t px-2 py-2 md:px-3'>
           <PlaygroundInputControls
             disabled={composerDisabled}
             groups={groups}

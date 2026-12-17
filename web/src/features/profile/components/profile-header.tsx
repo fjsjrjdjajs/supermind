@@ -57,7 +57,7 @@ export function ProfileHeader({
   if (loading) {
     return (
       <Card className='gap-0 py-0 @3xl/profile:flex-row @3xl/profile:items-center'>
-        <CardContent className='min-w-0 flex-1 px-4 py-3'>
+        <CardContent className='min-w-0 flex-1 p-4 sm:p-5'>
           <div className='flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left'>
             <Skeleton className='size-11 rounded-lg' />
             <div className='space-y-3'>
@@ -88,7 +88,7 @@ export function ProfileHeader({
 
   return (
     <Card className='gap-0 py-0 @3xl/profile:flex-row @3xl/profile:items-center'>
-      <CardContent className='min-w-0 flex-1 px-4 py-3'>
+      <CardContent className='min-w-0 flex-1 p-4 sm:p-5'>
         <div className='flex items-center gap-3 text-left sm:gap-4'>
           <Avatar className='size-11 rounded-lg text-sm'>
             <AvatarFallback
@@ -147,11 +147,11 @@ export function ProfileHeader({
 function WalletLink() {
   const { t } = useTranslation()
   return (
-    <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-4 py-3 @3xl/profile:max-w-1/2 @3xl/profile:flex-nowrap @3xl/profile:border-0'>
+    <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-4 py-3 sm:px-5 @3xl/profile:max-w-1/2 @3xl/profile:flex-nowrap @3xl/profile:border-s @3xl/profile:border-t-0 @3xl/profile:py-1'>
       <p className='text-muted-foreground text-ui'>
         {t('Your balance, spend and top-ups are in the wallet.')}
       </p>
-      <Link to='/wallet' className={buttonVariants({ variant: 'outline' })}>
+      <Link to='/wallet' className={buttonVariants({ variant: 'link' })}>
         {t('Wallet')}
         <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
       </Link>
