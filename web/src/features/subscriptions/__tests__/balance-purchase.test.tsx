@@ -16,11 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 
 import * as dialog from '@/components/dialog'
+import { SubscriptionPlansCard } from '@/features/wallet/components/subscription-plans-card'
 import { subscriptionBalanceCost } from '@/features/wallet/lib/payment'
+import { api } from '@/lib/api'
 
 import * as payments from '../api'
 import { SubscriptionPurchaseDialog } from '../components/dialogs/subscription-purchase-dialog'
@@ -87,7 +89,7 @@ test('a closing purchase dialog cannot charge twice, and a failed purchase can b
   balance.mockReturnValueOnce(first).mockResolvedValue({ success: true })
   const onOpenChange = vi.fn()
   const client = new QueryClient()
-  const purchase = (open: boolean) => (
+  const purchase = (open: boolean, epayMoney?: string) => (
     <QueryClientProvider client={client}>
       <SubscriptionPurchaseDialog
         open={open}
@@ -95,6 +97,7 @@ test('a closing purchase dialog cannot charge twice, and a failed purchase can b
         userQuota={6_105_000}
         purchaseLimit={0}
         plan={{
+          epay_money: epayMoney,
           plan: {
             ...PLAN_FORM_DEFAULTS,
             id: 1,
@@ -119,12 +122,15 @@ test('a closing purchase dialog cannot charge twice, and a failed purchase can b
   try {
     const { rerender } = render(purchase(true))
     const pay = screen.getByRole('button', { name: 'Pay with Balance' })
+    expect(screen.getByRole('button', { name: 'Pay' })).toBeDisabled()
+    expect(pay).toBeEnabled()
+    rerender(purchase(true, '6.94'))
     const controls = [
       pay,
       screen.getByRole('button', { name: 'Stripe' }),
       screen.getByRole('button', { name: 'Creem' }),
       screen.getByRole('button', { name: 'Waffo Pancake' }),
-      screen.getByRole('button', { name: 'Pay' }),
+      screen.getByRole('button', { name: 'Pay 6.94' }),
       screen.getByRole('combobox'),
     ]
     fireEvent.click(pay)
@@ -136,13 +142,13 @@ test('a closing purchase dialog cannot charge twice, and a failed purchase can b
       fireEvent.click(pay)
     })
     expect(onOpenChange).toHaveBeenCalledWith(false)
-    rerender(purchase(false))
+    rerender(purchase(false, '6.94'))
     for (const control of controls) expect.soft(control).toBeDisabled()
     await act(async () => {
       fireEvent.click(pay)
     })
     expect(balance).toHaveBeenCalledTimes(2)
-    rerender(purchase(true))
+    rerender(purchase(true, '6.94'))
     for (const control of controls) expect(control).toBeEnabled()
     await act(async () => {
       fireEvent.click(pay)
@@ -151,5 +157,142 @@ test('a closing purchase dialog cannot charge twice, and a failed purchase can b
   } finally {
     balance.mockRestore()
     popup.mockRestore()
+  }
+})
+
+test.each([
+  ['Pay with Balance', 'paySubscriptionBalance'],
+  ['Stripe', 'paySubscriptionStripe'],
+  ['Creem', 'paySubscriptionCreem'],
+  ['Waffo Pancake', 'paySubscriptionWaffoPancake'],
+  ['Pay 6.94', 'paySubscriptionEpay'],
+] as const)(
+  '%s submits the displayed quote and requires confirmation after a conflict',
+  async (name, method) => {
+    const pay = vi.spyOn(payments, method).mockResolvedValue({
+      success: false,
+      code:
+        method === 'paySubscriptionCreem' ? 'PLAN_DISABLED' : 'PRICE_CHANGED',
+    })
+    const close = vi.fn()
+    const client = new QueryClient()
+    const refresh = vi.fn()
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <SubscriptionPurchaseDialog
+            open
+            onOpenChange={close}
+            onPlanChanged={refresh}
+            userQuota={6000000}
+            plan={{
+              epay_money: '6.94',
+              plan: {
+                ...PLAN_FORM_DEFAULTS,
+                id: 1,
+                title: 'Monthly',
+                currency: 'USD',
+                price_amount: 0.95,
+                allow_balance_pay: true,
+                allow_wallet_overflow: true,
+                stripe_price_id: 'stripe',
+                creem_product_id: 'creem',
+                waffo_pancake_product_id: 'waffo',
+              },
+            }}
+            enableOnlineTopUp
+            epayMethods={[{ type: 'local' }]}
+            enableCreem
+            enableStripe
+            enableWaffoPancake
+          />
+        </QueryClientProvider>
+      )
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }))
+      })
+      expect(pay).toHaveBeenCalledExactlyOnceWith({
+        plan_id: 1,
+        expected_price: 0.95,
+        ...(method === 'paySubscriptionEpay'
+          ? { payment_method: 'local', expected_money: '6.94' }
+          : {}),
+      })
+      expect(close).toHaveBeenCalledWith(false)
+      expect(refresh).toHaveBeenCalledOnce()
+    } finally {
+      pay.mockRestore()
+    }
+  }
+)
+
+test('a rejected plan is unavailable until a new quote has loaded', async () => {
+  const plan = {
+    ...PLAN_FORM_DEFAULTS,
+    id: 1,
+    title: 'Monthly',
+    currency: 'USD',
+    price_amount: 4,
+    allow_balance_pay: true,
+  }
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  let next!: (data: unknown) => void
+  const delayed = new Promise((resolve) => {
+    next = resolve
+  })
+  let reads = 0
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url !== '/api/subscription/plans') {
+      return {
+        data: {
+          success: true,
+          data: { subscriptions: [], all_subscriptions: [] },
+        },
+      }
+    }
+    if (++reads === 1) return { data: { success: true, data: [{ plan }] } }
+    return { data: await delayed }
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({ data: { success: false, code: 'PRICE_CHANGED' } })
+    .mockResolvedValue({ data: { success: true } })
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <SubscriptionPlansCard topupInfo={null} userQuota={6000000} />
+      </QueryClientProvider>
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Subscribe Now' })
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pay with Balance' }))
+    })
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(reads).toBe(2)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Subscribe Now' })).toBeNull()
+    )
+    await act(async () =>
+      next({ success: true, data: [{ plan: { ...plan, price_amount: 5 } }] })
+    )
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Subscribe Now' })
+    )
+    expect(post).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pay with Balance' }))
+    })
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({
+      plan_id: 1,
+      expected_price: 5,
+    })
+  } finally {
+    get.mockRestore()
+    post.mockRestore()
+    client.clear()
   }
 })

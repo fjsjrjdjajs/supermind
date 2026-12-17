@@ -12,6 +12,7 @@ import (
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/pkg/cachex"
+	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -38,6 +39,8 @@ const (
 var (
 	ErrSubscriptionOrderNotFound      = errors.New("subscription order not found")
 	ErrSubscriptionOrderStatusInvalid = errors.New("subscription order status invalid")
+	ErrSubscriptionPlanDisabled       = common.NewMessage("Subscription plan is not enabled")
+	ErrSubscriptionPriceChanged       = common.NewMessage("The payment amount changed. Review the new price and confirm again.")
 )
 
 const (
@@ -241,15 +244,123 @@ type SubscriptionOrder struct {
 	ProviderPayload string `json:"provider_payload" gorm:"type:text"`
 }
 
-func (o *SubscriptionOrder) Insert() error {
-	if o.CreateTime == 0 {
-		o.CreateTime = common.GetTimestamp()
+// SubscriptionEpayRate uses the persisted rate even while option sync is
+// pending on this node. Use the startup setting only when there is no Price row.
+func SubscriptionEpayRate(db *gorm.DB) (float64, error) {
+	var option Option
+	result := db.Where(&Option{Key: "Price"}).Limit(1).Find(&option)
+	if result.Error != nil {
+		return 0, result.Error
 	}
-	return DB.Create(o).Error
+	if result.RowsAffected == 0 {
+		common.OptionMapRWMutex.RLock()
+		defer common.OptionMapRWMutex.RUnlock()
+		return operation_setting.Price, nil
+	}
+	if option.Value == "" {
+		return 0, nil
+	}
+	rate, err := strconv.ParseFloat(option.Value, 64)
+	if err != nil {
+		return 0, common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": "Price"})
+	}
+	return rate, nil
 }
 
-func (o *SubscriptionOrder) Update() error {
-	return DB.Save(o).Error
+// EpayAmount converts the USD plan price to the gateway currency. The catalog,
+// checkout and callback all round this amount with FormatPaymentAmount.
+func (p *SubscriptionPlan) EpayAmount(rate float64) (float64, error) {
+	if p.PriceAmount < 0.01 || math.IsNaN(p.PriceAmount) || math.IsInf(p.PriceAmount, 0) {
+		return 0, common.NewMessage("Plan amount is too low")
+	}
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0, common.NewMessage("Payment amount is too low")
+	}
+	money := decimal.NewFromFloat(p.PriceAmount).Mul(decimal.NewFromFloat(rate)).InexactFloat64()
+	if money < 0.01 || math.IsInf(money, 0) {
+		return 0, common.NewMessage("Payment amount is too low")
+	}
+	return money, nil
+}
+
+func (o *SubscriptionOrder) insertTx(tx *gorm.DB) error {
+	result := tx.Create(o)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return common.NewMessage("Failed to create order")
+	}
+	return nil
+}
+
+// CreatePending reserves the order against a single committed plan. Hold the
+// plan lock through the insert, then let the caller contact the provider using
+// the same plan. A payment callback can still settle after later plan edits.
+func (o *SubscriptionOrder) CreatePending(expectedPrice *float64, expectedMoney *string) (*SubscriptionPlan, error) {
+	var plan *SubscriptionPlan
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		plan, err = subscriptionPlanForPurchaseTx(tx, o.PlanId, expectedPrice)
+		if err != nil {
+			return err
+		}
+		o.Money = plan.PriceAmount
+		switch o.PaymentProvider {
+		case PaymentProviderEpay:
+			rate, err := SubscriptionEpayRate(lockForUpdate(tx))
+			if err != nil {
+				return err
+			}
+			o.Money, err = plan.EpayAmount(rate)
+			if err != nil {
+				if expectedMoney != nil {
+					return ErrSubscriptionPriceChanged
+				}
+				return err
+			}
+			if expectedMoney != nil && *expectedMoney != FormatPaymentAmount(PaymentProviderEpay, o.Money) {
+				return ErrSubscriptionPriceChanged
+			}
+		case PaymentProviderStripe:
+			if strings.TrimSpace(plan.StripePriceId) == "" {
+				return common.NewMessage("StripePriceId is not configured for this plan")
+			}
+		case PaymentProviderCreem:
+			if strings.TrimSpace(plan.CreemProductId) == "" {
+				return common.NewMessage("CreemProductId is not configured for this plan")
+			}
+		case PaymentProviderWaffoPancake:
+			if strings.TrimSpace(plan.WaffoPancakeProductId) == "" {
+				return common.NewMessage("WaffoPancakeProductId is not configured for this plan")
+			}
+		default:
+			return common.NewMessage("Unsupported payment channel")
+		}
+		if plan.MaxPurchasePerUser > 0 {
+			count, err := countUserSubscriptionsByPlanTx(tx, o.UserId, plan.Id)
+			if err != nil {
+				return err
+			}
+			if count >= int64(plan.MaxPurchasePerUser) {
+				return common.NewMessage("Purchase limit for this plan has been reached")
+			}
+		}
+		o.Status = common.TopUpStatusPending
+		o.CreateTime = common.GetTimestamp()
+		return o.insertTx(tx)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// PlanForPaymentVerification bypasses the display cache when an older
+// checkout has no order binding and its product must match the plan.
+// Disabled plans remain valid for settling existing orders.
+func (o *SubscriptionOrder) PlanForPaymentVerification() (*SubscriptionPlan, error) {
+	return getSubscriptionPlanByIdTx(DB, o.PlanId)
 }
 
 func GetSubscriptionOrderByTradeNo(tradeNo string) *SubscriptionOrder {
@@ -505,12 +616,34 @@ func getSubscriptionPlanByIdTx(tx *gorm.DB, id int) (*SubscriptionPlan, error) {
 	return &plan, nil
 }
 
-func CountUserSubscriptionsByPlan(userId int, planId int) (int64, error) {
+// A quote is optional for older clients. It can only reject a purchase,
+// never supply the price charged to the buyer.
+func subscriptionPlanForPurchaseTx(tx *gorm.DB, id int, expectedPrice *float64) (*SubscriptionPlan, error) {
+	plan, err := getSubscriptionPlanByIdTx(lockForUpdate(tx), id)
+	if err != nil {
+		return nil, err
+	}
+	if !plan.Enabled {
+		return nil, ErrSubscriptionPlanDisabled
+	}
+	if expectedPrice != nil && *expectedPrice != plan.PriceAmount {
+		return nil, ErrSubscriptionPriceChanged
+	}
+	if plan.PriceAmount < 0 {
+		return nil, common.NewMessage("Price cannot be negative")
+	}
+	if math.IsNaN(plan.PriceAmount) || math.IsInf(plan.PriceAmount, 0) || plan.ValidateDuration() != nil {
+		return nil, common.NewMessage("Invalid parameters")
+	}
+	return plan, nil
+}
+
+func countUserSubscriptionsByPlanTx(tx *gorm.DB, userId int, planId int) (int64, error) {
 	if userId <= 0 || planId <= 0 {
 		return 0, errors.New("invalid userId or planId")
 	}
 	var count int64
-	if err := DB.Model(&UserSubscription{}).
+	if err := tx.Model(&UserSubscription{}).
 		Where("user_id = ? AND plan_id = ?", userId, planId).
 		Count(&count).Error; err != nil {
 		return 0, err
@@ -591,10 +724,8 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		return nil, errors.New("invalid user id")
 	}
 	if plan.MaxPurchasePerUser > 0 {
-		var count int64
-		if err := tx.Model(&UserSubscription{}).
-			Where("user_id = ? AND plan_id = ?", userId, plan.Id).
-			Count(&count).Error; err != nil {
+		count, err := countUserSubscriptionsByPlanTx(tx, userId, plan.Id)
+		if err != nil {
 			return nil, err
 		}
 		if count >= int64(plan.MaxPurchasePerUser) {
@@ -608,7 +739,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 			common.SysLog(common.LogText("paid subscription order exceeds the purchase limit: user_id=%d plan_id=%d limit=%d existing=%d", userId, plan.Id, plan.MaxPurchasePerUser, count))
 		}
 	}
-	nowUnix := GetDBTimestamp()
+	nowUnix := getDBTimestamp(tx)
 	now := time.Unix(nowUnix, 0)
 	endUnix, err := calcPlanEndTime(now, plan)
 	if err != nil {
@@ -835,29 +966,30 @@ func AdminBindSubscription(userId int, planId int, sourceNote string) (*common.M
 	if userId <= 0 || planId <= 0 {
 		return nil, errors.New("invalid userId or planId")
 	}
-	plan, err := GetSubscriptionPlanById(planId)
-	if err != nil {
-		return nil, err
-	}
-	groupChanged := false
-	err = DB.Transaction(func(tx *gorm.DB) error {
+	var upgradeGroup string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		// An admin can grant a disabled plan, but must grant its current terms.
+		plan, err := getSubscriptionPlanByIdTx(lockForUpdate(tx), planId)
+		if err != nil {
+			return err
+		}
 		// As in CompleteSubscriptionOrder, lock the user row before checking the purchase limit.
 		var userRow User
 		if err := lockForUpdate(tx).Select("id").Where("id = ?", userId).First(&userRow).Error; err != nil {
 			return err
 		}
 		subscription, err := CreateUserSubscriptionFromPlanTx(tx, userId, plan, "admin")
-		if err == nil {
-			groupChanged = subscription.PrevUserGroup != ""
+		if err == nil && subscription.PrevUserGroup != "" {
+			upgradeGroup = subscription.UpgradeGroup
 		}
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if groupChanged {
+	if upgradeGroup != "" {
 		refreshSubscriptionUserGroupCache(userId, common.LogText("admin subscription creation"))
-		return common.NewMessage("User group will be upgraded to {{group}}", map[string]any{"group": plan.UpgradeGroup}), nil
+		return common.NewMessage("User group will be upgraded to {{group}}", map[string]any{"group": upgradeGroup}), nil
 	}
 	return nil, nil
 }
@@ -876,7 +1008,7 @@ func calcSubscriptionBalanceQuota(priceAmount float64) (int, error) {
 }
 
 // PurchaseSubscriptionWithBalance creates a subscription by deducting the user's wallet quota.
-func PurchaseSubscriptionWithBalance(userId int, planId int) error {
+func PurchaseSubscriptionWithBalance(userId int, planId int, expectedPrice *float64) error {
 	if userId <= 0 || planId <= 0 {
 		return errors.New("invalid userId or planId")
 	}
@@ -886,15 +1018,9 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 	var chargedQuota int
 	var upgradeGroup string
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		plan, err := getSubscriptionPlanByIdTx(tx, planId)
+		plan, err := subscriptionPlanForPurchaseTx(tx, planId, expectedPrice)
 		if err != nil {
 			return err
-		}
-		if !plan.Enabled {
-			return common.NewMessage("Subscription plan is not enabled")
-		}
-		if plan.PriceAmount < 0 {
-			return common.NewMessage("Price cannot be negative")
 		}
 		if plan.AllowBalancePay != nil && !*plan.AllowBalancePay {
 			return common.NewMessage("This plan does not allow balance redemption")
@@ -938,7 +1064,7 @@ func PurchaseSubscriptionWithBalance(userId int, planId int) error {
 			CompleteTime:    now,
 			ProviderPayload: fmt.Sprintf("charged_quota=%d", requiredQuota),
 		}
-		if err := tx.Create(order).Error; err != nil {
+		if err := order.insertTx(tx); err != nil {
 			return err
 		}
 

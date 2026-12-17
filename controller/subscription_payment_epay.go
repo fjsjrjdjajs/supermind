@@ -14,12 +14,12 @@ import (
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
-	"github.com/shopspring/decimal"
 )
 
 type SubscriptionEpayPayRequest struct {
-	PlanId        int    `json:"plan_id"`
-	PaymentMethod string `json:"payment_method"`
+	SubscriptionPayRequest
+	ExpectedMoney *string `json:"expected_money,omitempty"`
+	PaymentMethod string  `json:"payment_method"`
 }
 
 func SubscriptionRequestEpay(c *gin.Context) {
@@ -29,43 +29,12 @@ func SubscriptionRequestEpay(c *gin.Context) {
 		return
 	}
 
-	plan, err := model.GetSubscriptionPlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if plan.PriceAmount < 0.01 {
-		common.ApiErrorT(c, "Plan amount is too low")
-		return
-	}
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
 		common.ApiErrorT(c, "Payment method does not exist")
 		return
 	}
-	// Plan prices are in USD (every plan is saved with currency USD), while Epay charges in the
-	// gateway's currency: convert with the Price setting, as Epay top-ups do.
-	payMoney := decimal.NewFromFloat(plan.PriceAmount).Mul(decimal.NewFromFloat(operation_setting.Price)).InexactFloat64()
-	if payMoney < 0.01 {
-		common.ApiErrorT(c, "Payment amount is too low")
-		return
-	}
 
 	userId := c.GetInt("id")
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
 
 	callBackAddress := service.GetCallbackAddress()
 	returnUrl, err := url.Parse(callBackAddress + "/api/subscription/epay/return")
@@ -90,23 +59,21 @@ func SubscriptionRequestEpay(c *gin.Context) {
 
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
-		PlanId:          plan.Id,
-		Money:           payMoney,
+		PlanId:          req.PlanId,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.PaymentMethod,
 		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
-		common.ApiErrorT(c, "Failed to create order")
+	plan, err := order.CreatePending(req.ExpectedPrice, req.ExpectedMoney)
+	if err != nil {
+		subscriptionPurchaseError(c, err)
 		return
 	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
 		Name:           fmt.Sprintf("SUB:%s", plan.Title),
-		Money:          epayMoney(payMoney),
+		Money:          epayMoney(order.Money),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,

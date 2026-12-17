@@ -6,6 +6,9 @@ This file is the old version of the payment settings file. If you need to add ne
 package operation_setting
 
 import (
+	"slices"
+	"sync"
+
 	"github.com/SuperMind/supermind/common"
 )
 
@@ -17,15 +20,32 @@ var Price = 7.3
 var MinTopUp = 1
 var USDExchangeRate = 7.3
 
-var PayMethods = []map[string]string{}
+var (
+	payMethodsMu sync.RWMutex
+	payMethods   = []map[string]string{}
+)
+
+// GetPayMethods returns a read-only snapshot. Appending gateway-specific
+// methods must allocate a separate backing array for each response.
+func GetPayMethods() []map[string]string {
+	payMethodsMu.RLock()
+	defer payMethodsMu.RUnlock()
+	return slices.Clip(payMethods)
+}
 
 func UpdatePayMethodsByJsonString(jsonString string) error {
-	PayMethods = make([]map[string]string, 0)
-	return common.Unmarshal([]byte(jsonString), &PayMethods)
+	methods := make([]map[string]string, 0)
+	err := common.Unmarshal([]byte(jsonString), &methods)
+	// Preserve the decoder's result on invalid input, but never expose
+	// a partially decoded list while the reload is in progress.
+	payMethodsMu.Lock()
+	payMethods = methods
+	payMethodsMu.Unlock()
+	return err
 }
 
 func PayMethods2JsonString() string {
-	jsonBytes, err := common.Marshal(PayMethods)
+	jsonBytes, err := common.Marshal(GetPayMethods())
 	if err != nil {
 		return "[]"
 	}
@@ -33,7 +53,7 @@ func PayMethods2JsonString() string {
 }
 
 func ContainsPayMethod(method string) bool {
-	for _, payMethod := range PayMethods {
+	for _, payMethod := range GetPayMethods() {
 		if payMethod["type"] == method {
 			return true
 		}

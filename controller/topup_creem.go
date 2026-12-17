@@ -357,7 +357,7 @@ func handleCheckoutCompleted(c *gin.Context, event *CreemWebhookEvent) {
 		if order != nil {
 			trySubscription = true
 			if order.PaymentProvider == model.PaymentProviderCreem {
-				plan, err := model.GetSubscriptionPlanById(order.PlanId)
+				plan, err := order.PlanForPaymentVerification()
 				if err != nil {
 					logger.LogError(ctx, common.LogText("Creem subscription plan lookup failed trade_no=%s plan_id=%d creem_order_id=%s error=%q", referenceId, order.PlanId, event.Object.Order.Id, err.Error()))
 					c.AbortWithStatus(http.StatusInternalServerError)

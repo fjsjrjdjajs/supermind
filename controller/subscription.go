@@ -2,10 +2,12 @@ package controller
 
 import (
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -15,15 +17,17 @@ import (
 // ---- Shared types ----
 
 type SubscriptionPlanDTO struct {
-	Plan model.SubscriptionPlan `json:"plan"`
+	Plan      model.SubscriptionPlan `json:"plan"`
+	EpayMoney string                 `json:"epay_money,omitempty"`
 }
 
 type BillingPreferenceRequest struct {
 	BillingPreference string `json:"billing_preference"`
 }
 
-type SubscriptionBalancePayRequest struct {
-	PlanId int `json:"plan_id"`
+type SubscriptionPayRequest struct {
+	PlanId        int      `json:"plan_id"`
+	ExpectedPrice *float64 `json:"expected_price,omitempty"`
 }
 
 // ---- User APIs ----
@@ -35,11 +39,18 @@ func GetSubscriptionPlans(c *gin.Context) {
 		return
 	}
 	result := make([]SubscriptionPlanDTO, 0, len(plans))
+	rate, err := model.SubscriptionEpayRate(model.DB)
+	if err != nil {
+		// Omit the unavailable Epay quote without blocking other methods.
+		logger.LogError(c, common.LogText("Failed to load the subscription Epay rate error=%q", err.Error()))
+	}
 	for _, p := range plans {
 		p.NormalizeDefaults()
-		result = append(result, SubscriptionPlanDTO{
-			Plan: p,
-		})
+		record := SubscriptionPlanDTO{Plan: p}
+		if money, err := p.EpayAmount(rate); err == nil {
+			record.EpayMoney = epayMoney(money)
+		}
+		result = append(result, record)
 	}
 	common.ApiSuccess(c, result)
 }
@@ -98,16 +109,40 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"billing_preference": pref})
 }
 
+func subscriptionPurchaseError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrSubscriptionPriceChanged):
+		common.ApiErrorStatus(c, http.StatusOK, err, gin.H{"code": "PRICE_CHANGED"})
+	case errors.Is(err, model.ErrSubscriptionPlanDisabled):
+		common.ApiErrorStatus(c, http.StatusOK, err, gin.H{"code": "PLAN_DISABLED"})
+	default:
+		var message *common.Message
+		if errors.As(err, &message) {
+			common.ApiError(c, err)
+			return
+		}
+		logger.LogError(c.Request.Context(), common.LogText("Subscription purchase failed user_id=%d error=%q", c.GetInt("id"), err.Error()))
+		common.ApiErrorT(c, "Failed to create order")
+	}
+}
+
+func failSubscriptionCheckout(c *gin.Context, order *model.SubscriptionOrder) {
+	if err := model.ClosePendingSubscriptionOrder(order.TradeNo, order.PaymentProvider, common.TopUpStatusFailed); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Failed to close subscription order trade_no=%s provider=%s error=%q", order.TradeNo, order.PaymentProvider, err.Error()))
+	}
+	paymentError(c, common.NewMessage("Failed to start payment"))
+}
+
 func SubscriptionRequestBalancePay(c *gin.Context) {
 	userId := c.GetInt("id")
-	var req SubscriptionBalancePayRequest
+	var req SubscriptionPayRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
 
-	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId); err != nil {
-		common.ApiError(c, err)
+	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId, req.ExpectedPrice); err != nil {
+		subscriptionPurchaseError(c, err)
 		return
 	}
 	common.ApiSuccess(c, nil)

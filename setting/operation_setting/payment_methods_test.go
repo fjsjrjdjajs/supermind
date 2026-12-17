@@ -8,12 +8,12 @@ import (
 )
 
 func TestPaymentMethodsAllowEmptyAndCustomConfiguration(t *testing.T) {
-	original := PayMethods
-	t.Cleanup(func() { PayMethods = original })
+	original := PayMethods2JsonString()
+	t.Cleanup(func() { assert.NoError(t, UpdatePayMethodsByJsonString(original)) })
 	require.NoError(t, UpdatePayMethodsByJsonString("[]"))
 	assert.Equal(t, "[]", PayMethods2JsonString())
 	assert.False(t, ContainsPayMethod("alipay"))
 	require.NoError(t, UpdatePayMethodsByJsonString(`[{"name":"My payment","type":"my_payment"}]`))
 	assert.True(t, ContainsPayMethod("my_payment"))
-	assert.Equal(t, "My payment", PayMethods[0]["name"])
+	assert.Equal(t, "My payment", GetPayMethods()[0]["name"])
 }

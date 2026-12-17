@@ -645,6 +645,16 @@ export function SubscriptionPlansCard({
             void refetchSubscriptions()
           }
         }}
+        onPlanChanged={() => {
+          // A failed refresh must not offer the rejected quote again.
+          setSelectedPlan(null)
+          queryClient.setQueryData(
+            subscriptionPlansQueryOptions.queryKey,
+            (current) =>
+              current?.filter(({ plan }) => plan.id !== selectedPlan?.plan.id)
+          )
+          void plansQuery.refetch()
+        }}
         plan={selectedPlan}
         enableStripe={enableStripe}
         enableCreem={enableCreem}

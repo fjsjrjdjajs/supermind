@@ -14,12 +14,8 @@ import (
 	"github.com/thanhpk/randstr"
 )
 
-type SubscriptionCreemPayRequest struct {
-	PlanId int `json:"plan_id"`
-}
-
 func SubscriptionRequestCreemPay(c *gin.Context) {
-	var req SubscriptionCreemPayRequest
+	var req SubscriptionPayRequest
 
 	// Keep body for debugging consistency (like RequestCreemPay)
 	bodyBytes, err := io.ReadAll(c.Request.Body)
@@ -35,19 +31,6 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		return
 	}
 
-	plan, err := model.GetSubscriptionPlanById(req.PlanId)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if !plan.Enabled {
-		common.ApiErrorT(c, "Subscription plan is not enabled")
-		return
-	}
-	if plan.CreemProductId == "" {
-		common.ApiErrorT(c, "CreemProductId is not configured for this plan")
-		return
-	}
 	if setting.CreemWebhookSecret == "" && !setting.CreemTestMode {
 		common.ApiErrorT(c, "Creem webhook is not configured")
 		return
@@ -64,34 +47,20 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 		return
 	}
 
-	if plan.MaxPurchasePerUser > 0 {
-		count, err := model.CountUserSubscriptionsByPlan(userId, plan.Id)
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if count >= int64(plan.MaxPurchasePerUser) {
-			common.ApiErrorT(c, "Purchase limit for this plan has been reached")
-			return
-		}
-	}
-
 	reference := "sub-creem-ref-" + randstr.String(6)
 	referenceId := "sub_ref_" + common.ReferenceDigest([]byte(reference+time.Now().String()+user.Username))
 
 	// create pending order first
 	order := &model.SubscriptionOrder{
 		UserId:          userId,
-		PlanId:          plan.Id,
-		Money:           plan.PriceAmount,
+		PlanId:          req.PlanId,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodCreem,
 		PaymentProvider: model.PaymentProviderCreem,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
 	}
-	if err := order.Insert(); err != nil {
-		paymentError(c, common.NewMessage("Failed to create order"))
+	plan, err := order.CreatePending(req.ExpectedPrice, nil)
+	if err != nil {
+		subscriptionPurchaseError(c, err)
 		return
 	}
 
@@ -108,7 +77,7 @@ func SubscriptionRequestCreemPay(c *gin.Context) {
 	checkoutUrl, err := genCreemLink(c.Request.Context(), referenceId, product, user.Email, user.Username)
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create subscription payment link trade_no=%s product_id=%s error=%q", referenceId, product.ProductId, err.Error()))
-		paymentError(c, common.NewMessage("Failed to start payment"))
+		failSubscriptionCheckout(c, order)
 		return
 	}
 

@@ -212,7 +212,10 @@ export async function getSelfSubscriptionFull(): Promise<
 }
 
 export async function getPublicPlans(): Promise<ApiResponse<PlanRecord[]>> {
-  const res = await api.get('/api/subscription/plans')
+  // A refresh after a price conflict must not reuse a pre-conflict GET.
+  const res = await api.get('/api/subscription/plans', {
+    disableDuplicate: true,
+  })
   return res.data
 }
 

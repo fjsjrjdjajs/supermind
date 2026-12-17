@@ -26,7 +26,8 @@ import (
 
 func GetTopUpInfo(c *gin.Context) {
 	// Load the payment methods.
-	payMethods := operation_setting.PayMethods
+	payMethods := operation_setting.GetPayMethods()
+	enableEpay := isEpayTopUpEnabled(payMethods)
 
 	// Add Stripe to the payment methods if enabled.
 	if isStripeTopUpEnabled() {
@@ -94,7 +95,7 @@ func GetTopUpInfo(c *gin.Context) {
 	}
 
 	data := gin.H{
-		"enable_online_topup":        isEpayTopUpEnabled(),
+		"enable_online_topup":        enableEpay,
 		"enable_stripe_topup":        isStripeTopUpEnabled(),
 		"enable_creem_topup":         isCreemTopUpEnabled(),
 		"enable_waffo_topup":         enableWaffo,
