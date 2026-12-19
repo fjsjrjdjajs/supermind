@@ -15,72 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { ArrowUpRightIcon, BookOpenTextIcon } from '@phosphor-icons/react'
-import { useTranslation } from 'react-i18next'
-
 import { HtmlContent } from '@/components/html-content'
-import { buttonVariants } from '@/components/ui/button'
-import { SidebarMenuButton } from '@/components/ui/sidebar'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-export function DocumentationLink(props: {
-  href: string
-  sidebar?: 'rail' | 'expanded'
-}) {
-  const { t } = useTranslation()
-  const link = {
-    href: props.href,
-    target: '_blank',
-    rel: 'noopener noreferrer',
-  }
-  const label = t('Docs')
-  if (props.sidebar) {
-    return (
-      // Keep the anchor mounted when the keyboard shortcut toggles the rail.
-      <Tooltip disabled={props.sidebar !== 'rail'}>
-        <SidebarMenuButton
-          aria-label={label}
-          render={<TooltipTrigger render={<a {...link} />} />}
-        >
-          <BookOpenTextIcon aria-hidden='true' />
-          <span className='min-w-0 flex-1 truncate'>{label}</span>
-          <ArrowUpRightIcon
-            aria-hidden='true'
-            className='group-data-[collapsible=icon]:hidden'
-          />
-        </SidebarMenuButton>
-        <TooltipContent side='right'>{label}</TooltipContent>
-      </Tooltip>
-    )
-  }
-  return (
-    <a
-      {...link}
-      className={cn(
-        buttonVariants({ variant: 'link', size: 'xs' }),
-        'bg-brand-subtle hover:bg-accent gap-1.5 focus-visible:-outline-offset-2'
-      )}
-    >
-      <BookOpenTextIcon aria-hidden='true' />
-      {label}
-    </a>
-  )
-}
-
-/** Admin-configured footer text and documentation link (System Info settings). */
-export function SiteFooter(props: { className?: string; hideDocs?: boolean }) {
+export function SiteFooter(props: { className?: string }) {
   const footerHtml = useSystemConfigStore((s) => s.config.footerHtml?.trim())
-  const docsLink = useSystemConfigStore(
-    (s) => !props.hideDocs && s.config.docsLink?.trim()
-  )
 
-  if (!footerHtml && !docsLink) return null
+  if (!footerHtml) return null
 
   return (
     <footer
@@ -89,13 +31,10 @@ export function SiteFooter(props: { className?: string; hideDocs?: boolean }) {
         props.className
       )}
     >
-      {footerHtml && (
-        <HtmlContent
-          content={footerHtml}
-          className='text-muted-foreground w-auto text-xs [&_*]:my-0'
-        />
-      )}
-      {docsLink && <DocumentationLink href={docsLink} />}
+      <HtmlContent
+        content={footerHtml}
+        className='text-muted-foreground w-auto text-xs [&_*]:my-0'
+      />
     </footer>
   )
 }

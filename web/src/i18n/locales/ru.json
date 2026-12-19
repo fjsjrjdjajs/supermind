@@ -1819,7 +1819,7 @@
     "Daily uptime over the last 30 days": "Ежедневная доступность за последние 30 дней",
     "Daily uptime; {{incidents}} incidents totalling {{minutes}} minutes": "Ежедневная доступность; инцидентов: {{incidents}}, общая длительность {{minutes}} мин",
     "Dark": "Тёмная",
-    "Dashboard": "Панель управления",
+    "Dashboard": "Дашборд",
     "Dashboard Preferences": "Настройки панели управления",
     "Dashboards, tokens, and usage analytics.": "Панели управления, токены и аналитика использования.",
     "Data Dashboard": "Панель данных",

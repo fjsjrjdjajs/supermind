@@ -28,15 +28,18 @@ afterEach(() => {
     .setConfig({ footerHtml: undefined, docsLink: undefined })
 })
 
-test('renders nothing until the footer or docs link is configured', () => {
-  useSystemConfigStore.getState().setConfig({ footerHtml: ' ', docsLink: '' })
+test('a configured docs link alone does not create a footer', () => {
+  useSystemConfigStore.getState().setConfig({
+    footerHtml: ' ',
+    docsLink: 'https://docs.example.com',
+  })
 
   const { container } = render(<SiteFooter />)
 
   expect(container).toBeEmptyDOMElement()
 })
 
-test('renders the sanitized footer and the docs link', () => {
+test('renders only the sanitized administrator footer, without the docs link', () => {
   useSystemConfigStore.getState().setConfig({
     footerHtml: '<b>Supermind</b><script>window.pwned = true</script>',
     docsLink: 'https://docs.example.com',
@@ -46,10 +49,5 @@ test('renders the sanitized footer and the docs link', () => {
 
   expect(screen.getByRole('contentinfo')).toHaveTextContent('Supermind')
   expect(container.querySelector('script')).toBeNull()
-  const link = screen.getByRole('link', { name: 'Docs' })
-  expect(link).toHaveAttribute('href', 'https://docs.example.com')
-  expect(link).toHaveAttribute('target', '_blank')
-  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-  expect(link).toHaveClass('text-signal', 'focus-ring')
-  expect(link).not.toHaveClass('lowercase')
+  expect(screen.queryByRole('link')).toBeNull()
 })

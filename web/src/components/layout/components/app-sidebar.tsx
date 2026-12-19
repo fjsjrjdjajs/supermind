@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { ArrowUpRightIcon, BookOpenTextIcon } from '@phosphor-icons/react'
 import {
   AnimatePresence,
   LayoutGroup,
@@ -31,16 +32,21 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarHeader,
+  SidebarMenuButton,
   SidebarRail,
   useSidebar,
 } from '@/components/ui/sidebar'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { NavGroup } from './nav-group'
 import { SidebarViewHeader } from './sidebar-view-header'
-import { DocumentationLink } from './site-footer'
 import { SystemBrand } from './system-brand'
 
 /**
@@ -121,12 +127,7 @@ export function AppSidebar() {
         {/* The account, with language and theme in its menu, sits at the
             foot, so the header is left to the page. */}
         <SidebarFooter className='shrink-0 gap-2 px-3 py-1.5 group-data-[collapsible=icon]:px-1.5'>
-          {docsLink && (
-            <DocumentationLink
-              href={docsLink}
-              sidebar={rail ? 'rail' : 'expanded'}
-            />
-          )}
+          {docsLink && <DocumentationLink href={docsLink} rail={rail} />}
           <div className='border-t pt-1.5'>
             <ProfileDropdown variant='sidebar' />
           </div>
@@ -135,5 +136,32 @@ export function AppSidebar() {
         <SidebarRail />
       </nav>
     </Sidebar>
+  )
+}
+
+function DocumentationLink(props: { href: string; rail: boolean }) {
+  const { t } = useTranslation()
+  const label = t('Docs')
+  const link = (
+    <a
+      href={props.href}
+      aria-label={label}
+      target='_blank'
+      rel='noopener noreferrer'
+    >
+      <BookOpenTextIcon aria-hidden='true' />
+      <span className='min-w-0 flex-1 truncate'>{label}</span>
+      <ArrowUpRightIcon
+        aria-hidden='true'
+        className='group-data-[collapsible=icon]:hidden'
+      />
+    </a>
+  )
+  return (
+    // Keep the anchor mounted when the keyboard shortcut toggles the rail.
+    <Tooltip disabled={!props.rail}>
+      <SidebarMenuButton render={<TooltipTrigger render={link} />} />
+      <TooltipContent side='right'>{label}</TooltipContent>
+    </Tooltip>
   )
 }
