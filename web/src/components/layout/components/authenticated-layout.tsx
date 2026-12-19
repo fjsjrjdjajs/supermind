@@ -73,7 +73,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
           <SidebarInset className='@container/content min-h-0 overflow-hidden'>
             {props.children ?? <AnimatedOutlet />}
             {/* Docs live in the sidebar at every width. */}
-            <SiteFooter hideDocs className='shrink-0 md:hidden' />
+            <SiteFooter className='shrink-0 md:hidden' />
           </SidebarInset>
           {/* Desktop only: on a phone the row would cost content height. */}
           <StatusBar className='hidden md:flex' />

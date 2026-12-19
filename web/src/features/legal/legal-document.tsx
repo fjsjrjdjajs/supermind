@@ -128,7 +128,7 @@ export function LegalDocument({
       ) : (
         <article className='mx-auto max-w-prose space-y-6 py-8 sm:py-12'>
           <div className='space-y-2'>
-            <h1 className='border-border-strong border-l-2 pl-4 text-3xl font-semibold tracking-tight text-balance'>
+            <h1 className='border-border-strong border-l-2 pl-4 text-2xl font-semibold tracking-tight text-balance wrap-anywhere sm:text-3xl'>
               {title}
             </h1>
           </div>

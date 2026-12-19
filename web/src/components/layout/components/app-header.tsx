@@ -17,10 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
-import { NotificationPopover } from '@/components/notification-popover'
+import { HeaderNotifications } from '@/components/notification-popover'
 import { Search } from '@/components/search'
 import { Separator } from '@/components/ui/separator'
-import { useNotifications } from '@/hooks/use-notifications'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
 
 import { defaultTopNavLinks } from '../config/top-nav.config'
@@ -90,8 +89,6 @@ export function AppHeader({
   const links = dynamicLinks.length > 0 ? dynamicLinks : navLinks
 
   const { t } = useTranslation()
-  // Notifications hook
-  const notifications = useNotifications()
 
   return (
     <Header>
@@ -118,18 +115,7 @@ export function AppHeader({
               <TopNav links={links} />
             </div>
           )}
-          {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
-          )}
+          {showNotifications && <HeaderNotifications />}
         </div>
       )}
     </Header>

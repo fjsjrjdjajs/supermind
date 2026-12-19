@@ -39,6 +39,7 @@ import {
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useNotifications } from '@/hooks/use-notifications'
 import { toIntlLocale } from '@/i18n/languages'
 import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
@@ -271,6 +272,22 @@ function AnnouncementsContent({
         })}
       </div>
     </ScrollArea>
+  )
+}
+
+export function HeaderNotifications() {
+  const notifications = useNotifications()
+  return (
+    <NotificationPopover
+      open={notifications.popoverOpen}
+      onOpenChange={notifications.setPopoverOpen}
+      unreadCount={notifications.unreadCount}
+      activeTab={notifications.activeTab}
+      onTabChange={notifications.setActiveTab}
+      notice={notifications.notice}
+      announcements={notifications.announcements}
+      loading={notifications.loading}
+    />
   )
 }
 

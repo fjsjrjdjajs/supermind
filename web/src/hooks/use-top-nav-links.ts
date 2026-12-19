@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
+import { useAuthStore } from '@/stores/auth-store'
+
 export type TopNavLink = {
   title: string
   href: string
@@ -27,5 +29,6 @@ export type TopNavLink = {
 
 export function useTopNavLinks(): TopNavLink[] {
   const { t } = useTranslation()
-  return [{ title: t('Console'), href: '/dashboard' }]
+  const signedIn = useAuthStore((s) => !!s.auth.user)
+  return signedIn ? [{ title: t('Dashboard'), href: '/dashboard' }] : []
 }
