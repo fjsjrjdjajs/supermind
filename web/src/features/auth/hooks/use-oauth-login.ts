@@ -19,7 +19,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { clearAuthentication } from '@/lib/api'
+import { captureRequestSession, clearAuthentication } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
@@ -38,14 +38,6 @@ export function useOAuthLogin(
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
 
-  const resetSession = async () => {
-    const response = await logout()
-    if (!response.success) {
-      throw createServerError(response, t('Failed to sign out session'))
-    }
-    clearAuthentication()
-  }
-
   const handleTelegramLogin = async () => {
     if (!status?.telegram_oauth_configured) {
       toast.error(
@@ -57,11 +49,20 @@ export function useOAuthLogin(
     }
     setIsLoading(true)
     try {
-      const authorization = await createOAuthAuthorization('telegram', 'login')
+      const session = captureRequestSession()
+      const authorization = await createOAuthAuthorization(
+        'telegram',
+        'login'
+      ).finally(session.checkSession)
       if (!authorization.authorizationUrl) {
         throw new AuthOperationError('Failed to initialize OAuth')
       }
-      await resetSession()
+      const response = await logout(session)
+      response.session.checkSession()
+      if (!response.success) {
+        throw createServerError(response, t('Failed to sign out session'))
+      }
+      clearAuthentication()
       rememberOAuthLoginRedirect(authorization.state, redirectTo)
       window.open(authorization.authorizationUrl, '_self')
     } catch (error) {

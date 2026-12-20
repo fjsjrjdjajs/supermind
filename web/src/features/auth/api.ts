@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import axios from 'axios'
 
-import { api, refreshAuthentication, type RefreshOutcome } from '@/lib/api'
+import {
+  api,
+  captureRequestSession,
+  redirectToSignIn,
+  refreshAuthentication,
+  type RefreshOutcome,
+} from '@/lib/api'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
   getServerErrorMessageKey,
@@ -128,19 +134,53 @@ export async function executeLogout(
 }
 
 // User logout
-export async function logout(): Promise<ApiResponse> {
-  return executeLogout({
+export async function logout(source = captureRequestSession()) {
+  let session = source
+  const ownerId = source.userId
+  const response = await executeLogout({
     getExpectedSID: () => useAuthStore.getState().auth.session?.sid,
     request: async (sid) => {
-      const res = await api.post('/api/user/auth/logout', undefined, {
-        headers: sid ? { 'X-Auth-Session': sid } : undefined,
-        skipAuthRefresh: true,
-        skipErrorHandler: true,
-      })
+      session.checkSession()
+      const res = await api.post<ApiResponse>(
+        '/api/user/auth/logout',
+        undefined,
+        {
+          headers: sid ? { 'X-Auth-Session': sid } : undefined,
+          signal: session.signal,
+          skipAuthRefresh: true,
+          skipErrorHandler: true,
+        }
+      )
       return res.data
     },
-    refresh: refreshAuthentication,
+    refresh: async () => {
+      session.checkSession()
+      const outcome = await refreshAuthentication()
+      if (outcome.kind === 'authenticated') {
+        const { auth } = useAuthStore.getState()
+        if (
+          ownerId !== outcome.bundle.user.id ||
+          auth.user?.id !== ownerId ||
+          auth.session !== outcome.bundle.session
+        ) {
+          throw new axios.CanceledError()
+        }
+        session = captureRequestSession()
+      } else if (outcome.kind === 'anonymous') {
+        session.checkSession(true)
+        session = captureRequestSession()
+      } else if (session.signal.aborted) {
+        session.checkSession(true)
+        const { auth } = useAuthStore.getState()
+        if (outcome.kind === 'out_of_sync' || auth.bootstrapState === 'idle') {
+          redirectToSignIn()
+        }
+        throw new axios.CanceledError()
+      }
+      return outcome
+    },
   })
+  return { ...response, session: { ...session, userId: ownerId } }
 }
 
 // ----------------------------------------------------------------------------

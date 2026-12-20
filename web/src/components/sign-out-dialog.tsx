@@ -42,16 +42,15 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
     setIsSigningOut(true)
     try {
       const response = await logout()
+      if (response.success) clearPlaygroundData(response.session)
+      response.session.checkSession()
       if (!response.success) {
         handleServerError(response, t('Failed to sign out session'))
         return
       }
-
-      // Storage keys derive from the signed-in user, so clear before reset.
-      clearPlaygroundData()
       clearAuthenticatedClientState(queryClient)
       toast.success(t('Signed out'))
-      void navigate({ to: '/sign-in', replace: true })
+      void navigate({ to: '/sign-in', replace: true, ignoreBlocker: true })
     } catch (error: unknown) {
       handleServerError(error, t('Failed to sign out session'))
     } finally {

@@ -35,6 +35,7 @@ export function markServerErrorHandled(error: unknown): void {
 export function ignoreHandledServerError(result: unknown): void {
   if (!(result instanceof Promise)) return
   result.catch((error: unknown) => {
+    if (isServerErrorCancelled(error)) return
     const sources = getServerErrorSources(error)
     if (!sources.some((source) => reportedErrors.has(source))) throw error
   })

@@ -62,12 +62,7 @@ const SITE_SECTIONS = [
       const sidebarConfig = parseSidebarModulesAdmin(
         settings.SidebarModulesAdmin
       )
-      return (
-        <SidebarModulesSection
-          config={sidebarConfig}
-          initialSerialized={JSON.stringify(sidebarConfig)}
-        />
-      )
+      return <SidebarModulesSection config={sidebarConfig} />
     },
   },
 ] as const

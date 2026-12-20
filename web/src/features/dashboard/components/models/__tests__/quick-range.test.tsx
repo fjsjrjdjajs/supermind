@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
@@ -126,4 +126,75 @@ it('keeps the active username private while applying a new time range', async ()
   expect(apply).toHaveBeenCalledWith(
     expect.objectContaining({ username: 'test-user' })
   )
+})
+
+it('keeps a reversed range open until the user corrects it', async () => {
+  const user = userEvent.setup()
+  const apply = vi.fn()
+  render(
+    <ModelsFilter
+      preferences={DEFAULT_DASHBOARD_CHART_PREFERENCES}
+      currentFilters={{
+        start_timestamp: new Date('2026-12-19T10:00:00'),
+        end_timestamp: new Date('2026-12-19T12:00:00'),
+      }}
+      onFilterChange={apply}
+      onReset={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  const endTime = screen.getAllByLabelText('Time')[1]
+  fireEvent.change(endTime, { target: { value: '09:00:00' } })
+  const applyButton = screen.getByRole('button', { name: 'Apply Filters' })
+  expect(applyButton).toBeDisabled()
+  await user.click(applyButton)
+  await user.click(endTime)
+  await user.keyboard('{Enter}')
+  expect(apply).not.toHaveBeenCalled()
+  const endField = screen.getByRole('group', { name: 'End Time' })
+  expect(endField).toHaveAttribute('aria-invalid', 'true')
+  expect(endField).toHaveAccessibleDescription(
+    'End time cannot be earlier than start time'
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'End time cannot be earlier than start time'
+  )
+  expect(endTime).toHaveValue('09:00:00')
+  fireEvent.change(endTime, { target: { value: '10:00:00' } })
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(endField).not.toHaveAttribute('aria-invalid', 'true')
+  expect(endField).not.toHaveAccessibleDescription()
+  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  expect(apply).toHaveBeenCalledExactlyOnceWith({
+    start_timestamp: new Date('2026-12-19T10:00:00'),
+    end_timestamp: new Date('2026-12-19T10:00:00'),
+  })
+})
+
+it('blocks a future start beyond the implicit end after clearing the end date', async () => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  const user = userEvent.setup()
+  const apply = vi.fn()
+  render(
+    <ModelsFilter
+      preferences={DEFAULT_DASHBOARD_CHART_PREFERENCES}
+      currentFilters={{
+        start_timestamp: new Date('2026-12-09T10:00:00'),
+        end_timestamp: new Date('2026-12-10T12:00:00'),
+        time_granularity: 'week',
+      }}
+      onFilterChange={apply}
+      onReset={vi.fn()}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
+  const submit = screen.getByRole('button', { name: 'Apply Filters' })
+  expect(submit).toBeDisabled()
+  await user.click(submit)
+  expect(apply).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Clear' }))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await user.click(submit)
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ time_granularity: 'week' })
 })

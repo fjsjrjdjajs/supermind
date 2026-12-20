@@ -83,7 +83,7 @@ function RootComponent() {
 
         if (currentSID && event.sid === currentSID) {
           clearAuthenticatedClientState(queryClient, false)
-          void navigate({ to: '/sign-in', replace: true })
+          void navigate({ to: '/sign-in', replace: true, ignoreBlocker: true })
         }
       }),
     [navigate, queryClient]

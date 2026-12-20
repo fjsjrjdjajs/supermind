@@ -30,7 +30,6 @@ interface NotificationState {
   markNoticeRead: (noticeContent: string) => void
   markAnnouncementsRead: (keys: string[]) => void
   setClosedUntilDate: (date: string | null) => void
-  isAnnouncementRead: (key: string) => boolean
   isNoticeClosed: () => boolean
 }
 
@@ -61,10 +60,6 @@ export const useNotificationStore = create<NotificationState>()(
 
       setClosedUntilDate: (date: string | null) => {
         set({ closedUntilDate: date })
-      },
-
-      isAnnouncementRead: (key: string) => {
-        return get().readAnnouncementKeys.includes(key)
       },
 
       isNoticeClosed: () => {

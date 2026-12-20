@@ -26,7 +26,6 @@ export {
   clearAuthenticatedClientState,
   clearAuthentication,
   getCommonHeaders,
-  getFreshAuthHeaders,
   isAuthBundle,
   refreshAuthentication,
   resolveAuthentication,
@@ -34,7 +33,12 @@ export {
 } from '@/lib/auth-session'
 export type { AuthTokenRotation, RefreshOutcome } from '@/lib/auth-session'
 export { api }
-export type { ApiRequestConfig } from '@/lib/http-client'
+export {
+  captureRequestSession,
+  getFreshAuthHeaders,
+  redirectToSignIn,
+  type ApiRequestConfig,
+} from '@/lib/http-client'
 
 // ============================================================================
 // User APIs

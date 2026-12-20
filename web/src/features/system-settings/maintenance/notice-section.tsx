@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -30,10 +29,11 @@ import {
 } from '@/components/ui/form'
 import { Textarea } from '@/components/ui/textarea'
 
+import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const noticeSchema = z.object({
@@ -49,31 +49,24 @@ type NoticeSectionProps = {
 export function NoticeSection({ defaultValue }: NoticeSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const form = useForm<NoticeFormValues>({
-    resolver: zodResolver(noticeSchema),
-    defaultValues: {
-      Notice: defaultValue ?? '',
-    },
-  })
-
-  useResetForm(form, { Notice: defaultValue ?? '' })
-
-  const onSubmit = async (values: NoticeFormValues) => {
-    const normalized = values.Notice ?? ''
-    await updateOption.saveOptions(
-      normalized === (defaultValue ?? '')
-        ? []
-        : [{ key: 'Notice', value: normalized }]
-    )
-  }
+  const { form, handleSubmit, isDirty, isSubmitting } =
+    useSettingsForm<NoticeFormValues>({
+      resolver: zodResolver(noticeSchema),
+      defaultValues: { Notice: defaultValue ?? '' },
+      onSubmit: (values) =>
+        updateOption.saveOptions([
+          { key: 'Notice', value: values.Notice ?? '' },
+        ]),
+    })
 
   return (
     <SettingsSection title={t('System Notice')}>
+      <FormNavigationGuard when={isDirty || isSubmitting} />
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting || updateOption.isPending}
             saveLabel='Save notice'
           />
           <FormField

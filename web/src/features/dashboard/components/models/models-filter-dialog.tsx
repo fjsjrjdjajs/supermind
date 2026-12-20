@@ -21,12 +21,13 @@ import {
   CalendarBlankIcon,
   MagnifyingGlassIcon,
 } from '@phosphor-icons/react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DateTimePicker } from '@/components/datetime-picker'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -46,12 +47,14 @@ import {
 import {
   buildDefaultDashboardFilters,
   cleanFilters,
+  getDefaultDays,
 } from '@/features/dashboard/lib'
 import type {
   DashboardChartPreferences,
   DashboardFilters,
 } from '@/features/dashboard/types'
 import {
+  computeTimeRange,
   getPeriodRange,
   getPeriodStart,
   type TimeGranularity,
@@ -125,6 +128,13 @@ export function ModelsFilter(props: ModelsFilterProps) {
   const [selectedRange, setSelectedRange] = useState<number | null>(() =>
     detectQuickRangeDays(props.currentFilters)
   )
+  const range = computeTimeRange(
+    getDefaultDays(filters.time_granularity),
+    filters.start_timestamp,
+    filters.end_timestamp
+  )
+  const reversedRange = range.end_timestamp < range.start_timestamp
+  const rangeErrorId = useId()
 
   const handleOpenChange = (nextOpen: boolean) => {
     // Sync the editing state from the applied filters every time the dialog
@@ -139,6 +149,7 @@ export function ModelsFilter(props: ModelsFilterProps) {
   }
 
   const handleApply = () => {
+    if (reversedRange) return
     props.onFilterChange(
       cleanFilters(
         filters as unknown as Record<string, unknown>
@@ -206,7 +217,7 @@ export function ModelsFilter(props: ModelsFilterProps) {
             <ArrowCounterClockwiseIcon className='mr-2 size-4' />
             {t('Reset')}
           </Button>
-          <Button onClick={handleApply} type='submit'>
+          <Button onClick={handleApply} disabled={reversedRange} type='submit'>
             <MagnifyingGlassIcon className='mr-2 size-4' />
             {t('Apply Filters')}
           </Button>
@@ -242,8 +253,8 @@ export function ModelsFilter(props: ModelsFilterProps) {
 
           {/* Custom time range */}
           <div className='grid gap-2.5'>
-            <div className='grid gap-2'>
-              <Label htmlFor='start_timestamp'>{t('Start Time')}</Label>
+            <FieldSet className='min-w-0 gap-2'>
+              <FieldLegend variant='label'>{t('Start Time')}</FieldLegend>
               <DateTimePicker
                 value={filters.start_timestamp}
                 onChange={(date) =>
@@ -251,10 +262,14 @@ export function ModelsFilter(props: ModelsFilterProps) {
                 }
                 placeholder={t('Select start time')}
               />
-            </div>
+            </FieldSet>
 
-            <div className='grid gap-2'>
-              <Label htmlFor='end_timestamp'>{t('End Time')}</Label>
+            <FieldSet
+              className='min-w-0 gap-2'
+              aria-invalid={reversedRange || undefined}
+              aria-describedby={reversedRange ? rangeErrorId : undefined}
+            >
+              <FieldLegend variant='label'>{t('End Time')}</FieldLegend>
               <DateTimePicker
                 value={filters.end_timestamp}
                 onChange={(date) =>
@@ -262,7 +277,12 @@ export function ModelsFilter(props: ModelsFilterProps) {
                 }
                 placeholder={t('Select end time')}
               />
-            </div>
+              {reversedRange && (
+                <FieldError id={rangeErrorId}>
+                  {t('End time cannot be earlier than start time')}
+                </FieldError>
+              )}
+            </FieldSet>
           </div>
 
           <SectionDivider label={t('Chart Settings')} />

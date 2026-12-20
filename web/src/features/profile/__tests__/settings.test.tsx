@@ -15,14 +15,17 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { CanceledError } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { updateUserSettings } from '../api'
 import { NotificationTab } from '../components/tabs/notification-tab'
+import { useProfile } from '../hooks'
 import type { UserProfile } from '../types'
 
 const profile: UserProfile = {
@@ -189,7 +192,435 @@ describe('user settings saves across profile and security', () => {
   })
 })
 
+function LoadedNotifications() {
+  const { loading, profile: current, refreshProfile } = useProfile()
+  return loading ? null : (
+    <NotificationTab
+      profile={current}
+      onUpdate={refreshProfile}
+      quotaRemindEnabled
+      quotaRemindThreshold={1000}
+    />
+  )
+}
+
 describe('notifications a user receives', () => {
+  it('lets the user retry a failed initial profile read before editing settings', async () => {
+    const get = vi
+      .spyOn(api, 'get')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            ...profile,
+            setting: JSON.stringify({
+              notification_email: 'owner@example.invalid',
+            }),
+          },
+        },
+      })
+    const put = vi.spyOn(api, 'put')
+    render(<LoadedNotifications />)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(
+      screen.queryByLabelText('Notification Email')
+    ).not.toBeInTheDocument()
+    fireEvent.click(retry)
+    expect(await screen.findByLabelText('Notification Email')).toHaveValue(
+      'owner@example.invalid'
+    )
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('does not send an old account draft when the account changes during the read before PUT', async () => {
+    const original = useAuthStore.getState()
+    try {
+      original.auth.setUser(profile)
+      let finishRead!: () => void
+      vi.spyOn(api, 'get').mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = () =>
+              resolve({ data: { success: true, data: profile } })
+          })
+      )
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue({ data: { success: true } })
+      const onUpdate = renderNotificationTab(ROLE.USER, {
+        notify_type: 'email',
+      })
+      fireEvent.change(screen.getByLabelText('Notification Email'), {
+        target: { value: 'draft@example.invalid' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+      await act(async () => {
+        original.auth.setUser({ ...profile, id: 2 })
+        finishRead()
+      })
+      expect(put).not.toHaveBeenCalled()
+      expect(onUpdate).not.toHaveBeenCalled()
+    } finally {
+      useAuthStore.setState(original)
+    }
+  })
+
+  it('cancels a save when the same account signs back in during the profile read', async () => {
+    const original = useAuthStore.getState()
+    try {
+      original.auth.setUser(profile)
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: profile },
+      })
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue({ data: { success: true } })
+      const pending = updateUserSettings({
+        notification_email: 'draft@example.invalid',
+      })
+      original.auth.reset()
+      original.auth.setUser(profile)
+      await expect(pending).rejects.toBeInstanceOf(CanceledError)
+      expect(put).not.toHaveBeenCalled()
+    } finally {
+      useAuthStore.setState(original)
+    }
+  })
+
+  it.each(['second@example.invalid', 'old@example.invalid'])(
+    'keeps %s entered during a save and merges fresh settings into the next write',
+    async (nextEmail) => {
+      const initial = {
+        ...settings,
+        notify_type: 'email',
+        notification_email: 'old@example.invalid',
+        webhook_url: '',
+        webhook_secret: '',
+        channel_notify_enabled: false,
+      }
+      let remote = { ...initial, channel_notify_enabled: true }
+      vi.spyOn(api, 'get').mockImplementation(async () => ({
+        data: {
+          success: true,
+          data: { ...profile, setting: JSON.stringify(remote) },
+        },
+      }))
+      const ok = { data: { success: true } }
+      let finish!: () => void
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue(ok)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(ok)
+            })
+        )
+      const onUpdate = vi.fn()
+      const tab = (setting: typeof initial, id = profile.id) => (
+        <NotificationTab
+          profile={{
+            ...profile,
+            role: ROLE.ADMIN,
+            id,
+            setting: JSON.stringify(setting),
+          }}
+          onUpdate={onUpdate}
+          quotaRemindEnabled
+          quotaRemindThreshold={1000}
+        />
+      )
+      const view = render(tab(initial))
+      const email = screen.getByLabelText('Notification Email')
+      const threshold = screen.getByRole('spinbutton')
+      const submit = () =>
+        fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+      fireEvent.change(email, { target: { value: 'first@example.invalid' } })
+      submit()
+      await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+      fireEvent.change(email, { target: { value: nextEmail } })
+      fireEvent.change(threshold, { target: { value: '0.006' } })
+      fireEvent.click(screen.getByText('Webhook'))
+      finish()
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(1))
+      remote = { ...remote, notification_email: 'first@example.invalid' }
+      view.rerender(tab(remote))
+      expect(screen.getByLabelText('Webhook URL')).toHaveValue('')
+      expect(
+        screen.getByRole('switch', { name: 'Channel notifications' })
+      ).toBeChecked()
+      expect(threshold).toHaveValue(0.006)
+      fireEvent.click(screen.getByText('Email'))
+      expect(screen.getByLabelText('Notification Email')).toHaveValue(nextEmail)
+      expect(put.mock.calls[0][1]).toMatchObject(remote)
+      remote = { ...remote, channel_notify_enabled: false }
+      submit()
+      await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2))
+      expect(put.mock.calls[1][1]).toMatchObject({
+        ...remote,
+        notification_email: nextEmail,
+        quota_warning_threshold: 3000,
+      })
+      fireEvent.change(screen.getByLabelText('Notification Email'), {
+        target: { value: 'draft@example.invalid' },
+      })
+      view.rerender(tab(initial, 2))
+      expect(screen.getByLabelText('Notification Email')).toHaveValue(
+        initial.notification_email
+      )
+    }
+  )
+
+  it.each(['email', 'webhook'])(
+    'keeps deliberately restored %s fields while switching delivery methods',
+    async (method) => {
+      const byEmail = {
+        notify_type: 'email',
+        notification_email: 'owner@example.invalid',
+        webhook_url: '',
+        webhook_secret: '',
+      }
+      const byWebhook = {
+        notify_type: 'webhook',
+        notification_email: '',
+        webhook_url: 'https://hooks.example.invalid/local',
+        webhook_secret: 'test-value',
+      }
+      const email = method === 'email'
+      const original = email ? byEmail : byWebhook
+      let current = original
+      vi.spyOn(api, 'get').mockImplementation(async () => ({
+        data: {
+          success: true,
+          data: { ...profile, setting: JSON.stringify(current) },
+        },
+      }))
+      let finish!: () => void
+      const ok = { data: { success: true } }
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue(ok)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(ok)
+            })
+        )
+      render(<LoadedNotifications />)
+      const save = () => screen.getByRole('button', { name: 'Save Settings' })
+      const change = (key: string, value: string) =>
+        fireEvent.change(screen.getByLabelText(key), { target: { value } })
+      fireEvent.click(await screen.findByText(email ? 'Webhook' : 'Email'))
+      if (email) change('Webhook URL', byWebhook.webhook_url)
+      else change('Notification Email', byEmail.notification_email)
+      fireEvent.click(save())
+      await waitFor(() => expect(put).toHaveBeenCalledOnce())
+      fireEvent.click(screen.getByText(email ? 'Email' : 'Webhook'))
+      if (email) {
+        change('Notification Email', 'different@example.invalid')
+        change('Notification Email', byEmail.notification_email)
+      } else {
+        change('Webhook URL', 'https://other.invalid/')
+        change('Webhook URL', byWebhook.webhook_url)
+        change('Webhook Secret', '')
+        change('Webhook Secret', byWebhook.webhook_secret)
+      }
+      current = email ? byWebhook : byEmail
+      finish()
+      await screen.findByRole('button', { name: 'Save Settings' })
+      if (email) {
+        expect(screen.getByLabelText('Notification Email')).toHaveValue(
+          byEmail.notification_email
+        )
+      } else {
+        expect(screen.getByLabelText('Webhook URL')).toHaveValue(
+          byWebhook.webhook_url
+        )
+        expect(screen.getByLabelText('Webhook Secret')).toHaveValue(
+          byWebhook.webhook_secret
+        )
+      }
+      fireEvent.click(save())
+      await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+      expect(put.mock.calls[1][1]).toMatchObject(
+        email
+          ? {
+              notify_type: 'email',
+              notification_email: byEmail.notification_email,
+            }
+          : {
+              notify_type: 'webhook',
+              webhook_url: byWebhook.webhook_url,
+              webhook_secret: byWebhook.webhook_secret,
+            }
+      )
+    }
+  )
+
+  it('keeps an explicit email clear after a rejected switch to webhook', async () => {
+    const initial = {
+      notify_type: 'email',
+      notification_email: 'previous@example.invalid',
+    }
+    const put = mockSave(ROLE.USER, initial)
+    let reject!: () => void
+    put.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          reject = () =>
+            resolve({ data: { success: false, message: 'Save failed' } })
+        })
+    )
+    const onUpdate = renderNotificationTab(ROLE.USER, initial)
+    fireEvent.click(screen.getByText('Webhook'))
+    fireEvent.change(screen.getByLabelText('Webhook URL'), {
+      target: { value: 'https://hooks.example.invalid/failed' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByText('Email'))
+    fireEvent.change(screen.getByLabelText('Notification Email'), {
+      target: { value: '' },
+    })
+    reject()
+    await screen.findByRole('button', { name: 'Save Settings' })
+    expect(screen.getByLabelText('Notification Email')).toHaveValue('')
+    await save(onUpdate)
+    expect(put.mock.calls[1][1]).toMatchObject({
+      notify_type: 'email',
+      notification_email: '',
+    })
+  })
+
+  it('does not show cleared email data if the refresh after a method change fails', async () => {
+    const initial = {
+      notify_type: 'email',
+      notification_email: 'saved@example.invalid',
+    }
+    const data = {
+      success: true,
+      data: { ...profile, setting: JSON.stringify(initial) },
+    }
+    vi.spyOn(api, 'get')
+      .mockResolvedValueOnce({ data })
+      .mockResolvedValueOnce({ data })
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+    render(<LoadedNotifications />)
+    fireEvent.click(await screen.findByText('Webhook'))
+    fireEvent.change(screen.getByLabelText('Webhook URL'), {
+      target: { value: 'https://hooks.example.invalid/' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await screen.findByRole('button', { name: 'Save Settings' })
+    fireEvent.click(screen.getByText('Email'))
+    expect(screen.getByLabelText('Notification Email')).toHaveValue('')
+  })
+
+  it('keeps an edit between a successful PUT and the ensuing profile refresh', async () => {
+    const savedEmail = 'saved@example.invalid'
+    const put = mockSave(ROLE.USER, { notify_type: 'email' })
+    let finishRefresh!: () => void
+    const onUpdate = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve
+        })
+    )
+    const props = {
+      profile,
+      onUpdate,
+      quotaRemindEnabled: true,
+      quotaRemindThreshold: 1000,
+    }
+    const view = render(<NotificationTab {...props} />)
+    const email = screen.getByLabelText('Notification Email')
+    fireEvent.change(email, { target: { value: savedEmail } })
+    await save(onUpdate)
+    expect(email).toHaveValue(savedEmail)
+    fireEvent.change(email, { target: { value: '' } })
+    view.rerender(
+      <NotificationTab
+        {...props}
+        profile={{
+          ...profile,
+          setting: JSON.stringify({
+            notification_email: savedEmail,
+            quota_warning_threshold: 1500,
+          }),
+        }}
+      />
+    )
+    finishRefresh()
+    await screen.findByRole('button', { name: 'Save Settings' })
+    expect(email).toHaveValue('')
+    expect(screen.getByRole('spinbutton')).toHaveValue(0.003)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2))
+    expect(put.mock.calls[1][1]).toMatchObject({ notification_email: '' })
+  })
+
+  it('discards the previous account draft and its pending save callback', async () => {
+    const put = mockSave(ROLE.USER, { notify_type: 'email' })
+    let finish!: () => void
+    put.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { success: true } })
+        })
+    )
+    const onUpdate = vi.fn()
+    const props = {
+      profile,
+      onUpdate,
+      quotaRemindEnabled: true,
+      quotaRemindThreshold: 1000,
+    }
+    const view = render(<NotificationTab {...props} />)
+    const email = screen.getByLabelText('Notification Email')
+    fireEvent.change(email, { target: { value: 'old@example.invalid' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    fireEvent.change(email, { target: { value: 'draft@example.invalid' } })
+    view.rerender(
+      <NotificationTab {...props} profile={{ ...profile, id: 2 }} />
+    )
+    await act(async () => finish())
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Notification Email')).toHaveValue('')
+  })
+
+  it('retries a rejected write with its original and subsequent edits', async () => {
+    const put = mockSave(ROLE.USER, { notify_type: 'email' })
+    let fail!: () => void
+    put.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          fail = () =>
+            resolve({ data: { success: false, message: 'Save failed' } })
+        })
+    )
+    const onUpdate = renderNotificationTab(ROLE.USER, { notify_type: 'email' })
+    fireEvent.click(screen.getByText('Webhook'))
+    const url = screen.getByLabelText('Webhook URL')
+    fireEvent.change(url, { target: { value: 'https://first.invalid' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    fireEvent.change(url, { target: { value: 'https://retry.invalid' } })
+    fail()
+    await screen.findByRole('button', { name: 'Save Settings' })
+    expect(onUpdate).not.toHaveBeenCalled()
+    expect(url).toHaveValue('https://retry.invalid')
+    await save(onUpdate)
+    expect(put).toHaveBeenCalledTimes(2)
+    expect(put.mock.calls[1][1]).toMatchObject({
+      notify_type: 'webhook',
+      webhook_url: 'https://retry.invalid',
+    })
+  })
+
   function renderNotificationTab(
     role: number,
     setting: Record<string, unknown>,

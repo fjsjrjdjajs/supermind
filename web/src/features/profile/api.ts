@@ -15,9 +15,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { api } from '@/lib/api'
+import { api, captureRequestSession } from '@/lib/api'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
-import type { LoginSession } from '@/stores/auth-store'
+import { useAuthStore, type LoginSession } from '@/stores/auth-store'
 
 import { normalizeUserSettings } from './lib/user-settings'
 import type {
@@ -75,14 +75,25 @@ export function changeAccountPassword(
  * Update user settings
  */
 export async function updateUserSettings(
-  data: UpdateUserSettingsRequest
+  data: UpdateUserSettingsRequest,
+  profileId?: number
 ): Promise<ApiResponse> {
+  const { checkSession } = captureRequestSession()
+  const activeUserId = useAuthStore.getState().auth.user?.id
   const profile = await getUserProfile()
+  checkSession()
   if (!profile.success || !profile.data) {
     return { success: false, message: profile.message }
   }
+  if (
+    (activeUserId !== undefined && activeUserId !== profile.data.id) ||
+    (profileId !== undefined && profileId !== profile.data.id)
+  ) {
+    return { success: false }
+  }
   const settings = normalizeUserSettings(profile.data.setting)
   const res = await api.put('/api/user/setting', { ...settings, ...data })
+  checkSession()
   return res.data
 }
 
@@ -203,8 +214,14 @@ export async function getLoginSessions(): Promise<ApiResponse<LoginSession[]>> {
   return res.data
 }
 
-export async function revokeLoginSession(sid: string): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/sessions/${encodeURIComponent(sid)}`)
+export async function revokeLoginSession(
+  sid: string,
+  signal: AbortSignal
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/user/sessions/${encodeURIComponent(sid)}`,
+    { signal }
+  )
   return res.data
 }
 

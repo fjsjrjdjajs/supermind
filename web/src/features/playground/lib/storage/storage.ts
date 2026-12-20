@@ -46,12 +46,14 @@ const MIN_PREFIX_COLLAPSE_LENGTH = 2000
 const MIN_REPEATED_SECTION_COUNT = 3
 const SECTION_HEADING_LINE_PATTERN = /^#{2,6}\s+\d+\.\s+.+$/gm
 
-function getUserStorageKey(key: string): string | null {
+function getUserStorageKey(
+  key: string,
+  userId = useAuthStore.getState().auth.user?.id
+): string | null {
   // Legacy data has no owner; never assign it to the next signed-in account.
   for (const legacyKey of Object.values(STORAGE_KEYS)) {
     localStorage.removeItem(legacyKey)
   }
-  const userId = useAuthStore.getState().auth.user?.id
   return userId == null ? null : `${key}:${userId}`
 }
 
@@ -431,13 +433,21 @@ export function saveActiveConversationId(id: number | null): void {
   writeStoredValue(STORAGE_KEYS.ACTIVE_CONVERSATION, id)
 }
 
-/**
- * Clear the signed-in user's playground data
- */
-export function clearPlaygroundData(): void {
+export function clearPlaygroundData(session?: {
+  userId: number | undefined
+  signal: AbortSignal
+}): void {
+  if (
+    session &&
+    (session.userId === undefined ||
+      (session.signal.aborted &&
+        session.userId === useAuthStore.getState().auth.user?.id))
+  ) {
+    return
+  }
   try {
     for (const baseKey of Object.values(STORAGE_KEYS)) {
-      const key = getUserStorageKey(baseKey)
+      const key = getUserStorageKey(baseKey, session?.userId)
       if (key) localStorage.removeItem(key)
     }
   } catch (error) {

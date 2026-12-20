@@ -21,6 +21,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { CheckinCalendarCard } from './components/checkin-calendar-card'
 import { ProfileHeader } from './components/profile-header'
@@ -28,6 +29,11 @@ import { NotificationTab } from './components/tabs/notification-tab'
 import { useProfile } from './hooks'
 
 export function Profile() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  return <AccountProfile key={userId} />
+}
+
+function AccountProfile() {
   const { t } = useTranslation()
   const { profile, loading, refreshProfile } = useProfile()
   const { status } = useStatus()

@@ -104,13 +104,19 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
       .max(64, {
         error: () => t('Enter at most {{count}} characters', { count: 64 }),
       }),
-    ServerAddress: z.string().optional(),
-    TaskPublicAddress: z.string().refine(isValidTaskPublicAddress, {
-      error: () =>
-        t(
-          'Enter an absolute HTTP(S) URL without credentials, query parameters, or fragments'
-        ),
-    }),
+    ServerAddress: z
+      .string()
+      .transform((url) => url.replace(/\/+$/, ''))
+      .optional(),
+    TaskPublicAddress: z
+      .string()
+      .refine(isValidTaskPublicAddress, {
+        error: () =>
+          t(
+            'Enter an absolute HTTP(S) URL without credentials, query parameters, or fragments'
+          ),
+      })
+      .transform((url) => url.replace(/\/+$/, '')),
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
     About: z.string().optional(),
@@ -137,15 +143,13 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
         SystemInfoFormValues
       >,
       defaultValues: normalizedDefaults,
-      onSubmit: async (_data, changedFields) => {
+      onSubmit: async (_data, changedFields, onSaved) => {
         await updateOption.saveOptions(
-          Object.entries(changedFields).map(([key, value]) => {
-            let v = normalizeValue(value)
-            if (key === 'ServerAddress' || key === 'TaskPublicAddress') {
-              v = v.replace(/\/+$/, '')
-            }
-            return { key, value: v }
-          })
+          Object.entries(changedFields).map(([key, value]) => ({
+            key,
+            value: normalizeValue(value),
+          })),
+          onSaved
         )
       },
     })
