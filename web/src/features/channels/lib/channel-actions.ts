@@ -424,13 +424,10 @@ export async function handleBatchDelete(
   try {
     const response = await batchDeleteChannels({ ids })
     if (response.success) {
-      toast.success(
-        i18next.t('{{count}} channel(s) deleted', {
-          count: response.data || ids.length,
-        })
-      )
+      const count = response.data ?? 0
+      toast.success(i18next.t('{{count}} channel(s) deleted', { count }))
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
-      onSuccess?.(response.data || ids.length)
+      onSuccess?.(count)
     } else {
       handleServerError(response, i18next.t(ERROR_MESSAGES.DELETE_FAILED))
     }

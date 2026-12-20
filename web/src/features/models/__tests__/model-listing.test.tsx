@@ -59,6 +59,7 @@ import {
 import { ModelsDialogs } from '../components/models-dialogs'
 import { ModelsProvider } from '../components/models-provider'
 import { ModelsTable } from '../components/models-table'
+import { modelsQueryKeys } from '../lib'
 import {
   handleBatchEnableModels,
   handleDisableModel,
@@ -123,9 +124,9 @@ function CatalogPrice(props: { model: PricingModel }) {
     .rows[0].getAllCells()
     .find((item) => item.column.id === 'price')
   return (
-    <div role='group' aria-label='Catalog price'>
+    <fieldset aria-label='Catalog price'>
       {cell && flexRender(cell.column.columnDef.cell, cell.getContext())}
-    </div>
+    </fieldset>
   )
 }
 
@@ -221,7 +222,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup()
-  clients.splice(0).forEach((client) => client.clear())
+  for (const client of clients.splice(0)) client.clear()
   useAuthStore.getState().auth.reset()
   useSystemConfigStore
     .getState()
@@ -368,6 +369,38 @@ it('keeps channel rows individually selectable and disables metadata mutations f
   expect(
     within(toolbar).getByRole('button', { name: 'Delete selected models' })
   ).toBeEnabled()
+})
+
+it('keeps the original metadata and removal options if the list refreshes during confirmation', async () => {
+  const { get, client } = await renderList([metadata])
+  const user = userEvent.setup()
+  const remove = vi.spyOn(api, 'delete').mockResolvedValue({
+    data: { success: true, data: { deleted_count: 1, updated_channels: 1 } },
+  })
+  await user.click(
+    screen.getByRole('checkbox', { name: 'Select catalog-only' })
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Delete selected models' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(
+    within(dialog).getByRole('checkbox', {
+      name: 'Also remove from all channels',
+    })
+  )
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { items: [channel], total: 1 } },
+  })
+  await act(() => client.refetchQueries({ queryKey: modelsQueryKeys.lists() }))
+  await screen.findByText('channel-only')
+  expect(dialog).toHaveTextContent(metadata.model_name)
+  await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+  await waitFor(() =>
+    expect(remove).toHaveBeenCalledWith('/api/models/7', {
+      params: { remove_from_channels: true, remove_pricing: false },
+    })
+  )
 })
 
 it('waits for the other visibility change after a 409 and reports both outcomes', async () => {

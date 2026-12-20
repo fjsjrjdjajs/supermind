@@ -23,15 +23,24 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { channelsQueryKeys } from '../../lib'
 import type { Channel } from '../../types'
 import { ChannelsPrimaryButtons } from '../channels-primary-buttons'
 import { ChannelsProvider } from '../channels-provider'
@@ -84,7 +93,7 @@ afterEach(() => {
   cleanup()
   useAuthStore.setState({ auth: originalAuth })
   localStorage.clear()
-  clients.splice(0).forEach((client) => client.clear())
+  for (const client of clients.splice(0)) client.clear()
   vi.restoreAllMocks()
 })
 
@@ -132,12 +141,12 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
     </I18nextProvider>
   )
   expect((await screen.findAllByText('prod')).length).toBeGreaterThan(0)
-  return get
+  return { get, client }
 }
 
 it('can filter by default when only vip is configured and hides the group names on demand', async () => {
   const user = userEvent.setup()
-  const get = await renderChannelsPage(() => Promise.resolve())
+  const { get } = await renderChannelsPage(() => Promise.resolve())
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   await user.click(screen.getByRole('button', { name: /^Group/ }))
   expect(
@@ -160,7 +169,7 @@ it('can filter by default when only vip is configured and hides the group names 
 
 it('refetches the channel list with the current filters and marks Refresh busy while it runs', async () => {
   let gate = Promise.resolve()
-  const get = await renderChannelsPage(() => gate)
+  const { get } = await renderChannelsPage(() => gate)
   const searchCalls = () =>
     get.mock.calls.filter(([url]) => url === '/api/channel/search')
   const refresh = screen.getByRole('button', { name: 'Refresh' })
@@ -182,6 +191,60 @@ it('refetches the channel list with the current filters and marks Refresh busy w
 })
 
 it.each([
+  [
+    'Set tag for selected channels',
+    'Set Tag',
+    '/api/channel/batch/tag',
+    { tag: 'Blue' },
+  ],
+  ['Delete selected channels', 'Delete', '/api/channel/batch', {}],
+] as const)(
+  '%s keeps the original targets when the channel list changes',
+  async (action, confirm, url, fields) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'admin', role: 100 })
+    localStorage.setItem('channels:view-mode', 'table')
+    const user = userEvent.setup()
+    const { get, client } = await renderChannelsPage(async () => {})
+    const success = vi.spyOn(toast, 'success')
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true, data: 0 } })
+    await user.click(screen.getByRole('switch', { name: 'Batch Operations' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select row' }))
+    await user.click(screen.getByRole('button', { name: action }))
+    const dialog = await screen.findByRole('dialog')
+    if ('tag' in fields) {
+      await user.type(screen.getByLabelText('Tag'), fields.tag)
+    }
+    get.mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          items: [{ ...channel('replacement'), id: 9 }],
+          total: 1,
+          type_counts: {},
+        },
+      },
+    })
+    await act(() =>
+      client.refetchQueries({ queryKey: channelsQueryKeys.lists() })
+    )
+    await screen.findByText('replacement')
+    await user.click(within(dialog).getByRole('button', { name: confirm }))
+    expect(post.mock.calls[0]?.slice(0, 2)).toEqual([
+      url,
+      { ids: [3], ...fields },
+    ])
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    if (confirm === 'Delete') {
+      expect(success).toHaveBeenCalledWith('0 channel(s) deleted')
+    }
+  }
+)
+
+it.each([
   ['Disable selected channels', '', '/api/channel/status/batch', { status: 2 }],
   ['Enable selected channels', '', '/api/channel/status/batch', { status: 1 }],
   [
@@ -199,7 +262,7 @@ it.each([
       .auth.setUser({ id: 1, username: 'admin', role: 100 })
     localStorage.setItem('channels:view-mode', 'table')
     const user = userEvent.setup()
-    const get = await renderChannelsPage(async () => {})
+    const { get } = await renderChannelsPage(async () => {})
     const searches = () =>
       get.mock.calls.filter(([path]) => path === '/api/channel/search')
     let release!: () => void

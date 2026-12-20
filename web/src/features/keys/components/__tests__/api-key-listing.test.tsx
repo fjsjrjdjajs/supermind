@@ -544,6 +544,43 @@ it('asks the server for the keys of the chosen status, so keys on later pages ar
   )
 })
 
+it('deletes only the keys confirmed at open, even after a refresh and retry', async () => {
+  const { client, post } = await renderKeysPage()
+  const staging = { ...key, id: 8, name: 'staging' }
+  const user = userEvent.setup()
+  const showOnly = async (item: ApiKey) => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { success: true, data: { items: [item], total: 1 } },
+    })
+    await act(() => client.refetchQueries({ queryKey: ['keys'] }))
+    await screen.findByText(item.name)
+  }
+
+  await user.click(screen.getByRole('checkbox', { name: 'Select row' }))
+  await showOnly(staging)
+  await user.click(screen.getByRole('checkbox', { name: 'Select row' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Delete selected API keys' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  await showOnly(key)
+  const remove = within(dialog).getByRole('button', { name: 'Delete' })
+  const success = vi.spyOn(toast, 'success')
+  post
+    .mockResolvedValueOnce({ data: { success: false, message: 'Unavailable' } })
+    .mockResolvedValueOnce({ data: { success: true, data: 0 } })
+  await user.click(remove)
+  expect(post).toHaveBeenLastCalledWith('/api/token/batch', { ids: [8] })
+  expect(dialog).toHaveTextContent('staging')
+  expect(dialog).not.toHaveTextContent(staging.key)
+  await user.click(remove)
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+  expect(success).toHaveBeenCalledWith('Successfully deleted 0 API key(s)')
+  expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked()
+})
+
 it('keeps a selection on the key that was picked when the status filter shows other keys', async () => {
   await renderKeysPage()
   const staging = { ...key, id: 8, name: 'staging', status: 2 }

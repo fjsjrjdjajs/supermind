@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { BulkActionTargetList } from '@/components/data-table'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import {
@@ -126,6 +127,14 @@ export function ModelDeleteDialog(props: ModelDeleteDialogProps) {
       handleConfirm={() => mutation.mutate()}
     >
       <div className='space-y-3'>
+        {props.models.length > 1 && (
+          <BulkActionTargetList
+            targets={props.models.map(({ id, model_name }) => ({
+              id,
+              name: model_name,
+            }))}
+          />
+        )}
         <div className='flex items-start gap-2'>
           <Checkbox
             id={checkboxId}

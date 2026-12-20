@@ -25,7 +25,15 @@ export { DataTableSelectAllCheckbox } from './core/select-all-checkbox'
 export { DataTableViewOptions } from './toolbar/view-options'
 export { DataTableToolbar } from './toolbar/toolbar'
 export { DataTableMobileFilterPanel } from './toolbar/mobile-filter-panel'
-export { DataTableBulkActions } from './toolbar/bulk-actions'
+export {
+  BulkActionTargetList,
+  DataTableBulkActions,
+} from './toolbar/bulk-actions'
+export {
+  clearBulkActionTargets,
+  getBulkActionTargets,
+  type BulkActionTarget,
+} from './core/bulk-selection'
 export {
   StaticDataTable,
   type StaticDataTableColumn,

@@ -20,6 +20,7 @@ import type { Table } from '@tanstack/react-table'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
+import { TableId } from '@/components/table-id'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
@@ -29,6 +30,23 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+
+export function BulkActionTargetList({
+  targets,
+}: {
+  targets: readonly { id: number; name: string }[]
+}) {
+  return (
+    <ul className='bg-muted/40 border-border max-h-32 space-y-1 overflow-y-auto rounded-md border p-2 text-sm'>
+      {targets.map(({ id, name }) => (
+        <li key={id} className='flex items-baseline gap-2'>
+          <TableId className='shrink-0' value={`#${id}`} />
+          <bdi className='min-w-0 wrap-anywhere'>{name}</bdi>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 type DataTableBulkActionsProps<TData> = {
   table: Table<TData>
