@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
@@ -89,6 +89,13 @@ describe('PlaygroundMessageEditor leave warning', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     await user.click(screen.getByRole('button', { name: 'Stay' }))
 
+    await vi.waitFor(() =>
+      expect(
+        within(screen.getByRole('textbox', { name: 'Edit' })).getByRole(
+          'textbox'
+        )
+      ).toHaveFocus()
+    )
     expect(onCancelEdit).not.toHaveBeenCalled()
     expect(screen.queryByText(leavePrompt)).not.toBeInTheDocument()
   })

@@ -21,7 +21,7 @@ import {
   PaperPlaneTiltIcon,
   XIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CodeBlockEditor } from '@/components/ai-elements/code-block'
@@ -34,6 +34,7 @@ import type { Message } from '../../types'
 type PlaygroundMessageEditorProps = {
   editText: string
   message: Message
+  onDirtyChange?: (editor: RefObject<HTMLElement | null> | null) => void
   onCancelEdit?: (open: boolean) => void
   onEditTextChange: (text: string) => void
   onSaveEdit?: (newContent: string) => void
@@ -44,6 +45,7 @@ type PlaygroundMessageEditorProps = {
 export function PlaygroundMessageEditor({
   editText,
   message,
+  onDirtyChange,
   onCancelEdit,
   onEditTextChange,
   onSaveEdit,
@@ -51,6 +53,7 @@ export function PlaygroundMessageEditor({
   originalText,
 }: PlaygroundMessageEditorProps) {
   const { t } = useTranslation()
+  const editorFocus = useRef<HTMLElement>(null)
   const [showLeaveDialog, setShowLeaveDialog] = useState(false)
   const { canSave, hasChanged, showSaveAndSubmit } = getMessageEditorState(
     message,
@@ -60,6 +63,7 @@ export function PlaygroundMessageEditor({
 
   useEffect(() => {
     if (!hasChanged) return
+    onDirtyChange?.(editorFocus)
 
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault()
@@ -68,8 +72,11 @@ export function PlaygroundMessageEditor({
     }
 
     window.addEventListener('beforeunload', handleBeforeUnload)
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [hasChanged])
+    return () => {
+      onDirtyChange?.(null)
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+    }
+  }, [hasChanged, onDirtyChange])
 
   const leaveEdit = () => {
     setShowLeaveDialog(false)
@@ -162,6 +169,11 @@ export function PlaygroundMessageEditor({
         className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch] group-[.is-user]:max-w-[85%] sm:group-[.is-user]:max-w-[62ch] md:group-[.is-user]:max-w-[68ch] lg:group-[.is-user]:max-w-[72ch]'
         language='markdown'
         onChange={onEditTextChange}
+        onFocusCapture={(event) => {
+          if (event.target.getAttribute('contenteditable') === 'true') {
+            editorFocus.current = event.target
+          }
+        }}
         onKeyDown={handleKeyDown}
         rows={8}
         title={
@@ -179,6 +191,7 @@ export function PlaygroundMessageEditor({
         confirmText={t('Leave')}
         desc={t('You have unsaved changes. Are you sure you want to leave?')}
         destructive
+        finalFocus={editorFocus}
         handleConfirm={leaveEdit}
         onOpenChange={(open) => {
           if (!open) setShowLeaveDialog(false)

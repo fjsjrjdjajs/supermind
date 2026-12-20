@@ -73,18 +73,28 @@ export function usePlaygroundConversation({
   )
 
   const handleRegenerateMessage = useCallback(
-    (message: Message) => {
+    (message: Message, onDiscardEdit?: () => void) => {
       if (!canSend) {
         toast.error(t('Choose a model to send a message'))
         return
       }
       const nextMessages = createRegeneratedMessages(messages, message.key)
       if (!nextMessages) return
+      if (
+        editingMessageKey &&
+        !nextMessages.some((item) => item.key === editingMessageKey)
+      ) {
+        if (onDiscardEdit) {
+          onDiscardEdit()
+          return
+        }
+        setEditingMessageKey(null)
+      }
 
       updateMessages(nextMessages)
       sendChat(nextMessages)
     },
-    [canSend, messages, updateMessages, sendChat, t]
+    [canSend, editingMessageKey, messages, updateMessages, sendChat, t]
   )
 
   const handleEditMessage = useCallback((message: Message) => {
