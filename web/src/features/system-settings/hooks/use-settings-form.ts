@@ -26,7 +26,11 @@ import {
 import { toast } from 'sonner'
 
 type SettingsFormOptions<T extends FieldValues> = UseFormProps<T> & {
-  onSubmit: (data: T, changedFields: Record<string, unknown>) => Promise<void>
+  onSubmit: (
+    data: T,
+    changedFields: Record<string, unknown>,
+    onSaved: (key: string) => void
+  ) => Promise<void>
   compareValues?: (a: unknown, b: unknown) => boolean
 }
 
@@ -191,6 +195,7 @@ export function useSettingsForm<T extends FieldValues>({
 
   const form = useForm<T>({ ...formOptions, defaultValues: expandedDefaults })
 
+  const saving = useRef(false)
   const defaultValuesRef = useRef<T>((expandedDefaults ?? ({} as T)) as T)
   const baselineRef = useRef<Record<string, unknown>>(
     flattenValues((expandedDefaults ?? ({} as T)) as T)
@@ -215,7 +220,9 @@ export function useSettingsForm<T extends FieldValues>({
     baselineRef.current = flattened
     defaultValuesRef.current = expandedDefaults as T
     serializedDefaultsRef.current = serialized
-    form.reset(expandedDefaults as T, { keepDirtyValues: true })
+    if (!saving.current) {
+      form.reset(expandedDefaults as T, { keepDirtyValues: true })
+    }
   }, [expandedDefaults, form])
 
   const defaultCompare = (a: unknown, b: unknown): boolean => {
@@ -239,38 +246,48 @@ export function useSettingsForm<T extends FieldValues>({
   const compare = compareValues || defaultCompare
 
   const handleSubmit = async (data: T) => {
+    if (saving.current) return
     const dirtyValues = collectDirtyValues(form.formState.dirtyFields, data)
     const changedEntries = Object.entries(dirtyValues).filter(
       ([key, value]) => !compare(value, baselineRef.current[key])
     )
 
     if (changedEntries.length === 0) {
+      if (Object.keys(dirtyValues).length > 0) {
+        form.reset(defaultValuesRef.current)
+      }
       toast.info(i18next.t('No changes to save'))
       return
     }
 
-    const changedFields = changedEntries.reduce<Record<string, unknown>>(
-      (acc, [key, value]) => {
-        acc[key] = value
-        return acc
-      },
-      {}
-    )
-
+    const changedFields = Object.fromEntries(changedEntries)
     const submitted = flattenValues(form.getValues())
-    await onSubmit(data, changedFields)
+    const before = baselineRef.current
+    const confirmed = new Set<string>()
+    saving.current = true
+    let completed = false
+    try {
+      await onSubmit(data, changedFields, (key) => confirmed.add(key))
+      completed = true
+    } finally {
+      saving.current = false
+      const saved = { ...baselineRef.current }
+      for (const [key, value] of changedEntries) {
+        if (!completed && !confirmed.has(key)) continue
+        if (compare(saved[key], before[key])) saved[key] = value
+      }
+      const current = flattenValues(form.getValues())
+      baselineRef.current = saved
+      defaultValuesRef.current = expandDotPaths(saved) as T
+      form.reset(defaultValuesRef.current)
 
-    // Start from the latest server values, including any refresh during the save.
-    const current = flattenValues(form.getValues())
-    const saved = { ...baselineRef.current, ...changedFields }
-    baselineRef.current = saved
-    defaultValuesRef.current = expandDotPaths(saved) as T
-    form.reset(defaultValuesRef.current)
-
-    // Edits made while the request was pending still need to be submitted.
-    for (const [key, value] of Object.entries(current)) {
-      if (compare(value, submitted[key]) || compare(value, saved[key])) continue
-      form.setValue(key as never, value as never, { shouldDirty: true })
+      for (const [key, value] of Object.entries(current)) {
+        const edited = !compare(value, submitted[key])
+        const retry =
+          !completed && !confirmed.has(key) && Object.hasOwn(changedFields, key)
+        if ((!edited && !retry) || compare(value, saved[key])) continue
+        form.setValue(key as never, value as never, { shouldDirty: true })
+      }
     }
   }
 

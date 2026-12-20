@@ -23,15 +23,24 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { getPeriodRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Dashboard } from '../index'
+import { getSavedChartPreferences } from '../lib'
 import type { FlowQuotaDataItem } from '../types'
 
 vi.mock('@/lib/vchart', () => ({
@@ -107,6 +116,86 @@ test('an administrator also gets the users view', async () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent)
   ).toEqual(['Models', 'Flow', 'Users'])
+})
+
+test('saving chart preferences changes only explicitly selected analytics filters', async (ctx) => {
+  if (!HTMLElement.prototype.getAnimations) {
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [],
+    })
+    ctx.onTestFinished(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+    })
+  }
+  const now = new Date(2026, 11, 8, 12, 30)
+  vi.useFakeTimers({ now, toFake: ['Date'] })
+  ctx.onTestFinished(() => {
+    vi.useRealTimers()
+    localStorage.clear()
+  })
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/models', ROLE.ADMIN)
+  await user.click(await screen.findByRole('button', { name: 'Filter' }))
+  await user.click(screen.getByRole('button', { name: '7 days' }))
+  fireEvent.change(screen.getAllByLabelText('Time')[0], {
+    target: { value: '01:12:34' },
+  })
+  await user.type(screen.getByLabelText('Username'), 'operator')
+  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  const reads = () =>
+    vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/data')
+  await waitFor(() =>
+    expect(reads().at(-1)?.[1]?.params).toMatchObject({
+      default_time: 'day',
+      username: 'operator',
+    })
+  )
+  const filteredReads = reads().length
+
+  await user.click(screen.getByRole('button', { name: 'Preferences' }))
+  await user.click(screen.getByLabelText('Default spend chart'))
+  await user.click(screen.getByRole('option', { name: 'Area Chart' }))
+  await user.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  expect(getSavedChartPreferences().consumptionDistributionChart).toBe('area')
+  expect(reads()).toHaveLength(filteredReads)
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  expect(screen.getAllByLabelText('Time')[0]).toHaveValue('01:12:34')
+  expect(screen.getByLabelText('Username')).toHaveValue('operator')
+  await user.keyboard('{Escape}')
+
+  await user.click(screen.getByRole('button', { name: 'Preferences' }))
+  await user.click(screen.getByLabelText('Default range'))
+  await user.click(screen.getByRole('option', { name: '14 days' }))
+  await user.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await waitFor(() =>
+    expect(reads().at(-1)?.[1]?.params).toMatchObject({
+      default_time: 'day',
+      username: 'operator',
+      start_timestamp: getPeriodRange(14).start.getTime() / 1000,
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() =>
+    expect(reads().at(-1)?.[1]?.params).toEqual({
+      default_time: 'hour',
+      start_timestamp: getPeriodRange(14).start.getTime() / 1000,
+      end_timestamp: expect.any(Number),
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  await user.click(screen.getByRole('button', { name: '30 days' }))
+  await user.click(screen.getAllByRole('button', { name: 'Clear' })[0])
+  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await waitFor(() => {
+    const end = now.getTime() / 1000
+    expect(reads().at(-1)?.[1]?.params).toMatchObject({
+      default_time: 'week',
+      end_timestamp: end,
+      start_timestamp: end - 30 * 86400,
+    })
+  })
 })
 
 test('hiding flow details conceals selected key names while keeping the model filter and selection', async () => {

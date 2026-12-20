@@ -35,11 +35,13 @@ import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { parseSidebarModulesAdmin } from '@/lib/sidebar-modules'
 
 import { SettingsPageProvider } from '../components/settings-page-context'
 import { FAQSection } from '../content/faq-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { NoticeSection } from '../maintenance/notice-section'
+import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
 
@@ -133,6 +135,97 @@ test.each([
 
     expect(await screen.findByText('No changes to save')).toBeVisible()
     expect(put).not.toHaveBeenCalled()
+  }
+)
+
+test('a second notice edit can clear the text submitted by the first save', async () => {
+  let release!: () => void
+  const saving = new Promise<void>((resolve) => (release = resolve))
+  put.mockImplementationOnce(async () => {
+    await saving
+    return { data: { success: true } }
+  })
+  const client = new QueryClient()
+  const view = (text: string) => (
+    <QueryClientProvider client={client}>
+      <Page>
+        <NoticeSection defaultValue={text} />
+      </Page>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(''))
+  const input = screen.getByRole('textbox', { name: 'Announcement content' })
+  fireEvent.change(input, { target: { value: 'posted' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+  expect(put).toHaveBeenCalledOnce()
+  fireEvent.change(input, { target: { value: '' } })
+  rerender(view('posted'))
+  release()
+  await screen.findByText('Setting updated successfully')
+  expect(input).toHaveValue('')
+  await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+  expect(put).toHaveBeenCalledTimes(2)
+  expect(put).toHaveBeenLastCalledWith('/api/option/', {
+    key: 'Notice',
+    value: '',
+  })
+})
+
+test.each([true, false])(
+  'a sidebar draft survives an unrelated refresh and a save (updated props: %s)',
+  async (hasFreshConfig) => {
+    const client = new QueryClient()
+    const initial = parseSidebarModulesAdmin({
+      custom: { enabled: true, extra: false },
+    })
+    const view = (config: typeof initial) => (
+      <QueryClientProvider client={client}>
+        <Page>
+          <SidebarModulesSection config={config} />
+        </Page>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(initial))
+    const rankings = screen.getByRole('switch', { name: 'Rankings' })
+    const wallet = screen.getByRole('switch', { name: 'Wallet' })
+    await userEvent.click(rankings)
+    rerender(view(structuredClone(initial)))
+    expect(rankings).not.toBeChecked()
+    let release!: () => void
+    const saving = new Promise<void>((resolve) => (release = resolve))
+    put.mockImplementationOnce(async () => {
+      await saving
+      return { data: { success: true } }
+    })
+    const save = () =>
+      userEvent.click(
+        screen.getByRole('button', { name: 'Save sidebar modules' })
+      )
+    await save()
+    expect(put).toHaveBeenCalledOnce()
+    const submitted = structuredClone(initial)
+    submitted.console.rankings = false
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'SidebarModulesAdmin',
+      value: JSON.stringify(submitted),
+    })
+    await userEvent.click(rankings)
+    if (hasFreshConfig) {
+      await userEvent.click(wallet)
+      rerender(view(submitted))
+    }
+    release()
+    await screen.findByText('Setting updated successfully')
+    expect(rankings).toBeChecked()
+    expect(wallet.getAttribute('aria-checked')).toBe(String(!hasFreshConfig))
+    await save()
+    const expected = structuredClone(initial)
+    expected.personal.topup = !hasFreshConfig
+    expect(put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'SidebarModulesAdmin',
+      value: JSON.stringify(expected),
+    })
+    expect(put).toHaveBeenCalledTimes(2)
   }
 )
 

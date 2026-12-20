@@ -63,6 +63,7 @@ test('a partially failed save reports the error without confirming success', asy
   const client = new QueryClient()
   const success = vi.spyOn(toast, 'success')
   const error = vi.spyOn(toast, 'error')
+  const onSaved = vi.fn()
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValueOnce({ data: { success: true } })
@@ -76,14 +77,18 @@ test('a partially failed save reports the error without confirming success', asy
   })
   await act(async () => {
     await expect(
-      result.current.saveOptions([
-        { key: 'GroupRatio', value: '{}' },
-        { key: 'UserUsableGroups', value: '{}' },
-        { key: 'AutoGroups', value: '[]' },
-      ])
+      result.current.saveOptions(
+        [
+          { key: 'GroupRatio', value: '{}' },
+          { key: 'UserUsableGroups', value: '{}' },
+          { key: 'AutoGroups', value: '[]' },
+        ],
+        onSaved
+      )
     ).rejects.toThrow()
   })
   expect(put).toHaveBeenCalledTimes(2)
+  expect(onSaved.mock.calls).toEqual([['GroupRatio']])
   expect(error).toHaveBeenCalledTimes(1)
   expect(success).not.toHaveBeenCalled()
 })
@@ -168,9 +173,13 @@ test('edits made while saving remain in the form after the save completes', asyn
   expect(result.current.isDirty).toBe(true)
   expect(result.current.form.formState.dirtyFields).toEqual({ footer: true })
   await act(async () => result.current.handleSubmit())
-  expect(save).toHaveBeenLastCalledWith(expect.anything(), {
-    footer: 'typed while saving',
-  })
+  expect(save).toHaveBeenLastCalledWith(
+    expect.anything(),
+    {
+      footer: 'typed while saving',
+    },
+    expect.any(Function)
+  )
   expect(result.current.isDirty).toBe(false)
 })
 
@@ -198,6 +207,124 @@ test('reset restores the submitted value after another edit to the same field', 
   expect(result.current.isDirty).toBe(true)
   act(() => result.current.handleReset())
   expect(result.current.form.getValues('name')).toBe('submitted')
+  expect(result.current.isDirty).toBe(false)
+})
+
+test.each(['before', 'after'])(
+  'reverting a submitted value survives a refresh %s the save resolves',
+  async (order) => {
+    let finish!: () => void
+    const save = vi
+      .fn()
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finish = resolve))
+      )
+    const { result, rerender } = renderHook(
+      (defaults: { name: string; footer: string }) =>
+        useSettingsForm({ defaultValues: defaults, onSubmit: save }),
+      { initialProps: { name: 'first', footer: 'old' } }
+    )
+    act(() =>
+      result.current.form.setValue('name', 'second', { shouldDirty: true })
+    )
+    const pending = result.current.handleSubmit()
+    await waitFor(() => expect(save).toHaveBeenCalledOnce())
+    act(() =>
+      result.current.form.setValue('name', 'first', { shouldDirty: true })
+    )
+    const updated = { name: 'second', footer: 'new' }
+    if (order === 'before') rerender(updated)
+    await act(async () => {
+      finish()
+      await pending
+    })
+    if (order === 'after') rerender(updated)
+    expect(result.current.form.getValues()).toEqual({
+      name: 'first',
+      footer: 'new',
+    })
+    expect(result.current.isDirty).toBe(true)
+    await act(async () => result.current.handleSubmit())
+    expect(save).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { name: 'first' },
+      expect.any(Function)
+    )
+    expect(result.current.isDirty).toBe(false)
+  }
+)
+
+test.each(['before', 'after'])(
+  'a partial save keeps later edits when props arrive %s the rejection',
+  async (order) => {
+    let fail!: (error: Error) => void
+    const save = vi
+      .fn()
+      .mockResolvedValue(undefined)
+      .mockImplementationOnce((_data, _changes, acknowledge) => {
+        acknowledge('name')
+        return new Promise<void>((_, reject) => (fail = reject))
+      })
+    const { result, rerender } = renderHook(
+      (defaults: { name: string; footer: string; address: string }) =>
+        useSettingsForm({ defaultValues: defaults, onSubmit: save }),
+      { initialProps: { name: 'old', footer: 'before', address: 'original' } }
+    )
+    act(() => {
+      result.current.form.setValue('name', 'written', { shouldDirty: true })
+      result.current.form.setValue('footer', 'retry', { shouldDirty: true })
+    })
+    const pending = result.current.handleSubmit()
+    await waitFor(() => expect(save).toHaveBeenCalledOnce())
+    act(() =>
+      result.current.form.setValue('name', 'old', { shouldDirty: true })
+    )
+    const updated = { name: 'written', footer: 'before', address: 'latest' }
+    if (order === 'before') rerender(updated)
+    await act(async () => {
+      fail(new Error('Rejected footer'))
+      await expect(pending).rejects.toThrow('Rejected footer')
+    })
+    expect(result.current.form.getValues('name')).toBe('old')
+    if (order === 'after') rerender(updated)
+    expect(result.current.form.getValues()).toEqual({
+      name: 'old',
+      footer: 'retry',
+      address: 'latest',
+    })
+    await act(async () => result.current.handleSubmit())
+    expect(save).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { name: 'old', footer: 'retry' },
+      expect.any(Function)
+    )
+  }
+)
+
+test('an accepted normalized server value becomes the new reset value', async () => {
+  let finish!: () => void
+  const { result, rerender } = renderHook(
+    (url: string) =>
+      useSettingsForm({
+        defaultValues: { url },
+        onSubmit: () => new Promise<void>((resolve) => (finish = resolve)),
+      }),
+    { initialProps: 'https://before.test' }
+  )
+  act(() =>
+    result.current.form.setValue('url', 'https://new.test/', {
+      shouldDirty: true,
+    })
+  )
+  const pending = result.current.handleSubmit()
+  await waitFor(() => expect(finish).toBeTypeOf('function'))
+  rerender('https://new.test')
+  await act(async () => {
+    finish()
+    await pending
+  })
+  expect(result.current.form.getValues('url')).toBe('https://new.test')
   expect(result.current.isDirty).toBe(false)
 })
 

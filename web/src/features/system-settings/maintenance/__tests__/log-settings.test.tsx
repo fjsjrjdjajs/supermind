@@ -32,7 +32,7 @@ import { api } from '@/lib/api'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { LogSettingsSection } from '../log-settings-section'
 
-function Fixture() {
+function Fixture({ retention = 30 }: { retention?: number }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return (
     <>
@@ -43,7 +43,7 @@ function Fixture() {
             LogConsumeEnabled: true,
             'log_setting.user_export_enabled': true,
             'log_setting.max_range_days': 30,
-            'system_task_setting.retention_days': 30,
+            'system_task_setting.retention_days': retention,
           }}
         />
       </SettingsPageProvider>
@@ -188,6 +188,41 @@ test('a time range under one day shows a field error and is not saved', async ()
 
   await waitFor(() => expect(days).toHaveAttribute('aria-invalid', 'true'))
   expect(api.put).not.toHaveBeenCalled()
+})
+
+test('a retention edit back to the original day count survives a delayed save', async () => {
+  const client = new QueryClient()
+  const view = (days: number) => (
+    <QueryClientProvider client={client}>
+      <Fixture retention={days} />
+    </QueryClientProvider>
+  )
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => (release = resolve))
+  vi.mocked(api.put).mockImplementationOnce(async () => {
+    await pending
+    return { data: { success: true } }
+  })
+  const { rerender } = render(view(30))
+  const input = screen.getByRole('spinbutton', {
+    name: 'Keep finished tasks for (days)',
+  })
+  const save = () =>
+    userEvent.click(screen.getByRole('button', { name: 'Save log settings' }))
+  fireEvent.change(input, { target: { value: '49' } })
+  await save()
+  await waitFor(() => expect(api.put).toHaveBeenCalledOnce())
+  fireEvent.change(input, { target: { value: '30' } })
+  rerender(view(49))
+  release()
+  await screen.findByRole('button', { name: 'Save log settings' })
+  expect(input).toHaveValue(30)
+  await save()
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+  expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
+    key: 'system_task_setting.retention_days',
+    value: 30,
+  })
 })
 
 test('the task retention saves whole days and rejects less than one day', async () => {

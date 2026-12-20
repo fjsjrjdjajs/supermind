@@ -22,7 +22,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -70,6 +70,37 @@ function renderFixture() {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+test('saves and resets only the canonical server and task URLs', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderFixture()
+  const server = await screen.findByRole('textbox', { name: 'Server Address' })
+  const task = screen.getByRole('textbox', {
+    name: 'Async Task Public Address',
+  })
+  const save = () =>
+    userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  fireEvent.change(server, { target: { value: 'https://server.example///' } })
+  fireEvent.change(task, { target: { value: 'https://assets.example/tasks/' } })
+  await save()
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+  expect(put).toHaveBeenCalledWith('/api/option/', {
+    key: 'ServerAddress',
+    value: 'https://server.example',
+  })
+  expect(put).toHaveBeenCalledWith('/api/option/', {
+    key: 'TaskPublicAddress',
+    value: 'https://assets.example/tasks',
+  })
+  await waitFor(() => expect(server).toHaveValue('https://server.example'))
+  expect(task).toHaveValue('https://assets.example/tasks')
+  fireEvent.change(server, { target: { value: 'https://server.example/' } })
+  await save()
+  await waitFor(() => expect(server).toHaveValue('https://server.example'))
+  expect(put).toHaveBeenCalledTimes(2)
 })
 
 test('refuses a system name longer than the server limit without saving', async () => {

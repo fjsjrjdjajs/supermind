@@ -111,12 +111,13 @@ export function QuotaSettingsSection({
         QuotaFormValues
       >,
       defaultValues,
-      onSubmit: async (_data, changedFields) => {
+      onSubmit: async (_data, changedFields, onSaved) => {
         await updateOption.saveOptions(
           Object.entries(changedFields).map(([key, value]) => ({
             key,
             value: value as string | number | boolean,
-          }))
+          })),
+          onSaved
         )
       },
     })

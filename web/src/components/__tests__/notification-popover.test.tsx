@@ -15,7 +15,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import {
@@ -30,8 +32,14 @@ import {
 
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
+import * as api from '@/lib/api'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useNotificationStore } from '@/stores/notification-store'
 
-import { NotificationPopover } from '../notification-popover'
+import {
+  HeaderNotifications,
+  NotificationPopover,
+} from '../notification-popover'
 
 const NOW = new Date('2026-12-08T12:00:00Z')
 const MINUTE = 60_000
@@ -71,7 +79,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function renderAnnouncements(language: string) {
+async function createI18n(language: string) {
   const i18n = createInstance()
   await i18n.use(initReactI18next).init({
     lng: language,
@@ -80,6 +88,11 @@ async function renderAnnouncements(language: string) {
     resources: { en, ru },
     interpolation: { escapeValue: false },
   })
+  return i18n
+}
+
+async function renderAnnouncements(language: string) {
+  const i18n = await createI18n(language)
   render(
     <I18nextProvider i18n={i18n}>
       <NotificationPopover
@@ -141,3 +154,162 @@ test.each([
     }
   }
 )
+
+async function renderBell(notice?: string) {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  const i18n = await createI18n('en')
+  useNotificationStore.setState(useNotificationStore.getInitialState())
+  const setNotice = (data: string) =>
+    client.setQueryData(['notice'], { success: true, data })
+  const setTimeline = (id: number) =>
+    client.setQueryData(STATUS_QUERY_KEY, {
+      announcements_enabled: true,
+      announcements: [{ id, content: `Update ${id}` }],
+    })
+  if (notice !== undefined) setNotice(notice)
+  setTimeline(1)
+  render(
+    <QueryClientProvider client={client}>
+      <I18nextProvider i18n={i18n}>
+        <HeaderNotifications />
+      </I18nextProvider>
+    </QueryClientProvider>
+  )
+  const bell = screen.getByRole('button', { name: 'Notifications' })
+  return { user, bell, setNotice, setTimeline }
+}
+
+test('reading the timeline clears its badge without reloading', async () => {
+  const { user, bell, setTimeline } = await renderBell('First notice')
+  expect(bell).toHaveTextContent('2')
+  await user.click(bell)
+  expect(await screen.findByText('First notice')).toBeVisible()
+  expect(bell).toHaveTextContent('1')
+  await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+  expect(await screen.findByText('Update 1')).toBeVisible()
+  expect(bell).not.toHaveTextContent(/\d/)
+  setTimeline(2)
+  expect(await screen.findByText('Update 2')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(bell).not.toHaveTextContent(/\d/)
+  const readKeys = useNotificationStore.getState().readAnnouncementKeys
+  expect(readKeys).toEqual(['id:1', 'id:2'])
+  await user.click(bell)
+  expect(await screen.findByText('Update 2')).toBeVisible()
+  expect(useNotificationStore.getState().readAnnouncementKeys).toBe(readKeys)
+})
+
+test('a notice delivered while closed stays unread when reopening the timeline', async () => {
+  const { user, bell, setNotice, setTimeline } = await renderBell('')
+  await user.click(bell)
+  await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  setNotice('Closed arrival')
+  await waitFor(() => expect(bell).toHaveTextContent('1'))
+  await user.click(bell)
+  expect(await screen.findByText('Update 1')).toBeVisible()
+  expect(screen.queryByText('Closed arrival')).not.toBeInTheDocument()
+  expect(useNotificationStore.getState().lastReadNotice).toBe('')
+  expect(bell).toHaveTextContent('1')
+  await user.click(screen.getByRole('tab', { name: 'Notice' }))
+  expect(await screen.findByText('Closed arrival')).toBeVisible()
+  expect(bell).not.toHaveTextContent(/\d/)
+  setNotice('Visible arrival')
+  expect(await screen.findByText('Visible arrival')).toBeVisible()
+  await waitFor(() =>
+    expect(useNotificationStore.getState().lastReadNotice).toBe(
+      'Visible arrival'
+    )
+  )
+  setTimeline(3)
+  await waitFor(() => expect(bell).toHaveTextContent('1'))
+  expect(screen.queryByText('Update 3')).not.toBeInTheDocument()
+  expect(useNotificationStore.getState().readAnnouncementKeys).toEqual(['id:1'])
+})
+
+test('a timeline covered by the loading state stays unread until rendered', async () => {
+  let deliver!: (data: Awaited<ReturnType<typeof api.getNotice>>) => void
+  const request = vi.spyOn(api, 'getNotice').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        deliver = resolve
+      })
+  )
+  try {
+    const { user, bell } = await renderBell()
+    await user.click(bell)
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+    expect(await screen.findByText('Loading...')).toBeVisible()
+    expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([])
+    deliver({ success: true, data: 'Hidden arrival' })
+    expect(await screen.findByText('Update 1')).toBeVisible()
+    await waitFor(() =>
+      expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([
+        'id:1',
+      ])
+    )
+    expect(useNotificationStore.getState().lastReadNotice).toBe('')
+    expect(bell).toHaveTextContent('1')
+  } finally {
+    request.mockRestore()
+  }
+})
+
+test.each(['Notice', 'Timeline'])(
+  '%s arrivals wait for the browser tab to become visible',
+  async (tab) => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    try {
+      visibility.mockReturnValue('visible')
+      const { user, bell, setNotice, setTimeline } = await renderBell('Old')
+      await user.click(bell)
+      await user.click(screen.getByRole('tab', { name: tab }))
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      setNotice('New')
+      setTimeline(2)
+      await screen.findByText(tab === 'Notice' ? 'New' : 'Update 2')
+      await waitFor(() => expect(bell).toHaveTextContent('2'))
+      expect(useNotificationStore.getState().lastReadNotice).toBe('Old')
+      expect(
+        useNotificationStore.getState().readAnnouncementKeys
+      ).not.toContain('id:2')
+
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      await waitFor(() => expect(bell).toHaveTextContent('1'))
+      const state = useNotificationStore.getState()
+      expect(state.lastReadNotice).toBe(tab === 'Notice' ? 'New' : 'Old')
+      expect(state.readAnnouncementKeys.includes('id:2')).toBe(
+        tab === 'Timeline'
+      )
+    } finally {
+      visibility.mockRestore()
+    }
+  }
+)
+
+test('closing or switching the panel cancels reads waiting for visibility', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  try {
+    visibility.mockReturnValue('visible')
+    const { user, bell, setNotice, setTimeline } = await renderBell('Old')
+    await user.click(bell)
+    visibility.mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    setNotice('New')
+    await screen.findByText('New')
+    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+    setTimeline(2)
+    await screen.findByText('Update 2')
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    visibility.mockReturnValue('visible')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(useNotificationStore.getState().lastReadNotice).toBe('Old')
+    expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([])
+    expect(bell).toHaveTextContent('2')
+  } finally {
+    visibility.mockRestore()
+  }
+})

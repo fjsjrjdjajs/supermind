@@ -97,13 +97,19 @@ export function useUpdateOption() {
     },
   })
 
-  async function saveOptions(updates: UpdateOptionRequest[]) {
+  async function saveOptions(
+    updates: UpdateOptionRequest[],
+    onSaved?: (key: string) => void
+  ) {
     // Every section reports an unchanged save the same way.
     if (!updates.length) {
       toast.info(i18next.t('No changes to save'))
       return
     }
-    for (const update of updates) await mutation.mutateAsync(update)
+    for (const update of updates) {
+      await mutation.mutateAsync(update)
+      onSaved?.(update.key)
+    }
     toast.success(i18next.t('Setting updated successfully'))
   }
 

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { api } from '@/lib/api'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
-import type { LoginSession } from '@/stores/auth-store'
+import { useAuthStore, type LoginSession } from '@/stores/auth-store'
 
 import { normalizeUserSettings } from './lib/user-settings'
 import type {
@@ -75,11 +75,20 @@ export function changeAccountPassword(
  * Update user settings
  */
 export async function updateUserSettings(
-  data: UpdateUserSettingsRequest
+  data: UpdateUserSettingsRequest,
+  profileId?: number
 ): Promise<ApiResponse> {
+  const activeUserId = useAuthStore.getState().auth.user?.id
   const profile = await getUserProfile()
   if (!profile.success || !profile.data) {
     return { success: false, message: profile.message }
+  }
+  if (
+    activeUserId !== useAuthStore.getState().auth.user?.id ||
+    (activeUserId !== undefined && activeUserId !== profile.data.id) ||
+    (profileId !== undefined && profileId !== profile.data.id)
+  ) {
+    return { success: false }
   }
   const settings = normalizeUserSettings(profile.data.setting)
   const res = await api.put('/api/user/setting', { ...settings, ...data })

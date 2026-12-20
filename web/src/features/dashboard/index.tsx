@@ -31,6 +31,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { ROLE } from '@/lib/roles'
+import { getPeriodRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -245,10 +246,30 @@ export function Dashboard() {
   const handleChartPreferencesChange = useCallback(
     (preferences: DashboardChartPreferences) => {
       setChartPreferences(preferences)
-      setModelFilters(buildDefaultDashboardFilters(preferences))
+      const rangeChanged =
+        preferences.defaultTimeRangeDays !==
+        chartPreferences.defaultTimeRangeDays
+      const granularityChanged =
+        preferences.defaultTimeGranularity !==
+        chartPreferences.defaultTimeGranularity
+      if (rangeChanged || granularityChanged) {
+        const range = rangeChanged
+          ? getPeriodRange(preferences.defaultTimeRangeDays)
+          : null
+        setModelFilters((current) => ({
+          ...current,
+          ...(range && {
+            start_timestamp: range.start,
+            end_timestamp: range.end,
+          }),
+          ...(granularityChanged && {
+            time_granularity: preferences.defaultTimeGranularity,
+          }),
+        }))
+      }
       saveChartPreferences(preferences)
     },
-    []
+    [chartPreferences]
   )
 
   const isAdmin = Boolean(userRole && userRole >= ROLE.ADMIN)

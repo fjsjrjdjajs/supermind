@@ -20,10 +20,11 @@ import {
   EnvelopeIcon,
   WebhooksLogoIcon,
 } from '@phosphor-icons/react'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ErrorState } from '@/components/error-state'
 import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +43,7 @@ import {
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
+import { createServerError } from '@/lib/server-error-message'
 
 import { updateUserSettings } from '../../api'
 import { NOTIFICATION_METHODS } from '../../constants'
@@ -59,65 +61,133 @@ const NOTIFICATION_ICONS: Record<NotifyType, typeof EnvelopeIcon> = {
 
 interface NotificationTabProps {
   profile: UserProfile | null
-  onUpdate: () => void
+  onUpdate: () => void | Promise<void>
   /** Whether the site sends low balance reminders at all */
   quotaRemindEnabled: boolean
   /** The site default reminder threshold, in quota units */
   quotaRemindThreshold: number
 }
 
-export function NotificationTab({
+export function NotificationTab(props: NotificationTabProps) {
+  const { t } = useTranslation()
+  if (!props.profile) {
+    return (
+      <ErrorState
+        title={t('Failed to load profile')}
+        onRetry={props.onUpdate}
+      />
+    )
+  }
+  return (
+    <NotificationForm
+      key={props.profile.id}
+      {...props}
+      profile={props.profile}
+    />
+  )
+}
+
+function notificationFormValues(profile: UserProfile) {
+  const settings = normalizeUserSettings(profile.setting)
+  return {
+    ...settings,
+    quota_warning_threshold: settings.quota_warning_threshold
+      ? String(quotaUnitsToDollars(settings.quota_warning_threshold))
+      : '',
+  }
+}
+
+type SettingsDraft = Partial<ReturnType<typeof notificationFormValues>>
+
+function NotificationForm({
   profile,
   onUpdate,
   quotaRemindEnabled,
   quotaRemindThreshold,
-}: NotificationTabProps) {
+}: NotificationTabProps & { profile: UserProfile }) {
   const { t } = useTranslation()
-  const role = profile?.role ?? 0
+  const role = profile.role
   const isAdmin = role >= ROLE.ADMIN
-  const [loading, setLoading] = useState(false)
-  const [settings, setSettings] = useState(() => normalizeUserSettings())
-  const [thresholdInput, setThresholdInput] = useState('')
-
-  // Update form field helper
-  const updateField = useCallback(
-    <K extends keyof typeof settings>(
-      field: K,
-      value: (typeof settings)[K]
-    ) => {
-      setSettings((prev) => ({ ...prev, [field]: value }))
-    },
-    []
-  )
+  const [draft, setDraft] = useState<SettingsDraft>({})
+  const [submitted, setSubmitted] = useState<SettingsDraft | null>(null)
+  const [saved, setSaved] = useState(() => ({
+    profile,
+    values: notificationFormValues(profile),
+  }))
+  const mounted = useRef(true)
 
   useEffect(() => {
-    if (profile?.setting) {
-      const next = normalizeUserSettings(profile.setting)
-      setSettings(next)
-      // 0 means the site default and shows as an empty input.
-      setThresholdInput(
-        next.quota_warning_threshold
-          ? String(quotaUnitsToDollars(next.quota_warning_threshold))
-          : ''
-      )
+    mounted.current = true
+    return () => {
+      mounted.current = false
     }
-  }, [profile])
+  }, [])
+
+  if (saved.profile !== profile) {
+    setSaved({ profile, values: notificationFormValues(profile) })
+  }
+  const base = { ...saved.values, ...submitted }
+  const settings = { ...base, ...draft }
+  const loading = submitted !== null
+
+  function updateField<K extends keyof SettingsDraft>(
+    field: K,
+    value: SettingsDraft[K]
+  ) {
+    setDraft((previous) => {
+      const next = { ...previous, [field]: value }
+      if (!loading && value === base[field]) delete next[field]
+      return next
+    })
+  }
 
   const handleSave = async () => {
+    const { quota_warning_threshold, ...otherFields } = draft
+    const threshold =
+      quota_warning_threshold === undefined
+        ? {}
+        : {
+            quota_warning_threshold: parseQuotaFromDollars(
+              Number(quota_warning_threshold)
+            ),
+          }
+    setSubmitted(draft)
+    setDraft({})
     try {
-      setLoading(true)
-      const response = await updateUserSettings(settings)
-
-      if (response.success) {
-        toast.success(t('Settings updated successfully'))
-        onUpdate()
-      } else {
-        handleServerError(response, t('Failed to update settings'))
-      }
+      const response = await updateUserSettings(
+        {
+          ...otherFields,
+          ...threshold,
+        },
+        profile.id
+      )
+      if (!response.success) throw createServerError(response)
     } catch (error) {
+      if (!mounted.current) return
+      setDraft((latest) => ({ ...draft, ...latest }))
+      setSubmitted(null)
       handleServerError(error, t('Failed to update settings'))
+      return
+    }
+
+    if (!mounted.current) return
+    setSaved((previous) => {
+      const values = { ...previous.values, ...draft }
+      if (values.notify_type === 'email') {
+        values.webhook_url = ''
+        values.webhook_secret = ''
+      } else {
+        values.notification_email = ''
+      }
+      return { ...previous, values }
+    })
+    toast.success(t('Settings updated successfully'))
+    try {
+      await onUpdate()
+    } catch (error) {
+      handleServerError(error, t('Failed to load profile'))
     } finally {
-      setLoading(false)
+      setSubmitted(null)
     }
   }
 
@@ -258,17 +328,10 @@ export function NotificationTab({
                         className='h-9'
                         min={0}
                         step={tokensOnly ? 1 : 0.000001}
-                        value={thresholdInput}
-                        onChange={(e) => {
-                          const value = e.target.value
-                          setThresholdInput(value)
-                          updateField(
-                            'quota_warning_threshold',
-                            value.trim() === ''
-                              ? 0
-                              : parseQuotaFromDollars(Number(value))
-                          )
-                        }}
+                        value={settings.quota_warning_threshold}
+                        onChange={(e) =>
+                          updateField('quota_warning_threshold', e.target.value)
+                        }
                         placeholder={String(
                           quotaUnitsToDollars(quotaRemindThreshold)
                         )}

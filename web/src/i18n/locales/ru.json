@@ -2303,6 +2303,7 @@
     "End Error": "Ошибка завершения",
     "End Reason": "Причина завершения",
     "End Time": "Время окончания",
+    "End time cannot be earlier than start time": "Время окончания не может быть раньше времени начала",
     "End time must be after start time": "Время окончания должно быть позже начала",
     "End weekday": "Конечный день недели",
     "End-user identifier for abuse monitoring": "Идентификатор конечного пользователя для мониторинга злоупотреблений",

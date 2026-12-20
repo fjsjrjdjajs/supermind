@@ -15,7 +15,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -41,11 +40,11 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 type SidebarModulesSectionProps = {
   config: SidebarModulesAdminConfig
-  initialSerialized: string
 }
 
 type SidebarFormValues = SidebarModulesAdminConfig
@@ -55,10 +54,7 @@ const toTitleCase = (value: string) =>
     .replaceAll(/[_-]+/g, ' ')
     .replaceAll(/\b\w/g, (char) => char.toUpperCase())
 
-export function SidebarModulesSection({
-  config,
-  initialSerialized,
-}: SidebarModulesSectionProps) {
+export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
@@ -172,21 +168,27 @@ export function SidebarModulesSection({
     defaultValues: config,
   })
 
-  useEffect(() => {
-    form.reset(config)
-  }, [config, form])
+  const { isSubmitting, defaultValues } = form.formState
+  useResetForm(form, isSubmitting ? undefined : config)
 
   const onSubmit = async (values: SidebarFormValues) => {
     const serialized = JSON.stringify(values)
-    await updateOption.saveOptions(
-      serialized === initialSerialized
-        ? []
-        : [{ key: 'SidebarModulesAdmin', value: serialized }]
-    )
+    if (serialized === JSON.stringify(defaultValues)) {
+      await updateOption.saveOptions([])
+      return
+    }
+    await updateOption.saveOptions([
+      { key: 'SidebarModulesAdmin', value: serialized },
+    ])
+    const current = form.getValues()
+    form.reset(values)
+    if (JSON.stringify(current) !== serialized) {
+      form.reset(current, { keepDefaultValues: true })
+    }
   }
 
   const resetToDefault = () => {
-    form.reset(SIDEBAR_MODULES_DEFAULT)
+    form.reset(SIDEBAR_MODULES_DEFAULT, { keepDefaultValues: true })
   }
 
   const sections = Object.entries(config)
@@ -198,7 +200,7 @@ export function SidebarModulesSection({
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             onReset={resetToDefault}
-            isSaving={updateOption.isPending}
+            isSaving={updateOption.isPending || isSubmitting}
             resetLabel='Reset to default'
             saveLabel='Save sidebar modules'
           />
@@ -215,8 +217,7 @@ export function SidebarModulesSection({
               <SettingsControlGroup key={sectionKey}>
                 <FormField
                   control={form.control}
-                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                  name={`${sectionKey}.enabled` as any}
+                  name={`${sectionKey}.enabled`}
                   render={({ field }) => (
                     <SettingsSwitchItem>
                       <SettingsSwitchContent>
@@ -245,8 +246,7 @@ export function SidebarModulesSection({
                       <FormField
                         key={`${sectionKey}.${moduleKey}`}
                         control={form.control}
-                        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                        name={`${sectionKey}.${moduleKey}` as any}
+                        name={`${sectionKey}.${moduleKey}`}
                         render={({ field }) => (
                           <SettingsSwitchItem className='py-2'>
                             <SettingsSwitchContent>
@@ -259,10 +259,7 @@ export function SidebarModulesSection({
                               <Switch
                                 checked={Boolean(field.value)}
                                 onCheckedChange={field.onChange}
-                                disabled={
-                                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                                  !form.watch(`${sectionKey}.enabled` as any)
-                                }
+                                disabled={!form.watch(`${sectionKey}.enabled`)}
                               />
                             </FormControl>
                           </SettingsSwitchItem>

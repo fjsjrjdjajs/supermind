@@ -17,10 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useId, useMemo } from 'react'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { FieldSet } from '@/components/ui/field'
 import {
   Form,
   FormControl,
@@ -42,7 +42,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { HistoryLogCleanup } from './history-log-cleanup'
@@ -91,47 +91,42 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
     }),
     [props.defaultValues]
   )
-  const form = useForm<LogSettingsFormValues>({
-    resolver: zodResolver(logSettingsSchema),
-    defaultValues: formDefaults,
-  })
-
-  useResetForm(form, formDefaults)
-
-  const onSubmit = async (values: LogSettingsFormValues) => {
-    const changes = [
-      ['LogConsumeEnabled', values.LogConsumeEnabled],
-      [
-        'log_setting.user_export_enabled',
-        values.log_setting.user_export_enabled,
-      ],
-      ['log_setting.max_range_days', values.log_setting.max_range_days],
-      [
-        'system_task_setting.retention_days',
-        values.system_task_setting.retention_days,
-      ],
-    ] as const
-    await updateOption.saveOptions(
-      changes
-        .filter(([key, value]) => value !== props.defaultValues[key])
-        .map(([key, value]) => ({ key, value }))
-    )
-  }
+  const { form, handleSubmit, isSubmitting } =
+    useSettingsForm<LogSettingsFormValues>({
+      resolver: zodResolver(logSettingsSchema),
+      defaultValues: formDefaults,
+      onSubmit: (values, changedFields, onSaved) => {
+        const changes = [
+          ['LogConsumeEnabled', values.LogConsumeEnabled],
+          [
+            'log_setting.user_export_enabled',
+            values.log_setting.user_export_enabled,
+          ],
+          ['log_setting.max_range_days', values.log_setting.max_range_days],
+          [
+            'system_task_setting.retention_days',
+            values.system_task_setting.retention_days,
+          ],
+        ] as const
+        return updateOption.saveOptions(
+          changes
+            .filter(([key]) => Object.hasOwn(changedFields, key))
+            .map(([key, value]) => ({ key, value })),
+          onSaved
+        )
+      },
+    })
 
   return (
     <SettingsSection title={t('Log Maintenance')} className='gap-6'>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting || updateOption.isPending}
             saveLabel='Save log settings'
           />
-          <div
-            role='group'
-            aria-labelledby={recordingTitleId}
-            className='flex min-w-0 flex-col gap-4'
-          >
+          <FieldSet aria-labelledby={recordingTitleId} className='min-w-0'>
             <h4 id={recordingTitleId} className='text-ui font-semibold'>
               {t('Log recording')}
             </h4>
@@ -158,15 +153,11 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                 </SettingsSwitchItem>
               )}
             />
-          </div>
+          </FieldSet>
 
           <Separator />
 
-          <div
-            role='group'
-            aria-labelledby={searchTitleId}
-            className='flex min-w-0 flex-col gap-4'
-          >
+          <FieldSet aria-labelledby={searchTitleId} className='min-w-0'>
             <h4 id={searchTitleId} className='text-ui font-semibold'>
               {t('Log search and export')}
             </h4>
@@ -218,15 +209,11 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                 )}
               />
             </SettingsFormGrid>
-          </div>
+          </FieldSet>
 
           <Separator />
 
-          <div
-            role='group'
-            aria-labelledby={taskHistoryTitleId}
-            className='flex min-w-0 flex-col gap-4'
-          >
+          <FieldSet aria-labelledby={taskHistoryTitleId} className='min-w-0'>
             <h4 id={taskHistoryTitleId} className='text-ui font-semibold'>
               {t('System task records')}
             </h4>
@@ -256,7 +243,7 @@ export function LogSettingsSection(props: LogSettingsSectionProps) {
                 )}
               />
             </SettingsFormGrid>
-          </div>
+          </FieldSet>
         </SettingsForm>
       </Form>
 
