@@ -21,6 +21,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  Link,
   RouterProvider,
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
@@ -58,6 +59,7 @@ async function renderChat(options: {
   role: number
   models: string[]
   savedChat?: boolean
+  secondChat?: boolean
   delayOpen?: Promise<void>
   charge?: Promise<number>
   otherGroups?: Record<string, string[]>
@@ -117,9 +119,23 @@ async function renderChat(options: {
                   created_at: 1,
                   updated_at: 1,
                 },
+                ...(options.secondChat
+                  ? [
+                      {
+                        id: 9,
+                        title: 'Other',
+                        revision: 1,
+                        created_at: 1,
+                        updated_at: 1,
+                      },
+                    ]
+                  : []),
               ]
             : [],
         }
+      }
+      if (url === '/api/playground/conversations/9') {
+        return { id: 9, title: 'Other', revision: 1, messages: [] }
       }
       if (url === '/api/playground/conversations/8') {
         return {
@@ -153,11 +169,17 @@ async function renderChat(options: {
   const chat = createRoute({
     getParentRoute: () => root,
     path: '/chat',
-    component: Playground,
+    component: () => (
+      <>
+        <Playground />
+        <Link to='/channels'>Channels</Link>
+      </>
+    ),
   })
   const channels = createRoute({
     getParentRoute: () => root,
     path: '/channels',
+    component: () => <h1>Channels</h1>,
   })
   const router = createRouter({
     routeTree: root.addChildren([chat, channels]),
@@ -343,6 +365,96 @@ test.each(['delete', 'edit', 'charge', 'model'])(
       )
       expect(log.queryByText('Earlier question')).not.toBeInTheDocument()
     }
+  }
+)
+
+test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
+  'a changed message waits for Stay or Leave before %s',
+  async (action) => {
+    const user = userEvent.setup()
+    await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      secondChat: true,
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const earlier = await history.findByRole('button', { name: /^Earlier/ })
+    await vi.waitFor(() => expect(earlier).toBeEnabled())
+    await user.click(earlier)
+    await screen.findByText('Earlier question')
+    const log = within(screen.getByRole('log'))
+    const editButtons = log.getAllByRole('button', { name: 'Edit' })
+    await user.click(editButtons[action === 'Regenerate' ? 1 : 0])
+    const editor = log.getByRole('textbox', { name: 'Edit' })
+    await user.click(within(editor).getByRole('textbox'))
+    await user.keyboard('{Control>}a{/Control}')
+    await user.paste('Unpublished')
+    await vi.waitFor(() =>
+      expect(log.getByRole('button', { name: 'Save' })).toBeEnabled()
+    )
+    if (action === 'Other') {
+      // Removing the other message leaves this edit in place.
+      vi.spyOn(api, 'put').mockResolvedValue({
+        data: { success: true, data: { id: 8, revision: 2, title: 'Earlier' } },
+      })
+      await user.click(log.getByRole('button', { name: 'Delete' }))
+      expect(log.queryByText('Earlier answer')).not.toBeInTheDocument()
+      expect(editor).toHaveTextContent('Unpublished')
+    }
+    const prompt = screen.getByRole('textbox', { name: 'Ask anything' })
+    if (action === 'New chat' || action === 'Edit') {
+      await user.type(prompt, 'Composer draft')
+    }
+    const request = async () => {
+      if (action === 'Channels') {
+        await user.click(screen.getByRole('link', { name: 'Channels' }))
+      } else {
+        const target =
+          action === 'Edit' || action === 'Regenerate'
+            ? log.getByRole('button', { name: action })
+            : history.getByRole('button', { name: new RegExp(`^${action}`) })
+        await user.click(target)
+      }
+    }
+    await request()
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(SSE).not.toHaveBeenCalled()
+    expect(editor).toHaveTextContent('Unpublished')
+    await vi.waitFor(() =>
+      expect(within(editor).getByRole('textbox')).toHaveFocus()
+    )
+    if (action === 'New chat' || action === 'Edit') {
+      expect(prompt).toHaveValue('Composer draft')
+    }
+    await request()
+    await user.click(await screen.findByRole('button', { name: 'Leave' }))
+    await vi.waitFor(() => expect(editor).not.toBeInTheDocument())
+    if (action === 'Regenerate') {
+      await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+      expect(log.getByText('Earlier question')).toBeInTheDocument()
+      expect(log.queryByText('Unpublished')).not.toBeInTheDocument()
+      return
+    }
+    if (action === 'Edit') {
+      expect(log.getByRole('textbox', { name: 'Edit' })).toHaveTextContent(
+        'Earlier answer'
+      )
+      expect(prompt).toHaveValue('Composer draft')
+    } else if (action === 'Channels') {
+      expect(
+        await screen.findByRole('heading', { name: 'Channels' })
+      ).toBeVisible()
+    } else {
+      await screen.findByRole('region', { name: 'Start a new chat' })
+      expect(earlier).not.toHaveAttribute('aria-current', 'true')
+      expect(screen.getByRole('textbox', { name: 'Ask anything' })).toHaveValue(
+        ''
+      )
+    }
+    expect(SSE).not.toHaveBeenCalled()
   }
 )
 

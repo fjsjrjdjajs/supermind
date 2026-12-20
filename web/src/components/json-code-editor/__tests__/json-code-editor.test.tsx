@@ -98,6 +98,23 @@ describe('JsonCodeEditor component', () => {
     expect(textarea).toHaveValue('{"count":3}')
   })
 
+  test('keeps status, cursor and accessible actions separate in a narrow editor', () => {
+    render(<JsonCodeEditor value='{' onChange={vi.fn()} ariaLabel='Settings' />)
+    const format = screen.getByRole('button', { name: 'Format JSON' })
+    const copy = screen.getByRole('button', { name: 'Copy' })
+    expect(format).toBeDisabled()
+    expect(copy).toBeEnabled()
+    const status = screen.getByText('Invalid JSON')
+    expect(status).toHaveAttribute('aria-live', 'polite')
+    expect(format.closest('.flex-wrap')).toContainElement(status)
+    expect(status.closest('.flex-wrap')).toContainElement(
+      screen.getByText('1:1')
+    )
+    expect(screen.getByText('1:1')).toBeVisible()
+    expect(copy).toHaveAttribute('title', 'Copy')
+    expect(format).toHaveAttribute('title', 'Format JSON')
+  })
+
   test('formats valid JSON through the public toolbar action', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

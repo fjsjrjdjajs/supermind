@@ -117,6 +117,10 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const {
     items: apiInfoList,
     setDraft: setDraftApiInfoList,
+    selectedIds,
+    allSelected,
+    toggleSelectAll,
+    toggleSelectOne,
     hasChanges,
     save: handleSaveAll,
   } = useContentList<ApiInfo>(
@@ -130,7 +134,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     enabled,
     updateOption
   )
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingApiInfo, setEditingApiInfo] = useState<ApiInfo | null>(null)
@@ -175,7 +178,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   }
 
   const handleBatchDelete = () => {
-    if (selectedIds.length === 0) {
+    if (selectedIds.size === 0) {
       toast.error(t('Please select items to delete'))
       return
     }
@@ -191,12 +194,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       toast.success(t('API info deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
       setDraftApiInfoList(
-        apiInfoList.filter((item) => !selectedIds.includes(item.id))
+        apiInfoList.filter((item) => !selectedIds.has(item.id))
       )
-      setSelectedIds([])
       toast.success(
         t('{{count}} API entries deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
+          count: selectedIds.size,
         })
       )
     }
@@ -220,16 +222,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     setShowDialog(false)
   }
 
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? apiInfoList.map((item) => item.id) : [])
-  }
-
-  const toggleSelectOne = (id: number, checked: boolean) => {
-    setSelectedIds((prev) =>
-      checked ? [...prev, id] : prev.filter((item) => item !== id)
-    )
-  }
-
   const getColorClass = (color: string) => getBgColorClass(color)
 
   return (
@@ -247,11 +239,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.size === 0}
             >
               <TrashIcon className='mr-2 size-4' />
               {t('Delete (')}
-              {selectedIds.length})
+              {selectedIds.size})
             </Button>
             <Button
               onClick={handleSaveAll}
@@ -279,19 +271,16 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               id: 'select',
               header: (
                 <Checkbox
-                  checked={
-                    selectedIds.length === apiInfoList.length &&
-                    apiInfoList.length > 0
-                  }
+                  checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
               ),
               className: 'w-12',
               cell: (apiInfo) => (
                 <Checkbox
-                  checked={selectedIds.includes(apiInfo.id)}
+                  checked={selectedIds.has(apiInfo.id)}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(apiInfo.id, checked as boolean)
+                    toggleSelectOne(apiInfo.id, checked)
                   }
                 />
               ),
@@ -499,7 +488,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               {deleteTarget === 'single'
                 ? t('This API shortcut will be removed from the list.')
                 : t('{{count}} API shortcuts will be removed from the list.', {
-                    count: selectedIds.length,
+                    count: selectedIds.size,
                   })}
             </AlertDialogDescription>
           </AlertDialogHeader>

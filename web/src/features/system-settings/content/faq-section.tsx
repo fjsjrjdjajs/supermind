@@ -92,6 +92,10 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
   const {
     items: faqList,
     setDraft: setFaqList,
+    selectedIds,
+    allSelected,
+    toggleSelectAll,
+    toggleSelectOne,
     hasChanges,
     save: handleSaveAll,
   } = useContentList<FAQ>(
@@ -105,7 +109,6 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     enabled,
     updateOption
   )
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingFaq, setEditingFaq] = useState<FAQ | null>(null)
@@ -144,7 +147,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
   }
 
   const handleBatchDelete = () => {
-    if (selectedIds.length === 0) {
+    if (selectedIds.size === 0) {
       toast.error(t('Please select items to delete'))
       return
     }
@@ -157,11 +160,10 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
       setFaqList(faqList.filter((item) => item.id !== editingFaq.id))
       toast.success(t('FAQ deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
-      setFaqList(faqList.filter((item) => !selectedIds.includes(item.id)))
-      setSelectedIds([])
+      setFaqList(faqList.filter((item) => !selectedIds.has(item.id)))
       toast.success(
         t('{{count}} FAQs deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
+          count: selectedIds.size,
         })
       )
     }
@@ -185,16 +187,6 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     setShowDialog(false)
   }
 
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? faqList.map((item) => item.id) : [])
-  }
-
-  const toggleSelectOne = (id: number, checked: boolean) => {
-    setSelectedIds((prev) =>
-      checked ? [...prev, id] : prev.filter((item) => item !== id)
-    )
-  }
-
   return (
     <SettingsSection title={t('FAQ')}>
       <FormNavigationGuard when={hasChanges} />
@@ -210,11 +202,11 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.size === 0}
             >
               <TrashIcon className='mr-2 size-4' />
               {t('Delete (')}
-              {selectedIds.length})
+              {selectedIds.size})
             </Button>
             <Button
               onClick={handleSaveAll}
@@ -242,18 +234,16 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               id: 'select',
               header: (
                 <Checkbox
-                  checked={
-                    selectedIds.length === faqList.length && faqList.length > 0
-                  }
+                  checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
               ),
               className: 'w-12',
               cell: (faq) => (
                 <Checkbox
-                  checked={selectedIds.includes(faq.id)}
+                  checked={selectedIds.has(faq.id)}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(faq.id, checked as boolean)
+                    toggleSelectOne(faq.id, checked)
                   }
                 />
               ),
@@ -367,7 +357,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               {deleteTarget === 'single'
                 ? t('This FAQ entry will be removed from the list.')
                 : t('{{count}} FAQ entries will be removed from the list.', {
-                    count: selectedIds.length,
+                    count: selectedIds.size,
                   })}
             </AlertDialogDescription>
           </AlertDialogHeader>

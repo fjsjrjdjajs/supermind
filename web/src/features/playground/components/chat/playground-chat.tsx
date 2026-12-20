@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -60,6 +60,7 @@ interface PlaygroundChatProps {
   isGenerating?: boolean
   isLoadingMessages?: boolean
   editingKey?: string | null
+  onEditDirtyChange?: (editor: RefObject<HTMLElement | null> | null) => void
   onSaveEdit?: (newContent: string) => void
   onCancelEdit?: (open: boolean) => void
   onSaveEditAndSubmit?: (newContent: string) => void
@@ -78,6 +79,7 @@ export function PlaygroundChat({
   isGenerating = false,
   isLoadingMessages = false,
   editingKey,
+  onEditDirtyChange,
   onSaveEdit,
   onCancelEdit,
   onSaveEditAndSubmit,
@@ -90,7 +92,12 @@ export function PlaygroundChat({
     ReadonlySet<string>
   >(() => new Set())
   const [renderLimit, setRenderLimit] = useState(MAX_RENDERED_HISTORY_MESSAGES)
-  const visibleMessageOffset = Math.max(0, messages.length - renderLimit)
+  const historyStart = Math.max(0, messages.length - renderLimit)
+  const editingIndex = editingKey
+    ? messages.findIndex((message) => message.key === editingKey)
+    : -1
+  const visibleMessageOffset =
+    editingIndex < 0 ? historyStart : Math.min(historyStart, editingIndex)
   const visibleMessages = messages.slice(visibleMessageOffset)
 
   function handleToggleMessageSource(message: MessageType): void {
@@ -143,6 +150,7 @@ export function PlaygroundChat({
               editText={editText}
               message={message}
               onCancelEdit={onCancelEdit}
+              onDirtyChange={onEditDirtyChange}
               onEditTextChange={setEditText}
               onSaveEdit={onSaveEdit}
               onSaveEditAndSubmit={onSaveEditAndSubmit}

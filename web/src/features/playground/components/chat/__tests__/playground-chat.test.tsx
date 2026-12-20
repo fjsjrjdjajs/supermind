@@ -92,4 +92,22 @@ it('keeps the edit draft when the history changes while editing', () => {
     />
   )
   expect(editor).toHaveTextContent('original draft')
+
+  const history: Message[] = Array.from({ length: 25 }, (_, index) => ({
+    key: `later-${index}`,
+    from: index % 2 === 0 ? 'assistant' : 'user',
+    versions: [{ id: `later-v${index}`, content: `later message ${index}` }],
+    status: 'complete',
+  }))
+  const updated = [...messages, ...history]
+  rerender(<PlaygroundChat editingKey='m0' messages={updated} />)
+  expect(editor).toBeInTheDocument()
+  expect(editor).toHaveTextContent('original draft')
+  expect(screen.getByText('later message 24')).toBeInTheDocument()
+
+  rerender(<PlaygroundChat messages={updated} />)
+  expect(editor).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Show earlier messages (2)' })
+  ).toBeInTheDocument()
 })

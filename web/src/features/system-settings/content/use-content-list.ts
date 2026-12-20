@@ -47,6 +47,28 @@ export function useContentList<T extends { id: number }>(
   }, [data])
   const [draft, setDraft] = useState<T[] | null>(null)
   const saving = useRef(false)
+  const items = draft ?? saved
+  const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items])
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+
+  // Forget removed IDs before a later addition can reuse them.
+  const remaining = [...selectedIds].filter((id) => itemIds.has(id))
+  if (remaining.length !== selectedIds.size) {
+    setSelectedIds(new Set(remaining))
+  }
+
+  function toggleSelectAll(checked: boolean) {
+    setSelectedIds(checked ? itemIds : new Set())
+  }
+
+  function toggleSelectOne(id: number, checked: boolean) {
+    setSelectedIds((previous) => {
+      const next = new Set(previous)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
 
   async function save() {
     if (!draft || saving.current) return
@@ -62,7 +84,11 @@ export function useContentList<T extends { id: number }>(
   }
 
   return {
-    items: draft ?? saved,
+    items,
+    selectedIds,
+    allSelected: itemIds.size > 0 && selectedIds.size === itemIds.size,
+    toggleSelectAll,
+    toggleSelectOne,
     setDraft,
     hasChanges: draft !== null,
     save: () => ignoreHandledServerError(save()),

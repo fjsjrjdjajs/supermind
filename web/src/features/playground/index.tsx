@@ -15,7 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useState } from 'react'
+import { useBlocker } from '@tanstack/react-router'
+import { useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -34,6 +35,7 @@ import {
   usePlaygroundState,
 } from './hooks'
 import { isModelAvailable } from './lib'
+import type { Message } from './types'
 
 export function Playground() {
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -43,9 +45,22 @@ export function Playground() {
 function PlaygroundSession() {
   const { t } = useTranslation()
   const [hasDraft, setHasDraft] = useState(false)
-  const [pendingSwitch, setPendingSwitch] = useState<{
-    id: number | null
-  } | null>(null)
+  const [dirtyEditor, setDirtyEditor] =
+    useState<RefObject<HTMLElement | null> | null>(null)
+  const [pendingAction, setPendingAction] = useState<
+    | { conversationId: number | null }
+    | { edit: Message }
+    | { regenerate: Message }
+    | null
+  >(null)
+  const blocker = useBlocker({
+    disabled: !dirtyEditor,
+    shouldBlockFn: ({ current, next }) => current.routeId !== next.routeId,
+    withResolver: true,
+    enableBeforeUnload: false,
+  })
+  const awaitingDecision =
+    pendingAction !== null || blocker.status === 'blocked'
   const {
     config,
     parameterEnabled,
@@ -107,8 +122,8 @@ function PlaygroundSession() {
 
   const requestSwitch = (id: number | null) => {
     if (id !== null && id === conversations.activeId) return
-    if (hasDraft) {
-      setPendingSwitch({ id })
+    if (hasDraft || dirtyEditor) {
+      setPendingAction({ conversationId: id })
       return
     }
     switchConversation(id)
@@ -146,8 +161,22 @@ function PlaygroundSession() {
           <PlaygroundChat
             messages={messages}
             isLoadingMessages={isLoadingMessages}
-            onRegenerateMessage={handleRegenerateMessage}
-            onEditMessage={handleEditMessage}
+            onRegenerateMessage={(message) =>
+              handleRegenerateMessage(
+                message,
+                dirtyEditor
+                  ? () => setPendingAction({ regenerate: message })
+                  : undefined
+              )
+            }
+            onEditDirtyChange={setDirtyEditor}
+            onEditMessage={(message) => {
+              if (dirtyEditor && message.key !== editingMessageKey) {
+                setPendingAction({ edit: message })
+              } else {
+                handleEditMessage(message)
+              }
+            }}
             onDeleteMessage={handleDeleteMessage}
             onSelectPrompt={handleSendMessage}
             promptsDisabled={!canSend}
@@ -180,9 +209,7 @@ function PlaygroundSession() {
           <PlaygroundInput
             key={conversations.composerKey}
             config={config}
-            disabled={
-              isGenerating || isLoadingMessages || pendingSwitch !== null
-            }
+            disabled={isGenerating || isLoadingMessages || awaitingDecision}
             onDraftChange={setHasDraft}
             groups={groups}
             groupValue={config.group}
@@ -204,9 +231,14 @@ function PlaygroundSession() {
         </div>
       </div>
       <ConfirmDialog
-        open={pendingSwitch !== null}
+        open={awaitingDecision}
+        disabled={pendingAction !== null && (isGenerating || isLoadingMessages)}
+        finalFocus={dirtyEditor ?? undefined}
         onOpenChange={(open) => {
-          if (!open) setPendingSwitch(null)
+          if (!open) {
+            setPendingAction(null)
+            blocker.reset?.()
+          }
         }}
         title={t('Unsaved changes')}
         desc={t('You have unsaved changes. Are you sure you want to leave?')}
@@ -214,9 +246,16 @@ function PlaygroundSession() {
         confirmText={t('Leave')}
         destructive
         handleConfirm={() => {
-          if (!pendingSwitch) return
-          setPendingSwitch(null)
-          switchConversation(pendingSwitch.id)
+          setPendingAction(null)
+          if (blocker.status === 'blocked') {
+            blocker.proceed()
+          } else if (pendingAction && 'edit' in pendingAction) {
+            handleEditMessage(pendingAction.edit)
+          } else if (pendingAction && 'regenerate' in pendingAction) {
+            handleRegenerateMessage(pendingAction.regenerate)
+          } else if (pendingAction) {
+            switchConversation(pendingAction.conversationId)
+          }
         }}
       />
     </div>

@@ -15,47 +15,48 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { Table } from '@tanstack/react-table'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import {
+  BulkActionTargetList,
+  type BulkActionTarget,
+} from '@/components/data-table'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { batchDeleteApiKeys } from '../api'
 import { ERROR_MESSAGES } from '../constants'
-import type { ApiKey } from '../types'
 import { useApiKeys } from './api-keys-provider'
 
-type ApiKeysMultiDeleteDialogProps<TData> = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  table: Table<TData>
+type ApiKeysMultiDeleteDialogProps = {
+  targets: BulkActionTarget[]
+  onClose: () => void
+  onSuccess: () => void
 }
 
-export function ApiKeysMultiDeleteDialog<TData>({
-  open,
-  onOpenChange,
-  table,
-}: ApiKeysMultiDeleteDialogProps<TData>) {
+export function ApiKeysMultiDeleteDialog({
+  targets,
+  onClose,
+  onSuccess,
+}: ApiKeysMultiDeleteDialogProps) {
   const { t } = useTranslation()
   const { triggerRefresh } = useApiKeys()
   const [isDeleting, setIsDeleting] = useState(false)
-  const selectedRows = table.getFilteredSelectedRowModel().rows
 
   const handleConfirm = async () => {
     setIsDeleting(true)
     try {
-      const ids = selectedRows.map((row) => (row.original as ApiKey).id)
+      const ids = targets.map((target) => target.id)
       const result = await batchDeleteApiKeys(ids)
 
       if (result.success) {
-        const count = result.data || ids.length
+        const count = result.data ?? 0
         toast.success(t('Successfully deleted {{count}} API key(s)', { count }))
-        table.resetRowSelection()
+        onSuccess()
         triggerRefresh()
-        onOpenChange(false)
+        onClose()
       } else {
         handleServerError(result, t(ERROR_MESSAGES.BATCH_DELETE_FAILED))
       }
@@ -69,22 +70,27 @@ export function ApiKeysMultiDeleteDialog<TData>({
   return (
     <ConfirmDialog
       destructive
-      open={open}
-      onOpenChange={onOpenChange}
+      open
+      onOpenChange={(open) => {
+        if (!open && !isDeleting) onClose()
+      }}
+      disabled={!targets.length}
       handleConfirm={handleConfirm}
       isLoading={isDeleting}
       className='max-w-md'
-      title={t('Delete {{count}} API key(s)?', { count: selectedRows.length })}
+      title={t('Delete {{count}} API key(s)?', { count: targets.length })}
       desc={
         <>
           {t('You are about to delete {{count}} API key(s).', {
-            count: selectedRows.length,
+            count: targets.length,
           })}{' '}
           <br />
           {t('This action cannot be undone.')}
         </>
       }
       confirmText={t('Delete')}
-    />
+    >
+      <BulkActionTargetList targets={targets} />
+    </ConfirmDialog>
   )
 }

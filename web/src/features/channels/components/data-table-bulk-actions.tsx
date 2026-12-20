@@ -26,7 +26,13 @@ import type { Table } from '@tanstack/react-table'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
+import {
+  type BulkActionTarget,
+  BulkActionTargetList,
+  DataTableBulkActions as BulkActionsToolbar,
+  clearBulkActionTargets,
+  getBulkActionTargets,
+} from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -52,17 +58,15 @@ import {
 } from '../lib'
 import type { Channel } from '../types'
 
-interface DataTableBulkActionsProps<TData> {
-  table: Table<TData>
+interface ChannelAction {
+  kind: 'delete' | 'tag'
+  targets: BulkActionTarget[]
 }
 
-export function DataTableBulkActions<TData>({
-  table,
-}: DataTableBulkActionsProps<TData>) {
+export function DataTableBulkActions({ table }: { table: Table<Channel> }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [showTagDialog, setShowTagDialog] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [action, setAction] = useState<ChannelAction | null>(null)
   const [tagValue, setTagValue] = useState('')
   const [batchPending, setBatchPending] = useState(false)
   const batchInFlight = useRef(false)
@@ -74,15 +78,7 @@ export function DataTableBulkActions<TData>({
   )
 
   const selectedRows = table.getFilteredSelectedRowModel().rows
-  const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
-    const id = (row.original as Channel).id
-
-    if (typeof id === 'number') {
-      ids.push(id)
-    }
-
-    return ids
-  }, [])
+  const selectedIds = selectedRows.map((row) => row.original.id)
 
   const handleClearSelection = () => {
     table.resetRowSelection()
@@ -106,20 +102,24 @@ export function DataTableBulkActions<TData>({
   const handleDisableAll = () =>
     handleBatchDisable(selectedIds, queryClient, handleClearSelection)
 
-  const handleDeleteAll = async () => {
-    if (!canEditSensitive) return
-    await handleBatchDelete(selectedIds, queryClient, () => {
-      setShowDeleteConfirm(false)
-      handleClearSelection()
-    })
+  const closeDialog = () => {
+    setAction(null)
+    setTagValue('')
   }
 
-  const handleSetTag = () =>
-    handleBatchSetTag(selectedIds, tagValue || null, queryClient, () => {
-      setShowTagDialog(false)
-      setTagValue('')
-      handleClearSelection()
-    })
+  const confirmAction = async () => {
+    if (!action || !action.targets.length) return
+    const ids = action.targets.map((target) => target.id)
+    const onSuccess = () => {
+      clearBulkActionTargets(table, action.targets)
+      closeDialog()
+    }
+    if (action.kind === 'tag') {
+      await handleBatchSetTag(ids, tagValue || null, queryClient, onSuccess)
+    } else if (canEditSensitive) {
+      await handleBatchDelete(ids, queryClient, onSuccess)
+    }
+  }
 
   return (
     <>
@@ -174,7 +174,12 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='outline'
                 size='icon'
-                onClick={() => setShowTagDialog(true)}
+                onClick={() =>
+                  setAction({
+                    kind: 'tag',
+                    targets: getBulkActionTargets(selectedRows),
+                  })
+                }
                 disabled={batchPending}
                 className='size-8'
                 aria-label={t('Set tag for selected channels')}
@@ -200,7 +205,10 @@ export function DataTableBulkActions<TData>({
                 size='icon'
                 onClick={() => {
                   if (!canEditSensitive) return
-                  setShowDeleteConfirm(true)
+                  setAction({
+                    kind: 'delete',
+                    targets: getBulkActionTargets(selectedRows),
+                  })
                 }}
                 disabled={batchPending}
                 aria-disabled={!canEditSensitive || batchPending}
@@ -232,15 +240,15 @@ export function DataTableBulkActions<TData>({
 
       {/* Set Tag Dialog */}
       <Dialog
-        open={showTagDialog}
+        open={action?.kind === 'tag'}
         onOpenChange={(open) => {
-          if (!batchInFlight.current) setShowTagDialog(open)
+          if (!open && !batchInFlight.current) closeDialog()
         }}
         showCloseButton={!batchPending}
         title={t('Set Tag')}
         description={t(
           'Set a tag for the selected channels (selected: {{count}}). Leave empty to remove the tag.',
-          { count: selectedIds.length }
+          { count: action?.targets.length ?? 0 }
         )}
         contentHeight='auto'
         bodyClassName='space-y-4'
@@ -249,23 +257,23 @@ export function DataTableBulkActions<TData>({
             <Button
               variant='outline'
               disabled={batchPending}
-              onClick={() => {
-                setShowTagDialog(false)
-                setTagValue('')
-              }}
+              onClick={closeDialog}
             >
               {t('Cancel')}
             </Button>
             <Button
-              onClick={() => runBatch(handleSetTag)}
-              disabled={batchPending || !showTagDialog}
+              onClick={() => runBatch(confirmAction)}
+              disabled={batchPending || action?.kind !== 'tag'}
             >
               {t('Set Tag')}
             </Button>
           </>
         }
       >
-        <div className='grid gap-4 py-4'>
+        {action?.kind === 'tag' && (
+          <BulkActionTargetList targets={action.targets} />
+        )}
+        <div className='grid gap-4'>
           <div className='grid gap-2'>
             <Label htmlFor='tag'>{t('Tag')}</Label>
             <Input
@@ -281,15 +289,15 @@ export function DataTableBulkActions<TData>({
 
       {/* Delete Confirmation Dialog */}
       <Dialog
-        open={showDeleteConfirm}
+        open={action?.kind === 'delete'}
         onOpenChange={(open) => {
-          if (!batchInFlight.current) setShowDeleteConfirm(open)
+          if (!open && !batchInFlight.current) closeDialog()
         }}
         showCloseButton={!batchPending}
         title={t('Delete Channels?')}
         description={t(
           'Delete the selected channels (selected: {{count}})? This action cannot be undone.',
-          { count: selectedIds.length }
+          { count: action?.targets.length ?? 0 }
         )}
         contentHeight='auto'
         footer={
@@ -297,21 +305,25 @@ export function DataTableBulkActions<TData>({
             <Button
               variant='outline'
               disabled={batchPending}
-              onClick={() => setShowDeleteConfirm(false)}
+              onClick={closeDialog}
             >
               {t('Cancel')}
             </Button>
             <Button
               variant='destructive'
-              onClick={() => runBatch(handleDeleteAll)}
-              disabled={!canEditSensitive || batchPending || !showDeleteConfirm}
+              onClick={() => runBatch(confirmAction)}
+              disabled={
+                !canEditSensitive || batchPending || action?.kind !== 'delete'
+              }
             >
               {t('Delete')}
             </Button>
           </>
         }
       >
-        {' '}
+        {action?.kind === 'delete' && (
+          <BulkActionTargetList targets={action.targets} />
+        )}
       </Dialog>
     </>
   )

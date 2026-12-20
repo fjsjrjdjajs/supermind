@@ -539,6 +539,7 @@ export function ChannelsTable() {
           )}
           skeletonKeyPrefix='channel-skeleton'
           enableCardView
+          showMobileBulkActions
           viewMode={viewMode}
           onViewModeChange={setViewMode}
           renderCard={(row, { isSelected }) => (

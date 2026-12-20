@@ -99,6 +99,10 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
   const {
     items: groups,
     setDraft: setGroups,
+    selectedIds,
+    allSelected,
+    toggleSelectAll,
+    toggleSelectOne,
     hasChanges,
     save: handleSaveAll,
   } = useContentList<UptimeKumaGroup>(
@@ -112,7 +116,6 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
     enabled,
     updateOption
   )
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingGroup, setEditingGroup] = useState<UptimeKumaGroup | null>(null)
@@ -154,7 +157,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
   }
 
   const handleBatchDelete = () => {
-    if (selectedIds.length === 0) {
+    if (selectedIds.size === 0) {
       toast.error(t('Please select items to delete'))
       return
     }
@@ -167,11 +170,10 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
       setGroups(groups.filter((item) => item.id !== editingGroup.id))
       toast.success(t('Group deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
-      setGroups(groups.filter((item) => !selectedIds.includes(item.id)))
-      setSelectedIds([])
+      setGroups(groups.filter((item) => !selectedIds.has(item.id)))
       toast.success(
         t('{{count}} groups deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
+          count: selectedIds.size,
         })
       )
     }
@@ -195,16 +197,6 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
     setShowDialog(false)
   }
 
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? groups.map((item) => item.id) : [])
-  }
-
-  const toggleSelectOne = (id: number, checked: boolean) => {
-    setSelectedIds((prev) =>
-      checked ? [...prev, id] : prev.filter((item) => item !== id)
-    )
-  }
-
   return (
     <SettingsSection title={t('Uptime Kuma')}>
       <FormNavigationGuard when={hasChanges} />
@@ -220,11 +212,11 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.size === 0}
             >
               <TrashIcon className='mr-2 size-4' />
               {t('Delete (')}
-              {selectedIds.length})
+              {selectedIds.size})
             </Button>
             <Button
               onClick={handleSaveAll}
@@ -254,18 +246,16 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
               id: 'select',
               header: (
                 <Checkbox
-                  checked={
-                    selectedIds.length === groups.length && groups.length > 0
-                  }
+                  checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
               ),
               className: 'w-12',
               cell: (group) => (
                 <Checkbox
-                  checked={selectedIds.includes(group.id)}
+                  checked={selectedIds.has(group.id)}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(group.id, checked as boolean)
+                    toggleSelectOne(group.id, checked)
                   }
                 />
               ),
@@ -410,7 +400,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
                 ? t('This Uptime Kuma group will be removed from the list.')
                 : t(
                     '{{count}} Uptime Kuma groups will be removed from the list.',
-                    { count: selectedIds.length }
+                    { count: selectedIds.size }
                   )}
             </AlertDialogDescription>
           </AlertDialogHeader>

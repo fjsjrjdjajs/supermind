@@ -145,6 +145,10 @@ export function AnnouncementsSection({
   const {
     items: announcements,
     setDraft: setAnnouncements,
+    selectedIds,
+    allSelected,
+    toggleSelectAll,
+    toggleSelectOne,
     hasChanges,
     save: handleSaveAll,
   } = useContentList<Announcement>(
@@ -158,7 +162,6 @@ export function AnnouncementsSection({
     enabled,
     updateOption
   )
-  const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingAnnouncement, setEditingAnnouncement] =
@@ -204,7 +207,7 @@ export function AnnouncementsSection({
   }
 
   const handleBatchDelete = () => {
-    if (selectedIds.length === 0) {
+    if (selectedIds.size === 0) {
       toast.error(t('Please select items to delete'))
       return
     }
@@ -220,12 +223,11 @@ export function AnnouncementsSection({
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
     } else if (deleteTarget === 'batch') {
       setAnnouncements(
-        announcements.filter((item) => !selectedIds.includes(item.id))
+        announcements.filter((item) => !selectedIds.has(item.id))
       )
-      setSelectedIds([])
       toast.success(
         t('{{count}} announcements deleted. Click "Save Settings" to apply.', {
-          count: selectedIds.length,
+          count: selectedIds.size,
         })
       )
     }
@@ -247,16 +249,6 @@ export function AnnouncementsSection({
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
     setShowDialog(false)
-  }
-
-  const toggleSelectAll = (checked: boolean) => {
-    setSelectedIds(checked ? announcements.map((item) => item.id) : [])
-  }
-
-  const toggleSelectOne = (id: number, checked: boolean) => {
-    setSelectedIds((prev) =>
-      checked ? [...prev, id] : prev.filter((item) => item !== id)
-    )
   }
 
   const sortedAnnouncements = useMemo(() => {
@@ -282,11 +274,11 @@ export function AnnouncementsSection({
               onClick={handleBatchDelete}
               size='sm'
               variant='destructive'
-              disabled={selectedIds.length === 0}
+              disabled={selectedIds.size === 0}
             >
               <TrashIcon className='mr-2 size-4' />
               {t('Delete (')}
-              {selectedIds.length})
+              {selectedIds.size})
             </Button>
             <Button
               onClick={handleSaveAll}
@@ -316,19 +308,16 @@ export function AnnouncementsSection({
               id: 'select',
               header: (
                 <Checkbox
-                  checked={
-                    selectedIds.length === announcements.length &&
-                    announcements.length > 0
-                  }
+                  checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
               ),
               className: 'w-12',
               cell: (announcement) => (
                 <Checkbox
-                  checked={selectedIds.includes(announcement.id)}
+                  checked={selectedIds.has(announcement.id)}
                   onCheckedChange={(checked) =>
-                    toggleSelectOne(announcement.id, checked as boolean)
+                    toggleSelectOne(announcement.id, checked)
                   }
                 />
               ),
@@ -558,7 +547,7 @@ export function AnnouncementsSection({
               {deleteTarget === 'single'
                 ? t('This announcement will be removed from the list.')
                 : t('{{count}} announcements will be removed from the list.', {
-                    count: selectedIds.length,
+                    count: selectedIds.size,
                   })}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -21,7 +21,12 @@ import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
+import {
+  type BulkActionTarget,
+  DataTableBulkActions as BulkActionsToolbar,
+  clearBulkActionTargets,
+  getBulkActionTargets,
+} from '@/components/data-table'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -34,16 +39,12 @@ import type { ApiKey } from '../types'
 import { ApiKeysMultiDeleteDialog } from './api-keys-multi-delete-dialog'
 import { useApiKeys } from './api-keys-provider'
 
-type DataTableBulkActionsProps<TData> = {
-  table: Table<TData>
-}
-
-export function DataTableBulkActions<TData>({
-  table,
-}: DataTableBulkActionsProps<TData>) {
+export function DataTableBulkActions({ table }: { table: Table<ApiKey> }) {
   const { t } = useTranslation()
   const { resolveRealKeysBatch } = useApiKeys()
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteTargets, setDeleteTargets] = useState<BulkActionTarget[] | null>(
+    null
+  )
   const [isCopying, setIsCopying] = useState(false)
   const selectedRows = table.getFilteredSelectedRowModel().rows
 
@@ -52,12 +53,12 @@ export function DataTableBulkActions<TData>({
 
     setIsCopying(true)
     try {
-      const ids = selectedRows.map((row) => (row.original as ApiKey).id)
+      const ids = selectedRows.map((row) => row.original.id)
       const keysMap = await resolveRealKeysBatch(ids)
 
       const lines: string[] = []
       for (const row of selectedRows) {
-        const apiKey = row.original as ApiKey
+        const apiKey = row.original
         const realKey = keysMap[apiKey.id]
         if (realKey) {
           lines.push(`${apiKey.name}\t${realKey}`)
@@ -112,7 +113,9 @@ export function DataTableBulkActions<TData>({
               <Button
                 variant='destructive'
                 size='icon'
-                onClick={() => setShowDeleteConfirm(true)}
+                onClick={() =>
+                  setDeleteTargets(getBulkActionTargets(selectedRows))
+                }
                 className='size-8'
                 aria-label={t('Delete selected API keys')}
               />
@@ -127,11 +130,13 @@ export function DataTableBulkActions<TData>({
         </Tooltip>
       </BulkActionsToolbar>
 
-      <ApiKeysMultiDeleteDialog
-        open={showDeleteConfirm}
-        onOpenChange={setShowDeleteConfirm}
-        table={table}
-      />
+      {deleteTargets && (
+        <ApiKeysMultiDeleteDialog
+          targets={deleteTargets}
+          onClose={() => setDeleteTargets(null)}
+          onSuccess={() => clearBulkActionTargets(table, deleteTargets)}
+        />
+      )}
     </>
   )
 }

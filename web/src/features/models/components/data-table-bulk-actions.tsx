@@ -29,7 +29,10 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
+import {
+  DataTableBulkActions as BulkActionsToolbar,
+  clearBulkActionTargets,
+} from '@/components/data-table'
 import { Button } from '@/components/ui/button'
 import {
   Tooltip,
@@ -44,35 +47,23 @@ import type { VendorOperation } from '../vendor-api'
 import { ModelDeleteDialog } from './dialogs/model-delete-dialog'
 import { VendorOperationDialog } from './dialogs/vendor-operation-dialog'
 
-interface DataTableBulkActionsProps<TData> {
-  table: Table<TData>
+type ModelTarget = Pick<Model, 'id' | 'model_name' | 'name_rule'> & {
+  rowId: string
 }
 
-export function DataTableBulkActions<TData>({
-  table,
-}: DataTableBulkActionsProps<TData>) {
+export function DataTableBulkActions({ table }: { table: Table<Model> }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [vendorOperation, setVendorOperation] =
     useState<VendorOperation | null>(null)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteTargets, setDeleteTargets] = useState<ModelTarget[] | null>(null)
 
   const selectedRows = table.getFilteredSelectedRowModel().rows
-  const selectedIds = selectedRows.reduce<number[]>((ids, row) => {
-    const id = (row.original as Model).id
-
-    if (typeof id === 'number' && id > 0) {
-      ids.push(id)
-    }
-
-    return ids
-  }, [])
-
-  const hasMissingMetadata = selectedRows.some(
-    (row) => !(row.original as Model).id
-  )
-
-  const selectedModels = selectedRows.map((row) => row.original as Model)
+  const selectedModels = selectedRows.map((row) => row.original)
+  const selectedIds = selectedModels
+    .map((model) => model.id)
+    .filter((id) => id > 0)
+  const hasMissingMetadata = selectedIds.length !== selectedRows.length
 
   const handleClearSelection = () => {
     table.resetRowSelection()
@@ -109,15 +100,8 @@ export function DataTableBulkActions<TData>({
         {hasMissingMetadata && (
           <Tooltip>
             <TooltipTrigger
-              render={
-                <span
-                  tabIndex={0}
-                  aria-description={t(
-                    'Add metadata to all selected models first.'
-                  )}
-                  className='text-muted-foreground max-w-28 truncate text-xs'
-                />
-              }
+              aria-description={t('Add metadata to all selected models first.')}
+              className='text-muted-foreground max-w-28 cursor-help truncate text-xs'
             >
               {t('Missing metadata')}
             </TooltipTrigger>
@@ -252,7 +236,16 @@ export function DataTableBulkActions<TData>({
                 variant='destructive'
                 size='icon'
                 disabled={hasMissingMetadata}
-                onClick={() => setShowDeleteConfirm(true)}
+                onClick={() =>
+                  setDeleteTargets(
+                    selectedRows.map(({ id: rowId, original }) => ({
+                      rowId,
+                      id: original.id,
+                      model_name: original.model_name,
+                      name_rule: original.name_rule,
+                    }))
+                  )
+                }
                 className='size-8'
                 aria-label={t('Delete selected models')}
                 title={t('Delete selected models')}
@@ -274,11 +267,11 @@ export function DataTableBulkActions<TData>({
         </Tooltip>
       </BulkActionsToolbar>
 
-      {showDeleteConfirm && (
+      {deleteTargets && (
         <ModelDeleteDialog
-          models={selectedModels}
-          onClose={() => setShowDeleteConfirm(false)}
-          onSuccess={handleClearSelection}
+          models={deleteTargets}
+          onClose={() => setDeleteTargets(null)}
+          onSuccess={() => clearBulkActionTargets(table, deleteTargets)}
         />
       )}
     </>
