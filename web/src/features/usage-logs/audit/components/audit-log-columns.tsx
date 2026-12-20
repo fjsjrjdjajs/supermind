@@ -37,11 +37,16 @@ export function useAuditLogColumns(
         accessorKey: 'created_at',
         header: t('Time'),
         size: 180,
-        cell: ({ row }) => (
-          <span className='font-mono tabular-nums'>
-            {dayjs.unix(row.original.created_at).format('YYYY-MM-DD HH:mm:ss')}
-          </span>
-        ),
+        cell: ({ row }) => {
+          const date = dayjs.unix(row.original.created_at)
+          if (!date.isValid()) return '—'
+          return (
+            <time className='font-mono' dateTime={date.toISOString()}>
+              <span className='inline-block'>{date.format('YYYY-MM-DD')}</span>{' '}
+              <span className='inline-block'>{date.format('HH:mm:ss')}</span>
+            </time>
+          )
+        },
         meta: { label: t('Time'), mobileTitle: true },
       },
     ]
@@ -51,7 +56,12 @@ export function useAuditLogColumns(
           accessorKey: 'username',
           header: t('Username'),
           size: 100,
-          meta: { label: t('Username') },
+          cell: ({ row }) => (
+            <TruncatedCell className='max-w-40 @max-[60rem]/table:max-w-24 @max-[36rem]/table:max-w-20'>
+              {row.original.username}
+            </TruncatedCell>
+          ),
+          meta: { label: t('Username'), detailsBelow: 544 },
         },
         {
           id: 'event',
@@ -67,13 +77,13 @@ export function useAuditLogColumns(
             const operation = buildAuditDetails(row.original, t).operation
             if (!operation) {
               return (
-                <TruncatedCell className='max-w-64'>
+                <TruncatedCell className='max-w-64 @max-[75rem]/table:max-w-44 @max-[56rem]/table:max-w-36 @max-[36rem]/table:max-w-28'>
                   {getValue<string>()}
                 </TruncatedCell>
               )
             }
             return (
-              <div className='min-w-0 space-y-1'>
+              <div className='max-w-72 min-w-0 space-y-1 @max-[75rem]/table:max-w-52 @max-[56rem]/table:max-w-40 @max-[36rem]/table:max-w-28'>
                 <div className='flex min-w-0 items-baseline gap-1 in-data-[slot=table-cell]:justify-center-safe'>
                   <TruncatedCell
                     className='min-w-0 font-medium'
@@ -109,20 +119,26 @@ export function useAuditLogColumns(
         header: 'IP',
         size: 120,
         cell: ({ row }) => (
-          <span className='font-mono'>{row.original.ip || '—'}</span>
+          <TruncatedCell className='max-w-36 font-mono'>
+            {row.original.ip || '—'}
+          </TruncatedCell>
         ),
-        meta: { label: 'IP' },
+        meta: { label: 'IP', detailsBelow: accessOnly ? undefined : 800 },
       },
       {
         accessorKey: 'user_agent',
         header: t('Client'),
         size: 180,
         cell: ({ row }) => (
-          <TruncatedCell className='max-w-48'>
+          <TruncatedCell className='max-w-48 @max-[75rem]/table:max-w-32'>
             {row.original.user_agent || '—'}
           </TruncatedCell>
         ),
-        meta: { label: t('Client'), mobileHidden: true },
+        meta: {
+          label: t('Client'),
+          mobileHidden: !accessOnly,
+          detailsBelow: 1160,
+        },
       },
       {
         accessorKey: 'method',
@@ -133,18 +149,18 @@ export function useAuditLogColumns(
             {row.original.method || '—'}
           </span>
         ),
-        meta: { label: t('Method') },
+        meta: { label: t('Method'), detailsBelow: 704 },
       },
       {
         accessorKey: 'route',
         header: t('Route'),
         size: 220,
         cell: ({ row }) => (
-          <TruncatedCell className='max-w-60 font-mono'>
+          <TruncatedCell className='max-w-60 font-mono @max-[75rem]/table:max-w-36'>
             {row.original.route || '—'}
           </TruncatedCell>
         ),
-        meta: { label: t('Route') },
+        meta: { label: t('Route'), detailsBelow: 960 },
       },
       {
         accessorKey: 'status',
@@ -155,7 +171,7 @@ export function useAuditLogColumns(
             {row.original.status || '—'}
           </span>
         ),
-        meta: { label: 'HTTP' },
+        meta: { label: 'HTTP', detailsBelow: 608 },
       },
       {
         accessorKey: 'success',
@@ -171,7 +187,7 @@ export function useAuditLogColumns(
         meta: { label: t('Result'), mobileBadge: true },
       },
       {
-        id: 'details',
+        id: 'actions',
         header: t('Details'),
         size: 70,
         enableHiding: false,

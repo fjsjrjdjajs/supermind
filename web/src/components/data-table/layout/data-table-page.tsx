@@ -51,6 +51,7 @@ import {
   type DataTablePinnedColumn,
   type DataTableRenderRowHelpers,
 } from '../core/data-table-view'
+import { DetailColumnsContext, useDetailColumns } from '../core/detail-columns'
 import { DataTablePagination } from '../core/pagination'
 import {
   DATA_TABLE_VIEW_MODES,
@@ -350,7 +351,14 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
 
   // Cards render their own fields, so the column picker would do nothing.
   const cardsShown = cardViewActive && viewMode === DATA_TABLE_VIEW_MODES.CARD
-  const toolbarNode = renderToolbar(props, viewToggle, cardsShown)
+  const { frame, details } = useDetailColumns(
+    props.table,
+    !showMobile &&
+      !cardsShown &&
+      !props.isLoading &&
+      props.table.getRowModel().rows.length > 0
+  )
+  const toolbarNode = renderToolbar(props, viewToggle, cardsShown, showMobile)
   const showError =
     props.isError &&
     !props.isLoading &&
@@ -360,11 +368,12 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     : renderMobile(props, showMobile, cardViewActive, viewMode)
   const desktopNode = showError
     ? null
-    : renderDesktop(props, showMobile, cardViewActive, viewMode)
+    : renderDesktop(props, showMobile, cardViewActive, viewMode, details)
   const paginationNode = renderPagination(props)
   return (
     <>
       <div
+        ref={frame}
         data-slot='data-table-page'
         className={cn(
           props.fixedHeight !== false
@@ -377,7 +386,9 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
           props.className
         )}
       >
-        {toolbarNode}
+        <DetailColumnsContext.Provider value={details}>
+          {toolbarNode}
+        </DetailColumnsContext.Provider>
         {showError && (
           <ErrorState
             description={t('We could not load this list.')}
@@ -387,11 +398,8 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
         {mobileNode}
         {desktopNode}
         {props.afterTable}
+        {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
       </div>
-
-      {/* Bulk actions are typically a fixed-position toolbar; let the consumer
-          handle its own visibility, we just gate it to non-mobile. */}
-      {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
 
       {paginationNode}
     </>
@@ -401,7 +409,8 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
 function renderToolbar<TData>(
   props: DataTablePageProps<TData>,
   viewToggle: React.ReactNode,
-  cardsShown: boolean
+  cardsShown: boolean,
+  showMobile: boolean
 ): React.ReactNode {
   if (props.toolbar !== undefined) {
     // Fully custom toolbar: the consumer owns layout, including any toggle.
@@ -415,7 +424,12 @@ function renderToolbar<TData>(
       <DataTableToolbar
         table={props.table}
         {...props.toolbarProps}
-        hideViewOptions={props.toolbarProps.hideViewOptions || cardsShown}
+        mobileList={showMobile && !props.enableCardView}
+        hideViewOptions={
+          props.toolbarProps.hideViewOptions ||
+          cardsShown ||
+          (showMobile && props.mobile != null)
+        }
         viewToggle={props.toolbarProps.viewToggle ?? viewToggle}
       />
     )
@@ -529,7 +543,8 @@ function renderDesktop<TData>(
   props: DataTablePageProps<TData>,
   showMobile: boolean,
   cardViewActive: boolean,
-  viewMode: DataTableViewMode
+  viewMode: DataTableViewMode,
+  detailColumns: ReadonlySet<string>
 ): React.ReactNode {
   if (showMobile) {
     return null
@@ -567,6 +582,7 @@ function renderDesktop<TData>(
   return (
     <DataTableView
       table={props.table}
+      detailColumns={detailColumns}
       isLoading={props.isLoading}
       emptyTitle={props.emptyTitle}
       emptyDescription={props.emptyDescription}

@@ -50,7 +50,7 @@ function TaskDetailsCell(props: {
 
   return (
     <>
-      <div className='flex max-w-[220px] flex-col items-start gap-1'>
+      <div className='flex max-w-[220px] flex-col items-start gap-1 in-data-[slot=table-cell]:items-center @max-[75rem]/table:max-w-36 @max-[56rem]/table:max-w-28'>
         <button
           type='button'
           className='text-foreground focus-ring inline-flex items-center gap-1 rounded-sm text-xs font-medium hover:underline'
@@ -115,6 +115,7 @@ export function useTaskLogsColumns(
         {
           id: 'user',
           header: t('User'),
+          meta: { detailsBelow: 960 },
           accessorFn: (row) => row.username || row.user_id,
           cell: function UserCell({ row }) {
             const {
@@ -128,7 +129,7 @@ export function useTaskLogsColumns(
             return (
               <button
                 type='button'
-                className='focus-ring flex items-center gap-1.5 rounded-sm text-left'
+                className='focus-ring flex max-w-36 items-center gap-1.5 rounded-sm text-left'
                 onClick={(e) => {
                   e.stopPropagation()
                   setSelectedUserId(log.user_id)
@@ -162,6 +163,7 @@ export function useTaskLogsColumns(
         {
           id: 'plugin',
           header: t('Plugin'),
+          meta: { detailsBelow: 1248 },
           accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
           cell: ({ row }) => {
             const plugin = row.original.admin_info?.task_plugin
@@ -202,7 +204,7 @@ export function useTaskLogsColumns(
             return <span className='text-subtle-foreground text-xs'>-</span>
           }
           return (
-            <div className='flex max-w-[170px] flex-col gap-0.5'>
+            <div className='flex max-w-[170px] flex-col gap-0.5 @max-[56rem]/table:max-w-32'>
               <StatusBadge
                 label={taskId}
                 copyText={taskId}

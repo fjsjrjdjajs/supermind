@@ -104,7 +104,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         header: t('Name'),
         cell: ({ row }) => (
           <span
-            className='line-clamp-2 max-w-36 min-w-20 break-words'
+            className='line-clamp-2 max-w-36 min-w-20 wrap-anywhere @max-[32rem]/table:min-w-14'
             title={row.getValue('name')}
           >
             {row.getValue('name')}
@@ -127,7 +127,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
               label={t(statusConfig.label)}
               variant={statusConfig.variant}
               copyable={false}
-              className='-ml-1.5'
             />
           )
         },
@@ -149,6 +148,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         cell: ({ row }) => <ApiKeyQuotaCell apiKey={row.original} now={now} />,
         size: 260,
         minSize: 260,
+        meta: { detailsBelow: 624 },
       },
       {
         accessorKey: 'group',
@@ -166,7 +166,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           )
         },
         size: 220,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 704 },
       },
       {
         id: 'model_limits',
@@ -175,7 +175,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         cell: ({ row }) => <ModelLimitsCell apiKey={row.original} />,
         enableSorting: false,
         size: 160,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1152 },
       },
       {
         id: 'allow_ips',
@@ -184,7 +184,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         cell: ({ row }) => <IpRestrictionsCell apiKey={row.original} />,
         enableSorting: false,
         size: 160,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1152 },
       },
       {
         id: 'activity_time',
@@ -194,7 +194,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           <ApiKeyActivityCell apiKey={row.original} now={now} />
         ),
         size: 220,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 992 },
       },
       {
         accessorKey: 'expired_time',
@@ -207,7 +207,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
                 label={t('Never')}
                 variant='neutral'
                 copyable={false}
-                className='-ml-1.5'
               />
             )
           }
@@ -226,7 +225,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
           )
         },
         size: 180,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 832 },
       },
       {
         id: 'actions',

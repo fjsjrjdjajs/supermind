@@ -37,6 +37,7 @@ export type DataTableRenderRowHelpers = {
 
 export type DataTableViewProps<TData> = {
   table: TanstackTable<TData>
+  detailColumns?: ReadonlySet<string>
   isLoading?: boolean
   rows?: Row<TData>[]
   emptyTitle?: string

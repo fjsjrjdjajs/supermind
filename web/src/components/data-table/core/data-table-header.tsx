@@ -20,7 +20,7 @@ import {
   type Header,
   type Table as TanstackTable,
 } from '@tanstack/react-table'
-import type { KeyboardEvent, MouseEvent } from 'react'
+import { useContext, type KeyboardEvent, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -28,6 +28,7 @@ import { cn } from '@/lib/utils'
 
 import { DataTableColumnHeader } from './column-header'
 import { isContentSizedColumn } from './content-sized-columns'
+import { DetailColumnsContext } from './detail-columns'
 import type { DataTableColumnClassName } from './types'
 
 type DataTableHeaderProps<TData> = {
@@ -46,47 +47,57 @@ export function DataTableHeader<TData>({
   getColumnClassName,
 }: DataTableHeaderProps<TData>) {
   const { t } = useTranslation()
+  const details = useContext(DetailColumnsContext)
 
   return (
     <TableHeader className={className}>
       {table.getHeaderGroups().map((headerGroup) => (
         <TableRow key={headerGroup.id} className={rowClassName}>
-          {headerGroup.headers.map((header) => (
-            <TableHead
-              key={header.id}
-              colSpan={header.colSpan}
-              data-column-id={header.column.id}
-              className={cn(
-                'relative',
-                getColumnClassName?.(header.column.id, 'header')
-              )}
-              style={getHeaderSizeStyle(header, applyHeaderSize)}
-            >
-              {renderHeaderContent(header)}
-              {shouldRenderColumnResizer(table, header) && (
-                <div
-                  role='separator'
-                  aria-orientation='vertical'
-                  aria-label={t('Resize column')}
-                  data-column-resizer
-                  tabIndex={0}
-                  onDoubleClick={(event) =>
-                    handleColumnAutoSize(event, table, header)
-                  }
-                  onMouseDown={header.getResizeHandler()}
-                  onTouchStart={header.getResizeHandler()}
-                  onKeyDown={(event) =>
-                    handleColumnResizeKeyDown(event, table, header)
-                  }
-                  className={cn(
-                    'focus-ring absolute top-0 right-0 h-full w-2 cursor-col-resize touch-none select-none focus-visible:-outline-offset-2',
-                    'after:bg-border hover:after:bg-primary after:absolute after:top-2 after:right-0 after:h-[calc(100%-1rem)] after:w-px after:transition-colors',
-                    header.column.getIsResizing() && 'after:bg-primary'
-                  )}
-                />
-              )}
+          {details.size > 0 && (
+            <TableHead className='w-9 px-1'>
+              <span className='sr-only'>{t('Details')}</span>
             </TableHead>
-          ))}
+          )}
+          {headerGroup.headers
+            .filter((header) => !details.has(header.column.id))
+            .map((header) => (
+              <TableHead
+                key={header.id}
+                colSpan={header.colSpan}
+                data-column-id={header.column.id}
+                className={cn(
+                  'relative',
+                  getColumnClassName?.(header.column.id, 'header')
+                )}
+                style={getHeaderSizeStyle(header, applyHeaderSize)}
+              >
+                {renderHeaderContent(header)}
+                {shouldRenderColumnResizer(table, header) && (
+                  <hr
+                    aria-valuemin={header.column.columnDef.minSize}
+                    aria-valuemax={header.column.columnDef.maxSize}
+                    aria-valuenow={header.getSize()}
+                    aria-orientation='vertical'
+                    aria-label={t('Resize column')}
+                    data-column-resizer
+                    tabIndex={0}
+                    onDoubleClick={(event) =>
+                      handleColumnAutoSize(event, table, header)
+                    }
+                    onMouseDown={header.getResizeHandler()}
+                    onTouchStart={header.getResizeHandler()}
+                    onKeyDown={(event) =>
+                      handleColumnResizeKeyDown(event, table, header)
+                    }
+                    className={cn(
+                      'focus-ring absolute top-0 right-0 m-0 h-full w-2 cursor-col-resize touch-none border-0 select-none focus-visible:-outline-offset-2',
+                      'after:bg-border hover:after:bg-primary after:absolute after:top-2 after:right-0 after:h-[calc(100%-1rem)] after:w-px after:transition-colors',
+                      header.column.getIsResizing() && 'after:bg-primary'
+                    )}
+                  />
+                )}
+              </TableHead>
+            ))}
         </TableRow>
       ))}
     </TableHeader>
@@ -94,7 +105,7 @@ export function DataTableHeader<TData>({
 }
 
 function handleColumnResizeKeyDown<TData>(
-  event: KeyboardEvent<HTMLDivElement>,
+  event: KeyboardEvent<HTMLHRElement>,
   table: TanstackTable<TData>,
   header: Header<TData, unknown>
 ) {
@@ -133,7 +144,7 @@ function resizeColumnByKeyboard<TData>(
 }
 
 function handleColumnAutoSize<TData>(
-  event: MouseEvent<HTMLDivElement>,
+  event: MouseEvent<HTMLHRElement>,
   table: TanstackTable<TData>,
   header: Header<TData, unknown>
 ) {

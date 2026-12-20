@@ -48,6 +48,7 @@ export function SubscriptionsTable() {
 
   const { table } = useDataTable({
     data: plans,
+    getRowId: ({ plan }) => String(plan.id),
     columns,
     withFilteredRowModel: false,
     withFacetedRowModel: false,

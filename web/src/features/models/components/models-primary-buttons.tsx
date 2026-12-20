@@ -33,6 +33,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
+import { useMediaQuery } from '@/hooks/use-media-query'
 
 import { useModels } from './models-provider'
 
@@ -40,6 +41,7 @@ export function ModelsPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
   const canPrice = useCanEditModelPricing()
+  const compact = useMediaQuery('(max-width: 1023px)')
 
   const handleCreateModel = () => {
     setCurrentRow(null)
@@ -60,10 +62,12 @@ export function ModelsPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <Button onClick={handleSync} variant='outline'>
-        {t('Sync metadata')}
-      </Button>
-      {canPrice && (
+      {!compact && (
+        <Button onClick={handleSync} variant='outline'>
+          {t('Sync metadata')}
+        </Button>
+      )}
+      {!compact && canPrice && (
         <Button onClick={() => setOpen('price-sync')} variant='outline'>
           {t('Sync pricing')}
         </Button>
@@ -83,7 +87,20 @@ export function ModelsPrimaryButtons() {
         >
           <DotsThreeIcon className='size-4' />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end' className='w-56'>
+        <DropdownMenuContent align='end' className='w-60'>
+          {compact && (
+            <>
+              <DropdownMenuItem onClick={handleSync}>
+                {t('Sync metadata')}
+              </DropdownMenuItem>
+              {canPrice && (
+                <DropdownMenuItem onClick={() => setOpen('price-sync')}>
+                  {t('Sync pricing')}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onClick={handleMissingModels}>
             {t('Missing Models')}
             <DropdownMenuShortcut>

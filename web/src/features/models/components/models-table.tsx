@@ -258,10 +258,15 @@ export function ModelsTable() {
       skeletonKeyPrefix='model-skeleton'
       applyHeaderSize
       pinnedColumns={[
-        { columnId: 'model_name', side: 'left' },
+        {
+          columnId: 'model_name',
+          side: 'left',
+          className: '@max-[44rem]/table:static',
+        },
         { columnId: 'actions', side: 'right' },
       ]}
       toolbarProps={{
+        collapsibleOnMobile: true,
         searchPlaceholder: t('Search by model name'),
         searchDebounceMs: 500,
         filters: [

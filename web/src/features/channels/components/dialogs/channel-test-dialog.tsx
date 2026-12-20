@@ -82,6 +82,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -314,15 +315,15 @@ function getFailureStatusDisplay({
 function getTestTableColumnClass(columnId: string) {
   switch (columnId) {
     case 'select':
-      return 'w-10 min-w-10'
+      return 'w-10 text-center'
     case 'model':
-      return 'w-auto min-w-48 whitespace-nowrap'
+      return 'min-w-24 min-[641px]:w-2/5'
     case 'status':
-      return 'w-28 min-w-28 whitespace-nowrap'
+      return 'w-px [&_[data-slot=status-badge]]:min-w-max'
     case 'result':
-      return 'w-80 min-w-80 max-w-80 whitespace-normal'
+      return 'min-w-24'
     case 'actions':
-      return 'bg-popover w-px whitespace-nowrap'
+      return 'w-px'
     default:
       return undefined
   }
@@ -354,6 +355,7 @@ function ChannelTestDialogContent({
   currentRow,
 }: ChannelTestDialogContentProps) {
   const { t } = useTranslation()
+  const compact = useMediaQuery('(max-width: 640px)')
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
   const batchStopRequestedRef = useRef(false)
@@ -897,26 +899,43 @@ function ChannelTestDialogContent({
         ),
         enableSorting: false,
         enableHiding: false,
-        size: 40,
       },
       {
         accessorKey: 'model',
         header: t('Model'),
+        enableHiding: false,
         cell: ({ row }) => {
           const model = row.original.model
           const isDefault = defaultTestModel === model
+          const result = testResults[model]
+          const hasResult =
+            result?.status === 'error' ||
+            (result?.status === 'success' && result.responseTime !== undefined)
 
           return (
-            <div className='flex w-max items-center gap-2 whitespace-nowrap'>
-              <span className='font-medium whitespace-nowrap' title={model}>
-                {model}
-              </span>
-              {isDefault && (
-                <StatusBadge
-                  label={t('Default')}
-                  variant='info'
-                  size='sm'
-                  copyable={false}
+            <div className='grid min-w-0 justify-items-center gap-1'>
+              <div className='flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1'>
+                <span
+                  className='min-w-0 font-medium wrap-anywhere'
+                  title={model}
+                >
+                  {model}
+                </span>
+                {isDefault && (
+                  <StatusBadge
+                    label={t('Default')}
+                    variant='info'
+                    size='sm'
+                    copyable={false}
+                  />
+                )}
+              </div>
+              {compact && <TestStatusCell result={result} />}
+              {compact && hasResult && (
+                <TestResultCell
+                  result={result}
+                  model={model}
+                  onOpenDetails={setFailureDetails}
                 />
               )}
             </div>
@@ -932,7 +951,6 @@ function ChannelTestDialogContent({
           return <TestStatusCell result={result} />
         },
         enableSorting: false,
-        size: 112,
       },
       {
         id: 'result',
@@ -949,11 +967,14 @@ function ChannelTestDialogContent({
           )
         },
         enableSorting: false,
-        size: 320,
       },
       {
         id: 'actions',
-        header: t('Actions'),
+        header: () => (
+          <span className={compact ? 'sr-only' : undefined}>
+            {t('Actions')}
+          </span>
+        ),
         cell: ({ row }) => {
           const model = row.original.model
           const isTestingModel = testingModels.has(model)
@@ -985,6 +1006,7 @@ function ChannelTestDialogContent({
       },
     ],
     [
+      compact,
       defaultTestModel,
       isBatchTesting,
       t,
@@ -997,6 +1019,7 @@ function ChannelTestDialogContent({
   const { table } = useDataTable({
     data: tableData,
     columns,
+    columnVisibility: { status: !compact, result: !compact },
     rowSelection,
     pagination,
     enableRowSelection: true,
@@ -1004,7 +1027,6 @@ function ChannelTestDialogContent({
     onRowSelectionChange: setRowSelection,
     onPaginationChange: setPagination,
     withFilteredRowModel: false,
-    withSortedRowModel: false,
     withFacetedRowModel: false,
   })
 
@@ -1013,24 +1035,18 @@ function ChannelTestDialogContent({
       <Dialog
         open={open}
         onOpenChange={handleDialogOpenChange}
-        title={
-          <span className='inline-flex max-w-full min-w-0 items-center gap-1.5'>
-            <span className='shrink-0'>{t('Test Channel Connection')}:</span>
-            <span className='min-w-0 truncate'>{currentRow.name}</span>
-          </span>
-        }
-        contentClassName='max-h-[min(90dvh,var(--dialog-available-height))] overflow-y-auto sm:max-w-4xl'
-        contentHeight='auto'
-        bodyClassName='space-y-4'
+        title={`${t('Test Channel Connection')}: ${currentRow.name}`}
+        titleClassName='line-clamp-2 pr-7'
+        contentClassName='max-h-[min(90dvh,var(--dialog-available-height))] overflow-hidden sm:max-w-4xl'
         footer={
           <Button variant='outline' onClick={handleClose}>
             {t('Close')}
           </Button>
         }
       >
-        <div className='max-h-[78vh] space-y-4 overflow-y-auto py-4 pr-1'>
+        <div className='space-y-4'>
           <div className='grid gap-4 md:grid-cols-2'>
-            <div className='grid gap-2'>
+            <div className='grid min-w-0 gap-2'>
               <Label htmlFor='endpoint-type'>{t('Endpoint Type')}</Label>
               <Combobox
                 options={endpointSelectItems}
@@ -1065,7 +1081,7 @@ function ChannelTestDialogContent({
             </div>
           </div>
 
-          <div className='space-y-3 max-sm:has-[div[role="toolbar"]]:pb-16'>
+          <div className='space-y-3'>
             <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
               <div className='min-w-0 space-y-2'>
                 <p className='text-ui font-semibold'>{t('Channel models')}</p>
@@ -1144,27 +1160,10 @@ function ChannelTestDialogContent({
                   role: 'region',
                   'aria-label': t('Channel models'),
                 }}
-                tableContainerClassName='max-h-90 overflow-auto **:data-[slot=table-container]:overflow-visible'
-                tableClassName='w-max min-w-full table-auto'
-                pinnedColumns={[
-                  {
-                    columnId: 'actions',
-                    side: 'right',
-                    cellClassName: 'bg-popover',
-                  },
-                ]}
-                colgroup={
-                  <colgroup>
-                    <col className='w-10 min-w-10' />
-                    <col className='w-auto' />
-                    <col className='w-28' />
-                    <col className='w-80' />
-                    <col className='w-px' />
-                  </colgroup>
-                }
-                getColumnClassName={(columnId) =>
-                  getTestTableColumnClass(columnId)
-                }
+                splitHeader
+                splitHeaderScrollClassName='max-h-90'
+                getColumnClassName={getTestTableColumnClass}
+                pinnedColumns={[{ columnId: 'actions', side: 'right' }]}
                 emptyContent={
                   models.length
                     ? t('No models matched your search.')
@@ -1210,7 +1209,12 @@ function TestStatusCell({ result }: { result?: TestResult }) {
 
   if (!result || result.status === 'idle') {
     return (
-      <StatusBadge label={t('Not tested')} variant='neutral' copyable={false} />
+      <StatusBadge
+        label={t('Not tested')}
+        variant='neutral'
+        copyable={false}
+        className='h-auto text-center [&_.truncate]:whitespace-normal'
+      />
     )
   }
 
@@ -1302,11 +1306,11 @@ function FailureResultContent({
   const details = result.details || rawDetails
 
   return (
-    <div className='flex min-w-0 items-center gap-2 text-xs whitespace-normal'>
-      <p className='text-muted-foreground line-clamp-2 min-w-0 flex-1 leading-snug wrap-break-word'>
+    <div className='grid min-w-0 gap-1 text-xs whitespace-normal'>
+      <p className='text-muted-foreground min-w-0 leading-snug wrap-anywhere'>
         {summary}
       </p>
-      <div className='flex shrink-0 flex-wrap items-center justify-end gap-1.5'>
+      <div className='flex flex-wrap items-center gap-1.5 empty:hidden'>
         {isModelPriceError && (
           <Button
             variant='outline'
@@ -1423,7 +1427,7 @@ function TestModelsBulkActions({ table }: { table: TanStackTable<ModelRow> }) {
   }, [copyToClipboard, selectedModels])
 
   return (
-    <BulkActionsToolbar table={table}>
+    <BulkActionsToolbar table={table} placement='inline'>
       <Tooltip>
         <TooltipTrigger
           render={

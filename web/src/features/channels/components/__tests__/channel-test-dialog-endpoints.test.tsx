@@ -132,8 +132,76 @@ test('a built-in channel offers every endpoint', async () => {
   expect(api.get).not.toHaveBeenCalledWith('/api/task_plugin_options')
 })
 
+test('sorting the test table reorders the models without moving the selection to another model', async () => {
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={{ ...channel(1), models: 'zeta,alpha' }} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const table = within(await screen.findByRole('table'))
+  await user.click(table.getByRole('checkbox', { name: 'Select model zeta' }))
+  await user.click(table.getByRole('button', { name: 'Model' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Asc' }))
+  expect(table.getAllByRole('row')[1]).toHaveTextContent('alpha')
+  expect(
+    table.getByRole('checkbox', { name: 'Select model zeta' })
+  ).toBeChecked()
+  expect(
+    table.getByRole('checkbox', { name: 'Select model alpha' })
+  ).not.toBeChecked()
+})
+
+test('a long model identifier can wrap alongside its status and test action', async () => {
+  const model = 'provider/very-long-unbroken-model-identifier-2026-12-01'
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={{ ...channel(1), models: model }} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const row = await screen.findByRole('row', { name: new RegExp(model) })
+  expect(within(row).getByText(model)).toHaveClass('wrap-anywhere')
+  expect(within(row).getByText('Not tested')).toBeVisible()
+  expect(
+    within(row).getByRole('button', { name: 'Test Connection' })
+  ).toBeEnabled()
+})
+
 const overload =
   'The model service is overloaded (HTTP {{status}}). Try again shortly.'
+
+test('a phone shows the test result in the model cell and keeps the action beside it', async () => {
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === '(max-width: 640px)',
+  }))
+  const user = userEvent.setup()
+  vi.mocked(api.get).mockResolvedValue({
+    data: { success: true, time: 0.125 },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel(1)} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+
+  const table = within(await screen.findByRole('table'))
+  expect(table.getAllByRole('columnheader')).toHaveLength(3)
+  const model = table.getByRole('cell', { name: /^model-a/ })
+  expect(within(model).getByText('Not tested')).toBeVisible()
+  await user.click(table.getByRole('button', { name: 'Test Connection' }))
+  expect(await within(model).findByText('Success')).toBeVisible()
+  expect(within(model).getByText(/125/)).toBeVisible()
+})
 
 test.each([
   [503, 'server_is_overloaded', 'server_is_overloaded'],

@@ -17,25 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 'use client'
 
-import * as React from 'react'
+import type * as React from 'react'
 
 import { cn } from '@/lib/utils'
-
-import { useTableLayout } from './use-table-layout'
 
 function Table({
   className,
   withContainer = true,
-  ref,
   ...props
 }: React.ComponentProps<'table'> & { withContainer?: boolean }) {
-  const tableRef = useTableLayout(props.children)
-  React.useImperativeHandle(ref, () => tableRef.current as HTMLTableElement, [
-    tableRef,
-  ])
   const table = (
     <table
-      ref={tableRef}
       data-slot='table'
       className={cn(
         'w-full caption-bottom text-ui tabular-nums [font-family:var(--font-body)] [&_td]:text-ui [&_td]:font-normal [&_th]:text-xs [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-size:inherit] [&_:is(th,td)_:not([data-slot$=badge],[data-slot$=badge]_*)]:[font-weight:inherit]',

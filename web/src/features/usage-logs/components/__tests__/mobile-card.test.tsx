@@ -27,6 +27,7 @@ import { expect, it, vi } from 'vitest'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { useDrawingLogsColumns } from '../columns/drawing-logs-columns'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
 
@@ -95,6 +96,50 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
     </QueryClientProvider>
   )
 }
+
+function DrawingFixture(props: { admin: boolean; hide?: boolean }) {
+  const columns = useDrawingLogsColumns(props.admin)
+  const table = useReactTable({
+    columns,
+    data: [
+      {
+        id: 1,
+        user_id: 2,
+        channel_id: 372,
+        code: 1,
+        mj_id: 'drawing-1',
+        action: 'IMAGINE',
+        submit_time: 1788840000000,
+        progress: '42%',
+        status: 'IN_PROGRESS',
+        prompt: 'Example',
+      },
+    ],
+    getCoreRowModel: getCoreRowModel(),
+    state: {
+      columnVisibility: { channel_id: !props.hide, progress: !props.hide },
+    },
+  })
+  return (
+    <UsageLogsMobileList
+      table={table}
+      logCategory='drawing'
+      isLoading={false}
+    />
+  )
+}
+
+it('shows drawing progress and only the channel the viewer can see on mobile', () => {
+  const { rerender } = render(<DrawingFixture admin />)
+  expect(screen.getByText('#372')).toBeVisible()
+  expect(screen.getByText('42%')).toBeVisible()
+  rerender(<DrawingFixture admin hide />)
+  expect(screen.queryByText('#372')).toBeNull()
+  expect(screen.queryByText('42%')).toBeNull()
+  rerender(<DrawingFixture admin={false} />)
+  expect(screen.queryByText('#372')).toBeNull()
+  expect(screen.getByText('42%')).toBeVisible()
+})
 
 it('shows model mismatch evidence when tapping the mobile model badge', async () => {
   const user = userEvent.setup()

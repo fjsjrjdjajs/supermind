@@ -17,9 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { queryOptions } from '@tanstack/react-query'
 
-import { getChannels } from '@/features/channels/api'
-import { getApiKeys } from '@/features/keys/api'
-import { getMissingModels } from '@/features/models/api'
 import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
 import { getUserLogs } from '@/features/usage-logs/api'
 import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
@@ -95,30 +92,6 @@ export const recentRequestsQueryOptions = queryOptions({
         type: LOG_TYPE_ENUM.CONSUME,
       })
     ).data?.items ?? []) as UsageLog[],
-  meta: { redirectOn500: false },
-})
-
-export const channelCountQueryOptions = queryOptions({
-  queryKey: ['dashboard', 'overview', 'channel-count'],
-  queryFn: async () =>
-    requireServerSuccess(await getChannels({ p: 1, page_size: 1 })).data
-      ?.total ?? 0,
-  meta: { redirectOn500: false },
-})
-
-export const apiKeyCountQueryOptions = queryOptions({
-  queryKey: ['dashboard', 'overview', 'api-key-count'],
-  queryFn: async () =>
-    requireServerSuccess(await getApiKeys({ p: 1, size: 1 })).data?.total ?? 0,
-  meta: { redirectOn500: false },
-})
-
-/** Models the catalog lists with no metadata, exact or by a name rule. */
-export const modelsWithoutMetadataCountQueryOptions = queryOptions({
-  queryKey: ['dashboard', 'overview', 'models-without-metadata'],
-  queryFn: async () =>
-    requireServerSuccess(await getMissingModels({ matchRules: true })).data
-      ?.length ?? 0,
   meta: { redirectOn500: false },
 })
 

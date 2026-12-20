@@ -738,7 +738,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </div>
       </div>
 
-      <DataTableBulkActions table={table}>
+      <DataTableBulkActions table={table} placement='floating'>
         <Button size='sm' disabled={!editData} onClick={handleBatchCopy}>
           <CopyIcon data-icon='inline-start' />
           {editData

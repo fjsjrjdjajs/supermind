@@ -94,7 +94,7 @@ export function useDrawingLogsColumns(
           const submitTime = row.getValue('submit_time') as number
 
           return (
-            <div className='flex min-w-0 flex-col gap-0.5'>
+            <div className='flex min-w-0 flex-col gap-0.5 in-data-[slot=table-cell]:items-center'>
               <span className='truncate font-mono text-xs tabular-nums'>
                 {formatTimestampToDate(submitTime, 'milliseconds')}
               </span>
@@ -120,6 +120,7 @@ export function useDrawingLogsColumns(
     columns.push({
       accessorKey: 'action',
       header: t('Type'),
+      meta: { detailsBelow: 944 },
       cell: ({ row }) => {
         const action = row.getValue('action') as string
         return (
@@ -145,7 +146,7 @@ export function useDrawingLogsColumns(
         }
 
         return (
-          <div className='flex max-w-[160px] flex-col gap-0.5'>
+          <div className='flex max-w-[160px] flex-col gap-0.5 @max-[56rem]/table:max-w-28'>
             <StatusBadge
               label={mjId}
               copyText={mjId}
@@ -171,6 +172,7 @@ export function useDrawingLogsColumns(
       columns.push({
         accessorKey: 'code',
         header: t('Submit Result'),
+        meta: { detailsBelow: 1296 },
         cell: ({ row }) => {
           const code = row.getValue('code') as number
 
@@ -238,7 +240,7 @@ export function useDrawingLogsColumns(
             <>
               <button
                 type='button'
-                className='group focus-ring flex max-w-[220px] items-center rounded-sm text-left text-xs'
+                className='group focus-ring flex max-w-[220px] items-center rounded-sm text-left text-xs @max-[75rem]/table:max-w-40 @max-[56rem]/table:max-w-28'
                 onClick={() => setDialogOpen(true)}
                 title={t('Click to view full prompt')}
               >

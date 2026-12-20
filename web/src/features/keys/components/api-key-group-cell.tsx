@@ -63,7 +63,7 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
           type='text'
           className='px-0'
           containerClassName={
-            isMobile ? 'w-full justify-between' : 'flex-col items-start gap-1'
+            isMobile ? 'w-full justify-between' : 'flex-col items-center gap-1'
           }
         />
       </TruncatedCell>

@@ -47,7 +47,7 @@ type DataTableBulkActionsProps<TData> = {
  */
 export function DataTableBulkActions<TData>({
   table,
-  placement = 'floating',
+  placement = 'inline',
   children,
 }: DataTableBulkActionsProps<TData>): React.ReactNode | null {
   const { t } = useTranslation()
@@ -173,14 +173,16 @@ export function DataTableBulkActions<TData>({
         className={cn(
           placement === 'floating'
             ? 'fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl transition-all delay-100 duration-300 ease-out hover:scale-105'
-            : 'shrink-0 rounded-xl',
+            : 'min-w-0 shrink-0 self-center rounded-lg',
           'focus-ring'
         )}
       >
         <div
           className={cn(
-            'bg-popover border-border-strong rounded-xl border p-2 shadow-lg',
-            'flex flex-wrap items-center gap-2'
+            'flex flex-wrap items-center justify-center gap-2 border p-2',
+            placement === 'floating'
+              ? 'bg-popover border-border-strong rounded-xl shadow-lg'
+              : 'bg-card rounded-lg'
           )}
         >
           <Tooltip>
@@ -226,12 +228,13 @@ export function DataTableBulkActions<TData>({
             />
           </div>
 
-          <Separator
-            className='h-5'
-            orientation='vertical'
-            aria-hidden='true'
-          />
-
+          {children && (
+            <Separator
+              className='h-5'
+              orientation='vertical'
+              aria-hidden='true'
+            />
+          )}
           {children}
         </div>
       </div>

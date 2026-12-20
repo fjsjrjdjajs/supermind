@@ -28,6 +28,7 @@ import {
 import { DataTableColgroup } from './data-table-colgroup'
 import { DataTableHeader } from './data-table-header'
 import { DataTableRow } from './data-table-row'
+import { DetailColumnsContext, noDetailColumns } from './detail-columns'
 import { TableEmpty } from './table-empty'
 import { TableSkeleton } from './table-skeleton'
 import type {
@@ -55,30 +56,34 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
   )
 
   return (
-    <div
-      data-slot='data-table-frame'
-      className={cn(
-        '@container/table bg-card min-w-0 max-w-full overflow-hidden rounded-lg border',
-        props.containerClassName
-      )}
-      {...props.containerProps}
+    <DetailColumnsContext.Provider
+      value={props.detailColumns ?? noDetailColumns}
     >
-      {props.splitHeader ? (
-        <SplitHeaderTableView
-          props={props}
-          rows={rows}
-          colSpan={colSpan}
-          getColumnClassName={columnClassName}
-        />
-      ) : (
-        <UnifiedTableView
-          props={props}
-          rows={rows}
-          colSpan={colSpan}
-          getColumnClassName={columnClassName}
-        />
-      )}
-    </div>
+      <div
+        data-slot='data-table-frame'
+        className={cn(
+          '@container/table bg-card min-w-0 max-w-full overflow-hidden rounded-lg border',
+          props.containerClassName
+        )}
+        {...props.containerProps}
+      >
+        {props.splitHeader ? (
+          <SplitHeaderTableView
+            props={props}
+            rows={rows}
+            colSpan={colSpan}
+            getColumnClassName={columnClassName}
+          />
+        ) : (
+          <UnifiedTableView
+            props={props}
+            rows={rows}
+            colSpan={colSpan}
+            getColumnClassName={columnClassName}
+          />
+        )}
+      </div>
+    </DetailColumnsContext.Provider>
   )
 }
 
@@ -134,7 +139,7 @@ function SplitHeaderTableView<TData>({
     >
       <div
         className={cn(
-          'visible-scrollbar min-h-0 flex-1 overflow-auto',
+          'visible-scrollbar relative min-h-0 flex-1 overflow-auto',
           '**:data-[slot=table-header]:[--table-header-bg:var(--table-header)]',
           '**:data-[slot=table-header]:bg-(--table-header-bg)',
           props.splitHeaderScrollClassName,

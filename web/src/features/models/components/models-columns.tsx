@@ -122,7 +122,7 @@ export function useModelsColumns(
             (automatic ? model.display_vendor?.icon : vendor?.icon) ||
             model.model_name[0]
           return (
-            <div className='flex max-w-[320px] min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit'>
+            <div className='flex max-w-80 min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit @max-[75rem]/table:max-w-60 @max-[54rem]/table:max-w-48'>
               <span className='mt-1 flex size-6 shrink-0 items-center justify-center'>
                 {getLobeIcon(iconKey, 24)}
               </span>
@@ -144,7 +144,7 @@ export function useModelsColumns(
                     className='size-6 shrink-0'
                   />
                 </div>
-                <div className='text-muted-foreground mt-1 flex min-w-0 items-center gap-2 text-xs'>
+                <div className='text-muted-foreground mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs'>
                   {!model.id && (
                     <span className='shrink-0'>{t('Missing metadata')}</span>
                   )}
@@ -166,7 +166,7 @@ export function useModelsColumns(
       {
         id: 'pricing',
         header: t('Pricing'),
-        meta: { label: t('Pricing') },
+        meta: { label: t('Pricing'), detailsBelow: 544 },
         size: 225,
         enableSorting: false,
         cell: ({ row }) => {
@@ -229,12 +229,13 @@ export function useModelsColumns(
         header: t('Model square visibility'),
         size: 115,
         enableSorting: false,
-        meta: { mobileBadge: true },
+        meta: { mobileBadge: true, detailsBelow: 656 },
         cell: ({ row }) => <ModelSquareStatus model={row.original} />,
       },
       {
         id: 'connections',
         header: t('Channels and groups'),
+        meta: { detailsBelow: 864 },
         size: 180,
         enableSorting: false,
         cell: ({ row }) => {
@@ -273,7 +274,7 @@ export function useModelsColumns(
         header: t('Tags'),
         size: 180,
         enableSorting: false,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1120 },
         cell: ({ row }) => (
           <BadgeListCell
             expandable
@@ -293,7 +294,11 @@ export function useModelsColumns(
         ),
         size: 145,
         enableSorting: false,
-        meta: { mobileHidden: true, label: t('Sync policy') },
+        meta: {
+          mobileHidden: true,
+          label: t('Sync policy'),
+          detailsBelow: 1200,
+        },
         cell: ({ row }) => (
           <TruncatedCell className='text-muted-foreground max-w-[120px] text-sm'>
             {row.original.id > 0 &&

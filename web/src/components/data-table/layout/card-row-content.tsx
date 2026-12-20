@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { Cell, Row } from '@tanstack/react-table'
-import * as React from 'react'
 
 import { StatusBadgeTypeContext } from '@/components/status-badge'
 
@@ -65,37 +64,34 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
     .getVisibleCells()
     .filter((cell) => cell.column.id !== 'select')
 
-  // Read each cell's meta once, then reuse for all categorisation checks.
-  const cellMetas = React.useMemo(
-    () => allCells.map((c) => c.column.columnDef.meta),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allCells.map((c) => c.id).join(',')]
+  const titleCell = allCells.find(
+    (cell) => cell.column.columnDef.meta?.mobileTitle
   )
-
-  const titleCell = allCells.find((_, i) => cellMetas[i]?.mobileTitle)
-  const badgeCell = allCells.find((_, i) => cellMetas[i]?.mobileBadge)
+  const badgeCell = allCells.find(
+    (cell) => cell.column.columnDef.meta?.mobileBadge
+  )
   const actionsCell = allCells.find((c) => c.column.id === 'actions')
   const fieldCells = orderCardCells(
     allCells.filter(
-      (c, i) =>
+      (c) =>
         c !== titleCell &&
         c !== badgeCell &&
         c !== actionsCell &&
-        !cellMetas[i]?.mobileHidden
+        !c.column.columnDef.meta?.mobileHidden
     )
   )
 
   return (
     <>
       {/* Row 1: Title + Badge */}
-      <div className='flex items-center justify-between gap-2'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
         {titleCell && (
-          <div className='min-w-0 flex-1 text-sm font-medium [&_[data-slot=status-badge]]:max-w-full [&_[data-slot=status-badge]]:whitespace-normal'>
+          <div className='min-w-0 flex-[1_1_10rem] text-sm font-medium [&_[data-slot=status-badge]]:max-w-full [&_[data-slot=status-badge]]:whitespace-normal'>
             {renderCellContent(titleCell)}
           </div>
         )}
         {badgeCell && (
-          <div className='flex-none [&_[data-slot=status-badge]]:max-w-none'>
+          <div className='max-w-full min-w-0 [&_[data-slot=status-badge]]:max-w-full'>
             {renderCellContent(badgeCell)}
           </div>
         )}
@@ -143,16 +139,10 @@ function FallbackContent<TData>({ row }: { row: Row<TData> }) {
     .getVisibleCells()
     .filter((cell) => cell.column.id !== 'select')
 
-  const cellMetas = React.useMemo(
-    () => allCells.map((c) => c.column.columnDef.meta),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allCells.map((c) => c.id).join(',')]
-  )
-
   const actionsCell = allCells.find((c) => c.column.id === 'actions')
   const contentCells = orderCardCells(
     allCells.filter(
-      (c, i) => c.column.id !== 'actions' && !cellMetas[i]?.mobileHidden
+      (c) => c.column.id !== 'actions' && !c.column.columnDef.meta?.mobileHidden
     )
   )
 

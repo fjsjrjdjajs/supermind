@@ -23,8 +23,6 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { FadeIn } from '@/components/page-transition'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useConsoleSetup } from '@/features/dashboard/hooks/use-console-setup'
-import { useGetStarted } from '@/features/dashboard/hooks/use-get-started'
 import {
   availableOverviewPeriods,
   DEFAULT_OVERVIEW_PERIOD,
@@ -43,7 +41,6 @@ import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 import { ROLE } from '@/lib/roles'
 import { PERIOD_LABEL_KEYS } from '@/lib/time'
-import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -53,7 +50,6 @@ import {
 } from '../../hooks/use-status-data'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
-import { ConsoleSetupPanel, FirstSteps } from './console-setup-panel'
 import { FAQPanel } from './faq-panel'
 import { ModelSpendPanel } from './model-spend-panel'
 import { OverviewKpis } from './overview-kpis'
@@ -87,19 +83,12 @@ function useWindowClock() {
   return now
 }
 
-/**
- * The console's first screen: the balance and the period's usage, spend by
- * model over time, the latest requests, and for a super admin what is left
- * to set up. A content panel (announcements, FAQ, API addresses, uptime,
- * performance) shows only when it has something to show.
- */
 export function OverviewDashboard() {
   const { t } = useTranslation()
   const search = route.useSearch()
   const navigate = route.useNavigate()
   const role = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(role && role >= ROLE.ADMIN)
-  const isSuperAdmin = role === ROLE.SUPER_ADMIN
   const { status, error: statusError } = useStatus()
   const isVisible = useSidebarModuleVisibility()
 
@@ -125,9 +114,6 @@ export function OverviewDashboard() {
     enabled: usageReadable,
   })
   const recentRequests = useQuery(recentRequestsQueryOptions)
-  const setup = useConsoleSetup(isSuperAdmin)
-  // A client is shown first steps; staff are shown the console setup.
-  const getStarted = useGetStarted(!isAdmin)
   const uptimeOn = Boolean(status) && status?.uptime_kuma_enabled !== false
   const uptime = useQuery({ ...uptimeQueryOptions, enabled: uptimeOn })
   const performance = useQuery({
@@ -138,39 +124,17 @@ export function OverviewDashboard() {
   const faq = useFAQ().items
   const apiInfo = useApiInfo().items
 
-  // The blocks below the chart change shape with their data (the setup
-  // checklist takes a column, a panel shows only with content), so they wait
-  // for every first answer and then appear together, once. A read that
-  // failed stops holding them.
   const lowerPending =
     (!status && !statusError) ||
     firstAnswerPending(recentRequests) ||
-    setup.pending ||
-    getStarted.pending ||
     firstAnswerPending(uptime) ||
     firstAnswerPending(performance)
   const [lowerRevealed, setLowerRevealed] = useState(!lowerPending)
   if (!lowerRevealed && !lowerPending) setLowerRevealed(true)
 
-  const showSetup = setup.items.some((item) => !item.done)
-  // A stale account counter must never displace activity already on screen.
-  const showGetStarted =
-    lowerRevealed &&
-    getStarted.show &&
-    recentRequests.isSuccess &&
-    recentRequests.data.length === 0 &&
-    (statsOff ||
-      (usage.isSuccess &&
-        previousUsage.isSuccess &&
-        !usage.data.length &&
-        !previousUsage.data.length))
   const showPerformance =
     isAdmin && (performance.data?.data.models.length ?? 0) > 0
   const showUptime = uptimeOn && (uptime.data?.length ?? 0) > 0
-  const showMainColumn =
-    showPerformance || announcements.length > 0 || faq.length > 0
-  const showSideColumn = showUptime || apiInfo.length > 0
-
   const handlePeriodChange = (value: string) => {
     const next = value as OverviewPeriod
     void navigate({
@@ -208,75 +172,39 @@ export function OverviewDashboard() {
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         <div className='@container/overview flex flex-col gap-4'>
-          {showGetStarted && (
-            <FirstSteps
-              items={getStarted.items}
-              showModelsLink={Boolean(status) && isVisible('/pricing')}
-            />
-          )}
           <OverviewKpis
-            firstUse={showGetStarted}
             period={period}
             window={window}
             usage={usage}
             previousUsage={previousUsage}
             statsOff={statsOff}
           />
-          {!showGetStarted && (
-            <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
-              <SpendChartPanel
-                className='@min-[60rem]/overview:col-span-2'
-                period={period}
-                window={window}
-                usage={usage}
-                statsOff={statsOff}
-              />
-              <ModelSpendPanel usage={usage} statsOff={statsOff} />
-            </div>
-          )}
+          <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
+            <SpendChartPanel
+              className='@min-[60rem]/overview:col-span-2'
+              period={period}
+              window={window}
+              usage={usage}
+              statsOff={statsOff}
+            />
+            <ModelSpendPanel usage={usage} statsOff={statsOff} />
+          </div>
           {lowerRevealed && (
             <FadeIn className='flex flex-col gap-4'>
-              {/* The panels of this row stretch to the taller one, as the
-                  chart and the model share above do. */}
-              <div className='grid gap-4 @min-[60rem]/overview:grid-cols-3'>
-                <RecentRequestsPanel
-                  className={
-                    showSetup
-                      ? '@min-[60rem]/overview:col-span-2'
-                      : '@min-[60rem]/overview:col-span-3'
-                  }
-                  query={recentRequests}
-                  showLogsLink={isVisible('/usage-logs/common')}
-                />
-                {showSetup && <ConsoleSetupPanel items={setup.items} />}
-              </div>
-              {(showMainColumn || showSideColumn) && (
-                <div className='grid items-start gap-4 @min-[60rem]/overview:grid-cols-3'>
-                  {showMainColumn && (
-                    <div
-                      className={cn(
-                        'flex min-w-0 flex-col gap-4',
-                        showSideColumn
-                          ? '@min-[60rem]/overview:col-span-2'
-                          : '@min-[60rem]/overview:col-span-3'
-                      )}
-                    >
-                      {showPerformance && <PerformanceHealthPanel />}
-                      {announcements.length > 0 && <AnnouncementsPanel />}
-                      {faq.length > 0 && <FAQPanel />}
-                    </div>
-                  )}
-                  {showSideColumn && (
-                    <div
-                      className={cn(
-                        'flex min-w-0 flex-col gap-4',
-                        !showMainColumn && '@min-[60rem]/overview:col-span-3'
-                      )}
-                    >
-                      {showUptime && <UptimePanel />}
-                      {apiInfo.length > 0 && <ApiInfoPanel />}
-                    </div>
-                  )}
+              <RecentRequestsPanel
+                query={recentRequests}
+                showLogsLink={isVisible('/usage-logs/common')}
+              />
+              {showPerformance && <PerformanceHealthPanel />}
+              {(announcements.length > 0 ||
+                apiInfo.length > 0 ||
+                faq.length > 0 ||
+                showUptime) && (
+                <div className='grid gap-4 @min-[60rem]/overview:grid-cols-2 @min-[60rem]/overview:[&>:last-child:nth-child(odd)]:col-span-2'>
+                  {announcements.length > 0 && <AnnouncementsPanel />}
+                  {apiInfo.length > 0 && <ApiInfoPanel />}
+                  {faq.length > 0 && <FAQPanel />}
+                  {showUptime && <UptimePanel />}
                 </div>
               )}
             </FadeIn>

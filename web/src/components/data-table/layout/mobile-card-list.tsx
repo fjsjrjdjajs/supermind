@@ -34,7 +34,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Checkbox } from '@/components/ui/checkbox'
@@ -129,12 +128,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   const resolvedEmptyTitle = emptyTitle ?? t('No Data')
   const resolvedEmptyDescription = emptyDescription ?? t('No data available')
 
-  const visibleColumns = table.getVisibleLeafColumns()
-  const hasCompactMeta = React.useMemo(
-    () => tableHasCompactMeta(table),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visibleColumns]
-  )
+  const hasCompactMeta = tableHasCompactMeta(table)
 
   if (isLoading) {
     return hasCompactMeta ? <ListSkeleton /> : <FallbackListSkeleton />
@@ -159,7 +153,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   }
 
   return (
-    <div className='bg-card divide-y overflow-hidden rounded-lg border'>
+    <div className='bg-card @container/table divide-y overflow-hidden rounded-lg border'>
       {enableRowSelection && (
         <label className='bg-table-header text-muted-foreground flex items-center gap-2 px-3 py-2 text-xs font-medium'>
           <DataTableSelectAllCheckbox table={table} labelledByParent />

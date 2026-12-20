@@ -460,7 +460,7 @@ export function ApiKeysTable() {
         hasAdditionalFilters: Boolean(tokenFilterInput || tokenFilter),
         onReset: clearPrivateSearch,
         additionalSearch: (
-          <InputGroup className='w-full sm:w-50 lg:w-60'>
+          <InputGroup className='w-full @lg/toolbar:max-w-88 @lg/toolbar:flex-[1_1_17rem]'>
             <InputGroupAddon aria-hidden='true'>
               <MagnifyingGlassIcon />
             </InputGroupAddon>

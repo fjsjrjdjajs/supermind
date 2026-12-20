@@ -154,7 +154,7 @@ afterEach(() => {
   cleanup()
   toast.dismiss()
   localStorage.clear()
-  clients.splice(0).forEach((client) => client.clear())
+  for (const client of clients.splice(0)) client.clear()
   useSystemConfigStore
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
@@ -604,6 +604,9 @@ it('keeps full mobile information without group or quota section headings', asyn
   try {
     await renderKeysPage()
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: ru.translation.Columns })
+    ).not.toBeInTheDocument()
     expect(screen.queryByText('Квота ($)')).not.toBeInTheDocument()
     expect(screen.getByText('($)')).toBeInTheDocument()
     expect(

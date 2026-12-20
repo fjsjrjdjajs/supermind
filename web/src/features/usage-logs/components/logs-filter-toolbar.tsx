@@ -74,7 +74,9 @@ export function LogsFilterField(props: LogsFilterFieldProps) {
     <div
       className={cn(
         'min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:text-sm [&_[data-slot=select-value]]:leading-5',
-        props.wide && 'sm:col-span-2',
+        props.wide
+          ? 'in-data-[slot=log-filter-row]:flex-[2_1_19.5rem] @max-3xl/toolbar:in-data-[slot=log-filter-row]:basis-full'
+          : 'in-data-[slot=log-filter-row]:flex-[1_1_7rem]',
         props.className
       )}
     >
@@ -191,7 +193,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 {t('Search')}
               </Button>
               {props.actionEnd}
-              <DataTableViewOptions table={props.table} />
+              <DataTableViewOptions table={props.table} mobileList />
             </>
           }
         >
@@ -252,6 +254,30 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
     )
   }
 
+  const actions = (
+    <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
+      {props.actionStart}
+      <Button
+        type='button'
+        variant='outline'
+        onClick={props.onReset}
+        disabled={!props.hasActiveFilters}
+      >
+        {t('Reset')}
+      </Button>
+      <Button
+        type='button'
+        onClick={props.onSearch}
+        disabled={props.searchLoading}
+      >
+        {props.searchLoading && <CircleNotchIcon className='animate-spin' />}
+        {t('Search')}
+      </Button>
+      {props.actionEnd}
+      <DataTableViewOptions table={props.table} />
+    </div>
+  )
+
   return (
     <div
       data-slot='data-table-toolbar'
@@ -260,49 +286,25 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
         props.className
       )}
     >
-      <div className='flex flex-wrap items-start gap-2'>
-        <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
-          {props.primaryFilters}
-        </div>
-        {advancedToggle && (
-          <div className='flex shrink-0 items-center justify-end'>
-            {advancedToggle}
+      <div
+        data-slot='log-filter-row'
+        className='flex flex-wrap items-center gap-2'
+      >
+        {props.primaryFilters}
+        {advancedToggle}
+        {advancedOpen && props.advancedFilters && (
+          <div className='grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2'>
+            {props.advancedFilters}
           </div>
         )}
+        {!props.stats && actions}
       </div>
-
-      {advancedOpen && props.advancedFilters && (
-        <div className='mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
-          {props.advancedFilters}
+      {props.stats && (
+        <div className='mt-2 flex flex-wrap items-center gap-2 border-t pt-2'>
+          {props.stats}
+          {actions}
         </div>
       )}
-
-      <div className='mt-2.5 flex flex-wrap items-center gap-2 border-t pt-2.5'>
-        {props.stats}
-        <div className='ms-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
-          {props.actionStart}
-          <Button
-            type='button'
-            variant='outline'
-            onClick={props.onReset}
-            disabled={!props.hasActiveFilters}
-          >
-            {t('Reset')}
-          </Button>
-          <Button
-            type='button'
-            onClick={props.onSearch}
-            disabled={props.searchLoading}
-          >
-            {props.searchLoading && (
-              <CircleNotchIcon className='animate-spin' />
-            )}
-            {t('Search')}
-          </Button>
-          {props.actionEnd}
-          <DataTableViewOptions table={props.table} />
-        </div>
-      </div>
     </div>
   )
 }

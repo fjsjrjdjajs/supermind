@@ -115,7 +115,6 @@ function Unavailable() {
  * against the same length of time before.
  */
 export function OverviewKpis(props: {
-  firstUse: boolean
   period: OverviewPeriod
   window: OverviewWindow
   usage: UseQueryResult<QuotaDataItem[]>
@@ -234,9 +233,7 @@ export function OverviewKpis(props: {
           <Link
             to='/wallet'
             className={cn(
-              buttonVariants({
-                variant: props.firstUse ? 'outline' : 'default',
-              }),
+              buttonVariants(),
               'gap-1 px-2 has-data-[icon=inline-start]:pl-2'
             )}
           >
@@ -245,52 +242,39 @@ export function OverviewKpis(props: {
           </Link>
         )}
       </div>
-      {props.firstUse ? (
-        <div className='bg-card flex min-w-0 flex-col justify-center gap-2 rounded-lg border p-5 @min-[60rem]/overview:col-span-2'>
-          <h2 className='text-title font-medium'>
-            {t('Spend, requests and tokens')}
-          </h2>
-          <p className='text-muted-foreground text-ui'>
-            {props.statsOff
-              ? t('Usage statistics are off')
-              : t('Statistics will appear after your first request.')}
-          </p>
-        </div>
-      ) : (
-        <dl
-          aria-busy={usageLoading}
-          className='bg-card grid min-w-0 grid-cols-3 divide-x rounded-lg border py-4 @max-sm/overview:text-center @min-[60rem]/overview:col-span-2 @max-sm/overview:[&_dt]:justify-center @max-sm/overview:[&_svg]:hidden [&>div]:px-1.5 @sm/overview:[&>div]:px-4 @min-[60rem]/overview:[&>div]:px-6'
-        >
-          <Kpi
-            icon={<CoinsIcon />}
-            label={t('Spend')}
-            value={usageValue(current?.quota, formatQuota)}
-            detail={changeDetail((totals) => totals.quota)}
-            valueLoading={usageLoading}
-            detailLoading={changeLoading}
-          />
-          <Kpi
-            icon={<ChartBarIcon />}
-            label={t('Requests')}
-            value={usageValue(current?.count, (count) =>
-              formatNumber(count, locale)
-            )}
-            detail={changeDetail((totals) => totals.count)}
-            valueLoading={usageLoading}
-            detailLoading={changeLoading}
-          />
-          <Kpi
-            icon={<StackIcon />}
-            label={t('Tokens')}
-            value={usageValue(current?.tokens, (tokens) =>
-              formatCompactNumber(tokens, locale)
-            )}
-            detail={changeDetail((totals) => totals.tokens)}
-            valueLoading={usageLoading}
-            detailLoading={changeLoading}
-          />
-        </dl>
-      )}
+      <dl
+        aria-busy={usageLoading}
+        className='bg-card grid min-w-0 grid-cols-3 divide-x rounded-lg border py-4 @max-sm/overview:text-center @min-[60rem]/overview:col-span-2 @max-sm/overview:[&_dt]:justify-center @max-sm/overview:[&_svg]:hidden [&>div]:px-1.5 @sm/overview:[&>div]:px-4 @min-[60rem]/overview:[&>div]:px-6'
+      >
+        <Kpi
+          icon={<CoinsIcon />}
+          label={t('Spend')}
+          value={usageValue(current?.quota, formatQuota)}
+          detail={changeDetail((totals) => totals.quota)}
+          valueLoading={usageLoading}
+          detailLoading={changeLoading}
+        />
+        <Kpi
+          icon={<ChartBarIcon />}
+          label={t('Requests')}
+          value={usageValue(current?.count, (count) =>
+            formatNumber(count, locale)
+          )}
+          detail={changeDetail((totals) => totals.count)}
+          valueLoading={usageLoading}
+          detailLoading={changeLoading}
+        />
+        <Kpi
+          icon={<StackIcon />}
+          label={t('Tokens')}
+          value={usageValue(current?.tokens, (tokens) =>
+            formatCompactNumber(tokens, locale)
+          )}
+          detail={changeDetail((totals) => totals.tokens)}
+          valueLoading={usageLoading}
+          detailLoading={changeLoading}
+        />
+      </dl>
     </section>
   )
 }

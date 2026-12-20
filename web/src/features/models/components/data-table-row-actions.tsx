@@ -15,7 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { EyeIcon, EyeSlashIcon, TrashIcon } from '@phosphor-icons/react'
+import {
+  EyeIcon,
+  EyeSlashIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  TagIcon,
+  TrashIcon,
+} from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
 import { useState } from 'react'
@@ -62,14 +69,20 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     : t('Show in model square')
 
   return (
-    <div className='-ml-1.5 flex min-w-0 items-center gap-1 [&>button]:min-w-0 [&>button]:shrink'>
+    <div className='flex min-w-0 items-center gap-1 [&>button]:min-w-0 [&>button]:shrink'>
       <Button
         variant='ghost'
         size='sm'
         onClick={handleEdit}
         title={model.id > 0 ? t('Edit') : t('Add metadata')}
+        className='@max-[75rem]/table:size-8 @max-[75rem]/table:px-0'
       >
-        <span className='truncate'>
+        {model.id > 0 ? (
+          <PencilSimpleIcon className='hidden @max-[75rem]/table:block' />
+        ) : (
+          <PlusIcon className='hidden @max-[75rem]/table:block' />
+        )}
+        <span className='truncate @max-[75rem]/table:sr-only'>
           {model.id > 0 ? t('Edit') : t('Add metadata')}
         </span>
       </Button>
@@ -78,12 +91,17 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         <Button
           variant='ghost'
           size='sm'
+          title={t('Pricing')}
+          className='@max-[75rem]/table:size-8 @max-[75rem]/table:px-0'
           onClick={() => {
             setCurrentRow(model)
             setOpen('price-model')
           }}
         >
-          <span className='truncate'>{t('Pricing')}</span>
+          <TagIcon className='hidden @max-[75rem]/table:block' />
+          <span className='truncate @max-[75rem]/table:sr-only'>
+            {t('Pricing')}
+          </span>
         </Button>
       )}
 

@@ -42,6 +42,7 @@ type LegacyComboboxProps = {
   searchPlaceholder?: string
   emptyText?: string
   allowCustomValue?: boolean
+  customValueLabel?: string
   showSelectedIcon?: boolean
   className?: string
   popupClassName?: string
@@ -84,6 +85,7 @@ function Combobox(
         className={props.className}
         popupClassName={props.popupClassName}
         allowCustomValue={props.allowCustomValue}
+        customValueLabel={props.customValueLabel}
         openOnFocus={props.openOnFocus}
       />
     )
