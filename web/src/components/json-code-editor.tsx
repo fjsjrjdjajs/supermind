@@ -278,7 +278,8 @@ export function JsonCodeEditor({
     >
       <div className='bg-muted/30 flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1'>
         <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
-          <output
+          <span
+            aria-live='polite'
             className={cn(
               'flex min-w-0 items-center gap-1 font-medium wrap-anywhere',
               jsonStatus.isValid ? 'text-success' : 'text-destructive'
@@ -296,7 +297,7 @@ export function JsonCodeEditor({
               />
             )}
             {statusMessage}
-          </output>
+          </span>
           <span className='text-subtle-foreground font-mono wrap-anywhere'>
             {cursorText}
           </span>

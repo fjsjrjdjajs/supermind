@@ -104,8 +104,8 @@ describe('JsonCodeEditor component', () => {
     const copy = screen.getByRole('button', { name: 'Copy' })
     expect(format).toBeDisabled()
     expect(copy).toBeEnabled()
-    const status = screen.getByRole('status')
-    expect(status).toHaveTextContent('Invalid JSON')
+    const status = screen.getByText('Invalid JSON')
+    expect(status).toHaveAttribute('aria-live', 'polite')
     expect(format.closest('.flex-wrap')).toContainElement(status)
     expect(status.closest('.flex-wrap')).toContainElement(
       screen.getByText('1:1')
