@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import {
   WarningCircleIcon,
-  BracketsCurlyIcon,
   CheckCircleIcon,
   CodeIcon,
   CopyIcon,
@@ -271,53 +270,65 @@ export function JsonCodeEditor({
   return (
     <div
       className={cn(
-        'border-input bg-background overflow-hidden rounded-lg border transition-[border-color,box-shadow] duration-(--motion-feedback) has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:shadow-[0_0_0_1px_var(--ring)]',
+        '@container/json border-input bg-background overflow-hidden rounded-lg border transition-[border-color,box-shadow] duration-(--motion-feedback) has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:shadow-[0_0_0_1px_var(--ring)]',
         className
       )}
       data-form-root={dataFormRoot}
       {...rootProps}
     >
-      <div className='bg-muted/30 flex h-8 items-center justify-between border-b px-2'>
-        <div className='text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs font-medium'>
-          <BracketsCurlyIcon className='size-3.5' aria-hidden='true' />
-          <span>{t('JSON')}</span>
-          <span className='text-subtle-foreground font-mono'>{cursorText}</span>
-        </div>
-        <div className='flex items-center gap-2'>
-          <span
+      <div className='bg-muted/30 flex min-h-8 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1'>
+        <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+          <output
             className={cn(
-              'flex items-center gap-1 text-xs',
+              'flex min-w-0 items-center gap-1 font-medium wrap-anywhere',
               jsonStatus.isValid ? 'text-success' : 'text-destructive'
             )}
           >
             {jsonStatus.isValid ? (
-              <CheckCircleIcon className='size-3.5' aria-hidden='true' />
+              <CheckCircleIcon
+                className='size-3.5 shrink-0'
+                aria-hidden='true'
+              />
             ) : (
-              <WarningCircleIcon className='size-3.5' aria-hidden='true' />
+              <WarningCircleIcon
+                className='size-3.5 shrink-0'
+                aria-hidden='true'
+              />
             )}
             {statusMessage}
+          </output>
+          <span className='text-subtle-foreground font-mono wrap-anywhere'>
+            {cursorText}
           </span>
+        </div>
+        <div className='ms-auto flex items-center gap-1'>
           <Button
             type='button'
             variant='ghost'
             size='sm'
-            className='h-6 px-2 text-xs'
+            className='size-8 p-0 @min-[29rem]/json:h-6 @min-[29rem]/json:w-auto @min-[29rem]/json:px-2'
+            aria-label={t('Copy')}
+            title={t('Copy')}
             onClick={handleCopy}
             disabled={disabled || !value}
           >
-            <CopyIcon className='mr-1 size-3.5' aria-hidden='true' />
-            {t('Copy')}
+            <CopyIcon className='size-3.5' aria-hidden='true' />
+            <span className='hidden @min-[29rem]/json:inline'>{t('Copy')}</span>
           </Button>
           <Button
             type='button'
             variant='ghost'
             size='sm'
-            className='h-6 px-2 text-xs'
+            className='size-8 p-0 @min-[29rem]/json:h-6 @min-[29rem]/json:w-auto @min-[29rem]/json:px-2'
+            aria-label={t('Format JSON')}
+            title={t('Format JSON')}
             onClick={formatJson}
             disabled={disabled || !jsonStatus.isValid || !value.trim()}
           >
-            <CodeIcon className='mr-1 size-3.5' aria-hidden='true' />
-            {t('Format JSON')}
+            <CodeIcon className='size-3.5' aria-hidden='true' />
+            <span className='hidden @min-[29rem]/json:inline'>
+              {t('Format JSON')}
+            </span>
           </Button>
         </div>
       </div>
