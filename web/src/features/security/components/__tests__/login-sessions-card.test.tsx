@@ -46,15 +46,17 @@ const currentSession: LoginSession = {
   expires_at: 1000,
 }
 
+const bundle = {
+  access_token: 'access-token',
+  token_type: 'Bearer',
+  access_expires_at: Math.floor(Date.now() / 1000) + 600,
+  user: { id: 7, username: 'shared-device-user', role: 1 },
+  session: currentSession,
+}
+
 beforeEach(() => {
   localStorage.clear()
-  useAuthStore.getState().auth.setBundle({
-    access_token: 'access-token',
-    token_type: 'Bearer',
-    access_expires_at: Math.floor(Date.now() / 1000) + 600,
-    user: { id: 7, username: 'shared-device-user', role: 1 },
-    session: currentSession,
-  })
+  useAuthStore.getState().auth.setBundle(bundle)
   saveMessages([
     {
       key: 'private-chat',
@@ -91,5 +93,68 @@ test('signing out this device removes the user’s chat history from it', async 
     expect(navigate).toHaveBeenCalledWith({ to: '/sign-in', replace: true })
   )
   useAuthStore.getState().auth.setUser({ id: 7, username: 'u', role: 1 })
+  expect(loadMessages()).toBeNull()
+})
+
+test('revoking a different session keeps the active login and its chat', async () => {
+  const other = { ...currentSession, sid: 'other', current: false }
+  vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: { success: true, data: [other, currentSession] },
+  })
+  const client = new QueryClient()
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <LoginSessionsCard />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'Revoke' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Revoke' }))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+
+  expect(vi.mocked(api.delete).mock.calls.map(([url]) => url)).toEqual([
+    '/api/user/sessions/other',
+  ])
+  expect(navigate).not.toHaveBeenCalled()
+  expect(useAuthStore.getState().auth.session).toEqual(currentSession)
+  expect(loadMessages()?.[0]?.key).toBe('private-chat')
+})
+
+test('a late device revocation cannot clear another account or its messages', async () => {
+  const client = new QueryClient()
+  const next = {
+    ...bundle,
+    user: { ...bundle.user, id: 8 },
+    session: { ...currentSession, sid: 'next-session' },
+  }
+  const nextChat = [
+    {
+      key: 'new-chat',
+      from: 'user' as const,
+      versions: [{ id: 'new-version', content: 'New local draft' }],
+    },
+  ]
+  const remove = vi.spyOn(api, 'delete').mockImplementationOnce(async () => {
+    useAuthStore.getState().auth.setBundle(next)
+    saveMessages(nextChat)
+    return { data: { success: true } }
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <LoginSessionsCard />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Sign out' }))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+
+  expect(remove).toHaveBeenCalledOnce()
+  expect(useAuthStore.getState().auth.session).toEqual(next.session)
+  expect(navigate).not.toHaveBeenCalled()
+  expect(loadMessages()).toEqual(nextChat)
+  useAuthStore.getState().auth.setUser(bundle.user)
   expect(loadMessages()).toBeNull()
 })

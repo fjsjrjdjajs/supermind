@@ -20,7 +20,7 @@ import { toast } from 'sonner'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { api, type RefreshOutcome } from '@/lib/api'
-import type { AuthBundle } from '@/stores/auth-store'
+import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { executeLogout } from './api'
 import { useOAuthLogin } from './hooks/use-oauth-login'
@@ -134,6 +134,53 @@ const bundle: AuthBundle = {
     expires_at: 1_900_000_000,
   },
 }
+
+test.each(['state', 'logout', 'state failure'])(
+  'a sign-in during Telegram %s cancels the previous flow',
+  async (stage) => {
+    const original = useAuthStore.getState()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const error = vi.spyOn(toast, 'error')
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/api/oauth/state') {
+        if (stage !== 'logout') original.auth.setBundle(bundle)
+        if (stage === 'state failure') {
+          throw new Error('Rejected previous flow')
+        }
+        return {
+          data: {
+            success: true,
+            data: {
+              flow_token: 'stale-start',
+              authorization_url: 'https://oauth.telegram.org/auth?server=pkce',
+            },
+          },
+        }
+      }
+      if (url === '/api/user/auth/logout') {
+        original.auth.setBundle(bundle)
+        return { data: { success: true } }
+      }
+      throw new Error('Unexpected request')
+    })
+    try {
+      const { result } = renderHook(() =>
+        useOAuthLogin(
+          { telegram_oauth: true, telegram_oauth_configured: true },
+          '/profile'
+        )
+      )
+      await act(() => result.current.handleTelegramLogin())
+      expect(useAuthStore.getState().auth.session).toEqual(bundle.session)
+      expect(post).toHaveBeenCalledTimes(stage === 'logout' ? 2 : 1)
+      expect(open).not.toHaveBeenCalled()
+      expect(error).not.toHaveBeenCalled()
+      expect(consumeOAuthLoginRedirect('stale-start')).toBeNull()
+    } finally {
+      useAuthStore.setState(original)
+    }
+  }
+)
 
 function mismatchError() {
   return {

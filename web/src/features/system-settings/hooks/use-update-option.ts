@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
+import { captureRequestSession } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
@@ -49,13 +50,23 @@ function dependentQueries(key: string): readonly (readonly string[])[] {
   return []
 }
 
+type SettingsWrite = {
+  request: UpdateOptionRequest
+  checkSession: () => void
+}
+
 export function useUpdateOption() {
   const queryClient = useQueryClient()
+  const { checkSession: checkFormSession } = captureRequestSession()
 
   const mutation = useMutation({
-    mutationFn: async (request: UpdateOptionRequest) =>
-      requireServerSuccess(await updateSystemOption(request)),
-    onSuccess: async (_, { key, value }) => {
+    mutationFn: async ({ request, checkSession }: SettingsWrite) => {
+      checkSession()
+      const response = await updateSystemOption(request).finally(checkSession)
+      return requireServerSuccess(response)
+    },
+    onSuccess: async (_, { request: { key, value }, checkSession }) => {
+      checkSession()
       // PUT acknowledges the write. Only patch options GET already exposed;
       // write-only credentials must never be added to the shared cache.
       queryClient.setQueryData<SystemOptionsResponse>(
@@ -97,6 +108,15 @@ export function useUpdateOption() {
     },
   })
 
+  async function mutateAsync(request: UpdateOptionRequest) {
+    const result = await mutation.mutateAsync({
+      request,
+      checkSession: checkFormSession,
+    })
+    checkFormSession()
+    return result
+  }
+
   async function saveOptions(
     updates: UpdateOptionRequest[],
     onSaved?: (key: string) => void
@@ -107,11 +127,11 @@ export function useUpdateOption() {
       return
     }
     for (const update of updates) {
-      await mutation.mutateAsync(update)
+      await mutateAsync(update)
       onSaved?.(update.key)
     }
     toast.success(i18next.t('Setting updated successfully'))
   }
 
-  return { ...mutation, saveOptions }
+  return { isPending: mutation.isPending, mutateAsync, saveOptions }
 }

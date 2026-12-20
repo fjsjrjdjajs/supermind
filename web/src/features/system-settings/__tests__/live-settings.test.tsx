@@ -24,12 +24,14 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
+import { CanceledError } from 'axios'
 import type { ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { DashboardSection } from '../content/dashboard-section'
 import { useResetForm } from '../hooks/use-reset-form'
@@ -111,6 +113,73 @@ test('a failed setting save keeps the previous cached value', async () => {
   expect(client.getQueryData(['system-options'])).toMatchObject({
     data: [{ key: 'Notice', value: 'previous' }],
   })
+})
+
+test.each([
+  'queued',
+  'acknowledged',
+  'rejected',
+  'invalidating',
+  'stale handler',
+])('a session change stops a settings save while %s', async (step) => {
+  const original = useAuthStore.getState()
+  original.auth.setUser({ id: 1, username: 'operator', role: 100 })
+  const client = new QueryClient()
+  const nextOptions = {
+    success: true,
+    data: [{ key: 'SystemName', value: 'New session' }],
+  }
+  const switchAccount = () => {
+    original.auth.setUser({ id: 2, username: 'another', role: 1 })
+    client.clear()
+    client.setQueryData(['system-options'], nextOptions)
+  }
+  const notify = vi.spyOn(toast, 'success')
+  const error = vi.spyOn(toast, 'error')
+  const onSaved = vi.fn()
+  const put = vi.spyOn(api, 'put').mockImplementation(async () => {
+    if (step === 'acknowledged' || step === 'rejected') switchAccount()
+    if (step === 'rejected') {
+      throw new Error('Failure from the previous session')
+    }
+    return { data: { success: true } }
+  })
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  if (step === 'invalidating') {
+    invalidate.mockImplementationOnce(async () => switchAccount())
+  }
+  const { result, unmount } = renderHook(useUpdateOption, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  try {
+    const { saveOptions, mutateAsync } = result.current
+    await act(async () => {
+      if (step === 'stale handler') switchAccount()
+      const first = { key: 'SystemName', value: 'Old draft' }
+      const pending =
+        step === 'stale handler'
+          ? mutateAsync(first)
+          : saveOptions(
+              [first, { key: 'Footer', value: 'Footer draft' }],
+              onSaved
+            )
+      if (step === 'queued') switchAccount()
+      await expect(pending).rejects.toBeInstanceOf(CanceledError)
+    })
+    const beforeDispatch = step === 'queued' || step === 'stale handler'
+    expect(put).toHaveBeenCalledTimes(beforeDispatch ? 0 : 1)
+    if (step !== 'invalidating') expect(invalidate).not.toHaveBeenCalled()
+    expect(client.getQueryData(['system-options'])).toEqual(nextOptions)
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
+  } finally {
+    unmount()
+    client.clear()
+    useAuthStore.setState(original)
+  }
 })
 
 test('a server refresh updates clean fields without losing another unsaved edit', () => {

@@ -19,6 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
@@ -72,8 +73,23 @@ function Page(props: { children: ReactNode }) {
 }
 
 async function renderSection(section: ReactNode) {
+  const root = createRootRoute()
+  const current = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => <Page>{section}</Page>,
+  })
+  const sidebar = createRoute({
+    getParentRoute: () => root,
+    path: '/system-settings/site/sidebar-modules',
+    component: () => (
+      <Page>
+        <SidebarModulesSection config={parseSidebarModulesAdmin({})} />
+      </Page>
+    ),
+  })
   const router = createRouter({
-    routeTree: createRootRoute({ component: () => <Page>{section}</Page> }),
+    routeTree: root.addChildren([current, sidebar]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   render(
@@ -138,6 +154,59 @@ test.each([
   }
 )
 
+test.each([false, true])(
+  'leaving an edited notice can be cancelled or confirmed (failed save: %s)',
+  async (failedSave) => {
+    const router = await renderSection(<NoticeSection defaultValue='Hello' />)
+    const input = await screen.findByRole('textbox', {
+      name: 'Announcement content',
+    })
+    fireEvent.change(input, { target: { value: 'Draft' } })
+    if (failedSave) {
+      put.mockResolvedValueOnce({
+        data: { success: false, message: 'Save refused' },
+      })
+      await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+      expect(await screen.findByText('Save refused')).toBeVisible()
+    }
+    router.history.push('/system-settings/site/sidebar-modules')
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Unsaved changes',
+    })
+    if (failedSave) {
+      await userEvent.keyboard('{Escape}')
+    } else {
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'Stay' })
+      )
+    }
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+    ).toBe(false)
+    expect(input).toHaveValue('Draft')
+    expect(router.state.location.pathname).toBe('/')
+    router.history.push('/system-settings/site/sidebar-modules')
+    await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+    const rankings = await screen.findByRole('switch', { name: 'Rankings' })
+    await userEvent.click(rankings)
+    expect(rankings).not.toBeChecked()
+    expect(put).toHaveBeenCalledTimes(failedSave ? 1 : 0)
+  }
+)
+
+function RefreshedNotice() {
+  const [text, setText] = useState('')
+  return (
+    <>
+      <button type='button' onClick={() => setText('posted')}>
+        Refresh notice
+      </button>
+      <NoticeSection defaultValue={text} />
+    </>
+  )
+}
+
 test('a second notice edit can clear the text submitted by the first save', async () => {
   let release!: () => void
   const saving = new Promise<void>((resolve) => (release = resolve))
@@ -145,30 +214,35 @@ test('a second notice edit can clear the text submitted by the first save', asyn
     await saving
     return { data: { success: true } }
   })
-  const client = new QueryClient()
-  const view = (text: string) => (
-    <QueryClientProvider client={client}>
-      <Page>
-        <NoticeSection defaultValue={text} />
-      </Page>
-    </QueryClientProvider>
-  )
-  const { rerender } = render(view(''))
-  const input = screen.getByRole('textbox', { name: 'Announcement content' })
+  const router = await renderSection(<RefreshedNotice />)
+  const input = await screen.findByRole('textbox', {
+    name: 'Announcement content',
+  })
   fireEvent.change(input, { target: { value: 'posted' } })
   await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
   expect(put).toHaveBeenCalledOnce()
   fireEvent.change(input, { target: { value: '' } })
-  rerender(view('posted'))
+  router.history.push('/system-settings/site/sidebar-modules')
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh notice' }))
   release()
   await screen.findByText('Setting updated successfully')
   expect(input).toHaveValue('')
+  router.history.push('/system-settings/site/sidebar-modules')
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
   await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
   expect(put).toHaveBeenCalledTimes(2)
   expect(put).toHaveBeenLastCalledWith('/api/option/', {
     key: 'Notice',
     value: '',
   })
+  await screen.findByRole('button', { name: 'Save notice' })
+  expect(
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  ).toBe(true)
+  router.history.push('/system-settings/site/sidebar-modules')
+  expect(await screen.findByRole('switch', { name: 'Rankings' })).toBeVisible()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
 test.each([true, false])(

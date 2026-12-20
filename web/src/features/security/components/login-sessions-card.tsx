@@ -45,7 +45,7 @@ import {
   revokeLoginSession,
   revokeOtherLoginSessions,
 } from '@/features/profile/api'
-import { clearAuthenticatedClientState } from '@/lib/api'
+import { captureRequestSession, clearAuthenticatedClientState } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import type { LoginSession } from '@/stores/auth-store'
@@ -66,20 +66,25 @@ export function LoginSessionsCard() {
   const sessionsQuery = useQuery(loginSessionsQueryOptions)
 
   const revokeMutation = useMutation({
-    mutationFn: async (sid: string) => {
-      const response = await revokeLoginSession(sid)
+    mutationFn: async ({
+      target,
+      session,
+    }: {
+      target: LoginSession
+      session: ReturnType<typeof captureRequestSession>
+    }) => {
+      session.checkSession()
+      const response = await revokeLoginSession(target.sid, session.signal)
+      if (response.success && target.current) clearPlaygroundData(session)
+      session.checkSession()
       if (!response.success) {
         throw createServerError(response, t('Failed to sign out session'))
       }
-      return sid
     },
-    onSuccess: async (sid) => {
-      const revokedCurrent = sessionsQuery.data?.some(
-        (session) => session.sid === sid && session.current
-      )
+    onSuccess: async (_, { target, session }) => {
+      session.checkSession()
       setRevokeTarget(null)
-      if (revokedCurrent) {
-        clearPlaygroundData()
+      if (target.current) {
         clearAuthenticatedClientState(queryClient)
         void navigate({ to: '/sign-in', replace: true })
         return
@@ -195,7 +200,11 @@ export function LoginSessionsCard() {
         onRevokeTargetChange={setRevokeTarget}
         onConfirmOthersChange={setConfirmOthers}
         onRevoke={() => {
-          if (revokeTarget) revokeMutation.mutate(revokeTarget.sid)
+          if (!revokeTarget) return
+          revokeMutation.mutate({
+            target: revokeTarget,
+            session: captureRequestSession(),
+          })
         }}
         onRevokeOthers={() => revokeOthersMutation.mutate()}
       />

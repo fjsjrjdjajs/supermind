@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { CanceledError } from 'axios'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -261,6 +262,28 @@ describe('notifications a user receives', () => {
       })
       expect(put).not.toHaveBeenCalled()
       expect(onUpdate).not.toHaveBeenCalled()
+    } finally {
+      useAuthStore.setState(original)
+    }
+  })
+
+  it('cancels a save when the same account signs back in during the profile read', async () => {
+    const original = useAuthStore.getState()
+    try {
+      original.auth.setUser(profile)
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: profile },
+      })
+      const put = vi
+        .spyOn(api, 'put')
+        .mockResolvedValue({ data: { success: true } })
+      const pending = updateUserSettings({
+        notification_email: 'draft@example.invalid',
+      })
+      original.auth.reset()
+      original.auth.setUser(profile)
+      await expect(pending).rejects.toBeInstanceOf(CanceledError)
+      expect(put).not.toHaveBeenCalled()
     } finally {
       useAuthStore.setState(original)
     }

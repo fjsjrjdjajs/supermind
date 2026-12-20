@@ -22,17 +22,18 @@ import {
   AxiosHeaders,
   CanceledError,
   type AxiosAdapter,
+  type InternalAxiosRequestConfig,
 } from 'axios'
 import i18next from 'i18next'
 import { createElement, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { register } from '@/features/auth/api'
+import { logout, register } from '@/features/auth/api'
 import { saveModelPricing } from '@/features/model-pricing/api'
 import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
+import { api, applyAuthBundle, getFreshAuthHeaders } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { api } from '@/lib/http-client'
 import { createAppQueryClient } from '@/lib/query-client'
 import { AuthOperationError } from '@/lib/secure-verification'
 import {
@@ -315,61 +316,513 @@ it('handles circular error causes and prioritizes translated stable error codes'
   expect(notify).toHaveBeenCalledTimes(1)
 })
 
+function sessionBundle(
+  id: number,
+  sid: string,
+  access = 'test-access'
+): AuthBundle {
+  return {
+    access_token: access,
+    token_type: 'Bearer',
+    access_expires_at: 2_000_000_000,
+    user: { id, username: `test-user-${id}`, role: 1 },
+    session: {
+      sid,
+      current: true,
+      login_method: 'password',
+      ip: '',
+      user_agent: '',
+      created_at: 1,
+      last_active_at: 1,
+      expires_at: 2_000_000_000,
+    },
+  }
+}
+
+function refreshResponses(
+  ...responses: Array<{
+    status: number
+    data?: AuthBundle
+    code?: string
+    onSend?: () => void
+  }>
+) {
+  const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
+  vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
+    this: XMLHttpRequest
+  ) {
+    const { status, data, code, onSend } = responses.shift() ?? { status: 500 }
+    onSend?.()
+    Object.defineProperties(this, {
+      status: { value: status, configurable: true },
+      statusText: { value: 'Refresh response', configurable: true },
+      responseText: {
+        value: JSON.stringify({ success: status === 200, data, code }),
+        configurable: true,
+      },
+      readyState: { value: 4, configurable: true },
+    })
+    this.onloadend?.(new ProgressEvent('loadend'))
+  })
+  return open
+}
+
+function unauthorized(config: InternalAxiosRequestConfig) {
+  return new AxiosError('HTTP 401', 'ERR_BAD_REQUEST', config, undefined, {
+    data: { message: 'Access token expired' },
+    status: 401,
+    statusText: 'Unauthorized',
+    headers: {},
+    config,
+  })
+}
+
+it.each(['account', 'same user', 'signed out', 'anonymous', 'restored'])(
+  'discards a late 401 after the originating session changed (%s)',
+  async (change) => {
+    window.history.replaceState({}, '', '/sign-in')
+    const original = sessionBundle(1, 'first')
+    const next =
+      change === 'restored'
+        ? original
+        : sessionBundle(change === 'same user' ? 1 : 2, 'next')
+    const auth = useAuthStore.getState().auth
+    if (change !== 'anonymous') auth.setBundle(original)
+    const open = refreshResponses({ status: 200, data: next })
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+    const request = vi.fn<AxiosAdapter>(async (config) => {
+      auth.reset()
+      if (change !== 'signed out') auth.setBundle(next)
+      throw unauthorized(config)
+    })
+    api.defaults.adapter = request
+    const response =
+      change === 'anonymous'
+        ? api.get('/announcements')
+        : api.put('/preferences', { enabled: true })
+    await expect(response).rejects.toBeInstanceOf(CanceledError)
+    expect(request).toHaveBeenCalledOnce()
+    expect(open).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().auth.session).toEqual(
+      change === 'signed out' ? null : next.session
+    )
+  }
+)
+
+it('cancels a write queued before a session switch, before dispatch', async () => {
+  const auth = useAuthStore.getState().auth
+  auth.setBundle(sessionBundle(1, 'first'))
+  const send = vi.fn<AxiosAdapter>(async (config) => ({
+    config,
+    data: { success: true },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+  }))
+  api.defaults.adapter = send
+  const pending = api.post('/preferences', { enabled: true })
+  auth.setBundle(sessionBundle(2, 'next'))
+  await expect(pending).rejects.toBeInstanceOf(CanceledError)
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('keeps the active session when a retried request fails after sign-in', async () => {
+  window.history.replaceState({}, '', '/sign-in')
+  const auth = useAuthStore.getState().auth
+  auth.setBundle(sessionBundle(1, 'first'))
+  const next = sessionBundle(2, 'next')
+  const open = refreshResponses({
+    status: 200,
+    data: sessionBundle(1, 'first', 'fresh'),
+  })
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+  const send = vi.fn<AxiosAdapter>(async (config) => {
+    if (config.authRetry) auth.setBundle(next)
+    throw unauthorized(config)
+  })
+  api.defaults.adapter = send
+  await expect(
+    api.put('/preferences', { enabled: true })
+  ).rejects.toBeInstanceOf(CanceledError)
+  expect(open).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(useAuthStore.getState().auth.session).toEqual(next.session)
+  expect(notify).not.toHaveBeenCalled()
+})
+
+it.each([false, true])(
+  'does not dispatch under a different session recovered by refresh (single use: %s)',
+  async (singleUseAuthorization) => {
+    const auth = useAuthStore.getState().auth
+    auth.setBundle({ ...sessionBundle(1, 'first'), access_expires_at: 1 })
+    const next = sessionBundle(2, 'next')
+    const open = refreshResponses(
+      { status: 409, code: 'AUTH_SESSION_MISMATCH' },
+      { status: 200, data: next }
+    )
+    const send = vi.fn<AxiosAdapter>(async (config) => {
+      if (!config.authRetry && !singleUseAuthorization) {
+        throw unauthorized(config)
+      }
+      return {
+        config,
+        data: { success: true },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      }
+    })
+    api.defaults.adapter = send
+    await expect(
+      api.post('/preferences', { enabled: true }, { singleUseAuthorization })
+    ).rejects.toBeInstanceOf(CanceledError)
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledTimes(singleUseAuthorization ? 0 : 1)
+    expect(useAuthStore.getState().auth.session).toEqual(next.session)
+  }
+)
+
+it('keeps concurrent GETs separate across sign-out and re-entry to an anonymous view', async () => {
+  const auth = useAuthStore.getState().auth
+  const send = vi.fn<AxiosAdapter>(async (config) => ({
+    config,
+    data: { success: true },
+    status: 200,
+    statusText: 'OK',
+    headers: {},
+  }))
+  api.defaults.adapter = send
+  const first = api.get('/public-notice')
+  auth.setBundle(sessionBundle(1, 'first'))
+  auth.reset()
+  const second = api.get('/public-notice')
+  const result = await Promise.allSettled([
+    first,
+    second,
+    api.get('/public-notice'),
+  ])
+  expect(result[0]).toMatchObject({
+    status: 'rejected',
+    reason: expect.any(CanceledError),
+  })
+  expect(result.slice(1).map((r) => r.status)).toEqual([
+    'fulfilled',
+    'fulfilled',
+  ])
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('does not retry a cancelled query in production or show a failure notification', async () => {
+  vi.stubEnv('DEV', false)
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+  const queryFn = vi.fn().mockRejectedValue(new CanceledError())
+  const client = createAppQueryClient()
+  try {
+    await expect(
+      client.fetchQuery({ queryKey: ['cancelled'], queryFn, retryDelay: 0 })
+    ).rejects.toBeInstanceOf(CanceledError)
+    expect(queryFn).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+  } finally {
+    client.clear()
+    vi.unstubAllEnvs()
+  }
+})
+
+it.each([200, 401, 503])(
+  'a request cancelled during refresh has no retry or error toast (refresh HTTP %i)',
+  async (status) => {
+    window.history.replaceState({}, '', '/sign-in')
+    const auth = useAuthStore.getState().auth
+    auth.setBundle(sessionBundle(1, 'first'))
+    const controller = new AbortController()
+    const open = refreshResponses({
+      status,
+      data: sessionBundle(1, 'first', 'fresh'),
+      onSend: () => controller.abort(),
+    })
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+    const send = vi.fn<AxiosAdapter>(async (config) => {
+      throw unauthorized(config)
+    })
+    api.defaults.adapter = send
+    await expect(
+      api.get('/cancelled', { signal: controller.signal })
+    ).rejects.toBeInstanceOf(CanceledError)
+    expect(open).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledOnce()
+    expect(notify).not.toHaveBeenCalled()
+    const current = useAuthStore.getState().auth
+    if (status === 401) expect(current.session).toBeNull()
+    if (status === 200) expect(current.accessToken).toBe('fresh')
+  }
+)
+
+it.each(['mismatch', 'changed', 'restored'])(
+  'never gives a direct fetch credentials from a superseding session (%s)',
+  async (change) => {
+    const auth = useAuthStore.getState().auth
+    const original = sessionBundle(1, 'first')
+    const next = change === 'restored' ? original : sessionBundle(2, 'next')
+    auth.setBundle({ ...original, access_expires_at: 1 })
+    if (change === 'mismatch') {
+      refreshResponses(
+        { status: 409, code: 'AUTH_SESSION_MISMATCH' },
+        { status: 200, data: next }
+      )
+    } else {
+      refreshResponses({
+        status: 503,
+        onSend: () => {
+          auth.reset()
+          auth.setBundle(next)
+        },
+      })
+    }
+
+    await expect(getFreshAuthHeaders()).rejects.toBeInstanceOf(CanceledError)
+    expect(useAuthStore.getState().auth.session).toEqual(next.session)
+  }
+)
+
+it.each([
+  { status: 401, active: true, redirect: true },
+  { status: 401, active: false, redirect: false },
+  { status: 503, active: true, redirect: false },
+])(
+  'returns to sign-in only on confirmed expiry (HTTP $status, signed in $active)',
+  async ({ status, active, redirect }) => {
+    if (active) {
+      useAuthStore
+        .getState()
+        .auth.setBundle({ ...sessionBundle(1, 'first'), access_expires_at: 1 })
+    }
+    const replace = vi.fn()
+    vi.stubGlobal('window', {
+      location: { pathname: '/usage-logs/common', replace },
+    })
+    try {
+      refreshResponses({ status })
+      await expect(getFreshAuthHeaders()).rejects.toThrow(
+        status === 401 ? 'Session expired!' : 'Request failed'
+      )
+      if (redirect) {
+        expect(replace).toHaveBeenCalledExactlyOnceWith('/sign-in')
+      } else {
+        expect(replace).not.toHaveBeenCalled()
+      }
+      expect(useAuthStore.getState().auth.session?.sid).toBe(
+        status === 503 ? 'first' : undefined
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
+it('keeps usable headers for a temporary refresh failure in the same session', async () => {
+  useAuthStore.getState().auth.setBundle({
+    ...sessionBundle(1, 'first'),
+    access_expires_at: Math.floor(Date.now() / 1000) + 45,
+  })
+  const open = refreshResponses({ status: 503 })
+  await expect(getFreshAuthHeaders()).resolves.toMatchObject({
+    Authorization: 'Bearer test-access',
+  })
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it.each(['same owner', 'other owner', 'changed before recovery', 'expired'])(
+  'only continues a logout after a matching session recovery (%s)',
+  async (mode) => {
+    const auth = useAuthStore.getState().auth
+    auth.setBundle(sessionBundle(1, 'first'))
+    const next = sessionBundle(mode === 'same owner' ? 1 : 2, 'next')
+    const open = refreshResponses(
+      { status: 409, code: 'AUTH_SESSION_MISMATCH' },
+      { status: mode === 'expired' ? 401 : 200, data: next }
+    )
+    const request = vi
+      .spyOn(api, 'post')
+      .mockImplementationOnce(async () => {
+        if (mode === 'changed before recovery') auth.setBundle(next)
+        throw Object.assign(new Error('Session mismatch'), {
+          isAxiosError: true,
+          response: { status: 409, data: { code: 'AUTH_SESSION_MISMATCH' } },
+        })
+      })
+      .mockResolvedValue({ data: { success: true } })
+
+    if (mode === 'expired' || mode === 'same owner') {
+      expect((await logout()).success).toBe(true)
+    } else {
+      await expect(logout()).rejects.toBeInstanceOf(CanceledError)
+    }
+    expect(open).toHaveBeenCalledTimes(
+      mode === 'changed before recovery' ? 0 : 2
+    )
+    expect(request).toHaveBeenCalledTimes(mode === 'same owner' ? 2 : 1)
+    if (mode === 'same owner') {
+      expect(request.mock.calls[1][2]?.headers).toMatchObject({
+        'X-Auth-Session': 'next',
+      })
+    }
+    expect(useAuthStore.getState().auth.session).toEqual(
+      mode === 'expired' ? null : next.session
+    )
+  }
+)
+
+it.each(['superseded', 'terminal', 'temporary', 'temporary after mismatch'])(
+  'keeps logout recovery bound to its session (%s)',
+  async (mode) => {
+    const auth = useAuthStore.getState().auth
+    const original = sessionBundle(1, 'first')
+    const next = sessionBundle(2, 'next')
+    auth.setBundle(original)
+    const mismatch = Object.assign(new Error('Session mismatch'), {
+      isAxiosError: true,
+      response: { status: 409, data: { code: 'AUTH_SESSION_MISMATCH' } },
+    })
+    const post = vi.spyOn(api, 'post').mockRejectedValue(mismatch)
+    const replace = vi.fn()
+    vi.stubGlobal('window', {
+      location: { pathname: '/profile', replace },
+    })
+    try {
+      if (mode === 'temporary after mismatch') {
+        refreshResponses(
+          { status: 409, code: 'AUTH_SESSION_MISMATCH' },
+          { status: 503 }
+        )
+      } else {
+        refreshResponses({
+          status: mode === 'terminal' ? 400 : 503,
+          onSend: () => {
+            if (mode === 'superseded') applyAuthBundle(next, false)
+          },
+        })
+      }
+      if (mode === 'temporary') {
+        await expect(logout()).rejects.toBe(mismatch)
+        expect(useAuthStore.getState().auth.session).toEqual(original.session)
+        expect(replace).not.toHaveBeenCalled()
+      } else {
+        await expect(logout()).rejects.toBeInstanceOf(CanceledError)
+        if (mode === 'superseded') {
+          expect(useAuthStore.getState().auth.session).toEqual(next.session)
+          expect(replace).not.toHaveBeenCalled()
+        } else {
+          expect(useAuthStore.getState().auth.session).toBeNull()
+          expect(replace).toHaveBeenCalledExactlyOnceWith('/sign-in')
+        }
+      }
+      expect(post).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
+it('reports expiry before a one-time action without spending its authorization', async () => {
+  window.history.replaceState({}, '', '/sign-in')
+  useAuthStore
+    .getState()
+    .auth.setBundle({ ...sessionBundle(1, 'first'), access_expires_at: 1 })
+  const open = refreshResponses({ status: 401 })
+  const send = vi.fn<AxiosAdapter>()
+  api.defaults.adapter = send
+  const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+  await api
+    .post('/operation', {}, { singleUseAuthorization: true })
+    .catch(handleServerError)
+  expect(open).toHaveBeenCalledOnce()
+  expect(send).not.toHaveBeenCalled()
+  expect(useAuthStore.getState().auth.session).toBeNull()
+  expect(notify.mock.calls.map(([message]) => message)).toEqual([
+    'Session expired!',
+  ])
+})
+
+it('shares a successful refresh across concurrent requests in the same session', async () => {
+  const auth = useAuthStore.getState().auth
+  auth.setBundle(sessionBundle(1, 'first'))
+  const open = refreshResponses({
+    status: 200,
+    data: sessionBundle(1, 'first', 'fresh'),
+  })
+  const sent: string[] = []
+  api.defaults.adapter = async (config) => {
+    if (!config.authRetry) throw unauthorized(config)
+    expect(config.headers.get('Authorization')).toBe('Bearer fresh')
+    sent.push(config.url ?? '')
+    return {
+      config,
+      data: { success: true },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+    }
+  }
+  await Promise.all([api.get('/first'), api.put('/second', { enabled: true })])
+  expect(open).toHaveBeenCalledOnce()
+  expect(sent.sort()).toEqual(['/first', '/second'])
+})
+
+it.each([false, true])(
+  'ends the original session after a second 401 (request aborted on sign-out: %s)',
+  async (abortOnSignOut) => {
+    window.history.replaceState({}, '', '/sign-in')
+    const auth = useAuthStore.getState().auth
+    auth.setBundle(sessionBundle(1, 'first'))
+    const open = refreshResponses({
+      status: 200,
+      data: sessionBundle(1, 'first', 'fresh'),
+    })
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
+    const send = vi.fn<AxiosAdapter>(async (config) => {
+      throw unauthorized(config)
+    })
+    api.defaults.adapter = send
+    const controller = new AbortController()
+    const unsubscribe = useAuthStore.subscribe(({ auth }) => {
+      if (abortOnSignOut && !auth.session) controller.abort()
+    })
+    try {
+      const request = api.get('/protected', { signal: controller.signal })
+      await expect(request).rejects.toBeInstanceOf(
+        abortOnSignOut ? CanceledError : AxiosError
+      )
+      await request.catch(handleServerError)
+    } finally {
+      unsubscribe()
+    }
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(open).toHaveBeenCalledOnce()
+    expect(useAuthStore.getState().auth.session).toBeNull()
+    expect(notify.mock.calls.map(([message]) => message)).toEqual(
+      abortOnSignOut ? [] : ['Session expired!']
+    )
+  }
+)
+
 it.each([200, 401])(
   'refreshes a 401 through the real auth client and only reports a terminal failure (refresh HTTP %i)',
   async (refreshStatus) => {
     window.history.replaceState({}, '', '/sign-in')
-    const original: AuthBundle = {
-      access_token: 'expired-access',
-      token_type: 'Bearer',
+    const original = {
+      ...sessionBundle(1, 'test-session', 'expired-access'),
       access_expires_at: 1,
-      user: { id: 1, username: 'test-user', role: 1 },
-      session: {
-        sid: 'test-session',
-        current: true,
-        login_method: 'password',
-        ip: '',
-        user_agent: '',
-        created_at: 1,
-        last_active_at: 1,
-        expires_at: 2_000_000_000,
-      },
     }
     useAuthStore.getState().auth.setBundle(original)
-    const fresh = {
-      ...original,
-      access_token: 'fresh-access',
-      access_expires_at: 2_000_000_000,
-    }
-    const open = vi.spyOn(XMLHttpRequest.prototype, 'open')
-    vi.spyOn(XMLHttpRequest.prototype, 'send').mockImplementation(function (
-      this: XMLHttpRequest
-    ) {
-      Object.defineProperties(this, {
-        status: { value: refreshStatus, configurable: true },
-        statusText: { value: 'Refresh response', configurable: true },
-        responseText: {
-          value: JSON.stringify({
-            success: refreshStatus === 200,
-            data: fresh,
-          }),
-          configurable: true,
-        },
-        readyState: { value: 4, configurable: true },
-      })
-      this.onloadend?.(new ProgressEvent('loadend'))
-    })
+    const fresh = sessionBundle(1, 'test-session', 'fresh-access')
+    const open = refreshResponses({ status: refreshStatus, data: fresh })
     let requests = 0
     api.defaults.adapter = async (config) => {
       requests++
       if (!config.authRetry) {
-        throw new AxiosError('HTTP 401', 'ERR_BAD_REQUEST', config, undefined, {
-          data: { message: 'Access token expired' },
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: {},
-          config,
-        })
+        throw unauthorized(config)
       }
       expect(config.headers.get('Authorization')).toBe('Bearer fresh-access')
       return {

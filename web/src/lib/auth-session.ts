@@ -466,34 +466,3 @@ export function getCommonHeaders(): Record<string, string> {
   }
   return headers
 }
-
-export async function getFreshAuthHeaders(): Promise<Record<string, string>> {
-  const auth = useAuthStore.getState().auth
-  const refreshBefore = Math.floor(Date.now() / 1000) + 60
-  if (
-    auth.accessToken &&
-    auth.accessExpiresAt &&
-    auth.accessExpiresAt > refreshBefore
-  ) {
-    return getCommonHeaders()
-  }
-
-  const outcome = await refreshAuthentication()
-  if (outcome.kind === 'authenticated') {
-    return getCommonHeaders()
-  }
-
-  const current = useAuthStore.getState().auth
-  if (
-    current.accessToken &&
-    current.accessExpiresAt &&
-    current.accessExpiresAt > Math.floor(Date.now() / 1000)
-  ) {
-    return getCommonHeaders()
-  }
-
-  if (outcome.kind === 'transient_error') {
-    throw new Error(t('Request failed'), { cause: outcome.error })
-  }
-  throw new Error(t('Session expired!'))
-}

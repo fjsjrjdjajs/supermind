@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/form'
 import { Textarea } from '@/components/ui/textarea'
 
+import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsForm } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -48,7 +49,7 @@ type NoticeSectionProps = {
 export function NoticeSection({ defaultValue }: NoticeSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const { form, handleSubmit, isSubmitting } =
+  const { form, handleSubmit, isDirty, isSubmitting } =
     useSettingsForm<NoticeFormValues>({
       resolver: zodResolver(noticeSchema),
       defaultValues: { Notice: defaultValue ?? '' },
@@ -60,6 +61,7 @@ export function NoticeSection({ defaultValue }: NoticeSectionProps) {
 
   return (
     <SettingsSection title={t('System Notice')}>
+      <FormNavigationGuard when={isDirty || isSubmitting} />
       <Form {...form}>
         <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
