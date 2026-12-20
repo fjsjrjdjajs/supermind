@@ -131,6 +131,7 @@ export type DataTableToolbarProps<TData> = {
    * Hide the View Options (column visibility) dropdown.
    */
   hideViewOptions?: boolean
+  mobileList?: boolean
   /**
    * Optional view-mode toggle (e.g. table vs. card) rendered in the right
    * action cluster, before the View Options dropdown. Typically a
@@ -257,7 +258,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   }
 
   const searchInput = (
-    <InputGroup className='w-full @lg/toolbar:w-56 @2xl/toolbar:w-72'>
+    <InputGroup className='w-full @lg/toolbar:max-w-88 @lg/toolbar:flex-[1_1_17rem]'>
       <InputGroupAddon aria-hidden='true'>
         <MagnifyingGlassIcon />
       </InputGroupAddon>
@@ -327,7 +328,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   ) : null
 
   const viewOptionsNode = !props.hideViewOptions ? (
-    <DataTableViewOptions table={props.table} />
+    <DataTableViewOptions table={props.table} mobileList={props.mobileList} />
   ) : null
 
   const viewToggleNode = props.viewToggle ?? null
@@ -427,14 +428,16 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       data-slot='data-table-toolbar'
       className={cn(
         filterPanelClass,
-        'flex flex-wrap items-center gap-2',
+        'flex flex-wrap items-end gap-2',
         props.className
       )}
     >
-      {props.customSearch !== undefined ? props.customSearch : searchInput}
-      {props.additionalSearch}
-      {filterChips}
-      {expanded && hasExpandable && props.expandable}
+      <div className='flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-2'>
+        {props.customSearch !== undefined ? props.customSearch : searchInput}
+        {props.additionalSearch}
+        {filterChips}
+        {expanded && hasExpandable && props.expandable}
+      </div>
 
       <div className={actionGroupClass}>
         {props.preActions}

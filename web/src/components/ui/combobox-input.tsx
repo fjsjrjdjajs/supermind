@@ -34,6 +34,7 @@ export type ComboboxInputOption = {
 interface ComboboxInputProps {
   options: readonly ComboboxInputOption[]
   value?: string
+  customValueLabel?: string
   onValueChange: (value: string) => void
   placeholder?: string
   emptyText?: string
@@ -52,6 +53,7 @@ interface ComboboxInputProps {
 export function ComboboxInput({
   options,
   value = '',
+  customValueLabel,
   onValueChange,
   placeholder = 'Select or type...',
   emptyText = 'No option found.',
@@ -69,8 +71,7 @@ export function ComboboxInput({
   const { t } = useTranslation()
   const listId = React.useId()
   const [open, setOpen] = React.useState(false)
-  const [searchValue, setSearchValue] = React.useState('')
-  const [searchChanged, setSearchChanged] = React.useState(false)
+  const [searchValue, setSearchValue] = React.useState<string | null>(null)
   const [highlightedIndex, setHighlightedIndex] = React.useState(-1)
   const containerRef = React.useRef<HTMLDivElement>(null)
   const inputRef = React.useRef<HTMLInputElement>(null)
@@ -90,22 +91,31 @@ export function ComboboxInput({
     () => options.find((option) => option.value === value),
     [options, value]
   )
-  const displayValue = open ? searchValue : (selectedOption?.label ?? value)
+  const selectedLabel = selectedOption?.label ?? customValueLabel ?? value
+  const displayValue = open
+    ? (searchValue ?? (allowCustomValue ? selectedLabel : ''))
+    : selectedLabel
+  const customValue = searchValue?.trim() ?? value
 
   const filteredOptions = React.useMemo(() => {
-    if (!searchChanged || !searchValue.trim()) return options
+    if (!searchValue?.trim()) return options
     const search = searchValue.toLowerCase().trim()
     return options.filter(
       (option) =>
         option.label.toLowerCase().includes(search) ||
         option.value.toLowerCase().includes(search)
     )
-  }, [options, searchValue, searchChanged])
+  }, [options, searchValue])
 
-  // Reset highlight when filtered options change
   React.useEffect(() => {
     setHighlightedIndex(-1)
   }, [filteredOptions])
+
+  const closeDropdown = React.useCallback(() => {
+    setOpen(false)
+    setSearchValue(null)
+    setHighlightedIndex(-1)
+  }, [])
 
   // Handle click outside to close
   React.useEffect(() => {
@@ -118,14 +128,13 @@ export function ComboboxInput({
         !containerRef.current.contains(target) &&
         !dropdownRef.current?.contains(target)
       ) {
-        setOpen(false)
-        setSearchValue('')
+        closeDropdown()
       }
     }
 
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [open])
+  }, [open, closeDropdown])
 
   // Position the portaled dropdown under the input and follow scroll/resize.
   React.useEffect(() => {
@@ -157,16 +166,13 @@ export function ComboboxInput({
 
   const handleSelect = (selectedValue: string) => {
     onValueChange(selectedValue)
-    setOpen(false)
-    setSearchValue('')
+    closeDropdown()
     inputRef.current?.focus()
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
-      setSearchValue(allowCustomValue ? value : '')
-      setSearchChanged(false)
       setOpen(true)
       return
     }
@@ -190,21 +196,19 @@ export function ComboboxInput({
         if (highlightedIndex >= 0 && filteredOptions[highlightedIndex]) {
           e.preventDefault()
           handleSelect(filteredOptions[highlightedIndex].value)
-        } else if (allowCustomValue && searchValue.trim()) {
+        } else if (allowCustomValue && customValue) {
           e.preventDefault()
-          handleSelect(searchValue.trim())
+          handleSelect(customValue)
         } else {
           if (!onKeyDown) e.preventDefault()
           // No highlighted option, just close the dropdown and keep current value
-          setOpen(false)
-          setSearchValue('')
+          closeDropdown()
         }
         break
       case 'Escape':
         e.preventDefault()
         e.stopPropagation()
-        setOpen(false)
-        setSearchValue('')
+        closeDropdown()
         break
     }
   }
@@ -219,7 +223,7 @@ export function ComboboxInput({
   const showDropdown =
     open &&
     !disabled &&
-    (filteredOptions.length > 0 || (allowCustomValue && searchValue.trim()))
+    (filteredOptions.length > 0 || (allowCustomValue && customValue))
 
   return (
     <div ref={containerRef} className='relative'>
@@ -249,7 +253,6 @@ export function ComboboxInput({
         onChange={(e) => {
           const nextValue = e.target.value
           setSearchValue(nextValue)
-          setSearchChanged(true)
           if (allowCustomValue) {
             onValueChange(nextValue)
           }
@@ -258,24 +261,23 @@ export function ComboboxInput({
         onPointerDown={() => {
           pointerFocusRef.current = true
           if (document.activeElement === inputRef.current && !open) {
-            setSearchValue(allowCustomValue ? value : '')
-            setSearchChanged(false)
             setOpen(true)
           }
         }}
         onFocus={() => {
-          setSearchValue(allowCustomValue ? value : '')
-          setSearchChanged(false)
           if (openOnFocus || pointerFocusRef.current) {
             setOpen(true)
           }
           pointerFocusRef.current = false
         }}
-        onBlur={() => {
-          setOpen(false)
-          setSearchValue('')
-        }}
+        onBlur={closeDropdown}
         onKeyDown={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.nativeEvent.keyCode === 229
+          ) {
+            return
+          }
           handleKeyDown(event)
           if (!event.defaultPrevented) onKeyDown?.(event)
         }}
@@ -341,10 +343,10 @@ export function ComboboxInput({
             ) : (
               <div className='px-2 py-6 text-center text-sm'>
                 {t(emptyText)}
-                {allowCustomValue && searchValue.trim() && (
+                {allowCustomValue && customValue && (
                   <div className='text-muted-foreground mt-1 text-xs'>
                     {t('Press Enter to use "{{value}}"', {
-                      value: searchValue.trim(),
+                      value: displayValue.trim(),
                     })}
                   </div>
                 )}

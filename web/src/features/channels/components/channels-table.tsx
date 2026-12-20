@@ -559,7 +559,7 @@ export function ChannelsTable() {
               resetModelFilterInput()
             },
             additionalSearch: (
-              <InputGroup className='w-full sm:w-[150px] lg:w-[180px]'>
+              <InputGroup className='w-full @lg/toolbar:w-48'>
                 <InputGroupAddon aria-hidden='true'>
                   <MagnifyingGlassIcon />
                 </InputGroupAddon>

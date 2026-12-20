@@ -47,7 +47,6 @@ import { cn } from '@/lib/utils'
 
 /** The latest requests the signed-in user made, with a way to the full log. */
 export function RecentRequestsPanel(props: {
-  className?: string
   query: UseQueryResult<UsageLog[]>
   showLogsLink: boolean
 }) {
@@ -153,10 +152,7 @@ export function RecentRequestsPanel(props: {
   return (
     <section
       aria-labelledby={headingId}
-      className={cn(
-        'bg-card @container/recent flex min-w-0 flex-col overflow-hidden rounded-lg border px-4 pb-1 sm:px-5',
-        props.className
-      )}
+      className='bg-card @container/recent flex min-w-0 flex-col overflow-hidden rounded-lg border px-4 pb-1 sm:px-5'
     >
       <header className='flex min-h-12 flex-wrap items-center justify-between gap-x-2 py-2.5'>
         <h2 id={headingId} className='text-title font-medium'>

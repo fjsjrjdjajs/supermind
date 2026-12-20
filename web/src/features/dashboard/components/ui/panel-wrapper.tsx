@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { ScrollArea } from '@/components/ui/scroll-area'
 import { cn } from '@/lib/utils'
 
 interface PanelWrapperProps {
@@ -30,9 +31,7 @@ interface PanelWrapperProps {
   empty?: boolean
   error?: boolean
   emptyMessage?: string
-  height?: string
   className?: string
-  contentClassName?: string
   headerActions?: ReactNode
   children?: ReactNode
 }
@@ -74,9 +73,9 @@ export function PanelWrapper(props: PanelWrapperProps) {
   )
 
   let body = (
-    <div className={cn('p-4 sm:p-5', props.contentClassName)}>
+    <ScrollArea className='[&_[data-slot=scroll-area-viewport]]:max-h-80'>
       {props.children}
-    </div>
+    </ScrollArea>
   )
   if (props.loading) {
     body = (

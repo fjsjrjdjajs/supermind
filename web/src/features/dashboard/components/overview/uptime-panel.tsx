@@ -21,7 +21,6 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { uptimeQueryOptions } from '@/features/dashboard/lib/overview-queries'
 import type { UptimeMonitor } from '@/features/dashboard/types'
 import { cn } from '@/lib/utils'
@@ -72,8 +71,6 @@ export function UptimePanel() {
       error={query.isError}
       empty={!groups.length}
       emptyMessage={t('No uptime monitoring configured')}
-      height='h-80'
-      contentClassName='p-0'
       headerActions={
         <Button
           variant='ghost'
@@ -90,55 +87,53 @@ export function UptimePanel() {
         </Button>
       }
     >
-      <ScrollArea className='h-80'>
-        <div>
-          {groups.map((group, groupIdx) => (
-            <div key={group.categoryName}>
-              <div className='bg-muted/30 border-b px-3 py-2 sm:px-5'>
-                <div className='flex items-center gap-2'>
-                  <h3 className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
-                    {group.categoryName}
-                  </h3>
-                  <span className='text-subtle-foreground font-mono text-xs tabular-nums'>
-                    {group.monitors?.length || 0}
+      <div>
+        {groups.map((group, groupIdx) => (
+          <div key={group.categoryName}>
+            <div className='bg-muted/30 border-b px-3 py-2 sm:px-5'>
+              <div className='flex items-center gap-2'>
+                <h3 className='text-muted-foreground min-w-0 text-xs font-semibold tracking-wider wrap-anywhere uppercase'>
+                  {group.categoryName}
+                </h3>
+                <span className='text-subtle-foreground shrink-0 font-mono text-xs tabular-nums'>
+                  {group.monitors?.length || 0}
+                </span>
+              </div>
+            </div>
+
+            {group.monitors?.map(
+              (monitor: UptimeMonitor, monitorIdx: number) => (
+                <div
+                  key={monitor.name}
+                  className={cn(
+                    'flex items-center justify-between gap-3 px-3 py-2.5 sm:px-5',
+                    monitorIdx < (group.monitors?.length || 0) - 1 &&
+                      'border-b',
+                    groupIdx < groups.length - 1 &&
+                      monitorIdx === (group.monitors?.length || 0) - 1 &&
+                      'border-b'
+                  )}
+                >
+                  <div className='min-w-0 space-y-1'>
+                    <div className='text-sm font-medium wrap-anywhere'>
+                      {monitor.name}
+                    </div>
+                    <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs'>
+                      <MonitorState status={monitor.status} />
+                      {monitor.group && (
+                        <span className='wrap-anywhere'>{monitor.group}</span>
+                      )}
+                    </div>
+                  </div>
+                  <span className='text-foreground shrink-0 font-mono text-sm font-semibold tabular-nums'>
+                    {((monitor.uptime ?? 0) * 100).toFixed(2)}%
                   </span>
                 </div>
-              </div>
-
-              {group.monitors?.map(
-                (monitor: UptimeMonitor, monitorIdx: number) => (
-                  <div
-                    key={monitor.name}
-                    className={cn(
-                      'flex items-center justify-between gap-3 px-3 py-2.5 sm:px-5',
-                      monitorIdx < (group.monitors?.length || 0) - 1 &&
-                        'border-b',
-                      groupIdx < groups.length - 1 &&
-                        monitorIdx === (group.monitors?.length || 0) - 1 &&
-                        'border-b'
-                    )}
-                  >
-                    <div className='min-w-0 space-y-1'>
-                      <div className='text-sm font-medium wrap-anywhere'>
-                        {monitor.name}
-                      </div>
-                      <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 text-xs'>
-                        <MonitorState status={monitor.status} />
-                        {monitor.group && (
-                          <span className='wrap-anywhere'>{monitor.group}</span>
-                        )}
-                      </div>
-                    </div>
-                    <span className='text-foreground shrink-0 font-mono text-sm font-semibold tabular-nums'>
-                      {((monitor.uptime ?? 0) * 100).toFixed(2)}%
-                    </span>
-                  </div>
-                )
-              )}
-            </div>
-          ))}
-        </div>
-      </ScrollArea>
+              )
+            )}
+          </div>
+        ))}
+      </div>
     </PanelWrapper>
   )
 }

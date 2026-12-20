@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { Table as TanstackTable } from '@tanstack/react-table'
+import { useContext } from 'react'
 
 import { isContentSizedColumn } from './content-sized-columns'
+import { DetailColumnsContext } from './detail-columns'
 
 export function DataTableColgroup<TData>({
   table,
@@ -25,10 +27,13 @@ export function DataTableColgroup<TData>({
   table: TanstackTable<TData>
 }) {
   const columns = table.getVisibleLeafColumns()
+  const details = useContext(DetailColumnsContext)
 
   return (
     <colgroup>
+      {details.size > 0 && <col className='w-9' />}
       {columns.map((column) => {
+        if (details.has(column.id)) return null
         const width = getColumnWidth(table, column.id, column.getSize())
 
         return <col key={column.id} style={{ width }} />

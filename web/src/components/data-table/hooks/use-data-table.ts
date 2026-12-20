@@ -374,7 +374,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       : undefined)
   const resolvedEnableSorting =
     options.enableSorting ??
-    (!manualPagination ||
+    (withSortedRowModel ||
       Boolean(options.sorting) ||
       Boolean(options.onSortingChange))
 

@@ -30,25 +30,28 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 
+import { DetailColumnsContext } from '../core/detail-columns'
+
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
+  mobileList?: boolean
 }
 
 export function DataTableViewOptions<TData>({
   table,
+  mobileList,
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
 
-  const hideableColumns = React.useMemo(
-    () =>
-      table
-        .getAllColumns()
-        .filter(
-          (column) =>
-            typeof column.accessorFn !== 'undefined' && column.getCanHide()
-        ),
-    [table]
-  )
+  const details = React.useContext(DetailColumnsContext)
+  const hideableColumns = table
+    .getAllColumns()
+    .filter(
+      (column) =>
+        typeof column.accessorFn !== 'undefined' &&
+        column.getCanHide() &&
+        !(mobileList && column.columnDef.meta?.mobileHidden)
+    )
 
   return (
     <DropdownMenu modal={false}>
@@ -56,27 +59,40 @@ export function DataTableViewOptions<TData>({
         render={
           <Button
             variant='outline'
-            className='shrink-0 @max-sm/toolbar:w-9 @max-sm/toolbar:px-0'
+            className='shrink-0 @max-5xl/toolbar:w-9 @max-5xl/toolbar:px-0'
             aria-label={t('Columns')}
+            title={t('Columns')}
           />
         }
       >
-        <ColumnsIcon className='hidden @max-sm/toolbar:block' />
-        <span className='@max-sm/toolbar:hidden'>{t('Columns')}</span>
+        <ColumnsIcon className='hidden @max-5xl/toolbar:block' />
+        <span className='@max-5xl/toolbar:hidden'>{t('Columns')}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' className='w-auto min-w-40'>
         <DropdownMenuGroup>
           <DropdownMenuLabel>{t('Toggle columns')}</DropdownMenuLabel>
           {hideableColumns.map((column) => {
+            const location = details.has(column.id)
+              ? t('In row details')
+              : undefined
             return (
               <DropdownMenuCheckboxItem
                 key={column.id}
+                aria-description={location}
                 checked={column.getIsVisible()}
                 onCheckedChange={(value) => column.toggleVisibility(!!value)}
               >
                 {typeof column.columnDef.header === 'string'
                   ? column.columnDef.header
                   : (column.columnDef.meta?.label ?? column.id)}
+                {location && (
+                  <span
+                    aria-hidden='true'
+                    className='text-muted-foreground ms-auto text-xs'
+                  >
+                    {location}
+                  </span>
+                )}
               </DropdownMenuCheckboxItem>
             )
           })}

@@ -20,10 +20,17 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
-import { DataTableView, DISABLED_ROW_DESKTOP } from '@/components/data-table'
+import {
+  DataTablePage,
+  DataTableView,
+  DataTableViewOptions,
+  DISABLED_ROW_DESKTOP,
+  useDataTable,
+} from '@/components/data-table'
 
 type Row = { name: string; note: string }
 
@@ -33,8 +40,19 @@ const NAME_SIZE = 400
 // A declared size, a column without one (TanStack counts 150 px) and the
 // content-sized actions column: the mix every admin table has.
 const columns: ColumnDef<Row>[] = [
-  { accessorKey: 'name', header: 'Name', size: NAME_SIZE },
-  { accessorKey: 'note', header: 'Note' },
+  {
+    accessorKey: 'name',
+    header: 'Name',
+    size: NAME_SIZE,
+    meta: { detailsBelow: 900 },
+  },
+  {
+    accessorKey: 'note',
+    header: 'Note',
+    enableSorting: false,
+    meta: { detailsBelow: 840 },
+    cell: ({ row }) => <button type='button'>{row.original.note}</button>,
+  },
   {
     id: 'actions',
     header: 'Actions',
@@ -47,13 +65,26 @@ function Fixture(props: {
   resizable?: boolean
   empty?: boolean
   disabled?: boolean
+  hideNote?: boolean
+  withPicker?: boolean
 }) {
   const table = useReactTable({
     data: props.empty ? [] : rows,
     columns,
+    state: { columnVisibility: { note: !props.hideNote } },
     getCoreRowModel: getCoreRowModel(),
     enableColumnResizing: props.resizable,
   })
+  if (props.withPicker) {
+    return (
+      <DataTablePage
+        table={table}
+        columns={columns}
+        toolbar={<DataTableViewOptions table={table} />}
+        showPagination={false}
+      />
+    )
+  }
   return (
     <DataTableView
       table={table}
@@ -126,52 +157,121 @@ it('leaves an empty resizable table without a floor', () => {
   expect(screen.getByRole('table').style.minWidth).toBe('')
 })
 
-it('reflows an overflowing table with labeled cells, keeping the same controls on resize', () => {
+function OrderedTable() {
+  const { table } = useDataTable({
+    data: rows,
+    columns,
+    withSortedRowModel: false,
+  })
+  return <DataTableView table={table} />
+}
+
+it('does not offer an inert sort menu when the caller provides already ordered rows', () => {
+  render(<OrderedTable />)
+  expect(nameHeader()).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Name' })).toBeNull()
+})
+
+it('keeps the column width accessible while resizing with the keyboard', async () => {
+  const user = userEvent.setup()
+  render(<Fixture resizable />)
+  const handle = within(nameHeader()).getByRole('separator')
+  handle.focus()
+  await user.keyboard('{ArrowRight}')
+  expect(handle).toHaveFocus()
+  expect(handle).toHaveAttribute('aria-valuenow', String(NAME_SIZE + 10))
+  expect(nameHeader().style.width).toBe(`${NAME_SIZE + 10}px`)
+})
+
+it('keeps one header and exposes secondary fields on demand when the pane narrows', async () => {
+  const user = userEvent.setup()
   let resize = () => {}
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(callback: () => void) {
-        resize = callback
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) {
+        if (target.matches('[data-slot=data-table-page]')) {
+          resize = this.callback
+        }
       }
-      observe() {}
       disconnect() {}
       unobserve() {}
     }
   )
   try {
-    render(<Fixture />)
+    const { rerender } = render(<Fixture withPicker />)
     const table = screen.getByRole('table')
-    const panel = table.parentElement as HTMLElement
-    let width = 480
-    Object.defineProperty(panel, 'clientWidth', { get: () => width })
-    Object.defineProperty(table, 'scrollWidth', {
-      value: 660,
-      configurable: true,
-    })
+    const frame = table.closest('[data-slot=data-table-page]')
+    let width = 720
+    Object.defineProperty(frame, 'clientWidth', { get: () => width })
     const sort = screen.getByRole('button', { name: 'Name' })
     sort.focus()
 
-    resize()
-    expect(table).toHaveAttribute('data-layout', 'stacked')
-    expect(screen.getByText('first').closest('td')).toHaveAttribute(
-      'data-label',
-      'Note'
-    )
-    expect(screen.getByText('edit')).toBeVisible()
-
-    // A height-only notification from reflow must not undo the layout.
-    Object.defineProperty(table, 'scrollWidth', {
-      value: 480,
-      configurable: true,
-    })
-    resize()
-    expect(table).toHaveAttribute('data-layout', 'stacked')
-
-    width = 800
-    resize()
-    expect(table).not.toHaveAttribute('data-layout')
+    act(() => resize())
     expect(sort).toHaveFocus()
+    expect(table).not.toHaveAttribute('data-layout', 'stacked')
+    expect(screen.queryByRole('columnheader', { name: 'Note' })).toBeNull()
+    expect(screen.queryByText('first')).toBeNull()
+    expect(screen.getByText('edit')).toBeVisible()
+    const picker = screen.getByRole('button', { name: 'Columns' })
+    await user.click(picker)
+    const noteItem = await screen.findByRole('menuitemcheckbox', {
+      name: 'Note',
+    })
+    expect(noteItem).toHaveAccessibleDescription(/.+/)
+    expect(
+      screen.getByRole('menuitemcheckbox', { name: 'Name' })
+    ).not.toHaveAccessibleDescription()
+    await user.keyboard('{Escape}')
+    const disclosure = screen.getByRole('button', {
+      expanded: false,
+      name: /row 1/i,
+    })
+    disclosure.focus()
+    await user.keyboard('{Enter}')
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    expect(disclosure).toHaveFocus()
+    const details = screen.getByRole('row', { name: /Note first/ })
+    expect(disclosure).toHaveAttribute('aria-controls', details.id)
+    expect(details).toHaveTextContent('Note')
+    expect(within(details).getByRole('button', { name: 'first' })).toBeVisible()
+    expect(screen.getAllByText('first')).toHaveLength(1)
+    await user.keyboard(' ')
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('first')).toBeNull()
+    await user.click(disclosure)
+    sort.focus()
+    width = 1050
+    act(() => resize())
+    expect(sort).toHaveFocus()
+    expect(screen.getByRole('columnheader', { name: 'Note' })).toBeVisible()
+    expect(screen.getAllByText('first')).toHaveLength(1)
+    expect(disclosure).not.toBeInTheDocument()
+
+    const owner = screen.getByRole('row', { name: /alpha/ })
+    screen.getByRole('button', { name: 'first' }).focus()
+    width = 700
+    act(() => resize())
+    expect(owner).toHaveFocus()
+    expect(screen.getByRole('button', { name: /row 1/i })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    await user.click(screen.getByRole('button', { name: /row 1/i }))
+    screen.getByRole('button', { name: 'first' }).focus()
+    width = 1050
+    act(() => resize())
+    expect(owner).toHaveFocus()
+
+    width = 720
+    act(() => resize())
+    await user.click(screen.getByRole('button', { name: /row 1/i }))
+    rerender(<Fixture withPicker hideNote />)
+    expect(owner).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /row 1/i })).toBeNull()
+    expect(screen.queryByText('first')).toBeNull()
+    expect(screen.queryByText('Note')).toBeNull()
   } finally {
     vi.unstubAllGlobals()
   }

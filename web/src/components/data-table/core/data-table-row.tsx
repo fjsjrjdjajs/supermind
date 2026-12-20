@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { CaretRightIcon } from '@phosphor-icons/react'
 import {
   flexRender,
   type Cell,
@@ -22,10 +23,14 @@ import {
   type Table as TanstackTable,
 } from '@tanstack/react-table'
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { TableCell, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
+import { getCellLabel } from '../layout/card-cell-utils'
+import { DetailColumnsContext } from './detail-columns'
 import { TruncatedCell } from './truncated-cell'
 import type { DataTableColumnClassName } from './types'
 
@@ -46,6 +51,18 @@ type DataTableRowInnerProps<TData> = DataTableRowProps<TData> & {
   visibleColumnIds: string
 }
 
+function retainFocusOnRow(field: HTMLElement | null) {
+  if (!field) return
+  return () => {
+    if (!field.contains(document.activeElement)) return
+    const row = field.closest('tr')
+    const owner = row?.hasAttribute('data-sortable-id')
+      ? row
+      : row?.previousElementSibling
+    if (owner instanceof HTMLElement) owner.focus({ preventScroll: true })
+  }
+}
+
 function DataTableRowInner<TData>({
   row,
   isSelected,
@@ -60,31 +77,92 @@ function DataTableRowInner<TData>({
   void cellRenderColumns
   void visibleColumnIds
 
-  return (
-    <TableRow
-      data-sortable-id={row.id}
-      data-state={isSelected ? 'selected' : undefined}
-      className={className}
-      {...rowProps}
-    >
-      {row.getVisibleCells().map((cell) => {
-        const renderedCell = renderCellContent(cell)
+  const { t } = useTranslation()
+  const details = React.useContext(DetailColumnsContext)
+  const detailId = React.useId()
+  const [open, setOpen] = React.useState(false)
+  if (open && !details.size) setOpen(false)
+  const expanded = details.size > 0 && open
+  const cells = row.getVisibleCells()
 
-        return (
-          <TableCell
-            key={cell.id}
-            data-column-id={cell.column.id}
-            className={cn(
-              'max-w-full min-w-0',
-              renderedCell.isPrimitive && 'overflow-hidden',
-              getColumnClassName?.(cell.column.id, 'cell')
-            )}
-          >
-            {renderedCell.content}
+  return (
+    <>
+      <TableRow
+        data-sortable-id={row.id}
+        tabIndex={-1}
+        data-state={isSelected ? 'selected' : undefined}
+        className={className}
+        {...rowProps}
+      >
+        {details.size > 0 && (
+          <TableCell ref={retainFocusOnRow} className='w-9 px-1'>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon-sm'
+              className='aria-expanded:bg-accent aria-expanded:text-signal'
+              aria-label={t('Details for row {{number}}', {
+                number: row.index + 1,
+              })}
+              aria-expanded={expanded}
+              aria-controls={expanded ? detailId : undefined}
+              onClick={() => setOpen(!expanded)}
+            >
+              <CaretRightIcon
+                className={cn('size-4', expanded && 'rotate-90')}
+              />
+            </Button>
           </TableCell>
-        )
-      })}
-    </TableRow>
+        )}
+        {cells.map((cell) => {
+          if (details.has(cell.column.id)) return null
+          const renderedCell = renderCellContent(cell)
+
+          return (
+            <TableCell
+              key={cell.id}
+              ref={
+                cell.column.columnDef.meta?.detailsBelow
+                  ? retainFocusOnRow
+                  : undefined
+              }
+              data-column-id={cell.column.id}
+              className={cn(
+                'max-w-full min-w-0',
+                renderedCell.isPrimitive && 'overflow-hidden',
+                getColumnClassName?.(cell.column.id, 'cell')
+              )}
+            >
+              {renderedCell.content}
+            </TableCell>
+          )
+        })}
+      </TableRow>
+      {expanded && (
+        <TableRow id={detailId} className='bg-muted/40'>
+          <TableCell colSpan={cells.length - details.size + 1}>
+            <dl className='grid grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] gap-3 px-2 py-1'>
+              {cells
+                .filter((cell) => details.has(cell.column.id))
+                .map((cell) => (
+                  <div
+                    key={cell.id}
+                    ref={retainFocusOnRow}
+                    className='flex min-w-0 flex-col items-center gap-1 text-center'
+                  >
+                    <dt className='text-muted-foreground text-xs'>
+                      {getCellLabel(cell)}
+                    </dt>
+                    <dd className='max-w-full min-w-0 wrap-anywhere'>
+                      {renderCellContent(cell).content}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          </TableCell>
+        </TableRow>
+      )}
+    </>
   )
 }
 

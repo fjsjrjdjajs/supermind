@@ -23,7 +23,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -45,7 +51,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  clients.splice(0).forEach((client) => client.clear())
+  for (const client of clients.splice(0)) client.clear()
   localStorage.clear()
   useAuthStore.getState().auth.reset()
 })
@@ -111,7 +117,7 @@ async function renderUsers(
     </QueryClientProvider>
   )
   await screen.findByText('premium-user')
-  return { get, router }
+  return { get, router, account }
 }
 
 // The filter chip opens a dialog.
@@ -122,6 +128,26 @@ function getGroupFilterTrigger() {
   expect(trigger).toBeDefined()
   return trigger as HTMLElement
 }
+
+it('keeps selection on the same account when a different user moves to the first row', async () => {
+  const user = userEvent.setup()
+  const { get, account } = await renderUsers()
+  const selected = () =>
+    within(screen.getByRole('row', { name: /premium-user/ })).getByRole(
+      'checkbox'
+    )
+  await user.click(selected())
+  expect(selected()).toBeChecked()
+  const items = [{ ...account, id: 1, username: 'other-user' }, account]
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { items, total: 2 } },
+  })
+  await user.click(screen.getByRole('button', { name: 'ID' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Asc' }))
+  const other = await screen.findByRole('row', { name: /other-user/ })
+  expect(within(other).getByRole('checkbox')).not.toBeChecked()
+  expect(selected()).toBeChecked()
+})
 
 it('searches only the selected user group and lists all users again after the filter is cleared', async () => {
   const user = userEvent.setup()

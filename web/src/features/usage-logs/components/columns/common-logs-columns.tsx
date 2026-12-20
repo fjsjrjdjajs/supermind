@@ -390,6 +390,7 @@ export function useCommonLogsColumns(
       {
         accessorKey: 'use_time',
         header: t('Timing'),
+        meta: { detailsBelow: 688 },
         cell: ({ row }) => {
           const log = row.original
           if (!isTimingLogType(log.type)) return null
@@ -431,6 +432,7 @@ export function useCommonLogsColumns(
         {
           id: 'channel',
           header: t('Channel'),
+          meta: { detailsBelow: 912 },
           accessorFn: (row) => row.channel,
           cell: function ChannelCell({ row }) {
             const {
@@ -659,7 +661,7 @@ export function useCommonLogsColumns(
               </div>
             )
           },
-          meta: { label: `${t('User')} · ${t('API key')}` },
+          meta: { label: `${t('User')} · ${t('API key')}`, detailsBelow: 752 },
         }
       )
     }

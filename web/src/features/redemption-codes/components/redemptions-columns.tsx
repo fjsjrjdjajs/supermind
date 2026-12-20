@@ -65,11 +65,9 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'id',
       header: t('ID'),
-      meta: { mobileHidden: true },
+      meta: { mobileHidden: true, detailsBelow: 688 },
       cell: ({ row }) => {
-        return (
-          <TableId value={row.getValue('id') as number} className='w-[60px]' />
-        )
+        return <TableId value={row.getValue('id') as number} />
       },
       size: 80,
     },
@@ -78,7 +76,9 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Name'),
       meta: { mobileTitle: true },
       cell: ({ row }) => (
-        <span className='font-medium'>{row.getValue('name')}</span>
+        <span className='font-medium wrap-anywhere'>
+          {row.getValue('name')}
+        </span>
       ),
       size: 180,
     },
@@ -172,7 +172,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'created_time',
       header: t('Created'),
-      meta: { mobileHidden: true },
+      meta: { mobileHidden: true, detailsBelow: 1008 },
       cell: ({ row }) => (
         <TimestampCell
           timestamp={row.getValue('created_time')}
@@ -185,7 +185,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'expired_time',
       header: t('Expires'),
-      meta: { mobileHidden: true },
+      meta: { mobileHidden: true, detailsBelow: 816 },
       cell: ({ row }) => {
         const expiredTime = row.getValue('expired_time') as number
         if (expiredTime === 0) {
@@ -213,7 +213,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'used_user_id',
       header: t('Redeemed By'),
-      meta: { mobileHidden: true },
+      meta: { mobileHidden: true, detailsBelow: 1120 },
       cell: ({ row }) => {
         const userId = row.getValue('used_user_id') as number
         const redemption = row.original

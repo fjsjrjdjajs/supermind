@@ -107,7 +107,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           return (
             <div className='flex min-w-0 flex-col gap-1'>
               <div className='flex flex-wrap items-center gap-1.5'>
-                <LongText className='max-w-36 text-sm font-normal @max-[75rem]/table:max-w-28'>
+                <LongText className='max-w-36 text-sm font-normal @max-[75rem]/table:max-w-28 @max-[44rem]/table:max-w-20'>
                   {username}
                 </LongText>
                 {remark && (
@@ -132,7 +132,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
               {displayName && displayName !== username && (
                 <div
                   data-table-text='secondary'
-                  className='text-muted-foreground max-w-44 text-xs font-normal @max-[75rem]/table:max-w-28'
+                  className='text-muted-foreground max-w-44 text-xs font-normal @max-[75rem]/table:max-w-28 @max-[44rem]/table:max-w-20'
                 >
                   <LongText>{displayName}</LongText>
                 </div>
@@ -184,7 +184,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         enableSorting: false,
         size: 120,
-        meta: { mobileBadge: true },
+        meta: { mobileBadge: true, detailsBelow: 704 },
       },
       {
         id: 'quota',
@@ -205,7 +205,11 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const group = row.getValue('group') as string
           return (
             <BadgeCell>
-              <GroupBadge group={group} className='font-normal' />
+              <GroupBadge
+                group={group}
+                type='text'
+                className='h-auto max-w-36 font-normal @max-[54rem]/table:max-w-24 @max-[54rem]/table:[&_.truncate]:wrap-break-word @max-[54rem]/table:[&_.truncate]:whitespace-normal'
+              />
             </BadgeCell>
           )
         },
@@ -246,7 +250,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         enableSorting: false,
         size: 200,
-        meta: { mobileOrder: 35 },
+        meta: { mobileOrder: 35, detailsBelow: 960 },
       },
       {
         accessorKey: 'role',
@@ -267,8 +271,8 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 render={<span tabIndex={0} />}
                 className='inline-flex min-h-6 items-center'
               >
-                <Icon className='text-muted-foreground hidden size-4 in-data-[layout=stacked]:hidden! @max-[70rem]/table:block' />
-                <span className='wrap-anywhere in-data-[layout=stacked]:not-sr-only! @max-[70rem]/table:sr-only'>
+                <Icon className='text-muted-foreground hidden size-4 @max-[70rem]/table:in-data-[column-id=role]:block' />
+                <span className='wrap-anywhere @max-[70rem]/table:in-data-[column-id=role]:sr-only'>
                   {label}
                 </span>
               </TooltipTrigger>
@@ -281,7 +285,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         enableSorting: false,
         size: 120,
-        meta: { mobileOrder: 20 },
+        meta: { mobileOrder: 20, detailsBelow: 832 },
       },
       {
         id: 'invite_info',
@@ -320,7 +324,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
         },
         size: 240,
         enableSorting: false,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1160 },
       },
       {
         accessorKey: 'created_at',

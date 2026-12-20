@@ -52,10 +52,13 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         cell: ({ row }) => {
           const plan = row.original.plan
           return (
-            <div className='max-w-full min-w-0'>
-              <div className='truncate font-medium'>{plan.title}</div>
+            <div className='max-w-60 min-w-0 @max-[60rem]/table:max-w-36'>
+              <div className='font-medium wrap-anywhere'>{plan.title}</div>
               {plan.subtitle && (
-                <div className='text-muted-foreground truncate text-xs'>
+                <div
+                  className='text-muted-foreground line-clamp-2 text-xs wrap-anywhere'
+                  title={plan.subtitle}
+                >
                   {plan.subtitle}
                 </div>
               )}
@@ -78,6 +81,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'duration',
         header: t('Validity'),
+        meta: { detailsBelow: 704 },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
             {formatDuration(row.original.plan, locale)}
@@ -88,7 +92,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'reset',
         header: t('Allowance reset'),
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1088 },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
             {formatResetPeriod(row.original.plan, t, locale)}
@@ -119,14 +123,12 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
               label={t('Enabled')}
               variant='success'
               copyable={false}
-              className='-ml-1.5'
             />
           ) : (
             <StatusBadge
               label={t('Disabled')}
               variant='neutral'
               copyable={false}
-              className='-ml-1.5'
             />
           ),
         size: 80,
@@ -134,7 +136,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'payment',
         header: t('Payment Channel'),
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1184 },
         cell: ({ row }) => {
           const plan = row.original.plan
           return (
@@ -164,7 +166,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'total_amount',
         header: t('Plan allowance'),
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 848 },
         cell: ({ row }) => {
           const total = Number(row.original.plan.total_amount || 0)
           return (
@@ -178,7 +180,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'upgrade_group',
         header: t('Upgrade Group'),
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 1008 },
         cell: ({ row }) => {
           const group = row.original.plan.upgrade_group
           if (!group) {

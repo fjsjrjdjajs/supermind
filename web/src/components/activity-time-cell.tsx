@@ -52,12 +52,16 @@ export function TimestampCell(props: TimestampCellProps) {
   const timestampMs = props.timestamp * 1000
   const absoluteTime = formatTimestampToDate(props.timestamp)
   if (props.format === 'absolute') {
+    const [date, time] = absoluteTime.split(' ')
     return (
       <time
         dateTime={new Date(timestampMs).toISOString()}
-        className={cn('block whitespace-nowrap tabular-nums', props.className)}
+        className={cn(
+          'block whitespace-nowrap tabular-nums @max-[54rem]/table:flex @max-[54rem]/table:flex-col',
+          props.className
+        )}
       >
-        {absoluteTime}
+        <span>{date}</span> <span>{time}</span>
       </time>
     )
   }

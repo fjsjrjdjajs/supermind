@@ -145,7 +145,7 @@ export function createDurationColumn<T>(config: {
 
       return <DurationBadge seconds={duration.durationSec} variant={variant} />
     },
-    meta: { label: headerLabel },
+    meta: { label: headerLabel, detailsBelow: 1024 },
   }
 }
 
@@ -205,7 +205,7 @@ export function createChannelColumn<T>(config: {
         />
       )
     },
-    meta: { label: headerLabel },
+    meta: { label: headerLabel, detailsBelow: 1152 },
   }
 }
 
@@ -240,7 +240,7 @@ export function createFailReasonColumn<T>(config: {
         <>
           <button
             type='button'
-            className='group focus-ring flex max-w-[200px] items-center gap-1 rounded-sm text-left text-xs'
+            className='group focus-ring flex max-w-[200px] items-center gap-1 rounded-sm text-left text-xs @max-[64rem]/table:max-w-28'
             onClick={() => setDialogOpen(true)}
             title={cellTitle}
           >
@@ -285,6 +285,6 @@ export function createProgressColumn<T>(config: {
         </span>
       )
     },
-    meta: { label: headerLabel },
+    meta: { label: headerLabel, detailsBelow: 832 },
   }
 }

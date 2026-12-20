@@ -40,7 +40,11 @@ import {
 import { getGroups } from '@/features/users/api'
 import { useMediaQuery } from '@/hooks'
 import { getUserGroups } from '@/lib/api'
-import { getAdminGroupNames, getGroupOptions } from '@/lib/group-options'
+import {
+  getAdminGroupNames,
+  getGroupLabel,
+  getGroupOptions,
+} from '@/lib/group-options'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
@@ -353,6 +357,9 @@ export function CommonLogsFilterBar<TData>(
         className='h-8 min-w-0 text-sm leading-5'
         popupClassName={sensitiveInputClass}
         value={filters.group || ''}
+        customValueLabel={
+          filters.group ? getGroupLabel(filters.group, t) : undefined
+        }
         onValueChange={(value) => handleChange('group', value ?? '')}
         onKeyDown={handleKeyDown}
       />

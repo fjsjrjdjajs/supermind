@@ -56,7 +56,10 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
 
         <div className='flex min-w-0 flex-1 flex-col gap-0.5'>
           <div className='flex items-baseline gap-2'>
-            <span className='font-mono text-sm font-semibold'>
+            <span
+              className='line-clamp-3 min-w-0 font-mono text-sm font-semibold wrap-anywhere'
+              title={item.route}
+            >
               {item.route}
             </span>
             <span className='text-subtle-foreground hidden truncate text-xs md:inline'>

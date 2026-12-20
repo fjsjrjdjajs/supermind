@@ -113,14 +113,8 @@ async function renderOverview(options: {
   status?: Record<string, unknown> | Promise<unknown>
   self?: Promise<unknown> | Error
   emptyUsage?: boolean
-  keyCount?: number | Error
-  // The account as another part of the console left it in the cache.
-  cachedSelf?: unknown
-  subscriptions?: unknown[]
   recentLogs?: Promise<unknown>
   laterUsage?: Promise<unknown>
-  // Models the catalog lists without metadata; none unless given.
-  undescribedModels?: string[] | Error | Promise<string[]>
   path?: string
 }) {
   useAuthStore
@@ -142,25 +136,7 @@ async function renderOverview(options: {
       if (url.startsWith('/api/log/self?')) {
         return options.recentLogs ?? { items: [RECENT_LOG], total: 1 }
       }
-      if (url === '/api/subscription/self') {
-        return {
-          billing_preference: 'subscription_first',
-          subscriptions: options.subscriptions ?? [],
-          all_subscriptions: options.subscriptions ?? [],
-        }
-      }
-      if (url === '/api/channel') return { items: [], total: 0 }
-      if (url.startsWith('/api/token/?')) {
-        if (options.keyCount instanceof Error) throw options.keyCount
-        return { items: [], total: options.keyCount ?? 2 }
-      }
       if (url === '/api/data/perf-metrics/summary') return { models: [] }
-      if (url === '/api/models/missing') {
-        if (options.undescribedModels instanceof Error) {
-          throw options.undescribedModels
-        }
-        return options.undescribedModels ?? []
-      }
       throw new Error(`unexpected read of ${url}`)
     }
     return { data: { success: true, data: await answer() } }
@@ -184,9 +160,6 @@ async function renderOverview(options: {
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  if (options.cachedSelf !== undefined) {
-    queryClient.setQueryData(['user', 'self'], options.cachedSelf)
-  }
   await router.load()
   render(
     <QueryClientProvider client={queryClient}>
@@ -300,7 +273,7 @@ test('the blocks below the chart wait for their reads and appear together', asyn
   expect(screen.getByText('No requests yet')).toBeVisible()
 })
 
-test('a super admin is asked only for the modules that are switched on and empty', async () => {
+test('a super admin sees populated content without console setup or inventory reads', async () => {
   await renderOverview({
     role: ROLE.SUPER_ADMIN,
     status: {
@@ -321,33 +294,11 @@ test('a super admin is asked only for the modules that are switched on and empty
     },
   })
 
-  const setup = within(
-    (
-      await screen.findByRole('heading', { name: 'Console setup', level: 2 })
-    ).closest('section') as HTMLElement
-  )
-  expect(setup.getByText('4 of 6')).toBeVisible()
-  // What is left links to where it is set up; what is done says so.
-  expect(setup.getByRole('link', { name: 'Set up Channels' })).toHaveAttribute(
-    'href',
-    '/channels'
-  )
-  expect(
-    setup.getByRole('link', { name: 'Set up Announcements' })
-  ).toHaveAttribute('href', '/system-settings/content/announcements')
-  for (const done of [
-    'Model metadata',
-    'API Keys',
-    'Data Dashboard',
-    'API Addresses',
-  ]) {
-    expect(setup.getByText(done)).toHaveTextContent(`${done}, Done`)
-    expect(
-      setup.queryByRole('link', { name: `Set up ${done}` })
-    ).not.toBeInTheDocument()
+  await screen.findByRole('heading', { name: 'Recent requests' })
+  expect(screen.queryByText('Console setup')).not.toBeInTheDocument()
+  for (const prefix of ['/api/channel', '/api/token/', '/api/models/missing']) {
+    expect(reads((url) => url.startsWith(prefix))).toHaveLength(0)
   }
-  expect(setup.queryByText('FAQ')).not.toBeInTheDocument()
-  expect(setup.queryByText('Uptime Kuma')).not.toBeInTheDocument()
 
   // A content panel shows only with content.
   expect(
@@ -357,80 +308,9 @@ test('a super admin is asked only for the modules that are switched on and empty
     screen.queryByRole('heading', { name: 'Announcements' })
   ).not.toBeInTheDocument()
   expect(
-    screen.queryByRole('heading', { name: 'Performance' })
+    screen.queryByRole('heading', { name: 'Performance health' })
   ).not.toBeInTheDocument()
   expect(reads((url) => url === '/api/uptime/status')).toHaveLength(0)
-})
-
-test('a super admin sees how many served models have no metadata', async () => {
-  await renderOverview({
-    role: ROLE.SUPER_ADMIN,
-    undescribedModels: ['gpt-5.1', 'qwen3-max'],
-  })
-
-  const setup = within(
-    (
-      await screen.findByRole('heading', { name: 'Console setup', level: 2 })
-    ).closest('section') as HTMLElement
-  )
-  const item = setup.getByText('Missing metadata: 2')
-  expect(item).not.toHaveTextContent('Done')
-  expect(setup.getByRole('link', { name: 'Model metadata' })).toHaveAttribute(
-    'href',
-    '/models/metadata'
-  )
-  // Counted as the catalog sees them: a name rule describes a model too.
-  expect(reads((url) => url === '/api/models/missing')).toEqual([
-    ['/api/models/missing', { params: { match_rules: true } }],
-  ])
-})
-
-test('a failed metadata read leaves that step open, without a count', async () => {
-  await renderOverview({
-    role: ROLE.SUPER_ADMIN,
-    undescribedModels: new Error('metadata read failed'),
-  })
-
-  const setup = within(
-    (
-      await screen.findByRole('heading', { name: 'Console setup', level: 2 })
-    ).closest('section') as HTMLElement
-  )
-  expect(setup.getByText('Model metadata')).not.toHaveTextContent('Done')
-  expect(
-    setup.getByRole('link', { name: 'Set up Model metadata' })
-  ).toHaveAttribute('href', '/models/metadata')
-  expect(
-    setup.queryByText('Missing metadata', { exact: false })
-  ).not.toBeInTheDocument()
-})
-
-test('the setup waits for the metadata count, so the step does not change under the reader', async () => {
-  const undescribed = deferred<string[]>()
-  await renderOverview({
-    role: ROLE.SUPER_ADMIN,
-    undescribedModels: undescribed.promise,
-  })
-
-  await kpi('Spend').findByText('+100% vs previous 24 hours')
-  expect(screen.queryByText('Console setup')).not.toBeInTheDocument()
-
-  await act(async () => undescribed.resolve(['qwen3-max']))
-
-  const setup = within(
-    (
-      await screen.findByRole('heading', { name: 'Console setup', level: 2 })
-    ).closest('section') as HTMLElement
-  )
-  expect(setup.getByText('Missing metadata: 1')).toBeVisible()
-})
-
-test('an admin who is not the super admin gets no setup and reads no metadata', async () => {
-  await renderOverview({ role: ROLE.ADMIN, undescribedModels: ['gpt-5.1'] })
-
-  await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
-  expect(screen.queryByText('Console setup')).not.toBeInTheDocument()
-  expect(reads((url) => url === '/api/models/missing')).toHaveLength(0)
 })
 
 test('the period lives in the address and reads its own window', async () => {
@@ -540,30 +420,7 @@ test('a status that cannot be read does not hold the figures or the blocks below
   expect(
     await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
   ).toBeVisible()
-  expect(
-    screen.getByRole('heading', { name: 'Console setup', level: 2 })
-  ).toBeVisible()
   expect(reads((url) => url === '/api/status')).toHaveLength(1)
-})
-
-test('super admin setup keeps its checklist without links to hidden modules', async () => {
-  await renderOverview({
-    role: ROLE.SUPER_ADMIN,
-    status: {
-      SidebarModulesAdmin: JSON.stringify({
-        admin: { enabled: false },
-        console: { token: false },
-      }),
-      enable_data_export: false,
-    },
-    keyCount: 0,
-    undescribedModels: ['test-model'],
-  })
-  const setup = within(
-    await screen.findByRole('region', { name: 'Console setup' })
-  )
-  expect(setup.getByText('Channels')).toBeVisible()
-  expect(setup.queryByRole('link')).toBeNull()
 })
 
 test('a page left open moves its window on with the clock, without blanking the figures', async () => {
@@ -635,31 +492,26 @@ test('the blocks below the chart also wait for the status, which decides the con
 
 const NEW_ACCOUNT = { quota: 0, used_quota: 0, request_count: 0 }
 
-test('confirmed first use leads with the next step before empty statistics', async () => {
+test('a new client sees their balance and empty activity without onboarding reads', async () => {
   await renderOverview({
     role: ROLE.USER,
-    self: Promise.resolve({ ...NEW_ACCOUNT, quota: BALANCE }),
-    keyCount: 0,
+    self: Promise.resolve(NEW_ACCOUNT),
     recentLogs: Promise.resolve({ items: [], total: 0 }),
     emptyUsage: true,
   })
-  const steps = await screen.findByRole('region', { name: 'Get started' })
-  const balance = screen.getByText('Balance', { selector: 'dt' })
-  expect(
-    steps.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy()
-  expect(
-    screen.getByRole('link', { name: 'Create an API key' })
-  ).toHaveAttribute('href', '/keys')
-  expect(screen.queryByRole('region', { name: 'Spend by hour' })).toBeNull()
-  expect(screen.getByText('No requests yet')).toBeVisible()
+  expect(await screen.findByText('No requests yet')).toBeVisible()
+  expect(await kpi('Balance').findByText('Not topped up yet')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'Spend by hour' })).toBeVisible()
+  for (const prefix of ['/api/subscription/self', '/api/token/']) {
+    expect(reads((url) => url.startsWith(prefix))).toHaveLength(0)
+  }
 })
 
 test('the overview never promotes hidden wallet, chat, model, key or log routes', async () => {
   await renderOverview({
     role: ROLE.USER,
     self: Promise.resolve(NEW_ACCOUNT),
-    keyCount: 0,
     recentLogs: Promise.resolve({ items: [], total: 0 }),
     emptyUsage: true,
     status: {
@@ -670,7 +522,7 @@ test('the overview never promotes hidden wallet, chat, model, key or log routes'
       }),
     },
   })
-  await firstSteps()
+  await screen.findByText('No requests yet')
   for (const to of [
     '/wallet',
     '/keys',
@@ -680,85 +532,6 @@ test('the overview never promotes hidden wallet, chat, model, key or log routes'
   ]) {
     expect(document.querySelector(`a[href="${to}"]`)).toBeNull()
   }
-})
-
-test('an outdated profile cannot replace real history with the welcome screen', async () => {
-  await renderOverview({ role: ROLE.USER, self: Promise.resolve(NEW_ACCOUNT) })
-  expect(await screen.findByText('default-key')).toBeVisible()
-  expect(screen.queryByText('Get started')).toBeNull()
-  expect(kpi('Requests').getByText('4')).toBeVisible()
-})
-
-test('a failed key count never prompts the user to create a duplicate key', async () => {
-  await renderOverview({
-    role: ROLE.USER,
-    self: Promise.resolve({ ...NEW_ACCOUNT, quota: BALANCE }),
-    keyCount: new Error('unavailable'),
-    recentLogs: Promise.resolve({ items: [], total: 0 }),
-    emptyUsage: true,
-  })
-  expect(await screen.findByText('No requests yet')).toBeVisible()
-  expect(screen.queryByText('Get started')).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Create an API key' })).toBeNull()
-})
-
-test('a failed refresh cannot confirm the cached zero request count', async () => {
-  await renderOverview({
-    role: ROLE.USER,
-    cachedSelf: NEW_ACCOUNT,
-    self: new Error('Account unavailable'),
-    recentLogs: Promise.resolve({ items: [], total: 0 }),
-    emptyUsage: true,
-  })
-  await screen.findByText('No requests yet')
-  expect(screen.queryByText('Get started')).toBeNull()
-  expect(reads((url) => url.startsWith('/api/token/'))).toHaveLength(0)
-})
-
-async function firstSteps() {
-  return within(
-    (
-      await screen.findByRole('heading', { name: 'Get started', level: 2 })
-    ).closest('section') as HTMLElement
-  )
-}
-
-test('a client who has made no request is shown the first steps, each linked to its page', async () => {
-  await renderOverview({
-    role: ROLE.USER,
-    self: Promise.resolve(NEW_ACCOUNT),
-    recentLogs: Promise.resolve({ items: [], total: 0 }),
-    emptyUsage: true,
-  })
-
-  const steps = await firstSteps()
-  // The account has API keys (the key list answers 2); money and a first
-  // request are left.
-  expect(steps.getByText('1 of 3')).toBeVisible()
-  expect(steps.getByText('Add funds or redeem a code')).toBeVisible()
-  expect(steps.getByRole('link', { name: 'Wallet' })).toHaveAttribute(
-    'href',
-    '/wallet'
-  )
-  expect(steps.getByText('Create an API key')).toHaveTextContent(
-    'Create an API key, Done'
-  )
-  expect(
-    steps.queryByRole('link', { name: 'API Keys' })
-  ).not.toBeInTheDocument()
-  expect(steps.getByText('Send your first request')).toBeVisible()
-  expect(steps.getByRole('link', { name: 'Chat' })).toHaveAttribute(
-    'href',
-    '/chat'
-  )
-  expect(screen.queryByText('Console setup')).not.toBeInTheDocument()
-})
-
-test('a balance that was never funded reads as not topped up yet, not as an alarm', async () => {
-  await renderOverview({ role: ROLE.USER, self: Promise.resolve(NEW_ACCOUNT) })
-
-  expect(await kpi('Balance').findByText('Not topped up yet')).toBeVisible()
-  expect(kpi('Balance').queryByText('Balance depleted')).not.toBeInTheDocument()
 })
 
 test('a balance spent to nothing is still an alarm', async () => {
@@ -773,123 +546,6 @@ test('a balance spent to nothing is still an alarm', async () => {
   expect(
     kpi('Balance').queryByText('Not topped up yet')
   ).not.toBeInTheDocument()
-})
-
-test('a client who has made requests gets no first steps', async () => {
-  await renderOverview({
-    role: ROLE.USER,
-    self: Promise.resolve({ quota: 0, used_quota: 600_000, request_count: 6 }),
-  })
-
-  await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
-  expect(screen.queryByText('Get started')).not.toBeInTheDocument()
-  expect(reads((url) => url.startsWith('/api/token/'))).toHaveLength(0)
-  expect(reads((url) => url === '/api/subscription/self')).toHaveLength(0)
-})
-
-test.each([
-  {
-    source: 'a wallet balance',
-    self: { quota: BALANCE, used_quota: 0, request_count: 0 },
-    subscriptions: [],
-  },
-  {
-    source: 'an active subscription',
-    self: NEW_ACCOUNT,
-    subscriptions: [{ subscription: { id: 1, status: 'active' } }],
-  },
-])(
-  'a client with $source before the first request has money marked done',
-  async ({ self, subscriptions }) => {
-    await renderOverview({
-      role: ROLE.USER,
-      self: Promise.resolve(self),
-      subscriptions,
-      emptyUsage: true,
-      recentLogs: Promise.resolve({ items: [], total: 0 }),
-    })
-
-    const steps = await firstSteps()
-    expect(steps.getByText('2 of 3')).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Open chat' })).toHaveAttribute(
-      'href',
-      '/chat'
-    )
-    expect(steps.getByText('Balance or subscription')).toHaveTextContent(
-      'Balance or subscription, Done'
-    )
-    expect(
-      steps.queryByRole('link', { name: 'Wallet' })
-    ).not.toBeInTheDocument()
-  }
-)
-
-test('a step whose page the sidebar hides has no link', async () => {
-  await renderOverview({
-    role: ROLE.USER,
-    self: Promise.resolve(NEW_ACCOUNT),
-    recentLogs: Promise.resolve({ items: [], total: 0 }),
-    emptyUsage: true,
-    status: {
-      SidebarModulesAdmin: JSON.stringify({ chat: { enabled: false } }),
-    },
-  })
-
-  const steps = await firstSteps()
-  expect(steps.getByText('Send your first request')).toBeVisible()
-  expect(steps.queryByRole('link', { name: 'Chat' })).not.toBeInTheDocument()
-  expect(steps.getByRole('link', { name: 'Wallet' })).toBeVisible()
-})
-
-test('staff are not shown the first steps, even before a first request', async () => {
-  await renderOverview({ role: ROLE.ADMIN, self: Promise.resolve(NEW_ACCOUNT) })
-
-  await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
-  expect(screen.queryByText('Get started')).not.toBeInTheDocument()
-  expect(reads((url) => url.startsWith('/api/token/'))).toHaveLength(0)
-})
-
-test('the blocks below the chart wait for the account before showing the first steps', async () => {
-  const self = deferred<unknown>()
-  await renderOverview({
-    role: ROLE.USER,
-    self: self.promise,
-    recentLogs: Promise.resolve({ items: [], total: 0 }),
-    emptyUsage: true,
-  })
-
-  await kpi('Requests').findByText('0')
-  expect(screen.queryByText('Recent requests')).not.toBeInTheDocument()
-
-  await act(async () => self.resolve(NEW_ACCOUNT))
-
-  expect(
-    await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
-  ).toBeVisible()
-  expect(
-    screen.getByRole('heading', { name: 'Get started', level: 2 })
-  ).toBeVisible()
-})
-
-test('an account cached before the first request does not show the first steps once this visit reads it', async () => {
-  const self = deferred<unknown>()
-  await renderOverview({
-    role: ROLE.USER,
-    cachedSelf: NEW_ACCOUNT,
-    self: self.promise,
-  })
-
-  await kpi('Spend').findByText('+100% vs previous 24 hours')
-  expect(screen.queryByText('Recent requests')).not.toBeInTheDocument()
-
-  await act(async () =>
-    self.resolve({ quota: BALANCE, used_quota: 1000, request_count: 1 })
-  )
-
-  expect(
-    await screen.findByRole('heading', { name: 'Recent requests', level: 2 })
-  ).toBeVisible()
-  expect(screen.queryByText('Get started')).not.toBeInTheDocument()
 })
 
 test('switching the period keeps the figures on screen until the new ones arrive', async () => {

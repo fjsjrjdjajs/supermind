@@ -15,3 +15,11 @@ continue importing from `@/components/data-table`.
 Keep feature-specific columns, actions, and dialogs inside their feature
 folders. Shared table code belongs here only when it is reusable across more
 than one feature.
+
+`DataTablePage` keeps a single table header. In a narrow pane, set
+`meta.detailsBelow` (CSS pixels) on secondary, unsortable columns to move their
+values into expandable rows. Give the column a string header or a `meta.label`.
+The column picker marks these fields and still controls whether they appear.
+Changing the pane width never changes the saved visibility settings.
+User-resizable tables keep their widths and scroll inside the table frame.
+Phones keep the feature's mobile layout.

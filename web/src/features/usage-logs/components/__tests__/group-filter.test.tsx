@@ -25,15 +25,19 @@ import {
 } from '@tanstack/react-router'
 import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -106,8 +110,9 @@ async function renderFilter(
   return router
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  await i18next.changeLanguage('en')
   vi.restoreAllMocks()
   useAuthStore.getState().auth.setUser(null)
   if (pointerCaptureDescriptor) {
@@ -165,9 +170,61 @@ it('confirms a keyboard choice before Enter submits the selected group', async (
   expect(input).toHaveValue('Main group')
   expect(input).toHaveAttribute('aria-expanded', 'false')
   expect(router.state.location.search).not.toHaveProperty('group')
+  await userEvent.keyboard('{ArrowDown}')
+  expect(input).toHaveValue('Main group')
+  await userEvent.hover(screen.getByRole('option', { name: 'premium' }))
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(input)
+  expect(input).toHaveValue('Main group')
+  await userEvent.keyboard('{Enter}')
+  expect(router.state.location.search).not.toHaveProperty('group')
   await userEvent.keyboard('{Enter}')
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({ group: 'default' })
+  )
+})
+
+it('updates the unedited label with the language and keeps a colliding custom group distinct', async () => {
+  const router = await renderFilter('/usage-logs/common?group=default', {
+    default: { desc: '', ratio: 1 },
+    'Основная группа': { desc: '', ratio: 2 },
+  })
+  const input = screen.getByRole('combobox', { name: 'Group' })
+  await userEvent.click(input)
+  await screen.findByRole('option', { name: 'Main group' })
+  i18next.addResourceBundle('ru', 'translation', ru.translation)
+  await act(() => i18next.changeLanguage('ru'))
+  expect(input).toHaveValue('Основная группа')
+  await userEvent.tab()
+  await userEvent.tab({ shift: true })
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('Основная группа')
+  await userEvent.clear(input)
+  await userEvent.type(input, 'Основная группа')
+  expect(input).toHaveValue('Основная группа')
+  await userEvent.keyboard('{Enter}')
+  expect(input).toHaveValue('Основная группа (пользовательская)')
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      group: 'Основная группа',
+    })
+  )
+})
+
+it('leaves the group editor open while the input method confirms text', async () => {
+  const router = await renderFilter()
+  const input = screen.getByRole('combobox', { name: 'Group' })
+  await userEvent.click(input)
+  fireEvent.compositionStart(input)
+  fireEvent.change(input, { target: { value: '研究' } })
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  expect(input).toHaveAttribute('aria-expanded', 'true')
+  expect(router.state.location.search).not.toHaveProperty('group')
+  fireEvent.compositionEnd(input, { data: '研究' })
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ group: '研究' })
   )
 })
 
@@ -195,6 +252,25 @@ it.each([{}, null])(
     )
   }
 )
+
+it('displays a historical main group without granting an extra group option', async () => {
+  const router = await renderFilter('/usage-logs/common?group=default', {})
+  const input = screen.getByRole('combobox', { name: 'Group' })
+  expect(input).toHaveValue('Main group')
+  await userEvent.click(input)
+  expect(input).toHaveValue('Main group')
+  expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  expect(screen.queryByText(/"default"/)).not.toBeInTheDocument()
+  await userEvent.keyboard('{Enter}{Enter}')
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ group: 'default' })
+  )
+  await userEvent.clear(input)
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).not.toHaveProperty('group')
+  )
+})
 
 it('resets the selected group and restores a group from URL navigation', async () => {
   const router = await renderFilter('/usage-logs/common?group=premium')
