@@ -190,6 +190,40 @@ it('refetches the channel list with the current filters and marks Refresh busy w
   await waitFor(() => expect(refresh).toHaveAttribute('aria-busy', 'false'))
 })
 
+it('keeps the selected channel actionable in both mobile views', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 2, username: 'operator', role: 10 })
+  const original = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...original(query),
+    matches: query === '(max-width: 640px)',
+  }))
+  const user = userEvent.setup()
+  await renderChannelsPage(async () => {})
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  await user.click(
+    await screen.findByRole('menuitemcheckbox', { name: 'Batch Operations' })
+  )
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('checkbox', { name: 'Select row' }))
+  const setTag = { name: 'Set tag for selected channels' }
+  expect(screen.getByRole('button', setTag)).toBeEnabled()
+  const remove = screen.getByRole('button', {
+    name: 'Delete selected channels',
+  })
+  expect(remove).toHaveAttribute('aria-disabled', 'true')
+  await user.click(remove)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Table view' }))
+  expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked()
+  await user.click(screen.getByRole('button', setTag))
+  const dialog = await screen.findByRole('dialog')
+  expect(dialog).toHaveTextContent('prod')
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked()
+})
+
 it.each([
   [
     'Set tag for selected channels',
