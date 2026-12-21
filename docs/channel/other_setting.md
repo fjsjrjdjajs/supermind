@@ -1,25 +1,25 @@
-# Additional channel settings
+# Дополнительные настройки канала
 
-Configure these channel settings in a JSON object:
+В поле `setting` канала хранится JSON. Ниже описаны параметры преобразования ответа и подключения через прокси. Их действие зависит от типа канала.
 
-- `force_format` (boolean): Set to `true` to force the data into OpenAI format.
-- `proxy` (string): The network proxy URL. Supported schemes are `http`, `https`, `socks5` and `socks5h`. When saving a channel, include a scheme and host. The path must be empty or `/`; queries and fragments are not allowed. SOCKS proxies default to port `1080` at runtime if no port is specified.
-- `thinking_to_content` (boolean): Set to `true` to wrap `reasoning_content` in `<think>` tags and include it in the returned content.
+| Поле | Тип | Действие |
+| --- | --- | --- |
+| `force_format` | Логический | Для совместимых ответов OpenAI сервер разбирает ответ и заново формирует его в ожидаемом формате. Нестандартные поля поставщика могут исчезнуть. |
+| `thinking_to_content` | Логический | В поддерживаемых потоковых ответах переносит ход рассуждений из `reasoning_content` в текст сообщения между тегами `<think>` и `</think>`. Учитывайте, что эти данные увидит клиент. |
+| `proxy` | Строка | Адрес прокси канала со схемой `http`, `https`, `socks5` или `socks5h` и именем узла. Для SOCKS без явного порта используется 1080. |
 
-## JSON example
-
-This configuration enables both conversions and uses a SOCKS proxy:
+Пример для канала с поддержкой обеих настроек ответа
 
 ```json
 {
-    "force_format": true,
-    "thinking_to_content": true,
-    "proxy": "socks5://proxy.example:1080"
+  "force_format": true,
+  "thinking_to_content": true,
+  "proxy": "socks5://proxy.example:1080"
 }
 ```
 
-## Upgrade compatibility
+## Адрес прокси
 
-Older versions ignored paths, queries and fragments in proxy URLs. To keep existing channels working after an upgrade, the runtime strips these suffixes and logs a warning once per proxy address per process. The warning omits credentials and the suffix. This does not change the database; correct the proxy URL before saving the channel again.
+При сохранении допускаются пустой путь или `/`. Параметры запроса и фрагмент после `#` запрещены. Если старый адрес содержит такой суффикс, сервер отбросит его при подключении и один раз за время работы процесса запишет предупреждение без суффикса и учётных данных. Сохранённое значение останется в БД. Исправьте его перед следующим сохранением канала.
 
-Proxy connections use a 30-second TCP dial timeout, a 30-second keepalive interval and a 10-second TLS handshake timeout. These timeouts also apply to relay requests without a channel proxy.
+Для исходящих соединений время установки TCP и интервал проверки соединения составляют по 30 секунд. На согласование TLS отведено 10 секунд. Эти настройки действуют и без прокси. Тайм-ауты ожидания заголовков и потокового ответа задаются отдельно в [окружении сервера](../../.env.example).

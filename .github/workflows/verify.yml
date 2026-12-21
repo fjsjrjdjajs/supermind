@@ -1,7 +1,7 @@
 name: Verify
 
-# Push runs check the same commit a pull request shows, so pull_request events
-# would only test every head a second time.
+# Событие push проверяет тот же коммит, который виден в запросе на слияние.
+# Отдельный запуск по pull_request дублировал бы проверку.
 on:
   push:
   workflow_dispatch:
@@ -11,14 +11,14 @@ permissions:
 
 concurrency:
   group: verify-${{ github.ref }}
-  # A newer push supersedes a branch run; every commit on main keeps its run.
+  # В рабочих ветках проверяем последний коммит, а в main — каждый.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   GOWORK: 'off'
 
 jobs:
-  # Fast static checks report first, before the long test jobs finish.
+  # Статические проверки дают обратную связь до завершения длинных тестов.
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -33,11 +33,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: web/package.json
-      - name: Check Go formatting
+      - name: Проверить форматирование Go
         run: |
           unformatted=$(gofmt -l $(git ls-files '*.go'))
           if [ -n "$unformatted" ]; then
-            echo "These files need gofmt:"
+            echo "Примените gofmt к следующим файлам"
             echo "$unformatted"
             exit 1
           fi
@@ -50,12 +50,12 @@ jobs:
         working-directory: web
       - run: bun run build
         working-directory: web
-      - name: Lint Go modules
+      - name: Проверить модули Go линтером
         run: |
           for module in . relaykit tokenkit; do
             (cd "$module" && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...)
           done
-      - name: Scan Go modules for called vulnerabilities
+      - name: Проверить вызовы уязвимых функций в модулях Go
         run: |
           for module in . relaykit tokenkit; do
             (cd "$module" && go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...)
@@ -67,8 +67,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Files run one at a time inside a shard (see vitest.config.ts); shards
-        # run side by side on separate runners.
+        # Части идут параллельно на отдельных машинах. В каждой части Vitest
+        # обрабатывает файлы последовательно согласно vitest.config.ts.
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -93,9 +93,9 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: '**/go.sum'
-      # main.go embeds web/dist; the checks job builds the real console.
+      # Для go:embed в main.go нужен web/dist. Настоящий интерфейс собирает задание checks.
       - run: mkdir -p web/dist && echo '<!doctype html>' > web/dist/index.html
-      - name: Check all Go modules independently
+      - name: Собрать и проверить каждый модуль Go отдельно
         run: |
           for module in . relaykit tokenkit; do
             (cd "$module" && go mod verify && go mod tidy -diff && go vet ./... && go build ./... && go test -race -shuffle=on -timeout=20m ./...)
@@ -135,11 +135,9 @@ jobs:
         with:
           go-version: '1.26.12'
           cache-dependency-path: '**/go.sum'
-      # Each leg runs every database test on one engine. Tests that compare
-      # dialects read TEST_<ENGINE>_DSN (and a few older per-suite names);
-      # tests that run on one selected dialect read the *_DIALECT and
-      # *_SQL_DSN selectors.
-      - name: Select the test database
+      # Тесты сравнения СУБД читают TEST_<ENGINE>_DSN и переменные своих наборов.
+      # Для одного диалекта тесты используют *_DIALECT и *_SQL_DSN.
+      - name: Выбрать базу для тестов
         run: |
           if [ '${{ matrix.dialect }}' = mysql ]; then
             docker exec ${{ job.services.mysql.id }} mysql -uroot -pci -e 'CREATE DATABASE ci_log'
@@ -166,5 +164,5 @@ jobs:
             echo "TEST_RESPONSES_SQL_DSN=$main"
             echo "TEST_RESPONSES_LOG_SQL_DSN=$log"
           } >> "$GITHUB_ENV"
-      # Packages share one database per engine, so run them one at a time.
+      # Пакеты используют общую базу на каждой СУБД, поэтому запускаем их по очереди.
       - run: go test -p 1 -shuffle=on -timeout=30m ./model/... ./controller/... ./middleware/... ./service/... ./pkg/...

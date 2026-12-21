@@ -1,501 +1,172 @@
-# Billing Expression System (billingexpr)
+# Тарифные выражения (billingexpr)
 
-## Design Philosophy
+Одно выражение задаёт тариф модели: цены, условия выбора уровня, отдельную оплату кеша, изображений и аудио, скидки по времени и множители запроса. Для одинаковых количеств, времени и контекста выражение даёт одинаковую базовую стоимость. Коэффициент группы применяется отдельно. Встроенные тарифы задаются выражениями с реальными ценами в USD за миллион токенов. Сохранённые администратором настройки имеют приоритет.
 
-**One expression, one truth.** A single expression string completely defines a model's billing logic — pricing, tier conditions, cache/image/audio differentiation, time-based discounts, request-aware multipliers — all in one line. No scattered configuration, no implicit rules, no magic numbers.
+Движок [expr-lang/expr](https://github.com/expr-lang/expr) компилирует выражение и кеширует программу. Префикс `v1:` можно опустить. Версия определяет набор переменных и функций, нормализацию токенов и пересчёт результата в квоту.
 
-The expression is the billing contract between the administrator and the system. What you write is what gets executed. The system's job is to evaluate it faithfully, not to interpret it.
+## Токены
 
-### Core Principles
+| Переменная | Значение |
+|---|---|
+| `p` | Входные токены для оплаты по базовой ставке |
+| `len` | Полная длина входного контекста для условий тарифа |
+| `c` | Выходные токены для оплаты по базовой ставке |
+| `cr` | Токены чтения кеша |
+| `cc` | Запись кеша: 5 минут у Claude, 30 минут у OpenAI либо запись общего типа |
+| `cc1h`, `cc12h` | Запись кеша на час у Claude и на 12 часов у OpenAI |
+| `img`, `img_o` | Токены входных и выходных изображений |
+| `img_cr` | Токены изображения из кеша при наличии достоверной разбивки |
+| `ai`, `ao` | Токены входного и выходного аудио |
 
-1. **Expression is self-contained** — The expression string alone determines billing. No external ratio tables, no implicit completion multipliers, no hidden conversion factors. Given the same token counts and request context, the same expression always produces the same cost.
+Отдельная переменная исключает соответствующую категорию из `p` или `c`, чтобы не брать плату дважды. Ссылки определяются по идентификаторам в AST и кешируются. При отсутствии отдельной цены токены входят в базовый расчёт. Для длинных записей без отдельной цены применяется коэффициент короткой записи: 2 для 12 часов OpenAI, 6/3,75 для часа Claude. Базой служит ставка `cc` либо ставка `p`, если отдельной цены записи нет.
 
-2. **Variables are opt-in** — `p` (prompt) and `c` (completion) are the base. Cache (`cr`, `cc`, `cc1h`, `cc12h`), image (`img`), and audio (`ai`, `ao`) variables are optional. If omitted, those tokens are included in `p`/`c` and priced at their rate; an omitted long-lived cache write keeps its fixed multiple of the short write price. The system automatically detects which variables the expression uses (via AST introspection) and adjusts token normalization accordingly.
+Для OpenAI/GPT входной `prompt_tokens` включает кеш, изображения и аудио. В Claude входные токены и кеш сообщаются отдельно, поэтому неоценённые отдельно чтение и запись добавляются к входу. `len` всегда равен полному входному контексту: `prompt_tokens` для OpenAI или сумме входа, чтения и записи кеша для Claude. Например, при 300 тыс. входных токенов и 250 тыс. кешированных условие длинного контекста должно использовать 300 тыс., даже если для тарификации `p` осталось всего 50 тыс.
 
-3. **Prices are real prices** — Token coefficients are actual $/1M tokens prices as published by providers. `p * 2.5` means $2.50 per 1M prompt tokens; `fixed(0.01)` means $0.01 per request. No ratio conversion or `/2` convention is required.
+При 1000 входных токенов, из которых 200 прочитаны из кеша и 100 относятся к изображениям (без пересечения):
 
-4. **Upstream-agnostic** — The expression doesn't need to know whether the upstream API is OpenAI-format (prompt_tokens includes cache) or Claude-format (input_tokens excludes cache). The system normalizes token counts before evaluation based on the upstream response format.
+| Выражение | Значение `p` |
+|---|---:|
+| `p * 3 + c * 15` | 1000 |
+| `p * 3 + c * 15 + cr * 0.3` | 800 |
+| `p * 3 + c * 15 + cr * 0.3 + img * 2` | 700 |
 
-5. **Version-aware** — Expressions carry a version tag (`v1:`, default when omitted). The version controls the compile environment, token normalization, and quota conversion formula, enabling future evolution without breaking existing expressions.
+Аналогично при 500 выходных токенах, включая 100 аудиотокенов, `p * 3 + c * 15` выставит счёт за 500 по 15 USD/млн. В `p * 3 + c * 15 + ao * 50` остаётся 400 по 15 USD/млн и 100 по 50 USD/млн.
 
----
+### Изображения в кеше
 
-## Expression Language
+Совместимый с OpenAI провайдер может вернуть `usage.input_tokens_details.cached_tokens_details.{text_tokens,image_tokens,audio_tokens}`. Пропущенное поле отличается от явного нуля; это различие сохраняется при копировании DTO, объединении статистики и расчёте. Такая разбивка по модальностям не гарантирована публичной документацией Images API. Синтетический тест проверяет обработку структуры; для конкретного провайдера нужны реальные ответы.
 
-Powered by [expr-lang/expr](https://github.com/expr-lang/expr). Expressions are compiled, cached, and evaluated against a runtime environment.
+Если выражение использует `img_cr` и разбивка корректна, пересечение вычитается из `cr` и `img`, а затем упомянутые непересекающиеся категории исключаются из `p`. Из 1000 входных токенов при 600 токенах изображений, 300 кешированных и пересечении 200 выражение `p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30` получает `p=300`, `cr=100`, `img=400`, `img_cr=200`. При 100 выходных токенах стоимость равна 0,008225 USD.
 
-### Token Variables
+Без разбивки `img_cr=0`, чтение остаётся в `cr`. Отрицательное значение, превышение итога или противоречивая разбивка вызывают диагностику и возврат к обычному расчёту. Доля изображений не оценивается по догадке. Выражения без `img_cr` сохраняют прежнюю нормализацию. К отдельно сообщаемому кешу Anthropic эта разбивка не применяется.
 
-**Input variables:**
+В журнале выражения с `img_cr` сохраняют `image_cache_tokens` и фактически использованные `billing_tokens` для текста, аудио и realtime. При ошибке расчёта сохраняется резерв без фиктивной статистики. Фиксированные цены и выражения без `img_cr` не добавляют эти поля. `cache_tokens` журналов текста и изображений хранит полный кеш провайдера. Для Images `output_tokens` обозначает выходные токены изображений, поэтому встроенный тариф использует `c` без требования `output_tokens_details.image_tokens`.
 
-| Variable | Meaning |
-|------|------|
-| `p` | Input token count (**used for pricing**). **Automatically excludes** subcategories priced separately in the expression |
-| `len` | Total input context length (**used for conditions**). Raw `prompt_tokens` for non-Claude usage; text input + cache reads + cache writes for Claude. Exclusion never reduces it |
-| `cr` | Cache read token count |
-| `cc` | Cache creation token count (Claude 5-minute TTL, OpenAI 30-minute TTL, or general cache writes) |
-| `cc1h` | Cache creation token count — 1-hour TTL (Claude only) |
-| `cc12h` | Cache creation token count — 12-hour TTL (OpenAI only) |
-| `img` | Image input token count |
-| `img_cr` | Image cache read token count, separated only when referenced and when the upstream reports valid cache counts by modality |
-| `ai` | Audio input token count |
+### Количество изображений
 
-**Output variables:**
+`image_count` — отдельная от токенов величина. По умолчанию равна 1, явное значение должно быть целым от 1 до `dto.MaxImageN` (128). Допустим тариф `tier("image", fixed(0.01)) * image_count`.
 
-| Variable | Meaning |
-|------|------|
-| `c` | Output token count. **Automatically excludes** subcategories priced separately in the expression |
-| `img_o` | Image output token count |
-| `ao` | Audio output token count |
+В HTTP-запросе на изображение количество задаёт верхнеуровневое `n`; для совместимости `n=0` означает 1. Поле `parameters.n` проверяется, но не заменяет оплачиваемое количество. После смены канала или переопределения параметров проверяется итоговое количество в запросе провайдеру. До отправки при необходимости увеличивается резерв, баланс кошелька проверяется атомарно. `estimated_image_count` сохраняет оценку. Контекст параметров для JSON и multipart хранит скалярные параметры тарификации без изображений и текста запроса.
 
-#### Automatic exclusion from `p` and `c`
+Итоговый расчёт использует фактическое количество независимо от замороженного `param("n")`. Уменьшить количество по событиям SSE может нормально завершившийся поток. Отключение клиента не уменьшает сумму. Итоговое количество попадает в `image_count` журнала.
 
-`p` and `c` are fallback variables: they represent all tokens not priced separately by the expression. The system subtracts referenced subcategory tokens from `p` or `c` to avoid double billing.
+Для моделей Alibaba Bailian (Wan, Qwen-Image, Z-Image) плагин `alibaba` через протокол `openai_image` использует факт задачи `u("image_count")`. При отправке резервируется запрошенное количество. При завершении учитывается `usage.image_count`, затем `usage.output_image_count` (Qwen-Image-3.0) либо полезные данные изображений в `choices[].message.content[]` и `results[]`. Некорректное количество не снижает резерв. В журнале задач сохраняется `image_count`.
 
-**Rule: when the expression uses a subcategory variable, its tokens are deducted from `p` or `c`; otherwise those tokens remain in `p` or `c` and are billed at the base price.**
+## Функции
 
-> **Important:** `len` is unaffected by exclusion and always represents the complete input context length. Use `len`, rather than `p`, for tier conditions.
+| Сигнатура | Назначение |
+|---|---|
+| `tier(name, value)` | Возвращает стоимость и записывает имя выбранного уровня |
+| `fixed(amount)` | Фиксированная цена в USD за вызов внутри `tier(name, fixed(amount))` |
+| `param(path)` | Доступ по пути GJSON к параметрам передаваемого запроса. Немоделируемые члены читаются из исходного JSON |
+| `header(key)`, `has(source, substr)` | Получение заголовка и проверка наличия подстроки |
+| `hour(tz)`, `minute(tz)` | Час 0–23 и минута 0–59 в заданном часовом поясе |
+| `weekday(tz)`, `month(tz)`, `day(tz)` | День недели 0–6 (воскресенье — 0), месяц 1–12, число 1–31 |
+| `max(a,b)`, `min(a,b)`, `abs(x)`, `ceil(x)`, `floor(x)` | Максимум, минимум, модуль, округление вверх и вниз |
+| `u(key)` | Факт расхода задачи, предоставленный плагином |
 
-For example, with `prompt_tokens=1000`, including 200 cache-read and 100 image tokens:
+`param` учитывает, что выбранный канал отправил провайдеру. Отключённые поля, например `service_tier` при преобразовании или `thinking_budget` для модели вне семейства Qwen, читаются как отсутствующие. При сквозной передаче они сохраняются. Поля Gemini в snake_case (например, `generation_config`, `image_config.image_size`) доступны по соответствующим путям camelCase.
 
-| Expression | `p` value | Explanation |
-|--------|---------|------|
-| `p * 3 + c * 15` | 1000 | Unreferenced cache and image tokens remain in `p` |
-| `p * 3 + c * 15 + cr * 0.3` | 800 | Cache tokens are removed from `p` and billed separately |
-| `p * 3 + c * 15 + cr * 0.3 + img * 2` | 700 | Cache and image tokens are removed from `p` |
+## Примеры тарифов
 
-For `completion_tokens=500`, including 100 audio output tokens:
+| Вариант | Выражение |
+|---|---|
+| Базовый с чтением кеша | `tier("base", p * 2.5 + c * 15 + cr * 0.25)` |
+| Цена за короткий запрос, затем по токенам | `len <= 32000 ? tier("short", fixed(0.01)) : tier("long", p * 2 + c * 8)` |
+| Длинный контекст Claude | `len <= 200000 ? tier("standard", p * 3 + c * 15 + cr * 0.3 + cc * 3.75 + cc1h * 6) : tier("long_context", p * 6 + c * 22.5 + cr * 0.6 + cc * 7.5 + cc1h * 12)` |
+| Входные изображения | `tier("base", p * 2 + c * 8 + img * 2.5)` |
+| Изображения и аудио | `tier("base", p * 0.43 + c * 3.06 + img * 0.78 + ai * 3.81 + ao * 15.11)` |
 
-| Expression | `c` value | Explanation |
-|--------|---------|------|
-| `p * 3 + c * 15` | 500 | Audio output remains in `c`, billed at $15 per million tokens |
-| `p * 3 + c * 15 + ao * 50` | 400 | The 100 audio tokens are deducted from `c` and billed at $50 per million |
+### Цена за вызов
 
-Long-lived cache writes use fixed multiples of the short-lived write price when not priced separately: OpenAI 12-hour writes use 2x, and Claude 1-hour writes use 6÷3.75x. The short-lived write price is the `cc` rate, or the `p` rate if `cc` is not priced separately.
+`tier("request", fixed(0.01))` задаёт 0,01 USD за один успешный запрос HTTP/SSE независимо от количества его частей. Другие ветви могут тарифицироваться по токенам. Применяются групповые коэффициенты и множители запроса, доплаты за инструменты прибавляются отдельно. Realtime и задачи отклоняют `fixed()` до резервирования или отправки.
 
-#### Image cache compatibility
+Сумма — конечный неотрицательный числовой литерал, конечный и после умножения на миллион. Явный `fixed(0)` означает бесплатный запрос. Дерево с фиксированной ценой должно выбирать ровно один лист `tier()`. Разрешены условия, стандартные множители запроса и количество изображений. Складывать токенную и фиксированную цену в одном листе, суммировать два уровня или умножать фиксированную сумму на токены нельзя. Проверяется исходное AST, включая недостижимые ветви. Для выражений без `fixed()` сохраняется обычная грамматика.
 
-OpenAI-compatible image APIs may report `usage.input_tokens_details.cached_tokens_details.{text_tokens,image_tokens,audio_tokens}`. The shared DTO distinguishes missing fields from explicit zeros; copies, usage merges and billing conversion must preserve that distinction. The public Images API documentation does not specify these cache fields by modality. Synthetic tests for this response shape cannot replace verification against real upstream cache responses.
+Внутреннее значение `fixed(amount)` равно `amount * 1000000`, поэтому пересчёт и округление v1 остаются общими. Резерв выбирает ветвь по оценке, итоговый расчёт повторяет выбор по фактической или локально оценённой статистике. Изменение ветви учитывается обычным перерасчётом. При нуле токенов выбранная фиксированная ветвь всё равно может начислить плату. При сбое запроса действуют обычные правила возврата. При ошибке вычисления сохраняются резерв и его единица оплаты.
 
-When an expression uses `img_cr` and the details are valid, image-cache tokens are deducted from both `cr` and `img`. Each referenced, now disjoint, category is then deducted from `p`. `len` remains the original input length. For example, consider 1000 input tokens: 600 image tokens, 300 cached tokens, and 200 that are both. The expression `p * 5 + cr * 1.25 + img * 8 + img_cr * 2 + c * 30` uses `p=300, cr=100, img=400, img_cr=200`. With 100 output tokens the cost is $0.008225.
+Результат включает `billing_unit` (`token` или `request`) и для фиксированного листа `fixed_price` в USD до множителей. Снимок хранит `estimated_billing_unit` и `estimated_fixed_price`, журнал — фактические значения в `other`, в том числе явный ноль. Старым снимкам и журналам миграция не требуется.
 
-Without image-cache details, `img_cr=0` and all cache reads stay in `cr` at the existing general cache rate. The system does not estimate the image share. Expressions that omit `img_cr` keep their existing normalization. A negative count, a count above the total, or a breakdown that otherwise yields inconsistent input counts triggers a diagnostic and falls back to the existing logic. This OpenAI image split does not apply to Anthropic's independently reported cache counts.
+### Правила запроса и журнал срабатываний
 
-Image-cache expressions store `image_cache_tokens` and `billing_tokens` in consume logs. Settlement returns the latter; the shared logging code records the quantities actually billed on text, audio and realtime requests. When evaluation fails and settlement falls back to the reservation, it does not fabricate actual usage. Fixed pricing and expressions that do not reference `img_cr` do not add these fields. Text and image logs keep the upstream cache total in `cache_tokens`. For Images, `output_tokens` counts image output: the built-in price uses `c` without requiring `output_tokens_details.image_tokens`.
-
-### Image Quantity
-
-`image_count` is a billable quantity independent of tokens. When context is omitted it defaults to 1; a supplied quantity must be an integer from 1 through `dto.MaxImageN` (128). A fixed price can be multiplied by `image_count`, but not by a token count.
-
-The image endpoint parses the provider's billing parameters once and carries them with the request. Quantity comes from top-level `n` (`n=0` counts as 1 for compatibility). The endpoint still validates `parameters.n`, but it no longer overrides the billed quantity. After every channel retry or parameter override, the gateway validates the final upstream quantity and tops up the reservation before sending. Wallet reservations check the balance atomically, so a request cannot increase its quantity beyond the available funds and still proceed. `estimated_image_count` records the quantity before sending. The JSON or multipart parameter context keeps only billing scalars, never image data or prompt content.
-
-Settlement uses the actual quantity and does not modify frozen `param("n")`. A normally completed SSE may reduce quantity, but a client disconnect cannot reduce the amount due. The final consume log records `image_count`.
-
-The `alibaba` task plugin serves Alibaba Bailian image models (Wan, Qwen-Image and Z-Image) through the `openai_image` host protocol. Their quantity is the task usage fact `u("image_count")`. Submission reserves the requested quantity. Completion settles from upstream `usage.image_count` (`usage.output_image_count` for Qwen-Image-3.0), or by counting image payloads across `choices[].message.content[]` and `results[]`. Task consume logs also record `image_count`.
-
-> **Note:** Automatic exclusion applies to GPT/OpenAI-format APIs (`prompt_tokens` includes subcategories). Claude-format APIs do not subtract cache twice; unpriced cache reads and writes are added back to input.
-
-### Built-in Functions
-
-| Function | Signature | Purpose |
-|----------|-----------|---------|
-| `tier` | `tier(name, value) → float64` | Records which pricing tier matched; must wrap the cost expression |
-| `fixed` | `fixed(amount) → float64` | A USD price per request, used only as the complete price in `tier(name, fixed(amount))` |
-| `param` | `param(path) → any` | Reads a JSON path from the request as the relay decoded and forwards it; members the request type does not model are read from the client body as sent (uses ojson, gjson path syntax). Fields the serving channel does not forward on a converted request (disabled fields such as `service_tier`, and `thinking_budget` for a non-Qwen upstream model) read as absent; a pass-through channel keeps them. Gemini snake_case names (`generation_config`, `image_config.image_size`) read under their camelCase paths |
-| `header` | `header(key) → string` | Reads a request header value |
-| `has` | `has(source, substr) → bool` | Substring check |
-| `hour` | `hour(tz) → int` | Current hour in timezone (0-23) |
-| `minute` | `minute(tz) → int` | Current minute (0-59) |
-| `weekday` | `weekday(tz) → int` | Day of week (0=Sunday, 6=Saturday) |
-| `month` | `month(tz) → int` | Month (1-12) |
-| `day` | `day(tz) → int` | Day of month (1-31) |
-| `max` | `max(a, b) → float64` | Math max |
-| `min` | `min(a, b) → float64` | Math min |
-| `abs` | `abs(x) → float64` | Absolute value |
-| `ceil` | `ceil(x) → float64` | Ceiling |
-| `floor` | `floor(x) → float64` | Floor |
-
-### Expression Examples
+Чтобы увеличить цену в шесть раз, когда заголовок `anthropic-beta` содержит `fast-mode`, умножьте базовый тариф на условный коэффициент:
 
 ```
-# Simple flat pricing
-tier("base", p * 2.5 + c * 15 + cr * 0.25)
-
-# Conditional per-request pricing, with token pricing for the fallback
-len <= 32000
-  ? tier("short", fixed(0.01))
-  : tier("long", p * 2 + c * 8)
-
-# Multi-tier (Claude Sonnet style) — use len for tier conditions
-len <= 200000
-  ? tier("standard", p * 3 + c * 15 + cr * 0.3 + cc * 3.75 + cc1h * 6)
-  : tier("long_context", p * 6 + c * 22.5 + cr * 0.6 + cc * 7.5 + cc1h * 12)
-
-# Image model (no separate cache/audio pricing — those tokens stay in p/c)
-tier("base", p * 2 + c * 8 + img * 2.5)
-
-# Multimodal with audio
-tier("base", p * 0.43 + c * 3.06 + img * 0.78 + ai * 3.81 + ao * 15.11)
+(tier("base", p * 5 + c * 25)) * (has(header("anthropic-beta"), "fast-mode") ? 6 : 1)
 ```
 
-### Fixed Request Prices
+Визуальный редактор объединяет базовый тариф и правило тем же оператором умножения. Компилятор отмечает тернарные множители, где условие обращается к `param`, `header` или функции времени, обе ветви — числовые литералы, запасная равна 1. При запасной ветви 1,5 результат по-прежнему вычисляется, но запись правила не создаётся. Для целых множителей обработчик сохраняет целочисленный тип, нужный, например, оператору остатка. Имена внутренних функций трассировки зарезервированы.
 
-`tier("request", fixed(0.01))` replaces all token charges in the selected leaf
-with a $0.01 base price for one successful HTTP/SSE request. Other leaves may
-still use token pricing. Group ratios and request multipliers continue to apply;
-existing tool surcharges are calculated separately and added as before. A stream
-does not incur a fixed fee per chunk. Realtime and task usage expressions reject
-`fixed()` before upstream submission or reservation.
-
-The amount must be a finite, non-negative numeric literal whose v1 scaled value
-is finite. Explicit `fixed(0)` is valid and stays free. Expressions using `fixed`
-must consist of a conditional pricing tree and the standard request multiplier
-factors described below, with each leaf wrapped in `tier()`. Adding fixed and
-token charges in one leaf, adding multiple tiers together, or multiplying a
-fixed price by tokens is rejected. Validation examines the original AST,
-including branches that optimization or short-circuiting would skip. Existing
-expressions without `fixed()` retain their original grammar and behavior.
-
-`fixed(amount)` returns `amount * 1,000,000` internally, preserving v1's existing
-quota conversion and rounding. Pre-consume matches conditions using estimates;
-settlement reevaluates against actual or existing locally estimated usage and
-reconciles any change of branch through the normal billing session. Missing
-upstream usage retains the existing estimation path; an actual request-priced
-branch can charge even with zero tokens. Failures retain the normal refund
-policy. Settlement evaluation errors retain the reservation and its estimated
-billing unit.
-
-Evaluation results expose `billing_unit` (`token` or `request`) and, for a
-request-priced leaf, `fixed_price` in USD before multipliers. Pre-consume snapshots
-carry `estimated_billing_unit` and `estimated_fixed_price`; consume logs append
-the actual values to `other`. An explicit zero price is present in these fields.
-Older snapshots and logs need no migration. The expression remains the sole
-pricing configuration.
-
-### Request Rules (appended after `|||`)
-
-Request-conditional multipliers are appended to the expression after a `|||` separator:
-
-```
-tier("base", p * 5 + c * 25)|||when(header("anthropic-beta") has "fast-mode") * 6
-```
-
-These factors are stored as ordinary multiplication in the final expression (for example, `(tier(...)) * (condition ? 6 : 1)`) and run in the same billing program.
-
-### Request Rule Tracing
-
-At compile time, the engine instruments ternary factors with this exact shape:
-
-```
-<request-probe condition> ? <numeric literal> : 1
-```
-
-The condition must reference at least one request probe (`param`, `header`, `hour`, `minute`, `weekday`, `month`, or `day`). Both branches must be numeric literals and the fallback must equal `1`. Other conditionals, including `(condition ? 2 : 1.5)`, are evaluated normally but are not traced. Integer-only factors use an integer-preserving trace callback, so instrumentation does not change expressions that require an integer operand (for example, `%`). The internal trace callback names are reserved and cannot be used in stored expressions.
-
-The compiled cache stores the canonical condition and multiplier for every instrumented node. Each run starts with the full detected rule list marked as unmatched; callbacks mark rules that actually evaluate true. Rules skipped by normal expression short-circuiting remain unmatched. This keeps the expression's numeric result unchanged and avoids reparsing it on each request.
-
-Settlement copies the actual run's traces into the consume log as:
+Кеш компиляции хранит условие в каноническом виде и коэффициент. Перед каждым вычислением все найденные правила помечаются несработавшими. Отметку получают только действительно вычисленные истинные условия. Пропущенные из-за короткого вычисления остаются несработавшими. При окончательном расчёте в журнал попадает фактический след:
 
 ```json
 {
   "request_rules": [
-    { "cond": "param(\"service_tier\") == \"fast\"", "multiplier": 2, "matched": true }
+    { "cond": "has(header(\"anthropic-beta\"), \"fast-mode\")", "multiplier": 6, "matched": true }
   ]
 }
 ```
 
-The usage-log UI treats `request_rules` as the authoritative rule list and renders directly from it. It parses `cond` only to produce a friendly label and falls back to the canonical condition text when that parser does not recognize the condition. Pricing pages without log context continue to parse the stored expression for display.
-
----
-
-## Task Usage Expressions
-
-Task plugins can expose validated, provider-specific billing facts through
-`meta.usageSchema`. Expressions read those facts with `u("key")`. A literal key
-must be declared by the plugin schema before the expression can be saved. A
-single-plugin model's unchanged stored expression, and its unchanged provider
-override, stay saveable after the plugin narrows the model's profile; any edit
-must follow the current profile.
-
-Multiple plugins may serve the same model with different usage schemas. The
-executing channel identifies the plugin; clients do not select a billing
-provider. Task expression resolution uses this order:
-
-1. `billing_setting.plugin_billing_expr["<pluginKey>::<clientModel>"]`
-2. The same plugin's override for the final mapped model, when present
-3. The client model's expression when its billing mode is `tiered_expr`
-4. The final mapped model's expression when the client model has no expression
-   billing mode
-
-Plugin overrides always use task-usage semantics, independently of the model's
-billing mode. The flat override map is a separate option and never contributes
-composite keys to model names or model-price synchronization exports. Existing
-prices are not rewritten. The billing snapshot freezes the selected expression;
-completion uses that snapshot even if provider pricing later changes.
-
-Chat request quantities never price a task: the token variables (`p`, `c`,
-`len`, cache, image and audio token counts) would read 0, and bare
-`image_count` would read 1 whatever the task makes. Task image counts come only
-from `u("image_count")`. Submission rejects an override or model-level
-expression that reads a chat request quantity with 400 `model_price_error`,
-override saves reject them, and no expression may mix them with `u()`. A
-model-level expression reading them stays saveable as the model's chat price;
-its plugins show as unconfigured.
-
-A plugin can also relay a model: one of its relay routes other than the model
-list and balance routes accepts the client model. The model-level price is then
-that model's chat price too. Without the plugin's own override, its tasks use
-it only when it is an expression that reads `u()`; an expression without `u()`
-leaves the plugin unconfigured, and submission rejects its tasks with 400
-`model_price_error`.
-
-A model-level expression save smoke-tests each candidate's selected schema,
-skipping candidates with their own override in the same complete draft.
-Provider expression saves validate the plugin/model binding and that plugin's
-schema; errors identify both model and plugin. For a shared model, an effective
-expression referencing an undeclared literal `u()` key is unconfigured for that
-provider, including references in branches skipped by the current request.
-Submission rejects it with 400 `model_price_error`; administration and public
-pricing expose the unconfigured state. Public model-level metadata remains the
-first plugin's view in ascending key order, with provider variants added
-separately.
-
-Saved provider overrides remain visible when only one provider remains.
-Administration exposes unavailable plugin/model bindings as `stale` and permits
-preserving or removing their existing expressions. Changes to those expressions
-still require a valid binding; writes compare against the locked database
-snapshot rather than the process cache. No overrides are silently pruned.
-
-Plugins serving different model families can optionally declare
-`meta.usageProfiles: [{models: ["image-model"], schema: {...}, examples: [...]}]`.
-Each profile provides the complete usage schema and optional display examples
-for its declared models. It replaces, rather than merges with, the plugin's
-default `usageSchema` and `usageExamples`. A model may belong to only one
-profile, and profile model names must use the spelling declared in `meta.models`.
-An empty profile schema is allowed; a missing or null schema is not. Token-unit
-profiles require their own examples, using the same validation as the defaults.
-
-The host resolves model aliases before selecting usage metadata. Model-level
-pricing and expression-save APIs use the declared target; an ambiguous alias
-with multiple targets in the same plugin retains the plugin defaults. Usage
-validation uses the executing plugin and final upstream model. Polling
-selects metadata from each saved task's model, including in mixed-model batches.
-An upstream name that no profile declares, such as a channel mapping to a vendor
-endpoint ID, falls back to the client-facing model's profile. Unmatched models
-and plugins without profiles retain the plugin defaults.
-
-Profiles do not introduce a request-body whitelist. Numeric hook facts retain a consistent floating-point representation
-for expression evaluation, including fields outside the selected profile.
-Saving an expression checks literal usage keys against the selected schema;
-already stored expressions are not migrated. Single-plugin submissions retain
-the existing key-check behavior; shared models enforce the compatibility rule
-above. Existing runtime error and quota safety checks still apply.
-Completion continues to evaluate the frozen expression after overlaying measured
-facts; no schema snapshot or database migration is introduced.
-
-This is an optional addition to plugin API version 1. New hosts accept existing
-plugins unchanged. Older hosts reject the new metadata field, so upgrade the
-host before installing a plugin that declares profiles.
-
-Numeric facts are finite, non-negative values in the declared canonical unit
-(`second`, `count`, `token`, or `credit`); enum facts are exact strings from the
-declared value list. The schema description is display-only metadata and never
-affects evaluation. `token` is the host unit for upstream billing tokens (for
-example doubao `usage.completion_tokens`). `credit` is the host unit for vendor
-resource-pack units (for example kling `final_unit_deduction`). Both share the
-int32 quota bound, not the 3600-second / 128-count limits.
-
-Task usage billing has a deliberately different conversion rule from token
-billing:
+Интерфейс журнала использует `request_rules` как источник результата. Для читаемой подписи разбирается `cond`; при неизвестном условии показывается его исходный текст. Страницы цен без данных журнала разбирают сохранённое выражение.
 
-```
-task quota = expression output in USD * QuotaPerUnit * groupRatio
-token quota = expression output in $/1M tokens / 1,000,000 * QuotaPerUnit * groupRatio
-```
+## Тарифы задач
 
-In other words, a task expression already returns the request's dollar cost.
-For example, `u("seconds") * 0.4` means $0.40 per second. Engine semantics do
-not divide task output by one million.
+Схема плагина `meta.usageSchema` объявляет факты, доступные через `u("key")`. Литеральный ключ должен быть объявлен в выбранной схеме. Если у модели один плагин и его профиль сузился, уже сохранённые выражения модели и её плагина можно сохранить без изменений; любое изменение должно соответствовать текущему профилю.
 
-The visual editor generates, and public pricing displays recognize, exactly
-these canonical task shapes. Expressions outside these shapes remain valid in
-raw mode but fall back to the special-expression display:
+Для модели, которую обслуживают разные плагины, поставщика тарифа определяет исполняющий канал. Порядок выбора:
 
-```
-# Flat unit pricing
-tier("base", u("seconds") * 0.4)
+1. `billing_setting.plugin_billing_expr["<pluginKey>::<clientModel>"]`.
+2. Настройка того же плагина для окончательного имени модели после сопоставления.
+3. Выражение клиентской модели в режиме `tiered_expr`.
+4. Выражение конечной модели, если для клиентской модели не задан режим выражения.
 
-# Enum tiers (conditions may combine enum comparisons with &&)
-u("mode") == "pro"
-  ? tier("pro", u("seconds") * 0.8)
-  : tier("std", u("seconds") * 0.4)
+Переопределения плагина всегда используют единицы задачи. Они хранятся отдельно, составные ключи не экспортируются как имена моделей при синхронизации, существующие цены не переписываются. Снимок фиксирует тариф в момент отправки, даже если цена затем изменится.
 
-# Optional constant plus multiple numeric usage terms
-tier("base", 0.1 + u("seconds") * 0.4 + u("clips") * 0.05)
+В задаче переменные чата (`p`, `c`, `len`, токены кеша, изображений и аудио) не содержат фактов задачи. Отдельная переменная чата `image_count` по умолчанию равна 1. Количество изображений задачи берётся только из `u("image_count")`. Совмещение с величинами чата запрещено. При сохранении настройки плагина такие выражения отклоняются, при отправке задачи возвращается HTTP 400 `model_price_error`. Выражение уровня модели с величинами чата можно сохранить как тариф чата; плагины без подходящего тарифа отображаются ненастроенными.
 
-# Upstream token overlay (doubao Seedance tokens)
-# The editor takes a $/1M token input and emits the / 1000000 literal.
-# Engine semantics are unchanged: the expression still returns USD.
-tier("base", u("tokens") * 9.8 / 1000000)
+Если плагин также обслуживает запросы модели по маршруту ретрансляции (кроме списка моделей и баланса), её тариф уровня модели относится и к чату. Без собственного переопределения плагин для задач может взять такой тариф лишь при наличии `u()`; иначе задача отклоняется с тем же кодом.
 
-# Vendor credit overlay (kling resource-pack units)
-# The coefficient is the real $/credit price; no /1M scale.
-tier("base", u("units") * 0.14)
-```
+При сохранении общего выражения проверяются схемы всех подходящих плагинов, кроме имеющих собственную настройку в том же черновике. Для настройки одного плагина проверяются привязка модели и схема; ошибка указывает оба имени. На общей модели выражение с неизвестным данному плагину литеральным ключом не применяется даже при обращении в недостижимой ветви. Отправка возвращает 400, администрирование и публичный тариф показывают отсутствие настройки. Общие метаданные публичной модели берутся у первого по ключу плагина, варианты по поставщикам выводятся отдельно.
 
-The tier body is an optional non-negative constant plus one or more
-`u("<number field>") * <unit price>` terms. Token-unit fields use the
-canonical scaled shape `u("<field>") * <dollars per 1M tokens> / 1000000`.
-Credit, second, and count fields keep the bare `u("<field>") * <unit price>`
-shape. Tier conditions are equality checks
-between declared enum fields and values, optionally joined by `&&`, with
-chained ternaries following the same ordering rules as token tiers. Numeric
-range tiers are not part of the current canonical shape. Request rules after
-`|||` remain orthogonal and use the same syntax as token expressions.
+Сохранённые настройки плагина видны и после сокращения числа поставщиков до одного. Недоступная привязка помечается `stale`. Существующую запись можно сохранить без изменений или удалить, но её редактирование требует действительной привязки. Запись сверяется со снимком заблокированных строк БД. Автоматического удаления таких настроек нет.
 
-Before saving, the host compiles every expression, rejects literal `u()` keys
-that the selected task plugin did not declare, and smoke-tests usage vectors.
-Every numeric field is exercised at 0, 1, and its host-owned unit ceiling
-(`second` 3600, `count` 128, `token`/`credit` int32 max). Enum values are exercised as a
-Cartesian product. Smoke vectors are capped at
-64, reducing oversized enum dimensions to their first and last values. Every
-evaluated result must be finite and non-negative.
+### Профили расхода
 
-Submission evaluates the expression with request-derived usage facts and
-freezes both the expression and those facts in the billing snapshot. On
-completion, the host overlays completion facts on the frozen submission facts
-key by key, so measured values replace estimates while facts omitted by the
-completion hook retain their submission values. The same expression is then
-evaluated again; a changed fact can therefore produce a settlement delta and a
-different matched tier. Evaluation failure keeps the pre-consumed charge.
+Плагин может задавать `meta.usageProfiles: [{models: ["image-model"], schema: {...}, examples: [...]}]`. Профиль целиком заменяет стандартные `usageSchema` и `usageExamples` для перечисленных моделей. Имя должно совпадать с `meta.models` и входить максимум в один профиль. Пустая схема разрешена, пропуск или null — нет. Для профиля с токенной единицей нужны собственные примеры, проверяемые как примеры по умолчанию.
 
----
+Сервер разрешает псевдонимы до выбора метаданных. Общий тариф и API сохранения используют объявленную целевую модель. Неоднозначный псевдоним внутри плагина оставляет настройки по умолчанию. При выполнении учитываются исполняющий плагин и финальная модель провайдера. При опросе группы задач метаданные подбираются по модели каждой сохранённой задачи. Если имя провайдера отсутствует в профилях (например, канал использует ID конечной точки), берётся профиль клиентского имени. Для остальных моделей действует схема плагина по умолчанию.
 
-## Architecture
+Профиль не ограничивает поля тела запроса. Числовые факты обработчика представлены числами с плавающей точкой и за пределами выбранного профиля. При сохранении проверяются литеральные ключи текущей схемы. Сохранённые выражения не мигрируют. Для одиночного плагина сохраняются действующие проверки, для общих моделей применяется проверка совместимости. Ограничения квоты и обработка ошибок сохраняются. Завершение использует замороженное выражение и итоговые факты без отдельного снимка схемы.
 
-### Data Flow
+Это необязательное расширение API плагинов v1. Новый сервер принимает старые плагины. Перед установкой плагина с профилями обновите сервер: прежние версии отклоняют неизвестное поле.
 
-```
-Frontend Editor → Storage → Pre-consume → Settlement → Log Display
-```
+Числовые факты конечны, неотрицательны и измеряются в `second`, `count`, `token` или `credit`. Строковые перечисления должны точно совпадать со значениями схемы. Описания полей используются только при отображении. Для биллинговых токенов провайдера (например, doubao `usage.completion_tokens`) и единиц пакета ресурсов (kling `final_unit_deduction`) действует предел int32. Для секунд предел 3600, для количества — 128.
 
-### 1. Frontend Editor
+### Формулы и примеры задач
 
-**File**: `web/src/pages/Setting/Ratio/components/TieredPricingEditor.jsx`
+Стоимость задачи выражается непосредственно в USD. В `u("seconds") * 0.4` ставка равна 0,40 USD/с. При переводе в квоту деления на миллион нет. Для токенного поля задачи это деление включается в саму формулу.
 
-Two editing modes:
-- **Visual mode**: Fill in prices per variable, conditions per tier. Generates expression via `generateExprFromVisualConfig()`.
-- **Raw mode**: Edit the expression string directly. Includes preset templates for common models.
+| Вариант | Выражение |
+|---|---|
+| Цена за секунду | `tier("base", u("seconds") * 0.4)` |
+| По режиму | `u("mode") == "pro" ? tier("pro", u("seconds") * 0.8) : tier("std", u("seconds") * 0.4)` |
+| Несколько величин и постоянная часть | `tier("base", 0.1 + u("seconds") * 0.4 + u("clips") * 0.05)` |
+| Токены Seedance по 9,8 USD/млн | `tier("base", u("tokens") * 9.8 / 1000000)` |
+| Единицы Kling по 0,14 USD | `tier("base", u("units") * 0.14)` |
 
-The editor outputs a billing expression string and an optional request rule expression string. These are combined via `combineBillingExpr(billingExpr, requestRuleExpr)` before storage.
+Визуальный редактор и публичная карточка распознают сумму необязательной неотрицательной константы и одного или нескольких членов вида `u("поле") * ставка`; для токенов добавляется литерал `/ 1000000`. Условия уровней проверяют равенство объявленного перечисления его значению, допускают `&&` и цепочки тернарных операторов в порядке токенных тарифов. Числовые диапазоны к этому шаблону не относятся. Иные корректные выражения доступны в текстовом режиме и отображаются как особые. Дополнительные правила запроса задаются независимо через тот же редактор множителей.
 
-### 2. Storage
+Перед сохранением сервер компилирует выражение, проверяет ключи `u()` и вычисляет проверочные наборы. Для чисел используются 0, 1 и предел единицы, для перечислений — комбинации значений. Число наборов ограничено 64; большие измерения перечислений сокращаются до первого и последнего значения. Результат должен быть конечным и неотрицательным.
 
-**File**: `setting/billing_setting/tiered_billing.go`
+При отправке задачи резерв рассчитывается по фактам запроса. Выражение и факты фиксируются в снимке. При завершении измеренные факты заменяют оценки по ключу, пропущенные остаются прежними. Повторный расчёт может изменить уровень и сумму; при ошибке остаётся предварительно списанная квота.
 
-Two option maps stored in the `options` DB table:
-- `ModelBillingMode`: `{ "model-name": "tiered_expr" }` — activates tiered billing for a model
-- `ModelBillingExpr`: `{ "model-name": "tier(\"base\", p * 2.5 + c * 15)" }` — the expression
+## От редактора до журнала
 
-On save, the expression is validated:
-1. Compiled via `billingexpr.CompileFromCache()` — syntax check
-2. Smoke-tested with sample token vectors — ensures non-negative results
-
-### 3. Pre-consume (Quota Estimation)
-
-**File**: `relay/helper/price.go` → `modelPriceHelperTiered()`
-
-When a request arrives and the model uses `tiered_expr` billing:
-1. Loads expression from `billing_setting.GetBillingExpr()`
-2. Builds `RequestInput` (headers, client body and decoded request) for `param()` / `header()` functions. A body that repeats a JSON member name, or whose member name the decoder matched to a field of other letter case, is rejected with 400
-3. Runs the expression with locally estimated input tokens (`P` and `Len`) and reserved output tokens (`C`). `C` is the client's output limit (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) when the request sets one, otherwise `quota_setting.pre_consume_completion_tokens` (default 4096; 0 reserves no output). Without an output reservation every parallel request could settle its whole output below a zero balance. `Len` stays the input estimate, so the output reservation never changes the context-length tier. If request token estimation is disabled, the estimated input is zero.
-4. Converts output to quota: `rawCost / 1,000,000 * QuotaPerUnit`. For token-priced leaves, multiplies this reservation by `quota_setting.pre_consume_multiplier` (default 1; any finite positive decimal). The multiplier does not change context-length tier selection, actual settlement, or request-priced leaves. The snapshot freezes the multiplier for image quantity retries; group retries reuse the multiplied reservation. Older snapshots with no multiplier retain a factor of 1.
-5. Creates `BillingSnapshot` and stores it on `RelayInfo`. Expression and request state stay frozen for settlement. The frozen request keeps every field the client sent: the estimate removes the fields the channel selected first does not forward, and settlement removes those the channel of the attempt that served the request did not forward, with its upstream model, so a retry on a channel with other settings is priced on what that channel received. An auto-group retry refreshes group-dependent fields from the selected group before the next upstream attempt. If a free initial group skipped pre-consume and the retry selects a paid group, the billing session is created before that attempt. If an existing session moves to a more expensive group, its reservation is raised to that group's estimate before sending; cheaper groups are refunded only after actual usage is settled.
-
-Wallet trust bypass uses `quota_setting.trust_quota_usd` (default 0, which disables the bypass). A trusted request reserves nothing, so the bypass lets parallel requests spend past the balance; enable it only where that debt is acceptable. Both the wallet and any limited API token must exceed the threshold. The wallet must still cover the estimated reservation before bypass is considered. Subscriptions and asynchronous tasks do not use this bypass. Task usage pricing is unchanged.
-
-### 4. Settlement (Actual Billing)
-
-**Files**: `service/tiered_settle.go`, `pkg/billingexpr/settle.go`
-
-After the upstream response returns with actual token usage:
-
-1. `BuildTieredTokenParams(usage, isClaudeUsageSemantic, usedVars)`:
-   - Reads actual token counts from `dto.Usage`
-   - For GPT-format APIs (prompt_tokens includes everything): subtracts sub-categories from P/C **only when** the expression uses their variables (detected via AST introspection of the compiled expression)
-   - For Claude-format APIs: cache reads and writes omitted from the expression are added to input; separately priced cache remains separate
-
-2. `TryTieredSettle(relayInfo, params)`:
-   - Uses the captured `BillingSnapshot`, whose group-dependent fields have been refreshed from the final selected group
-   - Re-runs the expression with actual token counts
-   - Converts via `quotaConversion()` (version-dispatched)
-   - Returns actual quota
-
-### 5. Log Display
-
-**Files**: `service/log_info_generate.go`, `web/src/helpers/render.jsx`
-
-Backend: `InjectTieredBillingInfo()` adds `billing_mode`, `expr_b64` (base64 expression), `matched_tier`, and the structured `request_rules` trace list to the log's `other` JSON.
-
-Frontend: Detects `billing_mode === "tiered_expr"`, decodes `expr_b64`, parses tiers via shared `parseTiersFromExpr()`, and renders request multipliers from `request_rules` when present. Without log traces, it falls back to parsing the stored expression.
-
----
-
-## Key Design Decisions
-
-### Token Normalization via AST Introspection
-
-Different upstream APIs report `prompt_tokens` differently:
-- **OpenAI/GPT**: `prompt_tokens` = total (text + cache + image + audio)
-- **Claude**: `input_tokens` = text only (cache reported separately)
-
-The system normalizes `p` to mean "tokens not separately priced" by subtracting sub-categories **only when the expression references them**. This is determined by walking the compiled AST to find `IdentifierNode` references — zero runtime cost after first compilation (cached).
-
-Example: `p * 2.5 + c * 15 + cr * 0.25`
-- Expression uses `cr` → cache read tokens subtracted from `p`
-- Expression doesn't use `img` → image tokens stay in `p`, priced at $2.50
-
-### `len` — Context Length Variable
-
-`len` represents the total input context length, designed for **tier condition evaluation** (e.g. `len <= 200000 ? ...`). Unlike `p`, `len` is never reduced by sub-category exclusion.
-
-**Computation rules:**
-- **Non-Claude (GPT/OpenAI format)**: `len = prompt_tokens` (the raw total from the upstream response)
-- **Claude format**: `len = input_tokens + cache_read_tokens + cache_creation_tokens` (since Claude's `input_tokens` is text-only, cache must be added back to reflect full context length)
-
-This ensures that heavy cache usage doesn't cause the tier condition to incorrectly evaluate to a lower tier. For example, if a request has 300K total context but 250K is cached, `p` with cache subtracted would be only 50K (standard tier), while `len` correctly reports 300K (long-context tier).
-
-### Quota Conversion
-
-Expression coefficients are $/1M tokens. Conversion to internal quota:
-
-```
-quota = exprOutput / 1,000,000 * QuotaPerUnit * groupRatio
-```
-
-### Expression Versioning
-
-Expressions can carry a version prefix: `v1:tier(...)`. No prefix = v1.
-
-Version controls:
-- Compile environment (available variables and functions)
-- Token normalization logic
-- Quota conversion formula
-
-This enables future evolution without breaking existing expressions.
-
----
-
-## File Map
-
-| Layer | Files |
-|-------|-------|
-| Expression engine | `pkg/billingexpr/compile.go`, `run.go`, `settle.go`, `round.go`, `types.go` |
-| Storage | `setting/billing_setting/tiered_billing.go` |
-| Pre-consume | `relay/helper/price.go`, `relay/helper/billing_expr_request.go` |
-| Settlement | `service/tiered_settle.go`, `service/quota.go` |
-| Log injection | `service/log_info_generate.go` |
-| Frontend editor | `web/src/pages/Setting/Ratio/components/TieredPricingEditor.jsx` |
-| Frontend display | `web/src/helpers/render.jsx`, `web/src/helpers/utils.jsx` |
-| Model detail | `web/src/components/table/model-pricing/modal/components/DynamicPricingBreakdown.jsx` |
-| Log display | `web/src/hooks/usage-logs/useUsageLogsData.jsx`, `web/src/components/table/usage-logs/UsageLogsColumnDefs.jsx` |
+1. **Редактор.** В `web/src/features/system-settings/models/tiered-pricing-editor.tsx` доступны визуальное задание условий и цен и редактирование исходной формулы. Совместное сохранение базовой цены и условий запроса обеспечивает библиотека выражений. [Правила редактора](../../web/src/features/pricing/lib/billing-expression/README.md).
+2. **Хранение.** В таблице параметров находятся карты `billing_setting.billing_mode`, `billing_setting.billing_expr` и `billing_setting.plugin_billing_expr`. Для модели сохраняются режим `tiered_expr` и строка выражения. При отсутствии сохранённой цены может использоваться встроенное выражение. Проверки синтаксиса и расчётов выполняются до сохранения. См. `setting/billing_setting/tiered_billing.go`, `model/model_pricing_config.go`.
+3. **Резервирование.** `modelPriceHelperTiered` в `relay/helper/price.go` получает тариф через `GetBillingExpr` и собирает `RequestInput` из заголовков, тела и декодированного запроса для `param()` и `header()`. Повторяющийся ключ JSON или несовпадение регистра имени, принятого декодером за объявленное поле, даёт HTTP 400. Входные `P` и `Len` оцениваются локально, при отключённой оценке равны нулю. Выходной `C` берётся из переданного лимита (`max_tokens`, `max_completion_tokens`, `max_output_tokens`) либо из `quota_setting.pre_consume_completion_tokens` (по умолчанию 4096, допустимо 0–1 000 000). Ноль отключает резерв вывода. Параллельные запросы без такого резерва способны увести баланс в минус. Выходной резерв не увеличивает `Len`.
+4. **Перевод в квоту.** Для обычного выражения v1 формула до округления — `результат / 1000000 × QuotaPerUnit × groupRatio`. Для задачи — `результат × QuotaPerUnit × groupRatio`. Только токенный резерв дополнительно умножается на `quota_setting.pre_consume_multiplier` (по умолчанию 1, любое конечное положительное число). Множитель не меняет выбор уровня и фактическую оплату. Снимок сохраняет его для повторов с другим количеством изображений; старому снимку соответствует 1.
+5. **Повторы и группы.** В `RelayInfo` сохраняется `BillingSnapshot` с выражением и исходными полями запроса. Перед оценкой исключаются поля, которые не передаёт первый канал. Перед итоговым расчётом учитываются настройки канала и модель успешной попытки. При смене группы обновляются зависящие от неё поля. При переходе с бесплатной группы в платную сессию создают до отправки; при удорожании резерв повышается, а при удешевлении возврат выполняется после определения фактической стоимости.
+6. **Доверенный баланс.** Порог `quota_setting.trust_quota_usd` по умолчанию равен 0, обход резервирования выключен. Для обхода порог должны превысить и кошелёк, и ограниченный токен API; кошельку всё равно должно хватать средств на оценённый резерв. У доверенного запроса резерва нет, параллельные запросы могут превысить доступный баланс. Подписки и асинхронные задачи обход не используют.
+7. **Окончательный расчёт.** `BuildTieredTokenParams` в `service/tiered_settle.go` нормализует фактический `dto.Usage` с учётом семантики провайдера и упомянутых в AST переменных. `TryTieredSettle` повторно вычисляет зафиксированное выражение с итоговой группой и переводит результат в фактическую квоту согласно версии. Движок находится в `pkg/billingexpr/{compile,run,fixed,settle,round,types}.go`.
+8. **Журнал.** `InjectTieredBillingInfo` в `service/log_info_generate.go` записывает `billing_mode`, выражение в base64 (`expr_b64`), `matched_tier` и след `request_rules` в `other`. Интерфейс журнала использует записанные уровни и срабатывания; для старых записей без следа разбирает сохранённое выражение. Форматирование находится в `web/src/features/usage-logs/lib/format.ts`, подробности цены модели — в `web/src/features/pricing/components/dynamic-pricing-breakdown.tsx`.

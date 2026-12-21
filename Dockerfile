@@ -1,10 +1,11 @@
+# Версия Bun указана в поле packageManager файла web/package.json.
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS builder
 
 WORKDIR /build/web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ./web ./
-RUN DISABLE_ESLINT_PLUGIN='true' bun run build
+RUN bun run build
 
 FROM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS builder2
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
@@ -16,8 +17,8 @@ ENV GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64}
 WORKDIR /build
 
 ADD go.mod go.sum ./
-# relaykit and tokenkit are local submodules referenced via replace; their
-# go.mod files must be present for go mod download to resolve the main module graph.
+# Директивы replace в корневом go.mod ссылаются на два локальных модуля.
+# Для загрузки зависимостей нужны оба файла go.mod.
 ADD relaykit/go.mod ./relaykit/go.mod
 ADD tokenkit/go.mod ./tokenkit/go.mod
 RUN go mod download
@@ -38,7 +39,7 @@ RUN apt-get update \
     && chown supermind:supermind /data /app/logs
 
 COPY --from=builder2 /build/supermind /
-COPY LICENSE NOTICE /licenses/
+COPY README.md /usr/share/doc/supermind/
 EXPOSE 3000
 WORKDIR /data
 USER 10001:10001

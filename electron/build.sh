@@ -1,42 +1,31 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-set -e
+set -euo pipefail
 
-echo "Building SuperMind Electron App..."
+cd "$(dirname "$0")/.."
+printf '%s\n' '1/3. Сборка веб-интерфейса'
+(
+    cd web
+    bun install --frozen-lockfile
+    bun run build
+)
 
-echo "Step 1: Building frontend..."
-cd ../web
-bun install --frozen-lockfile
-DISABLE_ESLINT_PLUGIN='true' bun run build
-cd ../electron
+binary=supermind
+case "$OSTYPE" in
+    darwin*) target=build:mac ;;
+    linux*) target=build:linux ;;
+    msys*|cygwin*|win32*) target=build:win; binary=supermind.exe ;;
+    *) target=build ;;
+esac
 
-echo "Step 2: Building Go backend..."
-cd ..
+printf '%s\n' '2/3. Сборка сервера SuperMind'
+export GOWORK=off
+profile="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo"
+CGO_ENABLED=1 go build -pgo="$profile" -ldflags="-s -w" -o "$binary" .
 
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    echo "Building for macOS..."
-    CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags="-s -w" -o supermind
-    cd electron
-    npm install
-    npm run build:mac
-elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    echo "Building for Linux..."
-    CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags="-s -w" -o supermind
-    cd electron
-    npm install
-    npm run build:linux
-elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" || "$OSTYPE" == "win32" ]]; then
-    echo "Building for Windows..."
-    CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags="-s -w" -o supermind.exe
-    cd electron
-    npm install
-    npm run build:win
-else
-    echo "Unknown OS, building for current platform..."
-    CGO_ENABLED=1 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags="-s -w" -o supermind
-    cd electron
-    npm install
-    npm run build
-fi
+printf '%s\n' '3/3. Упаковка приложения Electron'
+cd electron
+npm ci --include=dev
+npm run "$target"
 
-echo "Build complete! Check electron/dist/ for output."
+printf '%s\n' 'Готовые пакеты находятся в electron/dist/'

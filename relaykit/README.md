@@ -1,73 +1,59 @@
 # RelayKit
 
-RelayKit is a Go module that converts requests, non-streaming responses, and streaming events between OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and Gemini `generateContent`.
+Модуль Go преобразует запросы, ответы и потоковые события между OpenAI Chat Completions, OpenAI Responses, Anthropic Messages и Gemini `generateContent`. Путь модуля — `github.com/SuperMind/supermind/relaykit`. Его можно встроить в собственный шлюз. RelayKit отвечает за типы и преобразования данных. HTTP, SSE, выбор канала, авторизацию и биллинг обслуживает вызывающая программа. Зависимости и версии перечислены в [go.mod](go.mod).
 
-Originally part of [supermind](https://github.com/SuperMind/supermind), the module is available at `github.com/SuperMind/supermind/relaykit`. Its runtime dependencies are uuid, lo, gjson, and sjson. You can embed RelayKit in a Go gateway or proxy: RelayKit models and converts protocol data, and the host handles HTTP, SSE, channel selection, authentication, and billing.
+## Поддерживаемые преобразования
 
-## Supported conversions
-
-All four protocols can be converted to one another. The same table applies to requests, non-streaming responses, and streaming responses:
-
-| From / To | OpenAI Chat | OpenAI Responses | Claude Messages | Gemini |
+| Из / в | OpenAI Chat | OpenAI Responses | Claude Messages | Gemini |
 |---|---:|---:|---:|---:|
 | OpenAI Chat | | `good` | `fair` | `fair` |
 | OpenAI Responses | `good` | | `fair` | `fair` |
 | Claude Messages | `fair` | `fair` | | `discouraged` |
 | Gemini | `fair` | `fair` | `discouraged` | |
 
-`good` means the protocol structures are similar and most fields map directly. `fair` means the main content converts and diagnostics identify protocol-specific fields that cannot be represented. Gemini-to-Responses requests and responses, Claude-to-Responses responses, and Responses-to-Gemini responses go through OpenAI Chat. `discouraged` applies to requests and responses between Claude and Gemini: both directions need two steps through OpenAI Chat, so more fields may be lost. The result's `Steps` field gives the actual route and `Quality` gives its rating.
+Оценка относится к запросам, обычным и потоковым ответам. При `good` большинство полей имеет прямой аналог. При `fair` основное содержимое сохраняется, а диагностика указывает на потери специфичных полей. Запросы и ответы Gemini → Responses, ответы Claude → Responses и Responses → Gemini проходят через OpenAI Chat. В обоих направлениях между Claude и Gemini нужны два шага через Chat, поэтому вероятность потерь выше (`discouraged`). Фактический маршрут доступен в `Steps`, оценка — в `Quality`.
 
-## Features
+### Маршрут
 
-### Route selection
+`ConvertRequest` и `ConvertResponse` определяют исходный формат по конкретному типу DTO. Для `NewResponseStreamState` указывают оба формата. Подбирается прямое или составное преобразование. Для явного маршрута используйте `ConvertRequestVia`, для выбора по идентификатору — `ConvertRequestByID`, `ConvertResponseByID` или `NewResponseStreamStateByID`.
 
-`ConvertRequest` and `ConvertResponse` infer the source protocol from the concrete DTO type; `NewResponseStreamState` takes the source and target formats explicitly. Each looks up a direct converter or a multi-step route. The result includes the source and target formats, converter ID, quality rating, steps taken, and diagnostics. To specify a route, use `ConvertRequestVia`. To select a converter by ID, use `ConvertRequestByID`, `ConvertResponseByID`, or `NewResponseStreamStateByID`.
+### Инструменты и рассуждения
 
-### Tool calls
+Во всех четырёх протоколах преобразуются определения, вызовы и результаты функций. Пользовательские инструменты Responses и инструменты с пространствами имён для Chat, Claude и Gemini передаются как обычные функции. Исходное представление восстанавливается по `convmeta.ResponsesToolState`. Для встроенного веб-поиска используются `web_search_options` в Chat и собственные определения поиска в Responses, Claude и Gemini. Способ передачи можно заменить для конкретного провайдера через `Options.WebSearch`. Непредставимые части встроенных инструментов отражаются в диагностике.
 
-RelayKit converts function tool definitions, calls, and results across all four protocols. For Chat, Claude, and Gemini upstreams, it converts Responses custom tools and namespaced tools into ordinary function tools. It records the encoding in `convmeta.ResponsesToolState` so response conversion can restore the original Responses representation. Hosted web search uses `web_search_options` for Chat and the native web search tool definition for Responses, Claude, or Gemini. The host can override the encoding for a particular upstream with `Options.WebSearch`. If the target cannot represent part of another hosted tool, RelayKit reports the loss in diagnostics.
+`dto.ReasoningConversionState` сохраняет интенсивность рассуждений, бюджет и признак возврата рассуждений на всех шагах маршрута. Модуль согласует бюджет и `max_tokens` с ограничениями Claude и приводит `thinkingConfig` к виду, подходящему модели Gemini. Изменения отмечаются, например, кодами `claude_max_tokens_raised` и `claude_budget_adjusted`.
 
-### Reasoning settings
+### Учёт расхода и потоки
 
-`dto.ReasoningConversionState` carries reasoning effort, thinking budget, and whether to return thinking content. Each step of a multi-step route can read the original budget and effort. RelayKit adjusts Claude's `max_tokens` and budget to fit model limits and normalizes Gemini's `thinkingConfig` for the model. Diagnostics such as `claude_max_tokens_raised` and `claude_budget_adjusted` report these changes.
+`dto.Usage` содержит входные, выходные и прочитанные из кеша токены. Для Claude запись кеша разделяется по сроку хранения (5 минут и 1 час). `Usage.BillingUsage` содержит исходную статистику и протокол для расчёта по правилам провайдера. `ResponseStreamState` собирает статистику и части вызовов инструментов из событий одного потока. При объединении статистики `dto.MergeUsageNonZero` обновляет обычные счётчики ненулевыми входящими значениями.
 
-### Multimodal content
+В конце каждого потока вызывайте `FinalizeStreamResponse`, чтобы отправить последние события и статистику. Если провайдер оборвал поток для целевого протокола Responses, `FailResponsesStream` формирует события ошибки. Для поля `sequence_number` включите `ResponseStreamOptions.EmitSequenceNumber`.
 
-RelayKit converts image and file content blocks across protocols. When conversion requires fetching a URL or decoding a data URL, it calls the functions the host registered with `SetMediaResolver`. If no resolver is registered, conversion returns an error.
+### Интеграция со шлюзом
 
-### Usage
+Кодек по умолчанию использует `encoding/json`. При запуске можно установить собственный через `kitutil.SetCodec`; он используется и методами DTO `MarshalJSON` и `UnmarshalJSON`. Для перенаправления сообщений о неожиданных структурах данных из stderr в журнал приложения служат `kitutil.SetLogging` и `kitutil.SetSystemErrorLogging`.
 
-Each response conversion returns a `dto.Usage` with input, output, and cache-hit counts. For Claude, it also breaks down cache writes by the 5-minute and 1-hour lifetimes. `Usage.BillingUsage` includes the original upstream usage structure and its protocol so the host can bill according to the provider's rules. Streaming conversions collect usage from multiple events in `ResponseStreamState`. When merging two usage records, functions such as `dto.MergeUsageNonZero` replace existing counts only when the incoming field is nonzero.
+## Установка
 
-### Streaming
-
-Each upstream stream has one `ResponseStreamState`, which assembles tool calls across events and tracks usage and completion. When the upstream ends, call `FinalizeStreamResponse` to emit any remaining terminal events and final usage. If the target is Responses and the upstream fails midstream, `FailResponsesStream` produces Responses error events. Set `ResponseStreamOptions.EmitSequenceNumber` to include `sequence_number` on each event.
-
-### Host hooks
-
-JSON encoding and decoding default to `encoding/json`. The host can install another codec at startup with `kitutil.SetCodec`; custom DTO `MarshalJSON` and `UnmarshalJSON` methods use the same codec. Use `kitutil.SetLogging` and `kitutil.SetSystemErrorLogging` to route messages about unexpected data structures to the host's logs. By default they go to stderr.
-
-## Installation
-
-RelayKit requires Go 1.25.1 or later. Releases are tagged `relaykit/vX.Y.Z`; `@latest` resolves to the latest release.
+Минимальная версия языка — Go 1.25.1. Рекомендуемая версия инструментария указана в `go.mod`. Для выпуска подмодуля используйте тег `relaykit/vX.Y.Z`.
 
 ```bash
 go get github.com/SuperMind/supermind/relaykit@latest
 ```
 
-| Package | Contents |
+| Пакет | Содержимое |
 |---|---|
-| `relaykit/dto` | Request, response, streaming event, and usage types for all four protocols; channel, pricing, and user settings shared with the supermind host |
-| `relaykit/types` | Shared types for protocol formats, errors, diagnostics, and file sources |
-| `relaykit/relayconvert` | Entry points for request, response, and streaming conversions |
-| `relaykit/relayconvert/convmeta` | Conversion context interface `Meta`, default implementation `Values`, and `Options` |
-| `relaykit/relayconvert/reasoning` | Parsing, merging, and rendering reasoning settings, including parsing model name suffixes |
-| `relaykit/relayconvert/kitutil` | JSON codec and logging hooks |
-| `relaykit/reasonmap` | Finish reason mappings between Claude and OpenAI |
+| `relaykit/dto` | Типы запросов, ответов, событий и расхода, общие настройки каналов, цен и пользователей |
+| `relaykit/types` | Форматы протоколов, ошибки, диагностика и источники файлов |
+| `relaykit/relayconvert` | Преобразования запросов, ответов и потоков |
+| `relaykit/relayconvert/convmeta` | Интерфейс контекста `Meta`, реализация `Values` и настройки `Options` |
+| `relaykit/relayconvert/reasoning` | Разбор, объединение и формирование параметров рассуждения, в том числе из суффиксов моделей |
+| `relaykit/relayconvert/kitutil` | Кодек JSON и подключение журналирования |
+| `relaykit/reasonmap` | Соответствия причин завершения между Claude и OpenAI |
 
-## Quick start
+## Пример запроса
 
-This example converts an OpenAI Chat Completions request to a Claude Messages request:
+Преобразование из Chat Completions в Claude Messages:
 
 ```go
 package main
@@ -87,7 +73,7 @@ func main() {
 	request := &dto.GeneralOpenAIRequest{
 		Model: "claude-sonnet-4-5",
 		Messages: []dto.Message{
-			{Role: "user", Content: "Hello!"},
+			{Role: "user", Content: "Привет!"},
 		},
 		MaxTokens: &maxTokens,
 	}
@@ -110,18 +96,18 @@ func main() {
 
 	claudeRequest, ok := result.Value.(*dto.ClaudeRequest)
 	if !ok {
-		panic(fmt.Sprintf("unexpected result type %T", result.Value))
+		panic(fmt.Sprintf("неожиданный тип результата %T", result.Value))
 	}
 
 	fmt.Printf("model=%s messages=%d\n", claudeRequest.Model, len(claudeRequest.Messages))
 }
 ```
 
-`ConvertRequest` infers the source format from the concrete request DTO type. It returns an error for `nil`, raw JSON, `map[string]any`, or other unsupported types.
+`ConvertRequest` отклоняет `nil`, необработанный JSON, `map[string]any` и прочие неподдерживаемые типы.
 
-### Non-streaming responses
+### Обычный ответ
 
-Response conversion takes the same target format argument:
+Целевой формат указывается так же, как при преобразовании запроса:
 
 ```go
 result, err := relayconvert.ConvertResponse(
@@ -138,18 +124,16 @@ openAIResponse := result.Value.(*dto.OpenAITextResponse)
 usage := result.Usage
 ```
 
-Supported response DTOs:
-
-| Format | Non-streaming response | Streaming event |
+| Формат | Обычный ответ | Событие потока |
 |---|---|---|
 | OpenAI Chat | `dto.OpenAITextResponse` | `dto.ChatCompletionsStreamResponse` |
 | OpenAI Responses | `dto.OpenAIResponsesResponse` | `dto.ResponsesStreamResponse` |
 | Claude Messages | `dto.ClaudeResponse` | `dto.ClaudeResponse` |
 | Gemini | `dto.GeminiChatResponse` | `dto.GeminiChatResponse` |
 
-### Streaming responses
+### Потоковый ответ
 
-Create a `ResponseStreamState` for each upstream stream and call `FinalizeStreamResponse` when it ends:
+Шлюз декодирует каждое SSE-событие провайдера в соответствующий DTO, передаёт его в конвертер, кодирует и отправляет клиенту результаты. Некоторые преобразования возвращают завершающее событие только при финализации.
 
 ```go
 state, err := relayconvert.NewResponseStreamState(
@@ -188,13 +172,9 @@ usage := state.Usage()
 diagnostics := state.Diagnostics()
 ```
 
-The host reads and writes SSE: decode each upstream event into the corresponding DTO, pass it to the converter, then encode and send the results downstream. Call `FinalizeStreamResponse` for every stream. Some converters emit their terminal events and final usage only at this point.
+## Контекст преобразования
 
-## Conversion context
-
-Most basic conversions accept `nil` for `convmeta.Meta`. When you need model names, reasoning settings, tool encoding records, or streaming state, use `convmeta.Values` or implement `convmeta.Meta` in the host. In a custom implementation, each pointer-receiver method must return its zero value when the receiver is nil; the interface documentation explains why.
-
-Pass per-request options in `convmeta.Options`:
+Для простых преобразований обычно допустим `nil` вместо `convmeta.Meta`. Для передачи имён моделей, настроек рассуждений, описаний инструментов и состояния потока используйте `convmeta.Values` или реализуйте интерфейс самостоятельно. Каждый метод собственной реализации с получателем-указателем должен возвращать нулевое значение при вызове с пустым указателем.
 
 ```go
 meta := &convmeta.Values{
@@ -211,39 +191,35 @@ meta := &convmeta.Values{
 }
 ```
 
-| Option | Purpose |
+| Параметр `convmeta.Options` | Назначение |
 |---|---|
-| `Claude.DefaultMaxTokens` | Supplies `max_tokens` when converting to Claude if the source omits it |
-| `Claude.ThinkingAdapterEnabled`, `Gemini.ThinkingAdapterEnabled` | Enable model name suffix handling (see below) |
-| `Claude.ThinkingAdapterBudgetTokensPercentage`, `Gemini.ThinkingAdapterBudgetTokensPercentage` | Set the thinking budget as a percentage of `max_tokens` when suffix handling applies |
-| `Claude.WebSearchToolVersion` | Selects the web search tool version for Claude; defaults to `web_search_20250305` |
-| `Gemini.FunctionCallThoughtSignatureEnabled` | Attaches `thoughtSignature` to function call parts |
-| `Gemini.SupportsImagine` | Checks whether the model supports image generation so the converter can switch response modalities |
-| `Gemini.SafetySetting` | Returns the `safetySettings` threshold for each category |
-| `ToolLossPolicy` | Controls how to handle tool behavior lost during conversion (see below) |
-| `OpenRouterDialect` | Enables additional output fields that OpenRouter accepts; use for OpenRouter upstreams |
-| `WebSearch` | Overrides hosted web search encoding for an upstream |
-| `PreserveThinkingSuffix`, `PreserveEffortTail` | Select which model names retain their suffixes verbatim |
+| `Claude.DefaultMaxTokens` | Возвращает обязательный для Claude лимит, если его нет во входных данных. При отсутствии обоих источников возвращается ошибка |
+| `Claude.ThinkingAdapterEnabled`, `Gemini.ThinkingAdapterEnabled` | Включают обработку суффиксов моделей |
+| `Claude.ThinkingAdapterBudgetTokensPercentage`, `Gemini.ThinkingAdapterBudgetTokensPercentage` | Задают бюджет рассуждений как долю лимита вывода при обработке суффикса. Например, `0.8` соответствует 80% от `max_tokens` у Claude или от `maxOutputTokens` у Gemini |
+| `Claude.WebSearchToolVersion` | Версия инструмента поиска Claude, по умолчанию `web_search_20250305` |
+| `Gemini.FunctionCallThoughtSignatureEnabled` | Добавляет `thoughtSignature` к частям с вызовами функций |
+| `Gemini.SupportsImagine` | Проверяет поддержку генерации изображений для выбора модальностей ответа |
+| `Gemini.SafetySetting` | Задаёт порог `safetySettings` по категориям |
+| `ToolLossPolicy` | Определяет обработку потерь при преобразовании инструментов |
+| `OpenRouterDialect` | Разрешает дополнительные выходные поля OpenRouter |
+| `WebSearch` | Переопределяет представление встроенного поиска для провайдера |
+| `PreserveThinkingSuffix`, `PreserveEffortTail` | Определяют, для каких моделей сохранить исходные суффиксы |
 
-Claude requests require `max_tokens`. If the source omits it, RelayKit calls `Claude.DefaultMaxTokens`. If neither is available, conversion returns an error.
+До преобразования укажите в `Model` имя модели провайдера. Для суффиксов `-thinking`, `-nothinking`, `-thinking-<budget>` и `-high` вызовите `reasoning.ParseClaudeModelSuffix` или `reasoning.ParseGeminiModelSuffix`, передав `ThinkingAdapterEnabled` как `allowSuffixAlias`. Преобразуйте полученный `Intent` через `reasoning.StateFromIntent`, запишите в `Values.ReasoningConversion`, а имя без суффикса — в запрос. При отключённой обработке суффиксов сохраняется исходное имя, параметры берутся из полей запроса.
 
-Set the request's `Model` to the upstream model name before calling RelayKit. For Claude and Gemini names with suffixes such as `-thinking`, `-nothinking`, `-thinking-<budget>`, or `-high`, call `reasoning.ParseClaudeModelSuffix` or `reasoning.ParseGeminiModelSuffix` before conversion. Pass `ThinkingAdapterEnabled` as `allowSuffixAlias`, convert the returned `Intent` with `reasoning.StateFromIntent`, store it in `Values.ReasoningConversion`, and put the stripped model name in the request. If suffix handling is disabled, both parsers return the name unchanged and the request fields supply the reasoning settings.
+## Диагностика
 
-## Diagnostics and loss policy
+Каждая запись в `Diagnostics` содержит код, путь поля, описание, серьёзность, исходный и целевой форматы. `warning` означает различие представлений, `error` — изменение содержимого или поведения инструмента. Примеры кодов: `hosted_web_search_omitted`, `trailing_assistant_omitted`, `unsupported_media_type`.
 
-Each result includes `Diagnostics`. Each diagnostic has a code, field path, description, severity, and source and target formats. A `warning` indicates a difference in presentation; an `error` indicates a change to tool behavior or content. Common codes include `hosted_web_search_omitted`, `trailing_assistant_omitted`, and `unsupported_media_type`.
+- `allow` (по умолчанию) завершает преобразование и сообщает обо всех потерях.
+- `safe` возвращает `*types.ConversionLossError`, если в запросе есть диагностика уровня `error`.
+- `strict` возвращает ошибку для любой диагностики запроса.
 
-`Options.ToolLossPolicy` controls how request conversion handles diagnostics:
+При обработке ответов все три режима возвращают результат и диагностику. В потоке `state.Diagnostics()` включает записи даже для частей, которые не породили выходного события.
 
-- `allow` (default): complete the conversion and report all losses in diagnostics.
-- `safe`: return a `*types.ConversionLossError` if any request diagnostic has severity `error`.
-- `strict`: return that error for any request diagnostic.
+## Изображения и файлы
 
-Response and streaming conversions complete and return diagnostics under all three policies. For a stream, `state.Diagnostics()` returns all diagnostics collected so far, including those from chunks that produced no downstream event.
-
-## Media resolution
-
-Converting images between protocols may require fetching a URL or decoding a data URL. Register the host's resolver functions at startup:
+Для загрузки URL или декодирования data URL при преобразовании блоков изображения или файла зарегистрируйте функции шлюза при запуске:
 
 ```go
 relayconvert.SetMediaResolver(relayconvert.MediaResolver{
@@ -252,39 +228,27 @@ relayconvert.SetMediaResolver(relayconvert.MediaResolver{
 })
 ```
 
-See `relayconvert.MediaResolver` for the function signatures. These functions perform any network requests. If conversion needs a resolver and none is registered, it returns an error.
+Сигнатуры определены в `relayconvert.MediaResolver`. Сетевые запросы выполняет вызывающая программа. Если нужен обработчик, а функции не установлены, преобразование завершится ошибкой.
 
-## Conversion results
+## Результаты
 
-Request conversion returns a `relayconvert.RequestResult`; response conversion returns a `relayconvert.ResponseResult`. Their fields are:
+`relayconvert.RequestResult` и `relayconvert.ResponseResult` содержат преобразованный DTO (`Value`), форматы (`From`, `To`), идентификатор конвертера (`Converter`), оценку (`Quality`), шаги (`Steps`) и диагностику (`Diagnostics`). У ответов также есть нормализованная статистика `Usage` и признак потокового преобразования `Stream`.
 
-- `Value`: converted DTO
-- `From`, `To`: source and target formats
-- `Converter`: converter ID
-- `Quality`: quality rating
-- `Steps`: steps taken during conversion
-- `Diagnostics`: list of diagnostics
-- `Usage`, `Stream` (response results only): normalized usage and whether the result came from a streaming conversion
+## Разработка
 
-## Development
-
-Run the following in `relaykit/`:
+В каталоге `relaykit/` проверяйте модуль независимо от рабочего пространства репозитория:
 
 ```bash
 GOWORK=off go build ./...
 GOWORK=off go test ./...
 ```
 
-`GOWORK=off` builds the module independently of the repository workspace, a required check for RelayKit changes in supermind. Golden tests cover the conversion matrix. If protocol output changes, confirm that the change is intended before updating the snapshots:
+Эталонные тесты охватывают матрицу преобразований. Проверив, что изменение протокольного вывода ожидаемо, обновите соответствующие эталоны:
 
 ```bash
 GOWORK=off go test ./relayconvert -run TestGolden -update
 ```
 
-## Versioning
+При обновлении выпуска `v0.x` проверяйте описание изменений и сериализованный вывод: публичные API и DTO могут меняться между минорными выпусками. Проверяйте сквозными тестами вызовы инструментов, мультимодальные данные, рассуждения и потоки, которые использует ваше приложение.
 
-RelayKit is at `v0.x`. Public APIs and DTOs may change in minor releases; check release notes and serialized output before upgrading. Each protocol has fields that other protocols cannot represent. Add end-to-end tests for the tool calls, multimodal content, reasoning settings, and streaming scenarios your application uses.
-
-## License
-
-RelayKit is part of supermind and is licensed under the [GNU Affero General Public License v3.0](../LICENSE).
+[Правовая информация](../README.md#правовая-информация)

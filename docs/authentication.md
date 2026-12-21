@@ -1,35 +1,34 @@
-# User authentication and login sessions
+# Аутентификация пользователей и сеансы панели
 
-The panel uses short-lived access tokens, an HttpOnly refresh cookie and server-side login sessions. Panel requests no longer rely on Gin sessions or require the `New-Api-User` header.
+При входе в панель сервер создаёт сеанс и выдаёт браузеру два токена. Короткоживущий токен доступа нужен для запросов к API, а токен обновления позволяет получить новый токен доступа. Панель не использует сеансы Gin и не требует заголовка `New-Api-User`.
 
-## Authentication model
+## Токены и состояние сеанса
 
-- The access token is a JWT valid for 15 minutes. The browser stores it only in memory and sends it as `Authorization: Bearer <token>`.
-- The refresh token is a random opaque value valid for up to 30 days. The browser holds it only in an `HttpOnly`, `SameSite=Strict` cookie. The server stores only an HMAC digest and rotates the token on every refresh.
-- `supermind_has_session` is a hint that the server has issued a refresh cookie. Its value is always `1`; it has `Path=/` and is readable by JavaScript. It is set, cleared and expires with the refresh cookie. It contains no credential and never establishes identity. Forging it only triggers a refresh that will fail. The hint is needed because a page at `/` cannot inspect the refresh cookie, which is both `HttpOnly` and scoped to `Path=/api/user/auth`. Without it, every anonymous cold start would make a refresh request that returns 401 and counts against the IP's session refresh rate limit.
-- `user_sessions` records the device, IP, login method, last activity, expiration and revocation status. The database is authoritative; how quickly revocation propagates depends on the Redis topology below.
-- Security-related changes to a user's password, status, role or authentication factors increment `auth_version` and invalidate earlier login sessions. A subscription-driven group upgrade or downgrade refreshes the authorization cache without signing out any device.
-- Redis caches user authentication and login session snapshots. Version checks and revocation markers prevent stale cache entries from restoring access. Session snapshots have a short TTL based on `SYNC_FREQUENCY`. A cache miss, or running without Redis, falls back to database validation.
+- Токен доступа — JWT со сроком действия 15 минут. Браузер держит его в памяти и передаёт в заголовке `Authorization: Bearer <token>`.
+- Сеанс действует до 30 суток с момента создания. Браузер получает токен обновления в cookie `supermind_refresh` с атрибутами `HttpOnly`, `SameSite=Strict` и `Path=/api/user/auth`. Сервер хранит HMAC-отпечаток секрета и заменяет токен при обновлении. Обновление не продлевает предельный срок сеанса.
+- Вместе с этой cookie сервер устанавливает и удаляет доступную JavaScript cookie `supermind_has_session=1` с тем же сроком действия и `Path=/`. Она подсказывает странице, стоит ли проверять сеанс. Сама по себе она не удостоверяет пользователя. Без такой подсказки каждое открытие публичной страницы анонимным посетителем вызывало бы запрос обновления, ответ 401 и расход лимита по IP.
+- В таблице `user_sessions` хранятся идентификатор сеанса (SID), сведения об устройстве и IP, способ входа, время последней активности, срок действия и состояние отзыва. Источник этих данных — основная база.
+- Изменения пароля, статуса, роли или факторов аутентификации повышают версию `auth_version`. Старые учётные данные браузерных сеансов теряют силу. При некоторых изменениях из панели сервер выдаёт новые данные текущему сеансу. Смена группы при изменении подписки обновляет кеш прав без выхода на устройствах.
 
-`SESSION_SECRET` derives separate keys for access tokens, security proofs, refresh token digests and AuthFlow digests. In production and multi-node deployments, configure the same high-entropy random value on every node. Changing it invalidates all current logins, temporary authentication flows and security proofs.
+Задайте постоянный случайный `SESSION_SECRET` с высокой энтропией. Из него сервер получает отдельные ключи для токенов доступа, подтверждений операций и отпечатков секретов обновления и временных процедур входа. Замена секрета прерывает существующие входы и делает выданные подтверждения и временные токены недействительными. Без переменной каждый процесс использует свой случайный секрет до перезапуска.
 
-## Multi-node Redis topology
+## Несколько узлов и Redis
 
-All nodes must share the same primary database. The database is authoritative for login sessions, per-account active session limits and issuance-window counts, so the limits apply across application nodes. The Redis session hash, including `revoking` and `revoked` markers, is only a cache. Its TTL is the shorter of the session's remaining lifetime and the effective `SYNC_FREQUENCY`, which defaults to `60` seconds and falls back to that value if invalid. Reads do not extend the TTL. After expiry the server looks up the SID in the database. A delayed write of an active snapshot can use only the TTL remaining since the database read; it cannot restart a full cache period after a revocation marker expires.
+Все узлы должны использовать общую основную базу и одинаковый `SESSION_SECRET`. Лимиты активных и недавно созданных сеансов считаются по базе для всего кластера. Узлам с общим Redis также нужен одинаковый `CRYPTO_SECRET` (по умолчанию совпадает с `SESSION_SECRET`).
 
-| Redis deployment | Session state propagation | Rate limits |
+Redis кеширует состояние пользователя и сеанса, включая версию и метки отзыва `revoking` и `revoked`. При промахе кеша сервер проверяет базу. Запись сеанса живёт не дольше меньшего из двух сроков — остатка срока сеанса и интервала `SYNC_FREQUENCY` (по умолчанию 60 секунд, это же значение используется при некорректном интервале кеширования). Чтение кеша не продлевает запись. При запоздалой записи активного состояния срок отсчитывается от чтения базы, поэтому такая запись не открывает новое полное окно после истечения метки отзыва.
+
+| Конфигурация | Когда узел видит отзыв | Как считаются лимиты частоты |
 | --- | --- | --- |
-| Shared Redis | Normal revocations and version updates propagate immediately through the shared cache. | All nodes share the Redis rate limit. |
-| Separate Redis per node | Each node converges when its session cache expires and it reads the database, within the effective `SYNC_FREQUENCY`. During a version change, a node with stale data may briefly return 401 for a new token. | Each node counts independently. The cluster limit can be roughly the per-node threshold multiplied by the number of nodes. |
-| No Redis | Every session check reads the database. | Each node uses its own in-memory limiter. |
+| Общий Redis | В штатном режиме метки отзыва и изменения версии сразу доступны всем узлам. | Счётчики в Redis общие. |
+| Отдельный Redis на каждом узле | После истечения записи узел получает актуальные данные из базы, в пределах интервала кеширования. При смене версии узел с устаревшими данными может кратковременно вернуть 401 даже для нового токена. | Каждый узел ведёт свой счётчик. Суммарный порог может достигать примерно произведения лимита на число узлов. |
+| Без Redis | Каждый запрос проверки сеанса обращается к базе. | Каждый узел ведёт счётчики в памяти. |
 
-A larger `SYNC_FREQUENCY` allows data to stay stale longer with separate Redis instances. A smaller value increases database reads for each active SID on each node. At the default setting, a continuously active session adds at most about one primary-key lookup per node every 60 seconds. With shared Redis, revocation markers and version updates still propagate immediately.
+Если Redis раздельные, больший `SYNC_FREQUENCY` увеличивает возможную задержку отзыва, меньший — частоту чтения базы. При значении 60 непрерывно используемый SID в штатном режиме требует примерно одного чтения по первичному ключу в минуту на узел. Эта оценка относится к проверке сеанса. Для остальных кешей и ограничителей действуют собственные правила.
 
-Every node must use the same `SESSION_SECRET`. Nodes sharing Redis must also use the same `CRYPTO_SECRET` so their cache key digests match. The staleness bound applies only to login session authentication; rate limits and other Redis caches still depend on the topology.
+## API браузерных сеансов
 
-## Browser API
-
-Successful password, 2FA, passkey, OAuth, WeChat and Telegram logins all return the same response format:
+Панель поддерживает вход по паролю и через настроенный Telegram OAuth для ранее привязанного аккаунта. Если политика входа требует дополнительного подтверждения, завершите его до получения токенов. Отдельных способов входа через WeChat и ключ доступа WebAuthn в этой версии нет. После завершения входа API возвращает данные пользователя и сеанса. Временные отметки приведены в секундах Unix, значения в примере условные.
 
 ```json
 {
@@ -37,10 +36,10 @@ Successful password, 2FA, passkey, OAuth, WeChat and Telegram logins all return 
   "data": {
     "access_token": "...",
     "token_type": "Bearer",
-    "access_expires_at": 1730000000,
+    "access_expires_at": 1730000900,
     "user": {},
     "session": {
-      "sid": "...",
+      "sid": "650fe201-5f30-4367-a697-5d1e4d07839b",
       "current": true,
       "login_method": "password",
       "ip": "...",
@@ -53,146 +52,124 @@ Successful password, 2FA, passkey, OAuth, WeChat and Telegram logins all return 
 }
 ```
 
-| Endpoint | Authentication | Purpose |
+| Запрос | Что передать | Результат |
 | --- | --- | --- |
-| `POST /api/user/auth/refresh` | Refresh cookie; Origin check in Secure mode | Rotate the refresh token and issue a new access token. |
-| `POST /api/user/auth/logout` | Refresh cookie; Origin check in Secure mode; may also include a bearer token | Revoke the current login session and clear the cookies. |
-| `GET /api/user/sessions` | Bearer | List up to 100 valid sessions for the current authentication version, current session first. |
-| `DELETE /api/user/sessions/:sid` | Bearer | Revoke the specified session, which can be the current session. |
-| `POST /api/user/sessions/revoke-others` | Bearer | Revoke all sessions except the current one. |
+| `POST /api/user/auth/refresh` | Cookie обновления | Ротация токена обновления и выдача токена доступа. |
+| `POST /api/user/auth/logout` | Cookie обновления и/или токен доступа браузерного сеанса | Сервер отзывает сеанс. При выходе с bearer-токеном сервер очищает cookie, если она относится к этому SID. |
+| `GET /api/user/sessions` | Токен доступа браузерного сеанса | До 100 действующих сеансов текущей версии аутентификации, текущий сеанс первым. |
+| `DELETE /api/user/sessions/:sid` | Такой же токен | Отзыв указанного сеанса пользователя, в том числе текущего. |
+| `POST /api/user/sessions/revoke-others` | Такой же токен | Завершение всех остальных сеансов пользователя. |
 
-A client with a session in memory should send `X-Auth-Session: <sid>` on refresh and logout requests. If the refresh cookie belongs to a different SID, both endpoints return `409 AUTH_SESSION_MISMATCH` without rotating, revoking or clearing any session. Before retrying logout, discard the tab's stale SID and refresh to recover the session associated with the cookie. A cold-start client with no session in memory may omit the header.
+При обновлении и выходе передавайте `X-Auth-Session: <sid>`, если клиент уже знает SID. При первом открытии страницы без данных в памяти заголовок можно опустить. Если SID в cookie отличается от ожидаемого, сервер возвращает `409 AUTH_SESSION_MISMATCH`, оставляя сеансы и cookie без изменений. При выходе сервер также сверяет ожидаемый SID с SID действительного bearer-токена, если тот передан.
 
-If concurrent requests use the same refresh token, deterministic rotation recreates the same successor token. Browser tabs stay signed in even if the first successful response is lost. Reuse of the immediately preceding token after a short grace period revokes its session. Older unrecognized tokens and random tokens are rejected without revoking a session.
+Клиент панели обрабатывает смену сеанса следующим образом.
 
-The frontend uses Web Locks to serialize refreshes within a browser profile. BroadcastChannel (or `storage` events when unavailable) synchronizes only session identifiers and login/logout events. Neither kind of token is sent in cross-tab messages or persisted to Web Storage.
+- При несовпадении SID во время обновления панель сбрасывает устаревшие локальные данные и один раз запрашивает сеанс по cookie без старого SID.
+- Обычные запросы принадлежат конкретному пользователю и SID. После 401 панель может один раз повторить запрос с обновлённым токеном в том же сеансе. При смене пользователя или SID панель отменяет устаревшие запросы и игнорирует запоздалые ответы, в том числе ответы на сохранение форм. Отмена на клиенте не отменяет уже выполненную сервером операцию.
+- Если SID разошлись при выходе, панель может восстановить сеанс по cookie. Повторный выход допустим один раз, только если восстановленный сеанс всё ещё текущий и принадлежит исходному пользователю. При переходе в другой аккаунт панель прекращает прежнюю операцию. Запоздалый ответ о выходе не сбрасывает новый сеанс.
+- В пределах профиля браузера панель использует Web Locks для последовательного обновления, когда API доступен. Вкладки передают события входа и выхода с SID через BroadcastChannel или события `storage`. Ни один из токенов не передаётся между вкладками и не сохраняется в Web Storage.
+- Если два запроса одновременно предъявят один токен обновления, сервер выдаст одинакового преемника, в том числе при потере первого ответа. Для непосредственно предыдущего токена действует окно 30 секунд. Его повторное использование после окна отзывает сеанс. Более старые неизвестные токены сервер отклоняет без отзыва.
 
-The frontend tracks cold-start state separately from login state. After a temporary network or server failure, a later navigation can retry the refresh. The client records a confirmed anonymous state only when the server determines the refresh cookie is invalid. If the in-memory SID differs from the cookie's SID, the client clears the stale identity and retries once without the old SID.
+При первом открытии публичной страницы без локальных данных и `supermind_has_session` панель пропускает обновление и показывает страницу анонимно. Это предварительное состояние. На защищённой странице или странице входа решение о перенаправлении зависит от пользователя, поэтому при пустой памяти панель проверяет cookie независимо от подсказки. Так восстанавливается сеанс, даже если подсказка потеряна. При временной сетевой ошибке или сбое сервера проверку можно повторить при следующем переходе. Ответ 401 подтверждает отсутствие действующего сеанса и удаляет устаревшую подсказку.
 
-On a public page, a cold start first checks `supermind_has_session`. If there is no hint and no in-memory identity, the page skips the refresh and renders anonymously. The client does **not** record this as a confirmed anonymous state. Protected routes and login pages make authentication-dependent redirects: they ignore the hint and always check with the server when memory is empty. A user with a valid refresh cookie but no hint (for instance, a session predating the hint or a browser that cleared only `/` site data) appears anonymous on a public page, then recovers the session on either kind of route without entering a password. If server-side revocation leaves a stale hint, the next refresh returns 401 and clears the hint in the same response, so only one request is wasted.
+## Лимиты создания и хранение сеансов
 
-## Session issuance limits and retention
+Все способы входа используют общую процедуру выдачи сеанса. Параметры принимают положительные целые числа.
 
-All login methods share the same issuance path, which enforces two account-level limits:
+| Переменная | По умолчанию | Назначение |
+| --- | ---: | --- |
+| `USER_SESSION_ACTIVE_LIMIT` | 50 | Максимум активных непросроченных сеансов на пользователя. При достижении — `409 AUTH_SESSION_LIMIT`. |
+| `USER_SESSION_ISSUANCE_LIMIT` | 100 | Максимум созданных сеансов пользователя за скользящее окно. При достижении — `429 AUTH_SESSION_ISSUANCE_LIMIT`. |
+| `USER_SESSION_ISSUANCE_WINDOW_SECONDS` | 86400 | Длина окна выдачи в секундах. Считаются и отозванные сеансы, и сеансы старых версий аутентификации. |
+| `USER_SESSION_REVOKED_RETENTION_DAYS` | 7 | Число суток хранения отозванных сеансов для аудита. Если окно выдачи больше этого срока, при запуске сервер предупреждает об этом и сокращает окно до срока хранения. |
+| `USER_SESSION_HOURLY_ALERT_THRESHOLD` | 5000 | Превышение общего числа новых сеансов за последний час вызывает предупреждение в журнале. Вход на сайт остаётся доступен. |
 
-- `USER_SESSION_ACTIVE_LIMIT` (default `50`): Maximum unexpired active sessions per user. A new login at the limit returns `409 AUTH_SESSION_LIMIT`.
-- `USER_SESSION_ISSUANCE_LIMIT` (default `100`) and `USER_SESSION_ISSUANCE_WINDOW_SECONDS` (default `86400`): Count all sessions created by the user within the window, including revoked sessions and sessions from earlier authentication versions. At the limit, issuance returns `429 AUTH_SESSION_ISSUANCE_LIMIT`.
+Подсчёт и вставка не защищены общей блокировкой, поэтому несколько одновременных входов могут немного превысить лимит. При ошибке подсчёта новый сеанс не выдаётся. После изменения лимита уже выданные сеансы продолжают работать до отзыва или истечения срока.
 
-The two counts and the insert do not share a cross-database lock. Highly concurrent logins may slightly exceed a limit, but a failed count prevents issuance. Accounts already above the active limit at upgrade keep their existing sessions. The limit applies only when issuing a new session.
+В лимит активных сеансов входят оставшиеся активные записи старых версий `user_auth_version`, хотя список устройств показывает только текущую версию. При `AUTH_SESSION_LIMIT` на устройстве, где вход ещё действует, откройте «Сеансы входа» и выберите «Завершить другие сеансы». Это также отзовёт скрытые старые записи. Если таких устройств нет, сброс пароля отзывает все сеансы. История выдачи сохраняется, поэтому при `AUTH_SESSION_ISSUANCE_LIMIT` нужно дождаться выхода записей из окна.
 
-`USER_SESSION_REVOKED_RETENTION_DAYS` (default `7`) controls how long revoked rows are retained for audit. Since issuance counts depend on rows remaining in the window, the issuance window cannot exceed the retention period. If configured longer, the server warns at startup and caps the effective window at the retention period to avoid undercounting.
+Главный узел при запуске и затем каждый час удаляет записи пакетами. Просроченный сеанс сохраняется, пока дата его создания входит в окно выдачи. Для отозванной записи должен дополнительно истечь срок хранения.
 
-Scheduled cleanup does not delete an expired row if its `created_at` is still within the effective issuance window. Revoked rows also remain until their retention period has passed. This keeps cleanup from weakening the issuance limit or shortening audit retention when the configured window grows.
+## Проверка источника при обновлении и выходе
 
-The active count includes residual active rows with an obsolete `user_auth_version`, while the device list shows only the current version. If you encounter `AUTH_SESSION_LIMIT`, use **Revoke other sessions** on a device that is still signed in: this also clears active rows from earlier versions that are missing from the list. If no device is available, a password reset revokes all sessions. Resetting the password does not clear the issuance-window count.
-
-Only the master node runs hourly batch cleanup of expired sessions and revoked sessions past retention. `USER_SESSION_HOURLY_ALERT_THRESHOLD` (default `5000`) logs a warning when global issuance over the last hour is unusually high; it never blocks site-wide login.
-
-## Origin checks on refresh and logout
-
-Origin protection for refresh and logout follows the refresh cookie's Secure setting:
-
-- If `SESSION_COOKIE_SECURE` is unset or `false`, the refresh cookie works over local HTTP, OriginGuard is disabled for refresh and logout, and `SESSION_COOKIE_TRUSTED_URL` must be unset. This allows Rsbuild/Vite development proxies on different `http://localhost` ports to forward requests. Use this mode only in trusted local development; do not expose it publicly.
-- With `SESSION_COOKIE_SECURE=true`, the refresh cookie is sent only over HTTPS and strict OriginGuard is enabled. `POST /api/user/auth/refresh` and `POST /api/user/auth/logout` check the browser's `Origin`. If `Origin` is absent, only a single valid `Referer` is accepted as a fallback. Allowed origins are the request's own exact origin and those explicitly configured in `SESSION_COOKIE_TRUSTED_URL`.
-
-Secure mode does not trust a client-supplied `X-Forwarded-Proto` for this check. If a reverse proxy terminates TLS, explicitly include the panel's public HTTPS origin in `SESSION_COOKIE_TRUSTED_URL`.
-
-`SESSION_COOKIE_TRUSTED_URL` lists trusted origins for the cookie-based refresh and logout endpoints. It is not a CORS allowlist:
-
-- Set it only with `SESSION_COOKIE_SECURE=true`; separate multiple entries with commas.
-- Each entry must be an exact HTTPS origin, such as `https://panel.example.com` or `https://panel.example.com:8443`.
-- Wildcards, paths, queries, user information and domain suffix matching are not allowed.
-- This setting does not change CORS for the relay, the legacy billing dashboard, `/api/usage/token` or `/api/log/token`. Browsers can continue to call the relay directly using an `sk-` key.
-
-Local HTTP development (OriginGuard disabled):
+В доверенной локальной среде с HTTP оставьте `SESSION_COOKIE_SECURE` пустой или задайте `false`. Переменная `SESSION_COOKIE_TRUSTED_URL` должна быть пустой. В этом режиме обработчики обновления и выхода не проверяют `Origin`, в том числе при разработке с прокси на другом порту localhost.
 
 ```env
-SESSION_SECRET=<local-random-value>
+SESSION_SECRET=<случайный-локальный-секрет>
 SESSION_COOKIE_SECURE=false
-# Leave SESSION_COOKIE_TRUSTED_URL unset
 ```
 
-Production HTTPS (OriginGuard enabled):
+Для публичной панели используйте HTTPS. Пример для двух адресов панели (подставьте собственные значения).
 
 ```env
-SESSION_SECRET=<high-entropy-random-value>
+SESSION_SECRET=<постоянный-случайный-секрет>
 SESSION_COOKIE_SECURE=true
 SESSION_COOKIE_TRUSTED_URL=https://panel.example.com,https://admin.example.com
 ```
 
-## Trusted proxies and IP rate limits
+При `SESSION_COOKIE_SECURE=true` браузер отправляет cookie только по HTTPS. Список `SESSION_COOKIE_TRUSTED_URL` обязателен. Укажите через запятую точные HTTPS-источники — схему, имя хоста и при необходимости порт. Завершающий `/` допустим. Подстановки, совпадение по суффиксу домена, путь к странице, реквизиты пользователя, параметры запроса и фрагмент запрещены.
 
-Gin normally trusts client IP headers from all proxies. The gateway supports three `TRUSTED_PROXIES` configurations for common reverse-proxy setups and direct public connections:
+Обработчики обновления и выхода сверяют единственный `Origin` с источником самого запроса или с настроенным списком. Только при отсутствии `Origin` принимается источник из единственного корректного `Referer`. При отказе сервер возвращает `403 AUTH_ORIGIN_FORBIDDEN`. Схема запроса определяется по TLS-соединению. Если TLS завершается на обратном прокси, внесите публичный HTTPS-адрес панели в список — `X-Forwarded-Proto` для этой проверки не используется.
 
-- Unset, empty or whitespace only: trust only `127.0.0.0/8` and `::1`, and log a startup warning. This covers a reverse proxy on the same host. Forwarded headers such as `X-Forwarded-For` are ignored for every other peer, including private addresses: Docker's published ports and other machines on the network reach the server from them. Behind a proxy container or a load balancer, list its address, or every client appears as the proxy and shares its IP rate limits.
-- `TRUSTED_PROXIES=none`: case-insensitive and must be used alone. No proxies are trusted and `ClientIP()` uses only the TCP peer's address.
-- Any other nonempty value: a comma-separated list of proxy IPs or CIDRs that replaces the defaults. Specify the reverse proxies' own addresses, not client subnets. An invalid CIDR, an empty list or combining `none` with another entry prevents startup.
+Настройка относится к cookie панели. Она не меняет CORS шлюза моделей, совместимой панели биллинга, `/api/usage/token` и `/api/log/token`. Браузер по-прежнему может обращаться к шлюзу моделей с ключом `sk-`.
 
-Gin reads client IP headers only when the direct peer is trusted. It scans the forwarded chain from right to left for the first untrusted address. In a typical Nginx `$proxy_add_x_forwarded_for` chain, the public client's address therefore takes precedence over any spoofed prefix to its left. A trusted range should hold only proxies: any other machine or container that reaches the application directly from it can supply false client IP headers. List the exact proxy addresses rather than whole private ranges.
+## Доверенные прокси и лимиты по IP
 
-The Redis rate limiter uses an atomic Lua fixed window instead of the old approximate sliding window backed by a Redis list. Each side of a window boundary can admit the full limit, so a short burst can reach roughly twice the configured value (about 40 requests for a limit of 20 per 20 minutes). Account-level session and issuance limits still bound database growth. Strict suppression of boundary bursts would require a separate migration to a sorted-set (ZSET) sliding window.
+Переменная `TRUSTED_PROXIES` определяет, от каких узлов Gin принимает заголовки с адресом клиента, например `X-Forwarded-For`.
 
-Per-user limits on successful model requests still use the Redis list approximation, but timestamps are now written in UTC. During a rolling upgrade, local-time strings from old nodes and UTC strings from new nodes have the same format, so requests may be incorrectly allowed or denied for one model rate-limit window. This resolves after all nodes have upgraded and a full window has elapsed. The upgrade neither changes the Redis keys nor deletes existing lists.
+| Значение | Как определяется адрес |
+| --- | --- |
+| Не задано, пусто или только пробелы | Доверены `127.0.0.0/8` и `::1`. При запуске выводится предупреждение. Этого достаточно для прокси на том же хосте, если он соединяется с приложением через loopback. |
+| `none` | Без учёта регистра, только отдельным значением. Используется адрес непосредственного TCP-соединения. |
+| IP-адреса или CIDR через запятую | Список заменяет значения по умолчанию. Некорректный адрес или CIDR, список из одних разделителей либо сочетание адресов с `none` препятствуют запуску. |
 
-The critical IP rate limit (`CRITICAL_RATE_LIMIT` requests per `CRITICAL_RATE_LIMIT_DURATION` seconds) counts each action group separately: sign-in, registration, password reset, OAuth, account security, security verification, access tokens, payments, API key reveal, channel key reveal and token usage queries. Revealing keys or paying therefore cannot block sign-in for other browsers behind the same address.
+За контейнерным прокси или балансировщиком укажите его собственные адреса. Иначе все клиенты будут делить лимит IP прокси. Если прямой узел доверенный, Gin просматривает цепочку перенаправления справа налево до первого недоверенного адреса. При обычной настройке Nginx с `$proxy_add_x_forwarded_for` это позволяет правильно определить адрес клиента. Доверяйте только адресам самих прокси: любое устройство в доверенной подсети, способное напрямую обратиться к приложению, может передать свой заголовок.
 
-Failed password sign-ins are also limited per account: after 10 failures within 15 minutes, further password attempts for that account return `429` with `Retry-After`, from any address and even with the right password. The counter lives in Redis (`loginFailure:user:<id>` and `loginFailure:name:<identifier>`) or, without Redis, in each node's memory. So that this limit cannot be used to keep the owner out, every completed sign-in (after any second factor, with any login method) and every completed password reset sets the HttpOnly `supermind_login_device` cookie (path `/api/user/login`, 180 days), signed with a key derived from `SESSION_SECRET` and bound to the account. Attempts from a browser holding a valid cookie for the account count only against that cookie, with the same limit, so failures from other clients do not lock it. A user locked out on a new device can reset the password by email and then sign in from the browser that completed the reset.
+Критические операции ограничиваются по IP и по группе действий. Переключатель `CRITICAL_RATE_LIMIT_ENABLE` по умолчанию включён. `CRITICAL_RATE_LIMIT` по умолчанию равен 20 запросам за `CRITICAL_RATE_LIMIT_DURATION` (1200 секунд). Вход, регистрация, сброс пароля, OAuth, защита аккаунта, подтверждение операций, персональные токены, платежи, просмотр ключей API, просмотр ключей каналов и запросы использования токена считаются раздельно. Для обновления и выхода используется общий отдельный лимит `SESSION_REFRESH_RATE_LIMIT` (240 запросов за `SESSION_REFRESH_RATE_LIMIT_DURATION`, по умолчанию 180 секунд) под тем же переключателем.
 
-Open registration remains subject to the critical IP rate limit. IP limits alone do not prevent multi-account abuse spread across many IP addresses. Deployments offering public registration should also enable Turnstile and email verification. Stronger device-based or multi-signal controls require a separate security design.
+Для таких лимитов Redis атомарно ведёт счётчик в фиксированном окне. На стыке окон за короткое время могут пройти почти две нормы, например около 40 запросов при лимите 20. Лимиты создания сеансов при этом продолжают действовать. Для ограничения успешных запросов пользователя к моделям действует скользящее окно на списке Redis. Запрос занимает место при допуске. При ошибке место освобождается, при успехе в список попадает время завершения в UTC. При переходе со старых узлов, писавших местное время в том же формате, до обновления всех узлов и истечения одного окна возможны ошибочные допуски и отказы. Ключи и существующие списки при этом сохраняются.
 
-## Personal access tokens
+Вход по паролю дополнительно ограничен по аккаунту: после 10 ошибок за 15 минут следующие попытки по исчерпанному счётчику получают `429` с `Retry-After` даже при верном пароле. Для незнакомых устройств учитываются идентификатор входа и найденный аккаунт независимо от IP. Ключи Redis имеют вид `{loginFailure}:name:<identifier>` и `{loginFailure}:user:<id>`. Без Redis каждый узел считает отдельно в памяти.
 
-Send a panel personal access token (PAT) as `Authorization: Bearer <pat>`. A single `Authorization: <pat>` value is also supported; URL parameters are not accepted. `New-Api-User` is not used for authentication.
+После успешного входа (включая второй фактор, если он требуется) или завершения сброса пароля по электронной почте сервер выдаёт браузеру подписанную cookie `supermind_login_device` на 180 суток с `HttpOnly` и `Path=/api/user/login`. Она привязана к аккаунту. Попытки с действительной cookie учитываются отдельно по устройству с тем же порогом. Поэтому ошибки с чужих устройств не блокируют знакомый браузер. На новом устройстве пользователь с доступом к привязанной почте может сбросить пароль и войти из браузера, где завершён сброс.
 
-- A token consists of `nap_` followed by 43 random base62 characters (about 256 bits). The plaintext is returned once at creation. The database stores only a SHA-256 digest, also used as `token_ref` in audit records. A bearer value without the `nap_` prefix is never looked up as a PAT.
-- Each user can have up to 20 tokens in `user_access_tokens`. Choose scopes and expiration at creation. The default lifetime is 30 days, the minimum is one hour, and a token may be set never to expire (the UI warns about the risk). Expired tokens stop working immediately and are cleaned up by the master node after the retention period.
-- Scopes have the form `resource:action`. The token catalog defines personal permissions (profile, API tokens, usage, wallet and account security) and some administrative permissions. For administrative operations protected by Casbin, scopes use the same resources and actions as the administrator permission matrix. Users can grant only permissions they currently hold. Each request checks current roles and permissions, so revoking an administrative permission immediately removes the corresponding capability from tokens with that scope.
-- Every panel route must declare its required scope. An undeclared route returns 403 `ACCESS_TOKEN_ROUTE_UNDECLARED`; insufficient scope returns 403 `ACCESS_TOKEN_SCOPE_DENIED`; an expired token returns 401 `ACCESS_TOKEN_EXPIRED`.
-- Only browser login sessions can create, rename or revoke PATs or manage login sessions.
-- A PAT can complete step-up verification. The proof is bound to that token, which must also have the scope for the operation: `channel:secret_view` for `channel.key.read`, `user:write` for `admin.user.*`, or `account_security:write` for the user's own password, 2FA, passkeys, account bindings and account deletion. PATs cannot use OAuth for step-up verification.
-- Security changes made with a PAT (such as changing a password, 2FA or passkeys) sign the user out of all browser sessions. The PAT itself remains usable.
-- A disabled user's tokens are unusable until the account is enabled again. Closing or deleting the account deletes its tokens, and so does recovering it: a password reset by email or by an administrator deletes all of the user's tokens (the administrator's `user.update` audit record counts them in `revoked_access_tokens`).
-- Last-used time and IP address are updated at most once per token per minute. An update failure does not affect the request.
+Для открытой регистрации действует критический лимит по IP. Для публичной установки включите также Turnstile и подтверждение электронной почты: попытки с разных адресов не попадают в один IP-счётчик.
 
-## Temporary authentication flows and step-up verification
+## Персональные токены доступа
 
-`auth_flows` holds temporary state for OAuth, pending 2FA, passkey ceremonies and Telegram binding. The client holds only a random `flow_token`; the database stores only its HMAC digest. A flow is bound to its purpose, provider, intent, user and login session and can be consumed atomically only once. The login AuthFlow also stores the affiliate code for OAuth registration.
+Для автоматизации работы с панелью используйте персональный токен доступа (PAT). Передавайте его в заголовке `Authorization: Bearer <pat>`. Поддерживается также `Authorization: <pat>` с единственным значением. Через параметры URL PAT не принимается.
 
-For standard OAuth account binding, the popup passes the callback to its opener via same-origin `postMessage`. Only the opener calls the backend binding endpoint, using its own in-memory bearer token. For Telegram binding, the signed-in frontend first creates a binding AuthFlow. The widget callback carries the `flow_token` in its path, and the server confirms that the original session is still valid. The signed Telegram widget assertion is also recorded as a one-time credential; replay is rejected.
+- Формат — префикс `nap_` и 43 случайных символа из цифр и латинских букв обоих регистров. Значение показывается один раз при создании. В `user_access_tokens` записываются SHA-256-отпечаток и короткая подсказка. В аудите отпечаток служит идентификатором `token_ref`. Значения без префикса не ищутся в таблице PAT.
+- На пользователя допускается до 20 записей. В форме создания предвыбран срок 30 суток. В прямом запросе API передайте `expires_at` в секундах Unix; ноль или отсутствие поля означает бессрочный токен. Для конечного срока требуется не менее часа с момента создания. Интерфейс предупреждает о бессрочном доступе. Истёкший токен перестаёт работать сразу, а главный узел удаляет запись позднее с учётом `USER_SESSION_REVOKED_RETENTION_DAYS`.
+- Права задаются при создании в формате `ресурс:действие` (например, `account_security:write`). Каталог содержит права на профиль, ключи API, использование, кошелёк и безопасность аккаунта, а также административные права. Для операций под управлением Casbin используются ресурсы и действия из матрицы прав администратора. Пользователь может выдать только имеющиеся у него права. При каждом запросе проверяются текущая роль и разрешения владельца.
+- Для запроса с PAT маршрут должен иметь объявленное правило. Если правило отсутствует, возвращается `403 ACCESS_TOKEN_ROUTE_UNDECLARED`, если не хватает права — `403 ACCESS_TOKEN_SCOPE_DENIED`, если срок истёк — `401 ACCESS_TOKEN_EXPIRED`.
+- Для управления самими PAT или браузерными сеансами требуется вход в панель под браузерным сеансом. Из него можно создать, переименовать и отозвать токен или изменить его права. Создание, изменение набора прав и отзыв требуют подтверждения операции. Простое переименование доступно без такого подтверждения.
+- PAT может получить подтверждение для разрешённой ему операции. Например, для `channel.key.read` нужно `channel:secret_view`, для административных действий `admin.user.*` — `user:write`, а для управления паролем, 2FA, привязками и удаления собственного аккаунта — `account_security:write`. Проверки роли и дополнительные условия самой операции сохраняются. Повторная аутентификация через OAuth доступна только в браузерном сеансе.
+- Изменение пароля или второго фактора через PAT завершает браузерные сеансы, сам PAT остаётся действительным. Блокировка аккаунта приостанавливает действие его токенов до разблокировки. Закрытие или удаление аккаунта, сброс пароля по почте или администратором удаляют все его PAT. При административном сбросе их число записывается в `revoked_access_tokens` события `user.update`.
+- Время последнего использования и IP обновляются не чаще раза в минуту для каждого токена. Сбой этой записи не прерывает запрос.
 
-Sensitive operations use an `X-Security-Proof` valid for one minute:
+## Временные процедуры и подтверждение операций
 
-- `channel.key.read`: View a channel key.
-- `passkey.register`: Register a passkey.
-- `passkey.delete`: Delete a passkey.
+Таблица `auth_flows` хранит состояние незавершённых процедур, в том числе OAuth, второго фактора, привязки почты и одноразовых подтверждений. Клиент передаёт выданный временный идентификатор (`flow_token`, для возврата OAuth — `state`), в базе хранится его HMAC-отпечаток. Сервер сверяет назначение, а где требуется — провайдера, действие, пользователя и сеанс. Погашение одноразовой записи атомарно. Для входа OAuth сервер дополнительно сверяет браузер, начавший процедуру. Состояние OAuth действует 10 минут; при входе в нём может сохраняться реферальный код.
 
-High-risk administrative actions on other accounts also require a proof. Its scope context binds the target: a proof issued for one target or action cannot be reused for another.
+При привязке Telegram из панели исходное окно создаёт состояние OAuth; после возврата от провайдера всплывающее окно передаёт результат исходному через `postMessage` в пределах того же источника. Привязка завершается с токеном исходного сеанса. Для начала привязки требуется подтверждение `account.binding.bind`. Для начала процедуры используется `POST /api/oauth/state`, для возврата — `GET /api/oauth/telegram`. Старые маршруты виджета `GET /api/oauth/telegram/login`, `POST /api/oauth/telegram/bind/start` и `GET /api/oauth/telegram/bind/:flow_token` выведены из эксплуатации. Обработчик возвращает `410 TELEGRAM_LEGACY_AUTH_REMOVED`.
 
-| Proof scope | Context fields | When required |
+Для чувствительных операций клиент запрашивает доступные методы через `GET /api/verify/methods`. При успешном подтверждении сервер выдаёт одноразовое доказательство сроком на минуту. Его передают в заголовке `X-Security-Proof`. Доказательство привязано к пользователю, SID, версиям пользователя и сеанса, назначению и параметрам операции. Для PAT привязкой служит идентификатор этого токена. Например, доказательство `channel.key.read` связано с конкретным `channel_id`. Для его получения требуются роль root и настроенный второй фактор.
+
+| Назначение подтверждения | Параметры | Когда требуется |
 | --- | --- | --- |
-| `admin.user.delete` | `user_id` | `DELETE /api/user/:id` or the `delete` action of `POST /api/user/manage`. |
-| `admin.user.manage` | `user_id`, `action` | `disable`, `enable`, `promote` or `demote` on `POST /api/user/manage`. The `add_quota` adjustment does not require proof. |
-| `admin.user.update` | `user_id` | `PUT /api/user/` when supplying a new password or `admin_permissions`. Changes limited to the display name, group or notes do not require proof. |
-| `admin.user.create` | `role` | `POST /api/user/` when creating an administrator. Creating an ordinary user does not require proof. |
-| `admin.user.passkey.reset` | `user_id` | `DELETE /api/user/:id/reset_passkey`. |
+| `admin.user.delete` | `user_id` | `DELETE /api/user/:id` или действие `delete` в `POST /api/user/manage`. |
+| `admin.user.manage` | `user_id`, `action` | Действия `disable`, `enable`, `promote` и `demote` в `POST /api/user/manage`. Для корректировки `add_quota` это подтверждение не требуется. |
+| `admin.user.update` | `user_id` | `PUT /api/user/` с новым паролем или полем `admin_permissions`. При изменении только отображаемого имени, группы или примечания не требуется. |
+| `admin.user.create` | `role` | `POST /api/user/` при создании администратора. Для обычного пользователя не требуется. |
 | `admin.user.2fa.disable` | `user_id` | `DELETE /api/user/:id/2fa`. |
-| `admin.user.binding.clear` | `user_id`, `binding_type` or `user_id`, `provider_id` | `DELETE /api/user/:id/bindings/:binding_type` or `DELETE /api/user/:id/oauth/bindings/:provider_id`, respectively. |
+| `admin.user.binding.clear` | `user_id`, `binding_type` | `DELETE /api/user/:id/bindings/:binding_type`; допустимые типы — `email` и `telegram`. |
 
-Only administrators and higher roles can obtain proofs for `admin.user.*`. Administrators with 2FA or a passkey enabled must use one of those methods. Otherwise, they reauthenticate with their password or a linked OAuth account. Password verification is unavailable when password login is disabled. A PAT calling these endpoints needs `user:write` and step-up verification.
+Подтверждения `admin.user.*` доступны администраторам и root. Администратор с включённым вторым фактором использует его. Если второй фактор отсутствует, сервер выбирает пароль для аккаунта с паролем или доступный привязанный OAuth для аккаунта без пароля. Когда вход по паролю отключён, пароль недоступен и для подтверждения этих административных действий.
 
-A proof is bound to the user, login session, user authentication version, session version and scope. It cannot be reused across users, sessions or purposes. For a PAT, the token itself serves as the session to which the proof is bound.
+## Переход со старых версий
 
-For a user with 2FA enabled, both the begin and finish requests for passkey registration must carry a valid `passkey.register` proof. The finish request revalidates it before consuming the one-time AuthFlow. Registering a first passkey without 2FA does not require this header.
-
-## Upgrade notes
-
-- The old `session` cookie is no longer used. Existing panel sessions become invalid on upgrade; users must sign in again.
-- Database migration adds `user_sessions`, `auth_flows`, `external_identity_claims` and `users.auth_version`. It initializes authentication versions for existing users and backfills unique ownership of Telegram accounts. If a Telegram ID is bound to multiple users, startup stops until the ambiguity is resolved.
-- Migration adds indexes for session issuance counts and batch cleanup. Allow a maintenance window for the first startup if `user_sessions` is already large.
-- `user_sessions.previous_refresh_hash` migrates from `char(64)` to `varchar(64)`. The application can read historical space-padded values. Migration must be idempotent: repeated startups must not repeatedly change the column type.
-- Only the master node periodically removes expired sessions, revoked sessions past their configured retention period and AuthFlows past retention.
-- Without `TRUSTED_PROXIES`, only loopback proxies are trusted. Deployments behind a proxy container, a private or public load balancer, `100.64.0.0/10`, link-local addresses or custom CNI subnets must list the proxy addresses. Use `none` to ignore all forwarded headers.
-- The Redis rate limiter now uses atomic fixed windows. A burst across a boundary can reach twice the configured limit.
-- During rolling upgrades, per-user limits on successful model requests may temporarily allow or reject requests incorrectly for one window as local timestamps are replaced by UTC.
-- Update custom clients for the new AuthBundle, `flow_token` and security proof contracts. PAT clients can remove `New-Api-User`.
-- `/api/user/token*` endpoints have been replaced by `/api/user/access_tokens`.
+- При переходе со старой схемы входа cookie `session` перестаёт использоваться. Пользователям нужно войти заново. Обновите собственные клиенты для ответа на вход, временных токенов и подтверждений операций. Для PAT используйте `/api/user/access_tokens` вместо `/api/user/token*` и уберите заголовок `New-Api-User`.
+- Миграция создаёт в том числе `user_sessions`, `auth_flows`, `external_identity_claims` и поле `users.auth_version`. Она инициализирует версии существующих аккаунтов и закрепляет каждый идентификатор Telegram за одним пользователем. Дублирующиеся привязки нужно разрешить до успешного запуска.
+- Если `user_sessions` уже велика, выделите окно обслуживания на первый запуск: создаются индексы для подсчёта выдачи и пакетной очистки. Поле `user_sessions.previous_refresh_hash` меняет тип с `char(64)` на `varchar(64)`. Старые значения с пробелами справа по-прежнему читаются. При повторном запуске миграция не должна заново менять тип. Главный узел отвечает также за очистку просроченных временных процедур и PAT по истечении их срока хранения.
+- Проверьте конфигурацию доверенных прокси и лимитов перед поэтапным обновлением. Для прокси в Docker, балансировщика, адресов из `100.64.0.0/10`, link-local или подсетей CNI явно укажите фактические адреса прокси. Для прямого подключения без прокси задайте `TRUSTED_PROXIES=none`.

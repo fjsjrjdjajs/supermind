@@ -1,10 +1,10 @@
-# File path: /etc/systemd/system/supermind.service
+# Установите файл в /etc/systemd/system/supermind.service.
 # sudo systemctl daemon-reload
 # sudo systemctl start supermind
 # sudo systemctl enable supermind
 # sudo systemctl status supermind
 [Unit]
-Description=SuperMind API gateway
+Description=Шлюз API SuperMind
 After=network-online.target
 Wants=network-online.target
 
@@ -16,8 +16,8 @@ EnvironmentFile=-/etc/supermind/supermind.env
 ExecStart=/usr/local/bin/supermind --log-dir /var/lib/supermind/logs
 Restart=on-failure
 RestartSec=5
-# Longer than SHUTDOWN_TIMEOUT_SECONDS (default 120) so open streams can finish
-# and pending quota and dashboard data are saved before systemd kills the process.
+# Даём серверу время завершить потоки и сохранить статистику.
+# При увеличении SHUTDOWN_TIMEOUT_SECONDS (по умолчанию 120 с) увеличьте и этот срок.
 TimeoutStopSec=130
 
 [Install]

@@ -1,90 +1,90 @@
 {
   "openapi": "3.0.1",
   "info": {
-    "title": "AI Model API",
-    "description": "",
+    "title": "API моделей ИИ",
+    "description": "Основные операции шлюза supermind для работы с моделями, изображениями, видео и аудио. Доступность модели и её параметров зависит от канала. Маршруты Kling и Jimeng требуют включённого плагина и канала соответствующей модели. Описания успешных ответов предполагают, что запрос прошёл аутентификацию и применимые проверки ограничений и маршрутизации. Отказ на этих этапах может произойти до вызова обработчика.",
     "version": "1.0.0"
   },
   "tags": [
     {
-      "name": "List models"
+      "name": "Список моделей"
     },
     {
-      "name": "OpenAI Format (Chat)"
+      "name": "OpenAI Chat"
     },
     {
-      "name": "OpenAI Format (Responses)"
+      "name": "OpenAI Responses"
     },
     {
-      "name": "Image Generation"
+      "name": "Генерация изображений"
     },
     {
-      "name": "Image Generation/OpenAI-Compatible Format"
+      "name": "Изображения в формате OpenAI"
     },
     {
-      "name": "Image Generation/Qwen"
+      "name": "Изображения Qwen"
     },
     {
-      "name": "Video Generation"
+      "name": "Генерация видео"
     },
     {
-      "name": "Video Generation/Sora-Compatible Format"
+      "name": "Видео в формате OpenAI"
     },
     {
-      "name": "Video Generation/Kling Format"
+      "name": "Видео Kling"
     },
     {
-      "name": "Video Generation/Jimeng Format"
+      "name": "Видео Jimeng"
     },
     {
-      "name": "Claude Format (Messages)"
+      "name": "Сообщения Claude"
     },
     {
-      "name": "Gemini Format"
+      "name": "Формат Gemini"
     },
     {
-      "name": "OpenAI Format (Embeddings)"
+      "name": "Эмбеддинги OpenAI"
     },
     {
-      "name": "Text Completions (Completions)"
+      "name": "Продолжение текста"
     },
     {
-      "name": "OpenAI Audio"
+      "name": "Аудио OpenAI"
     },
     {
-      "name": "Reranking (Rerank)"
+      "name": "Ранжирование документов"
     },
     {
-      "name": "Moderations"
+      "name": "Модерация"
     },
     {
-      "name": "Realtime"
+      "name": "Диалог в реальном времени"
     },
     {
-      "name": "Not Implemented"
+      "name": "Нереализованные операции"
     },
     {
-      "name": "Not Implemented/Fine-tunes"
+      "name": "Дообучение (не реализовано)"
     },
     {
-      "name": "Not Implemented/Files"
+      "name": "Файлы (не реализовано)"
     }
   ],
   "paths": {
     "/v1/models": {
       "get": {
-        "summary": "List models",
+        "summary": "Список моделей",
         "deprecated": false,
-        "description": "Lists the currently available models.\n\nThe request determines the response format:\n- Both `x-api-key` and `anthropic-version` headers: Anthropic format\n- `x-goog-api-key` header or `key` query parameter: Gemini format\n- Otherwise: OpenAI format\n",
+        "description": "Возвращает модели, доступные ключу. Заголовки x-api-key и anthropic-version вместе выбирают формат Anthropic. Заголовок x-goog-api-key или аутентификация по параметру key дают формат Gemini. В остальных случаях используется формат OpenAI.",
         "operationId": "listModels",
         "tags": [
-          "List models"
+          "Список моделей"
         ],
         "parameters": [
           {
             "name": "key",
             "in": "query",
-            "description": "Google API key (for Gemini format)",
+            "description": "Ключ API для формата Gemini",
             "required": false,
             "schema": {
               "type": "string"
@@ -93,7 +93,7 @@
           {
             "name": "x-api-key",
             "in": "header",
-            "description": "Anthropic API key (for Claude format)",
+            "description": "Ключ API для формата Claude",
             "required": false,
             "example": "",
             "schema": {
@@ -103,7 +103,7 @@
           {
             "name": "anthropic-version",
             "in": "header",
-            "description": "Anthropic API version",
+            "description": "Версия API Anthropic",
             "required": false,
             "example": "",
             "schema": {
@@ -114,7 +114,7 @@
           {
             "name": "x-goog-api-key",
             "in": "header",
-            "description": "Google API key (for Gemini format)",
+            "description": "Ключ API для формата Gemini",
             "required": false,
             "example": "",
             "schema": {
@@ -124,18 +124,59 @@
         ],
         "responses": {
           "200": {
-            "description": "Model list retrieved",
+            "description": "Список моделей получен",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelsResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ModelsResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GeminiModelsResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              },
+                              "display_name": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "first_id": {
+                          "type": "string"
+                        },
+                        "last_id": {
+                          "type": "string"
+                        },
+                        "has_more": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             },
             "headers": {}
           },
           "401": {
-            "description": "Authentication failed",
+            "description": "Ошибка аутентификации",
             "content": {
               "application/json": {
                 "schema": {
@@ -149,23 +190,32 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "AnthropicKey": []
+          },
+          {
+            "GeminiKey": []
+          },
+          {
+            "GeminiQueryKey": []
           }
         ]
       }
     },
     "/v1beta/models": {
       "get": {
-        "summary": "List models in Gemini format",
+        "summary": "Получить список моделей в формате Gemini",
         "deprecated": false,
-        "description": "Returns the list of available models in Gemini API format.",
+        "description": "Возвращает доступные модели в формате Gemini API.",
         "operationId": "listModelsGemini",
         "tags": [
-          "List models"
+          "Список моделей"
         ],
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Model list retrieved",
+            "description": "Список моделей получен",
             "content": {
               "application/json": {
                 "schema": {
@@ -179,18 +229,24 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "GeminiKey": []
+          },
+          {
+            "GeminiQueryKey": []
           }
         ]
       }
     },
     "/v1/chat/completions": {
       "post": {
-        "summary": "Create a chat completion",
+        "summary": "Создать ответ в чате",
         "deprecated": false,
-        "description": "Creates a model response from the conversation history. Supports both streaming and non-streaming responses.\n\nCompatible with the OpenAI Chat Completions API.\n",
+        "description": "Формирует ответ модели по истории диалога в формате OpenAI Chat Completions. Доступны обычный и потоковый ответы.",
         "operationId": "createChatCompletion",
         "tags": [
-          "OpenAI Format (Chat)"
+          "OpenAI Chat"
         ],
         "parameters": [],
         "requestBody": {
@@ -205,18 +261,24 @@
         },
         "responses": {
           "200": {
-            "description": "Response created",
+            "description": "Ответ сформирован",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChatCompletionResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Поток событий сервера (SSE) при stream=true."
                 }
               }
             },
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
@@ -227,7 +289,7 @@
             "headers": {}
           },
           "429": {
-            "description": "Rate limit exceeded",
+            "description": "Превышено ограничение частоты запросов",
             "content": {
               "application/json": {
                 "schema": {
@@ -247,12 +309,12 @@
     },
     "/v1/responses": {
       "post": {
-        "summary": "Create a response (OpenAI Responses API)",
+        "summary": "Создать ответ через OpenAI Responses",
         "deprecated": false,
-        "description": "Creates a model response using the OpenAI Responses API.\nSupports multi-turn conversations, tool calls, and reasoning.\n",
+        "description": "Формирует ответ в формате OpenAI Responses. Диалоги, инструменты и рассуждения доступны в зависимости от модели и канала.",
         "operationId": "createResponse",
         "tags": [
-          "OpenAI Format (Responses)"
+          "OpenAI Responses"
         ],
         "parameters": [],
         "requestBody": {
@@ -267,11 +329,17 @@
         },
         "responses": {
           "200": {
-            "description": "Response created",
+            "description": "Ответ сформирован",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResponsesResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Поток событий сервера (SSE) при stream=true."
                 }
               }
             },
@@ -285,29 +353,29 @@
         ]
       }
     },
-	    "/v1/responses/compact": {
-	      "post": {
-	        "summary": "Compact a conversation (OpenAI Responses API)",
-	        "deprecated": false,
-	        "description": "Uses the OpenAI Responses API to compact a long conversation.",
-	        "operationId": "compactResponse",
+    "/v1/responses/compact": {
+      "post": {
+        "summary": "Сжать контекст диалога через OpenAI Responses",
+        "deprecated": false,
+        "description": "Сжимает контекст длинного диалога через OpenAI Responses.",
+        "operationId": "compactResponse",
         "tags": [
-          "OpenAI Format (Responses)"
+          "OpenAI Responses"
         ],
         "parameters": [],
-	        "requestBody": {
-	          "content": {
-	            "application/json": {
-	              "schema": {
-	                "$ref": "#/components/schemas/ResponsesCompactionRequest"
-	              }
-	            }
-	          },
-	          "required": true
-	        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponsesCompactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
-            "description": "Conversation compacted",
+            "description": "Контекст диалога сжат",
             "content": {
               "application/json": {
                 "schema": {
@@ -327,74 +395,81 @@
     },
     "/v1/images/generations": {
       "post": {
-        "summary": "Generate an image (qwen-image)",
+        "summary": "Сгенерировать изображение",
         "deprecated": false,
-        "description": "Generate images with the Qwen Image family on Alibaba Cloud Model Studio.",
+        "description": "Создаёт изображение по текстовому описанию в формате OpenAI Images. Доступные размеры и параметры зависят от модели. Пример показывает вариант с полями input и parameters, который принимает плагин Alibaba для Qwen Image.",
         "operationId": "createImage",
         "tags": [
-          "Image Generation/Qwen"
+          "Изображения в формате OpenAI"
         ],
         "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "model": {
-                    "type": "string"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageGenerationRequest"
                   },
-                  "input": {
+                  {
                     "type": "object",
                     "properties": {
-                      "messages": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "role": {
-                              "type": "string"
-                            },
-                            "content": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "text": {
-                                    "type": "string"
+                      "model": {
+                        "type": "string"
+                      },
+                      "input": {
+                        "type": "object",
+                        "properties": {
+                          "messages": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "role": {
+                                  "type": "string"
+                                },
+                                "content": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "text": {
+                                        "type": "string"
+                                      }
+                                    }
                                   }
                                 }
                               }
                             }
                           }
+                        },
+                        "required": [
+                          "messages"
+                        ]
+                      },
+                      "parameters": {
+                        "type": "object",
+                        "properties": {
+                          "negative_prompt": {
+                            "type": "string"
+                          },
+                          "prompt_extend": {
+                            "type": "boolean"
+                          },
+                          "watermark": {
+                            "type": "boolean"
+                          },
+                          "size": {
+                            "type": "string"
+                          }
                         }
                       }
                     },
                     "required": [
-                      "messages"
+                      "model",
+                      "input"
                     ]
-                  },
-                  "parameters": {
-                    "type": "object",
-                    "properties": {
-                      "negative_prompt": {
-                        "type": "string"
-                      },
-                      "prompt_extend": {
-                        "type": "boolean"
-                      },
-                      "watermark": {
-                        "type": "boolean"
-                      },
-                      "size": {
-                        "type": "string"
-                      }
-                    }
                   }
-                },
-                "required": [
-                  "model",
-                  "input"
                 ]
               },
               "example": {
@@ -419,11 +494,12 @@
                 }
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Image generated",
+            "description": "Изображение создано",
             "content": {
               "application/json": {
                 "schema": {
@@ -443,12 +519,12 @@
     },
     "/v1/images/edits": {
       "post": {
-        "summary": "Edit an image (qwen-image-edit)",
+        "summary": "Отредактировать изображение",
         "deprecated": false,
-        "description": "Generate images with the Qwen Image family on Alibaba Cloud Model Studio.",
-        "operationId": "createImage",
+        "description": "Редактирует исходное изображение по текстовому запросу. Можно отправить файл в multipart/form-data. Пример JSON использует плагин Alibaba и URL исходного изображения.",
+        "operationId": "editImage",
         "tags": [
-          "Image Generation/Qwen"
+          "Изображения в формате OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -460,72 +536,44 @@
                   "model": {
                     "type": "string"
                   },
-                  "input": {
-                    "type": "object",
-                    "properties": {
-                      "messages": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "role": {
-                              "type": "string"
-                            },
-                            "content": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "image": {
-                                    "type": "string"
-                                  },
-                                  "text": {
-                                    "type": "string"
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    },
-                    "required": [
-                      "messages"
-                    ]
+                  "prompt": {
+                    "type": "string"
                   },
-                  "parameters": {
-                    "type": "object",
-                    "properties": {
-                      "n": {
-                        "type": "integer"
-                      },
-                      "negative_prompt": {
-                        "type": "string"
-                      },
-                      "prompt_extend": {
-                        "type": "boolean"
-                      },
-                      "watermark": {
-                        "type": "boolean"
-                      },
-                      "size": {
-                        "type": "string"
-                      }
-                    }
+                  "image": {
+                    "type": "string"
+                  },
+                  "n": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 128,
+                    "default": 1,
+                    "description": "Количество изображений. Модель может устанавливать меньший предел."
                   }
                 },
                 "required": [
                   "model",
-                  "input"
+                  "prompt",
+                  "image"
                 ]
               },
-              "example": "{\n    \"model\": \"qwen-image-edit-plus\",\n    \"input\": {\n        \"messages\": [\n            {\n                \"role\": \"user\",\n                \"content\": [\n                    {\n                        \"image\": \"https://help-static-aliyun-doc.aliyuncs.com/file-manage-files/zh-CN/20250925/fpakfo/image36.webp\"\n                    },\n                    {\n                        \"text\": \"Generate an image that follows the depth map: an old red bicycle stands on a muddy path against a dense old-growth forest.\"\n                    }\n                ]\n            }\n        ]\n    },\n    \"parameters\": {\n        \"n\": 2,\n        \"negative_prompt\": \" \",\n        \"prompt_extend\": true,\n        \"watermark\": false\n    }\n}"
+              "example": {
+                "model": "qwen-image-edit-plus",
+                "prompt": "Generate an image that follows the depth map: an old red bicycle stands on a muddy path against a dense old-growth forest.",
+                "image": "https://help-static-aliyun-doc.aliyuncs.com/file-manage-files/zh-CN/20250925/fpakfo/image36.webp",
+                "n": 2
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageEditRequest"
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Image generated",
+            "description": "Изображение создано",
             "content": {
               "application/json": {
                 "schema": {
@@ -545,12 +593,12 @@
     },
     "/v1/videos": {
       "post": {
-        "summary": "Create a video",
+        "summary": "Создать видео",
         "deprecated": false,
-        "description": "OpenAI-compatible video generation endpoint.\n\nReference: https://platform.openai.com/docs/api-reference/videos/create\n",
+        "description": "Создаёт задачу генерации видео в формате OpenAI. Справочник протокола: https://platform.openai.com/docs/api-reference/videos/create",
         "operationId": "createVideo",
         "tags": [
-          "Video Generation/Sora-Compatible Format"
+          "Видео в формате OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -560,35 +608,65 @@
                 "type": "object",
                 "properties": {
                   "model": {
-                    "description": "Model name",
+                    "description": "Имя модели",
                     "example": "sora-2",
                     "type": "string"
                   },
                   "prompt": {
-                    "description": "Prompt",
+                    "description": "Текст запроса",
                     "example": "cute cat dance",
                     "type": "string"
                   },
                   "seconds": {
-                    "description": "Duration to generate, in seconds",
+                    "description": "Длительность видео в секундах",
                     "example": "8",
                     "type": "string"
                   },
                   "input_reference": {
                     "format": "binary",
                     "type": "string",
-                    "description": "Reference image file",
+                    "description": "Файл исходного изображения",
                     "example": ""
+                  },
+                  "size": {
+                    "type": "string",
+                    "description": "Размер кадра, например 1280x720. Поддержка зависит от модели."
                   }
-                }
+                },
+                "required": [
+                  "model"
+                ]
               },
               "examples": {}
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "seconds": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "string"
+                  },
+                  "input_reference": {
+                    "type": "string"
+                  }
+                }
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Video task created",
+            "description": "Задача генерации видео создана",
             "content": {
               "application/json": {
                 "schema": {
@@ -596,50 +674,50 @@
                   "properties": {
                     "id": {
                       "type": "string",
-                      "description": "Video ID"
+                      "description": "Идентификатор видео"
                     },
                     "object": {
                       "type": "string",
-                      "description": "Object type"
+                      "description": "Тип объекта"
                     },
                     "model": {
                       "type": "string",
-                      "description": "Model used"
+                      "description": "Использованная модель"
                     },
                     "status": {
                       "type": "string",
-                      "description": "Task status"
+                      "description": "Состояние задачи"
                     },
                     "progress": {
                       "type": "integer",
-                      "description": "Progress percentage"
+                      "description": "Выполнено, %"
                     },
                     "created_at": {
                       "type": "integer",
-                      "description": "Creation timestamp"
+                      "description": "Время создания"
                     },
                     "seconds": {
                       "type": "string",
-                      "description": "Video duration"
+                      "description": "Длительность видео"
                     },
                     "completed_at": {
                       "type": "integer",
-                      "description": "Completion timestamp"
+                      "description": "Время завершения"
                     },
                     "expires_at": {
                       "type": "integer",
-                      "description": "Expiration timestamp"
+                      "description": "Время истечения срока хранения"
                     },
                     "size": {
                       "type": "string",
-                      "description": "Video dimensions"
+                      "description": "Размер кадра"
                     },
                     "error": {
                       "$ref": "#/components/schemas/OpenAIVideoError"
                     },
                     "metadata": {
                       "type": "object",
-                      "description": "Additional metadata",
+                      "description": "Дополнительные метаданные",
                       "additionalProperties": true,
                       "properties": {}
                     }
@@ -668,11 +746,27 @@
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {}
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -688,18 +782,18 @@
     },
     "/v1/videos/{task_id}": {
       "get": {
-        "summary": "Get video task status",
+        "summary": "Получить состояние задачи генерации видео",
         "deprecated": false,
-        "description": "OpenAI-compatible endpoint for checking video task status.\n\nReturns detailed status information for the video task.\n",
+        "description": "Возвращает подробности задачи в формате OpenAI Video.",
         "operationId": "getVideo",
         "tags": [
-          "Video Generation/Sora-Compatible Format"
+          "Видео в формате OpenAI"
         ],
         "parameters": [
           {
             "name": "task_id",
             "in": "path",
-            "description": "Video task ID",
+            "description": "Идентификатор задачи генерации видео",
             "required": true,
             "example": "sora-2-123456",
             "schema": {
@@ -709,7 +803,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Video task status retrieved",
+            "description": "Состояние задачи получено",
             "content": {
               "application/json": {
                 "schema": {
@@ -761,7 +855,18 @@
             "headers": {}
           },
           "404": {
-            "description": "Task not found",
+            "description": "Задача не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {}
+          },
+          "400": {
+            "description": "Задача не найдена или результат недоступен",
             "content": {
               "application/json": {
                 "schema": {
@@ -781,18 +886,18 @@
     },
     "/v1/videos/{task_id}/content": {
       "get": {
-        "summary": "Get video content",
+        "summary": "Получить видеофайл",
         "deprecated": false,
-        "description": "Retrieves the video file for a completed task.\n\nThe endpoint proxies the video file stream.\n",
+        "description": "Передаёт клиенту видеопоток завершённой задачи через шлюз.",
         "operationId": "getVideoContent",
         "tags": [
-          "Video Generation/Sora-Compatible Format"
+          "Видео в формате OpenAI"
         ],
         "parameters": [
           {
             "name": "task_id",
             "in": "path",
-            "description": "Video task ID",
+            "description": "Идентификатор задачи генерации видео",
             "required": true,
             "example": "video-abc123",
             "schema": {
@@ -802,7 +907,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Video content retrieved",
+            "description": "Содержимое видео получено",
             "content": {
               "video/mp4": {
                 "schema": {
@@ -814,7 +919,18 @@
             "headers": {}
           },
           "404": {
-            "description": "Video not found or not yet complete",
+            "description": "Видео не найдено",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {}
+          },
+          "400": {
+            "description": "Задача ещё не завершена",
             "content": {
               "application/json": {
                 "schema": {
@@ -834,45 +950,89 @@
     },
     "/kling/v1/videos/text2video": {
       "post": {
-        "summary": "Generate a Kling video from text",
+        "summary": "Создать видео по тексту через Kling",
         "deprecated": false,
-        "description": "Generates a video from a text description using Kling.\n\nSupported models include kling-v1 and kling-v1-5.\n",
+        "description": "Плагин Kling принимает текстовый запрос в формате поставщика. Укажите модель в поле model_name.",
         "operationId": "createKlingText2Video",
         "tags": [
-          "Video Generation/Kling Format"
+          "Видео Kling"
         ],
         "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VideoRequest"
+                "type": "object",
+                "properties": {
+                  "model_name": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "duration": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "model_name"
+                ]
               },
               "example": {
-                "model": "kling-v1",
                 "prompt": "The astronaut stands up and walks away.",
-                "duration": 5,
-                "width": 1280,
-                "height": 720,
-                "fps": 30
+                "duration": "5",
+                "model_name": "kling-v2-5-turbo"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Video generation task created",
+            "description": "Задача генерации видео создана",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VideoResponse"
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "string"
+                        },
+                        "task_status": {
+                          "type": "string"
+                        },
+                        "task_result": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
@@ -892,18 +1052,18 @@
     },
     "/kling/v1/videos/text2video/{task_id}": {
       "get": {
-        "summary": "Get Kling text-to-video task status",
+        "summary": "Получить состояние генерации видео по тексту через Kling",
         "deprecated": false,
-        "description": "Returns the status and result of a Kling text-to-video task.",
+        "description": "Возвращает состояние и результат задачи Kling для генерации видео по тексту.",
         "operationId": "getKlingText2Video",
         "tags": [
-          "Video Generation/Kling Format"
+          "Видео Kling"
         ],
         "parameters": [
           {
             "name": "task_id",
             "in": "path",
-            "description": "Task ID",
+            "description": "Идентификатор задачи",
             "required": true,
             "example": "task-abc123",
             "schema": {
@@ -913,18 +1073,43 @@
         ],
         "responses": {
           "200": {
-            "description": "Task status retrieved",
+            "description": "Состояние задачи получено",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VideoTaskResponse"
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "string"
+                        },
+                        "task_status": {
+                          "type": "string"
+                        },
+                        "task_result": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
             "headers": {}
           },
           "404": {
-            "description": "Task not found",
+            "description": "Задача не найдена",
             "content": {
               "application/json": {
                 "schema": {
@@ -944,45 +1129,93 @@
     },
     "/kling/v1/videos/image2video": {
       "post": {
-        "summary": "Generate a Kling video from an image",
+        "summary": "Создать видео по изображению через Kling",
         "deprecated": false,
-        "description": "Generates a video from an image using Kling.\n\nPass an image URL or Base64-encoded image data in the image parameter.\n",
+        "description": "Плагин Kling принимает ссылку на изображение или данные изображения в Base64 в поле image.",
         "operationId": "createKlingImage2Video",
         "tags": [
-          "Video Generation/Kling Format"
+          "Видео Kling"
         ],
         "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VideoRequest"
+                "type": "object",
+                "properties": {
+                  "model_name": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "duration": {
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "image": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model_name"
+                ]
               },
               "example": {
-                "model": "kling-v1",
                 "prompt": "The person turns around and walks away.",
                 "image": "https://example.com/image.jpg",
-                "duration": 5,
-                "width": 1280,
-                "height": 720
+                "duration": "5",
+                "model_name": "kling-v2-5-turbo"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Video generation task created",
+            "description": "Задача генерации видео создана",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VideoResponse"
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "string"
+                        },
+                        "task_status": {
+                          "type": "string"
+                        },
+                        "task_result": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
@@ -1002,18 +1235,18 @@
     },
     "/kling/v1/videos/image2video/{task_id}": {
       "get": {
-        "summary": "Get Kling image-to-video task status",
+        "summary": "Получить состояние генерации видео по изображению через Kling",
         "deprecated": false,
-        "description": "Returns the status and result of a Kling image-to-video task.",
+        "description": "Возвращает состояние и результат задачи Kling для генерации видео по изображению.",
         "operationId": "getKlingImage2Video",
         "tags": [
-          "Video Generation/Kling Format"
+          "Видео Kling"
         ],
         "parameters": [
           {
             "name": "task_id",
             "in": "path",
-            "description": "Task ID",
+            "description": "Идентификатор задачи",
             "required": true,
             "example": "task-abc123",
             "schema": {
@@ -1023,18 +1256,43 @@
         ],
         "responses": {
           "200": {
-            "description": "Task status retrieved",
+            "description": "Состояние задачи получено",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VideoTaskResponse"
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "task_id": {
+                          "type": "string"
+                        },
+                        "task_status": {
+                          "type": "string"
+                        },
+                        "task_result": {
+                          "type": "object"
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
             "headers": {}
           },
           "404": {
-            "description": "Task not found",
+            "description": "Задача не найдена",
             "content": {
               "application/json": {
                 "schema": {
@@ -1052,74 +1310,54 @@
         ]
       }
     },
-    "/jimeng/": {
+    "/jimeng/api/common/v3/submit_task_v2": {
       "post": {
-        "summary": "Generate a video with Jimeng",
+        "summary": "Создать видео через Jimeng",
         "deprecated": false,
-        "description": "Video generation endpoint using the official Jimeng API format.\n\nSet Action to one of the following operations:\n- `CVSync2AsyncSubmitTask`: Submit a video generation task\n- `CVSync2AsyncGetResult`: Retrieve the task result\n\nBoth Action and Version are required query parameters.\n",
+        "description": "Плагин Jimeng принимает запрос создания задачи в формате поставщика. Тип задачи задаётся полем req_key.",
         "operationId": "createJimengVideo",
         "tags": [
-          "Video Generation/Jimeng Format"
+          "Видео Jimeng"
         ],
-        "parameters": [
-          {
-            "name": "Action",
-            "in": "query",
-            "description": "API operation type",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "CVSync2AsyncSubmitTask",
-                "CVSync2AsyncGetResult"
-              ]
-            }
-          },
-          {
-            "name": "Version",
-            "in": "query",
-            "description": "API version",
-            "required": true,
-            "example": "2022-08-31",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "parameters": [],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "Official Jimeng API request format",
+                "description": "Запрос в формате Jimeng",
                 "properties": {
                   "req_key": {
                     "type": "string",
-                    "description": "Request type identifier"
+                    "description": "Идентификатор типа запроса"
                   },
                   "prompt": {
                     "type": "string",
-                    "description": "Text description"
+                    "description": "Текстовое описание"
                   },
                   "binary_data_base64": {
                     "type": "array",
                     "items": {
                       "type": "string"
                     },
-                    "description": "Base64-encoded image data"
+                    "description": "Изображения в кодировке Base64"
                   }
-                }
+                },
+                "required": [
+                  "req_key"
+                ]
               },
               "example": {
-                "req_key": "jimeng_video_generation",
+                "req_key": "jimeng_vgfm_t2v_l20",
                 "prompt": "A cat playing the piano"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Request processed",
+            "description": "Запрос обработан",
             "content": {
               "application/json": {
                 "schema": {
@@ -1127,15 +1365,15 @@
                   "properties": {
                     "code": {
                       "type": "integer",
-                      "description": "Response code"
+                      "description": "Код ответа"
                     },
                     "message": {
                       "type": "string",
-                      "description": "Response message"
+                      "description": "Сообщение ответа"
                     },
                     "data": {
                       "type": "object",
-                      "description": "Response data",
+                      "description": "Данные ответа",
                       "properties": {}
                     }
                   }
@@ -1145,11 +1383,109 @@
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {}
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/jimeng/api/common/v3/get_result_v2": {
+      "post": {
+        "summary": "Получить результат задачи Jimeng",
+        "deprecated": false,
+        "description": "Возвращает последнее сохранённое состояние задачи Jimeng. Передайте req_key и task_id в теле запроса.",
+        "operationId": "getJimengTaskResult",
+        "tags": [
+          "Видео Jimeng"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "req_key": {
+                    "type": "string"
+                  },
+                  "task_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "req_key",
+                  "task_id"
+                ]
+              },
+              "example": {
+                "req_key": "jimeng_vgfm_t2v_l20",
+                "task_id": "task_example"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Запрос обработан",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "description": "Код ответа"
+                    },
+                    "message": {
+                      "type": "string",
+                      "description": "Сообщение ответа"
+                    },
+                    "data": {
+                      "type": "object",
+                      "description": "Данные ответа",
+                      "properties": {}
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {}
+          },
+          "400": {
+            "description": "Некорректные параметры запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "data": {}
+                      }
+                    }
+                  ]
                 }
               }
             },
@@ -1165,12 +1501,12 @@
     },
     "/v1/video/generations": {
       "post": {
-        "summary": "Create a video generation task",
+        "summary": "Создать задачу генерации видео",
         "deprecated": false,
-        "description": "Submits a text-to-video or image-to-video task.\n\nReturns a task ID. Use the GET endpoint to check its status.\n",
+        "description": "Создаёт задачу генерации видео по тексту или изображению. По возвращённому идентификатору можно получить состояние задачи методом GET.",
         "operationId": "createVideoGeneration",
         "tags": [
-          "Video Generation"
+          "Генерация видео"
         ],
         "parameters": [],
         "requestBody": {
@@ -1180,11 +1516,9 @@
                 "$ref": "#/components/schemas/VideoRequest"
               },
               "example": {
-                "model": "kling-v1",
+                "model": "kling-v2-5-turbo",
                 "prompt": "An astronaut walks on the Moon.",
-                "duration": 5,
-                "width": 1280,
-                "height": 720
+                "duration": 5
               }
             }
           },
@@ -1192,7 +1526,7 @@
         },
         "responses": {
           "200": {
-            "description": "Video generation task created",
+            "description": "Задача генерации видео создана",
             "content": {
               "application/json": {
                 "schema": {
@@ -1203,7 +1537,7 @@
             "headers": {}
           },
           "400": {
-            "description": "Invalid request parameters",
+            "description": "Некорректные параметры запроса",
             "content": {
               "application/json": {
                 "schema": {
@@ -1223,18 +1557,18 @@
     },
     "/v1/video/generations/{task_id}": {
       "get": {
-        "summary": "Get video generation task status",
+        "summary": "Получить состояние задачи генерации видео",
         "deprecated": false,
-        "description": "Returns the status and result of a video generation task.\n\nTask statuses:\n- `queued`: Waiting to start\n- `in_progress`: Generating video\n- `completed`: Generation complete\n- `failed`: Generation failed\n",
+        "description": "Возвращает состояние и результат задачи генерации видео.",
         "operationId": "getVideoGeneration",
         "tags": [
-          "Video Generation"
+          "Генерация видео"
         ],
         "parameters": [
           {
             "name": "task_id",
             "in": "path",
-            "description": "Task ID",
+            "description": "Идентификатор задачи",
             "required": true,
             "example": "abcd1234efgh",
             "schema": {
@@ -1244,7 +1578,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Task status retrieved",
+            "description": "Состояние задачи получено",
             "content": {
               "application/json": {
                 "schema": {
@@ -1254,8 +1588,8 @@
             },
             "headers": {}
           },
-          "404": {
-            "description": "Task not found",
+          "400": {
+            "description": "Задача не найдена или результат недоступен",
             "content": {
               "application/json": {
                 "schema": {
@@ -1275,19 +1609,19 @@
     },
     "/v1/messages": {
       "post": {
-        "summary": "Chat with Claude",
+        "summary": "Создать сообщение Claude",
         "deprecated": false,
-        "description": "Accepts requests in Anthropic Claude Messages API format.\nInclude the `anthropic-version` header.\n",
+        "description": "Принимает запрос в формате Anthropic Messages. В заголовке anthropic-version можно указать версию API.",
         "operationId": "createMessage",
         "tags": [
-          "Claude Format (Messages)"
+          "Сообщения Claude"
         ],
         "parameters": [
           {
             "name": "anthropic-version",
             "in": "header",
-            "description": "Anthropic API version",
-            "required": true,
+            "description": "Версия API Anthropic. Адаптер Claude по умолчанию использует 2023-06-01.",
+            "required": false,
             "example": "",
             "schema": {
               "type": "string",
@@ -1297,7 +1631,7 @@
           {
             "name": "x-api-key",
             "in": "header",
-            "description": "Anthropic API key (optional; a bearer token can also be used)",
+            "description": "Ключ API для Claude; также допускается токен Bearer",
             "required": false,
             "example": "",
             "schema": {
@@ -1313,15 +1647,22 @@
               },
               "examples": {}
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Response created",
+            "description": "Ответ сформирован",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClaudeResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Поток событий сервера (SSE) при stream=true."
                 }
               }
             },
@@ -1331,24 +1672,27 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "AnthropicKey": []
           }
         ]
       }
     },
     "/v1beta/models/{model}:generateContent": {
       "post": {
-        "summary": "Gemini Images (Nano Banana)",
+        "summary": "Сформировать содержимое через Gemini",
         "deprecated": false,
-        "description": "Generate an image with Gemini",
+        "description": "Принимает запрос generateContent в формате Gemini. Пример запрашивает изображение у модели с поддержкой этой модальности.",
         "operationId": "geminiRelayV1Beta",
         "tags": [
-          "Gemini Format"
+          "Формат Gemini"
         ],
         "parameters": [
           {
             "name": "model",
             "in": "path",
-            "description": "Model name",
+            "description": "Имя модели",
             "required": true,
             "example": "gemini-3-pro-image-preview",
             "schema": {
@@ -1404,15 +1748,11 @@
                           }
                         }
                       }
-                    },
-                    "required": [
-                      "responseModalities"
-                    ]
+                    }
                   }
                 },
                 "required": [
-                  "contents",
-                  "generationConfig"
+                  "contents"
                 ]
               },
               "example": {
@@ -1438,11 +1778,12 @@
                 }
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Запрос выполнен",
             "content": {
               "application/json": {
                 "schema": {
@@ -1456,24 +1797,30 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "GeminiKey": []
+          },
+          {
+            "GeminiQueryKey": []
           }
         ]
       }
     },
-    "/v1/engines/{model}/embeddings": {
+    "/v1beta/models/{model}:embedContent": {
       "post": {
-        "summary": "Gemini Embeddings",
+        "summary": "Эмбеддинги Gemini",
         "deprecated": false,
-        "description": "Create embeddings with the specified engine or model",
+        "description": "Вычисляет векторное представление входных данных.",
         "operationId": "createEngineEmbedding",
         "tags": [
-          "Gemini Format"
+          "Формат Gemini"
         ],
         "parameters": [
           {
             "name": "model",
             "in": "path",
-            "description": "Model or engine ID",
+            "description": "Идентификатор модели или движка",
             "required": true,
             "example": "",
             "schema": {
@@ -1485,19 +1832,63 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/EmbeddingRequest"
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "object",
+                    "properties": {
+                      "parts": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "text": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "taskType": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "outputDimensionality": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "content"
+                ]
               },
               "examples": {}
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
-            "description": "Embeddings created",
+            "description": "Векторные представления созданы",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EmbeddingResponse"
+                  "type": "object",
+                  "properties": {
+                    "embedding": {
+                      "type": "object",
+                      "properties": {
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -1507,18 +1898,24 @@
         "security": [
           {
             "BearerAuth": []
+          },
+          {
+            "GeminiKey": []
+          },
+          {
+            "GeminiQueryKey": []
           }
         ]
       }
     },
     "/v1/embeddings": {
       "post": {
-        "summary": "Create text embeddings",
+        "summary": "Построить векторные представления текста",
         "deprecated": false,
-        "description": "Converts text to vector embeddings.",
+        "description": "Преобразует входной текст в числовые векторы.",
         "operationId": "createEmbedding",
         "tags": [
-          "OpenAI Format (Embeddings)"
+          "Эмбеддинги OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -1533,7 +1930,7 @@
         },
         "responses": {
           "200": {
-            "description": "Embeddings created",
+            "description": "Векторные представления созданы",
             "content": {
               "application/json": {
                 "schema": {
@@ -1553,12 +1950,12 @@
     },
     "/v1/completions": {
       "post": {
-        "summary": "Create a text completion",
+        "summary": "Продолжить текст",
         "deprecated": false,
-        "description": "Creates a text completion from the given prompt.",
+        "description": "Формирует продолжение переданного текста.",
         "operationId": "createCompletion",
         "tags": [
-          "Text Completions (Completions)"
+          "Продолжение текста"
         ],
         "parameters": [],
         "requestBody": {
@@ -1573,7 +1970,7 @@
         },
         "responses": {
           "200": {
-            "description": "Response created",
+            "description": "Ответ сформирован",
             "content": {
               "application/json": {
                 "schema": {
@@ -1593,12 +1990,12 @@
     },
     "/v1/audio/transcriptions": {
       "post": {
-        "summary": "Transcribe audio",
+        "summary": "Распознать речь",
         "deprecated": false,
-        "description": "Converts audio to text.",
+        "description": "Преобразует аудиозапись в текст.",
         "operationId": "createTranscription",
         "tags": [
-          "OpenAI Audio"
+          "Аудио OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -1610,7 +2007,7 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "Audio file",
+                    "description": "Аудиофайл",
                     "example": ""
                   },
                   "model": {
@@ -1619,7 +2016,7 @@
                   },
                   "language": {
                     "type": "string",
-                    "description": "ISO 639-1 language code",
+                    "description": "Код языка по ISO 639-1",
                     "example": ""
                   },
                   "prompt": {
@@ -1636,7 +2033,7 @@
                       "vtt"
                     ],
                     "default": "json",
-                    "example": "json"
+                    "description": "Формат результата. Набор доступных форматов зависит от модели."
                   },
                   "temperature": {
                     "type": "number",
@@ -1665,11 +2062,26 @@
         },
         "responses": {
           "200": {
-            "description": "Audio transcribed",
+            "description": "Формат тела зависит от response_format и поддержки модели. json и verbose_json возвращают JSON, text — текст, srt и vtt — субтитры. Шлюз передаёт тип содержимого провайдера; в частности, субтитры могут прийти как text/plain.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AudioTranscriptionResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/vtt": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/x-subrip": {
+                "schema": {
+                  "type": "string"
                 }
               }
             },
@@ -1685,12 +2097,12 @@
     },
     "/v1/audio/translations": {
       "post": {
-        "summary": "Translate audio",
+        "summary": "Перевести аудиозапись",
         "deprecated": false,
-        "description": "Translates audio into English text.",
+        "description": "Переводит речь из аудиозаписи в английский текст.",
         "operationId": "createTranslation",
         "tags": [
-          "OpenAI Audio"
+          "Аудио OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -1714,7 +2126,15 @@
                   },
                   "response_format": {
                     "type": "string",
-                    "example": ""
+                    "enum": [
+                      "json",
+                      "text",
+                      "srt",
+                      "verbose_json",
+                      "vtt"
+                    ],
+                    "default": "json",
+                    "description": "Формат результата. Набор доступных форматов зависит от модели."
                   },
                   "temperature": {
                     "type": "number",
@@ -1732,11 +2152,26 @@
         },
         "responses": {
           "200": {
-            "description": "Audio translated",
+            "description": "Формат тела зависит от response_format и поддержки модели. json и verbose_json возвращают JSON, text — текст, srt и vtt — субтитры. Шлюз передаёт тип содержимого провайдера; в частности, субтитры могут прийти как text/plain.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AudioTranscriptionResponse"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/vtt": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/x-subrip": {
+                "schema": {
+                  "type": "string"
                 }
               }
             },
@@ -1752,12 +2187,12 @@
     },
     "/v1/audio/speech": {
       "post": {
-        "summary": "Generate speech from text",
+        "summary": "Синтезировать речь",
         "deprecated": false,
-        "description": "Converts text to audio.",
+        "description": "Преобразует текст в аудиозапись.",
         "operationId": "createSpeech",
         "tags": [
-          "OpenAI Audio"
+          "Аудио OpenAI"
         ],
         "parameters": [],
         "requestBody": {
@@ -1772,12 +2207,59 @@
         },
         "responses": {
           "200": {
-            "description": "Audio generated",
+            "description": "При обычном запросе тело содержит двоичные аудиоданные в формате response_format. Тип содержимого задаёт провайдер: например, PCM может передаваться как audio/pcm или application/octet-stream. При stream_format=sse поддерживающие модели возвращают поток событий.",
             "content": {
               "audio/mpeg": {
                 "schema": {
                   "type": "string",
                   "format": "binary"
+                }
+              },
+              "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/opus": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/aac": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/flac": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/pcm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
                 }
               }
             },
@@ -1793,12 +2275,12 @@
     },
     "/v1/rerank": {
       "post": {
-        "summary": "Rerank documents",
+        "summary": "Ранжировать документы",
         "deprecated": false,
-        "description": "Reranks a list of documents by relevance to the query.",
+        "description": "Сортирует документы по релевантности запросу.",
         "operationId": "createRerank",
         "tags": [
-          "Reranking (Rerank)"
+          "Ранжирование документов"
         ],
         "parameters": [],
         "requestBody": {
@@ -1813,7 +2295,7 @@
         },
         "responses": {
           "200": {
-            "description": "Documents reranked",
+            "description": "Документы отсортированы",
             "content": {
               "application/json": {
                 "schema": {
@@ -1833,12 +2315,12 @@
     },
     "/v1/moderations": {
       "post": {
-        "summary": "Moderate content",
+        "summary": "Проверить содержимое",
         "deprecated": false,
-        "description": "Checks whether the text violates usage policies.",
+        "description": "Проверяет текст на соответствие политике использования модели.",
         "operationId": "createModeration",
         "tags": [
-          "Moderations"
+          "Модерация"
         ],
         "parameters": [],
         "requestBody": {
@@ -1853,7 +2335,7 @@
         },
         "responses": {
           "200": {
-            "description": "Moderation complete",
+            "description": "Проверка завершена",
             "content": {
               "application/json": {
                 "schema": {
@@ -1873,19 +2355,19 @@
     },
     "/v1/realtime": {
       "get": {
-        "summary": "Real-time WebSocket connection",
+        "summary": "Открыть сеанс WebSocket",
         "deprecated": false,
-        "description": "Establishes a WebSocket connection for real-time conversations.\n\n**Note**: This endpoint requires the WebSocket protocol.\n\nExample connection URL: `wss://api.example.com/v1/realtime?model=gpt-4o-realtime`\n",
+        "description": "Открывает WebSocket-соединение для диалога в реальном времени. Пример адреса: `wss://api.example.com/v1/realtime?model=gpt-4o-realtime`.",
         "operationId": "createRealtimeSession",
         "tags": [
-          "Realtime"
+          "Диалог в реальном времени"
         ],
         "parameters": [
           {
             "name": "model",
             "in": "query",
-            "description": "Model to use",
-            "required": false,
+            "description": "Модель для запроса",
+            "required": true,
             "schema": {
               "type": "string",
               "example": "gpt-4o-realtime-preview"
@@ -1894,11 +2376,11 @@
         ],
         "responses": {
           "101": {
-            "description": "Switching protocols to WebSocket",
+            "description": "Переход на протокол WebSocket",
             "headers": {}
           },
           "400": {
-            "description": "Bad request",
+            "description": "Некорректный запрос",
             "content": {
               "application/json": {
                 "schema": {
@@ -1918,17 +2400,32 @@
     },
     "/v1/fine-tunes": {
       "get": {
-        "summary": "List fine-tuning jobs (not implemented)",
+        "summary": "Список задач дообучения (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "listFineTunes",
         "tags": [
-          "Not Implemented/Fine-tunes"
+          "Дообучение (не реализовано)"
         ],
         "parameters": [],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -1946,12 +2443,12 @@
         ]
       },
       "post": {
-        "summary": "Create a fine-tuning job (not implemented)",
+        "summary": "Создать задачу дообучения (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "createFineTune",
         "tags": [
-          "Not Implemented/Fine-tunes"
+          "Дообучение (не реализовано)"
         ],
         "parameters": [],
         "requestBody": {
@@ -1965,8 +2462,23 @@
           }
         },
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -1986,12 +2498,12 @@
     },
     "/v1/fine-tunes/{fine_tune_id}": {
       "get": {
-        "summary": "Get fine-tuning job details (not implemented)",
+        "summary": "Получить сведения о задаче дообучения (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "retrieveFineTune",
         "tags": [
-          "Not Implemented/Fine-tunes"
+          "Дообучение (не реализовано)"
         ],
         "parameters": [
           {
@@ -2006,8 +2518,23 @@
           }
         ],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2027,12 +2554,12 @@
     },
     "/v1/fine-tunes/{fine_tune_id}/cancel": {
       "post": {
-        "summary": "Cancel a fine-tuning job (not implemented)",
+        "summary": "Отменить задачу дообучения (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "cancelFineTune",
         "tags": [
-          "Not Implemented/Fine-tunes"
+          "Дообучение (не реализовано)"
         ],
         "parameters": [
           {
@@ -2047,8 +2574,23 @@
           }
         ],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2068,12 +2610,12 @@
     },
     "/v1/fine-tunes/{fine_tune_id}/events": {
       "get": {
-        "summary": "Get fine-tuning job events (not implemented)",
+        "summary": "Получить события задачи дообучения (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "listFineTuneEvents",
         "tags": [
-          "Not Implemented/Fine-tunes"
+          "Дообучение (не реализовано)"
         ],
         "parameters": [
           {
@@ -2088,8 +2630,23 @@
           }
         ],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2109,17 +2666,32 @@
     },
     "/v1/files": {
       "get": {
-        "summary": "List files (not implemented)",
+        "summary": "Получить список файлов (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "listFiles",
         "tags": [
-          "Not Implemented/Files"
+          "Файлы (не реализовано)"
         ],
         "parameters": [],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2137,12 +2709,12 @@
         ]
       },
       "post": {
-        "summary": "Upload a file (not implemented)",
+        "summary": "Загрузить файл (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "createFile",
         "tags": [
-          "Not Implemented/Files"
+          "Файлы (не реализовано)"
         ],
         "parameters": [],
         "requestBody": {
@@ -2166,8 +2738,23 @@
           }
         },
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2186,52 +2773,13 @@
       }
     },
     "/v1/files/{file_id}": {
-      "get": {
-        "summary": "Get file information (not implemented)",
-        "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
-        "operationId": "retrieveFile",
-        "tags": [
-          "Not Implemented/Files"
-        ],
-        "parameters": [
-          {
-            "name": "file_id",
-            "in": "path",
-            "description": "",
-            "required": true,
-            "example": "",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "501": {
-            "description": "Not Implemented",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "headers": {}
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ]
-      },
       "delete": {
-        "summary": "Delete a file (not implemented)",
+        "summary": "Удалить файл (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "deleteFile",
         "tags": [
-          "Not Implemented/Files"
+          "Файлы (не реализовано)"
         ],
         "parameters": [
           {
@@ -2246,8 +2794,23 @@
           }
         ],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2267,12 +2830,12 @@
     },
     "/v1/files/{file_id}/content": {
       "get": {
-        "summary": "Get file content (not implemented)",
+        "summary": "Получить содержимое файла (не реализовано)",
         "deprecated": false,
-        "description": "This endpoint is not yet implemented.",
+        "description": "Операция не реализована. Проверки доступа, ограничений и выбора канала выполняются до вызова заглушки. Без модели обычный запрос с непривязанным к каналу ключом получает HTTP 400. Заглушка возвращает HTTP 501 только после успешной маршрутизации.",
         "operationId": "downloadFile",
         "tags": [
-          "Not Implemented/Files"
+          "Файлы (не реализовано)"
         ],
         "parameters": [
           {
@@ -2287,8 +2850,23 @@
           }
         ],
         "responses": {
+          "400": {
+            "$ref": "#/components/responses/StubInvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/StubUnauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StubForbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/StubRateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/StubUnavailable"
+          },
           "501": {
-            "description": "Not Implemented",
+            "description": "Операция не реализована",
             "content": {
               "application/json": {
                 "schema": {
@@ -2317,20 +2895,20 @@
             "properties": {
               "message": {
                 "type": "string",
-                "description": "Error message"
+                "description": "Сообщение об ошибке"
               },
               "type": {
                 "type": "string",
-                "description": "Error type"
+                "description": "Тип ошибки"
               },
               "param": {
                 "type": "string",
-                "description": "Related parameter",
+                "description": "Связанный параметр",
                 "nullable": true
               },
               "code": {
                 "type": "string",
-                "description": "Error code",
+                "description": "Код ошибки",
                 "nullable": true
               }
             }
@@ -2342,15 +2920,15 @@
         "properties": {
           "prompt_tokens": {
             "type": "integer",
-            "description": "Prompt token count"
+            "description": "Количество входных токенов"
           },
           "completion_tokens": {
             "type": "integer",
-            "description": "Completion token count"
+            "description": "Количество выходных токенов"
           },
           "total_tokens": {
             "type": "integer",
-            "description": "Total token count"
+            "description": "Общее количество токенов"
           },
           "prompt_tokens_details": {
             "type": "object",
@@ -2390,21 +2968,21 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Model ID",
+            "description": "Идентификатор модели",
             "example": "gpt-4"
           },
           "object": {
             "type": "string",
-            "description": "Object type",
+            "description": "Тип объекта",
             "example": "model"
           },
           "created": {
             "type": "integer",
-            "description": "Creation timestamp"
+            "description": "Время создания"
           },
           "owned_by": {
             "type": "string",
-            "description": "Model owner",
+            "description": "Владелец модели",
             "example": "openai"
           }
         }
@@ -2478,7 +3056,7 @@
               "tool",
               "developer"
             ],
-            "description": "Message role"
+            "description": "Роль отправителя"
           },
           "content": {
             "oneOf": [
@@ -2492,11 +3070,11 @@
                 }
               }
             ],
-            "description": "Message content"
+            "description": "Содержимое сообщения"
           },
           "name": {
             "type": "string",
-            "description": "Sender name"
+            "description": "Имя отправителя"
           },
           "tool_calls": {
             "type": "array",
@@ -2506,11 +3084,11 @@
           },
           "tool_call_id": {
             "type": "string",
-            "description": "Tool call ID (for messages with the tool role)"
+            "description": "Идентификатор вызова инструмента для сообщений с ролью tool"
           },
           "reasoning_content": {
             "type": "string",
-            "description": "Reasoning content"
+            "description": "Содержимое рассуждений"
           }
         }
       },
@@ -2535,7 +3113,7 @@
             "properties": {
               "url": {
                 "type": "string",
-                "description": "Image URL or Base64-encoded image data"
+                "description": "Адрес изображения или его данные в Base64"
               },
               "detail": {
                 "type": "string",
@@ -2552,7 +3130,7 @@
             "properties": {
               "data": {
                 "type": "string",
-                "description": "Base64-encoded audio data"
+                "description": "Аудиоданные в Base64"
               },
               "format": {
                 "type": "string",
@@ -2628,7 +3206,7 @@
               },
               "parameters": {
                 "type": "object",
-                "description": "Parameter definitions in JSON Schema format",
+                "description": "Описание параметров в формате JSON Schema",
                 "properties": {}
               }
             }
@@ -2648,7 +3226,7 @@
           },
           "json_schema": {
             "type": "object",
-            "description": "JSON Schema definition",
+            "description": "Определение JSON Schema",
             "properties": {}
           }
         }
@@ -2662,7 +3240,7 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "Model ID",
+            "description": "Идентификатор модели",
             "example": "gpt-4"
           },
           "messages": {
@@ -2670,32 +3248,32 @@
             "items": {
               "$ref": "#/components/schemas/Message"
             },
-            "description": "List of conversation messages"
+            "description": "Сообщения диалога"
           },
           "temperature": {
             "type": "number",
             "minimum": 0,
             "maximum": 2,
             "default": 1,
-            "description": "Sampling temperature"
+            "description": "Температура выборки"
           },
           "top_p": {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
             "default": 1,
-            "description": "Nucleus sampling parameter"
+            "description": "Порог совокупной вероятности для выборки токенов"
           },
           "n": {
             "type": "integer",
             "minimum": 1,
             "default": 1,
-            "description": "Number of outputs to generate"
+            "description": "Количество генерируемых вариантов"
           },
           "stream": {
             "type": "boolean",
             "default": false,
-            "description": "Whether to stream the response"
+            "description": "Потоковая выдача ответа"
           },
           "stream_options": {
             "type": "object",
@@ -2717,15 +3295,17 @@
                 }
               }
             ],
-            "description": "Stop sequences"
+            "description": "Последовательности остановки"
           },
           "max_tokens": {
             "type": "integer",
-            "description": "Maximum number of tokens to generate"
+            "description": "Максимальное количество генерируемых токенов",
+            "maximum": 1073741823
           },
           "max_completion_tokens": {
             "type": "integer",
-            "description": "Maximum number of completion tokens"
+            "description": "Максимальное количество выходных токенов",
+            "maximum": 1073741823
           },
           "presence_penalty": {
             "type": "number",
@@ -2791,12 +3371,7 @@
           },
           "reasoning_effort": {
             "type": "string",
-            "enum": [
-              "low",
-              "medium",
-              "high"
-            ],
-            "description": "Reasoning effort (for models that support reasoning)"
+            "description": "Уровень рассуждений; допустимые значения зависят от модели."
           },
           "modalities": {
             "type": "array",
@@ -2948,7 +3523,8 @@
             ]
           },
           "max_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 1073741823
           },
           "temperature": {
             "type": "number"
@@ -3024,14 +3600,15 @@
       "ResponsesRequest": {
         "type": "object",
         "required": [
-          "model"
+          "model",
+          "input"
         ],
         "properties": {
           "model": {
             "type": "string"
           },
           "input": {
-            "description": "Input content, either a string or an array of messages",
+            "description": "Входные данные в виде строки или массива сообщений",
             "oneOf": [
               {
                 "type": "string"
@@ -3049,7 +3626,8 @@
             "type": "string"
           },
           "max_output_tokens": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 1073741823
           },
           "temperature": {
             "type": "number"
@@ -3083,11 +3661,7 @@
             "properties": {
               "effort": {
                 "type": "string",
-                "enum": [
-                  "low",
-                  "medium",
-                  "high"
-                ]
+                "description": "Уровень рассуждений; допустимые значения зависят от модели."
               },
               "summary": {
                 "type": "string"
@@ -3170,9 +3744,9 @@
           }
         }
       },
-	      "ResponsesCompactionResponse": {
-	        "type": "object",
-	        "properties": {
+      "ResponsesCompactionResponse": {
+        "type": "object",
+        "properties": {
           "id": {
             "type": "string"
           },
@@ -3197,44 +3771,44 @@
             "type": "object",
             "properties": {}
           }
-	        }
-	      },
-	      "ResponsesCompactionRequest": {
-	        "type": "object",
-	        "required": [
-	          "model"
-	        ],
-	        "properties": {
-	          "model": {
-	            "type": "string"
-	          },
-	          "input": {
-	            "description": "Input content, either a string or an array of messages",
-	            "oneOf": [
-	              {
-	                "type": "string"
-	              },
-	              {
-	                "type": "array",
-	                "items": {
-	                  "type": "object",
-	                  "properties": {}
-	                }
-	              }
-	            ]
-	          },
-	          "instructions": {
-	            "type": "string"
-	          },
-	          "previous_response_id": {
-	            "type": "string"
-	          }
-	        }
-	      },
-	      "ResponsesStreamResponse": {
-	        "type": "object",
-	        "properties": {
-	          "type": {
+        }
+      },
+      "ResponsesCompactionRequest": {
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "input": {
+            "description": "Входные данные в виде строки или массива сообщений",
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ]
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "previous_response_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ResponsesStreamResponse": {
+        "type": "object",
+        "properties": {
+          "type": {
             "type": "string"
           },
           "response": {
@@ -3290,7 +3864,8 @@
           },
           "max_tokens": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 1073741823
           },
           "temperature": {
             "type": "number",
@@ -3582,7 +4157,7 @@
                 }
               }
             ],
-            "description": "Text to embed"
+            "description": "Текст для построения векторного представления"
           },
           "encoding_format": {
             "type": "string",
@@ -3594,7 +4169,7 @@
           },
           "dimensions": {
             "type": "integer",
-            "description": "Output vector dimensions"
+            "description": "Размерность выходного вектора"
           }
         }
       },
@@ -3645,6 +4220,7 @@
       "ImageGenerationRequest": {
         "type": "object",
         "required": [
+          "model",
           "prompt"
         ],
         "properties": {
@@ -3654,48 +4230,30 @@
           },
           "prompt": {
             "type": "string",
-            "description": "Image description"
+            "description": "Описание изображения"
           },
           "n": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 10,
-            "default": 1
+            "maximum": 128,
+            "default": 1,
+            "description": "Количество изображений. Модель может устанавливать меньший предел."
           },
           "size": {
-            "type": "string",
-            "enum": [
-              "256x256",
-              "512x512",
-              "1024x1024",
-              "1792x1024",
-              "1024x1792"
-            ],
-            "default": "1024x1024"
+            "type": "string"
           },
           "quality": {
-            "type": "string",
-            "enum": [
-              "standard",
-              "hd"
-            ],
-            "default": "standard"
+            "type": "string"
           },
           "style": {
-            "type": "string",
-            "enum": [
-              "vivid",
-              "natural"
-            ],
-            "default": "vivid"
+            "type": "string"
           },
           "response_format": {
             "type": "string",
             "enum": [
               "url",
               "b64_json"
-            ],
-            "default": "url"
+            ]
           },
           "user": {
             "type": "string"
@@ -3705,6 +4263,7 @@
       "ImageEditRequest": {
         "type": "object",
         "required": [
+          "model",
           "image",
           "prompt"
         ],
@@ -3724,7 +4283,11 @@
             "type": "string"
           },
           "n": {
-            "type": "integer"
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "default": 1,
+            "description": "Количество изображений. Модель может устанавливать меньший предел."
           },
           "size": {
             "type": "string"
@@ -3769,7 +4332,7 @@
           "file": {
             "type": "string",
             "format": "binary",
-            "description": "Audio file"
+            "description": "Аудиофайл"
           },
           "model": {
             "type": "string",
@@ -3777,7 +4340,7 @@
           },
           "language": {
             "type": "string",
-            "description": "ISO 639-1 language code"
+            "description": "Код языка по ISO 639-1"
           },
           "prompt": {
             "type": "string"
@@ -3791,7 +4354,8 @@
               "verbose_json",
               "vtt"
             ],
-            "default": "json"
+            "default": "json",
+            "description": "Формат результата. Набор доступных форматов зависит от модели."
           },
           "temperature": {
             "type": "number"
@@ -3826,7 +4390,16 @@
             "type": "string"
           },
           "response_format": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "json",
+              "text",
+              "srt",
+              "verbose_json",
+              "vtt"
+            ],
+            "default": "json",
+            "description": "Формат результата. Набор доступных форматов зависит от модели."
           },
           "temperature": {
             "type": "number"
@@ -3855,19 +4428,11 @@
           },
           "input": {
             "type": "string",
-            "description": "Text to convert",
-            "maxLength": 4096
+            "description": "Текст для преобразования"
           },
           "voice": {
             "type": "string",
-            "enum": [
-              "alloy",
-              "echo",
-              "fable",
-              "onyx",
-              "nova",
-              "shimmer"
-            ]
+            "description": "Идентификатор голоса, поддерживаемого выбранной моделью."
           },
           "response_format": {
             "type": "string",
@@ -3886,6 +4451,10 @@
             "minimum": 0.25,
             "maximum": 4,
             "default": 1
+          },
+          "stream_format": {
+            "type": "string",
+            "description": "Для получения событий SSE укажите sse, если модель поддерживает этот режим."
           }
         }
       },
@@ -3903,7 +4472,7 @@
           },
           "query": {
             "type": "string",
-            "description": "Query text"
+            "description": "Текст запроса"
           },
           "documents": {
             "type": "array",
@@ -3918,11 +4487,11 @@
                 }
               ]
             },
-            "description": "List of documents to rerank"
+            "description": "Документы для ранжирования"
           },
           "top_n": {
             "type": "integer",
-            "description": "Return the top N results"
+            "description": "Количество лучших результатов"
           },
           "return_documents": {
             "type": "boolean",
@@ -4167,197 +4736,168 @@
       },
       "VideoRequest": {
         "type": "object",
-        "description": "Video generation request",
+        "description": "Запрос на генерацию видео",
         "properties": {
           "model": {
             "type": "string",
-            "description": "Model or style ID",
-            "example": "kling-v1"
+            "description": "Идентификатор модели или стиля",
+            "example": "kling-v2-5-turbo"
           },
           "prompt": {
             "type": "string",
-            "description": "Text prompt",
+            "description": "Текстовый запрос",
             "example": "The astronaut stands up and walks away."
           },
           "image": {
             "type": "string",
-            "description": "Image input (URL or Base64)",
+            "description": "Исходное изображение в виде URL или Base64",
             "example": "https://example.com/image.jpg"
           },
           "duration": {
-            "type": "number",
-            "description": "Video duration in seconds",
+            "type": "integer",
+            "description": "Длительность видео в секундах",
             "example": 5
-          },
-          "width": {
-            "type": "integer",
-            "description": "Video width",
-            "example": 1280
-          },
-          "height": {
-            "type": "integer",
-            "description": "Video height",
-            "example": 720
-          },
-          "fps": {
-            "type": "integer",
-            "description": "Video frame rate",
-            "example": 30
-          },
-          "seed": {
-            "type": "integer",
-            "description": "Random seed",
-            "example": 20231234
-          },
-          "n": {
-            "type": "integer",
-            "description": "Number of videos to generate",
-            "example": 1
-          },
-          "response_format": {
-            "type": "string",
-            "description": "Response format",
-            "example": "url"
-          },
-          "user": {
-            "type": "string",
-            "description": "User identifier",
-            "example": "user-1234"
           },
           "metadata": {
             "type": "object",
-            "description": "Additional parameters such as negative_prompt, style, and quality_level",
+            "description": "Дополнительные параметры, например negative_prompt, style и quality_level",
             "additionalProperties": true,
             "properties": {}
+          },
+          "size": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
-        }
+        },
+        "required": [
+          "model"
+        ]
       },
       "VideoResponse": {
         "type": "object",
-        "description": "Video generation task submission response",
+        "description": "Ответ на отправку задачи генерации видео",
         "properties": {
           "task_id": {
             "type": "string",
-            "description": "Task ID",
+            "description": "Идентификатор задачи",
             "example": "abcd1234efgh"
           },
           "status": {
             "type": "string",
-            "description": "Task status",
+            "description": "Состояние задачи",
             "example": "queued"
           }
         }
       },
       "VideoTaskResponse": {
         "type": "object",
-        "description": "Video task status response",
+        "description": "Ответ о состоянии задачи генерации видео",
         "properties": {
-          "task_id": {
-            "type": "string",
-            "description": "Task ID",
-            "example": "abcd1234efgh"
+          "code": {
+            "type": "string"
           },
-          "status": {
-            "type": "string",
-            "description": "Task status",
-            "enum": [
-              "queued",
-              "in_progress",
-              "completed",
-              "failed"
-            ],
-            "example": "completed"
+          "message": {
+            "type": "string"
           },
-          "url": {
-            "type": "string",
-            "description": "Video resource URL (on success)",
-            "example": "https://example.com/video.mp4"
-          },
-          "format": {
-            "type": "string",
-            "description": "Video format",
-            "example": "mp4"
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/VideoTaskMetadata"
-          },
-          "error": {
-            "$ref": "#/components/schemas/VideoTaskError"
+          "data": {
+            "type": "object",
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "progress": {
+                "type": "string"
+              },
+              "result_url": {
+                "type": "string"
+              }
+            }
           }
         }
       },
       "VideoTaskMetadata": {
         "type": "object",
-        "description": "Video task metadata",
+        "description": "Метаданные задачи генерации видео",
         "properties": {
           "duration": {
             "type": "number",
-            "description": "Actual duration of the generated video",
+            "description": "Фактическая длительность готового видео",
             "example": 5
           },
           "fps": {
             "type": "integer",
-            "description": "Actual frame rate",
+            "description": "Фактическая частота кадров",
             "example": 30
           },
           "width": {
             "type": "integer",
-            "description": "Actual width",
+            "description": "Фактическая ширина кадра",
             "example": 1280
           },
           "height": {
             "type": "integer",
-            "description": "Actual height",
+            "description": "Фактическая высота кадра",
             "example": 720
           },
           "seed": {
             "type": "integer",
-            "description": "Random seed used",
+            "description": "Использованное начальное значение генератора случайных чисел",
             "example": 20231234
           }
         }
       },
       "VideoTaskError": {
         "type": "object",
-        "description": "Video task error information",
+        "description": "Сведения об ошибке задачи",
         "properties": {
           "code": {
             "type": "integer",
-            "description": "Error code"
+            "description": "Код ошибки"
           },
           "message": {
             "type": "string",
-            "description": "Error message"
+            "description": "Сообщение об ошибке"
           }
         }
       },
       "OpenAIVideo": {
         "type": "object",
-        "description": "OpenAI-compatible video object",
+        "description": "Видеообъект в формате OpenAI",
         "properties": {
           "id": {
             "type": "string",
-            "description": "Video ID",
+            "description": "Идентификатор видео",
             "example": "video-abc123"
           },
           "task_id": {
             "type": "string",
-            "description": "Task ID (for backward compatibility)",
+            "description": "Идентификатор задачи для обратной совместимости",
             "deprecated": true
           },
           "object": {
             "type": "string",
-            "description": "Object type",
+            "description": "Тип объекта",
             "example": "video"
           },
           "model": {
             "type": "string",
-            "description": "Model used",
+            "description": "Использованная модель",
             "example": "sora"
           },
           "status": {
             "type": "string",
-            "description": "Task status",
+            "description": "Состояние задачи",
             "enum": [
               "queued",
               "in_progress",
@@ -4368,39 +4908,39 @@
           },
           "progress": {
             "type": "integer",
-            "description": "Progress percentage",
+            "description": "Выполнено, %",
             "example": 100
           },
           "created_at": {
             "type": "integer",
-            "description": "Creation timestamp"
+            "description": "Время создания"
           },
           "completed_at": {
             "type": "integer",
-            "description": "Completion timestamp"
+            "description": "Время завершения"
           },
           "expires_at": {
             "type": "integer",
-            "description": "Expiration timestamp"
+            "description": "Время истечения срока хранения"
           },
           "seconds": {
             "type": "string",
-            "description": "Video duration"
+            "description": "Длительность видео"
           },
           "size": {
             "type": "string",
-            "description": "Video dimensions"
+            "description": "Размер кадра"
           },
           "remixed_from_video_id": {
             "type": "string",
-            "description": "Source video ID (if generated from another video)"
+            "description": "Идентификатор исходного видео, если оно создано на основе другого"
           },
           "error": {
             "$ref": "#/components/schemas/OpenAIVideoError"
           },
           "metadata": {
             "type": "object",
-            "description": "Additional metadata",
+            "description": "Дополнительные метаданные",
             "additionalProperties": true,
             "properties": {}
           }
@@ -4408,15 +4948,15 @@
       },
       "OpenAIVideoError": {
         "type": "object",
-        "description": "OpenAI video error information",
+        "description": "Сведения об ошибке видео в формате OpenAI",
         "properties": {
           "message": {
             "type": "string",
-            "description": "Error message"
+            "description": "Сообщение об ошибке"
           },
           "code": {
             "type": "string",
-            "description": "Error code"
+            "description": "Код ошибки"
           }
         }
       },
@@ -4596,1966 +5136,78 @@
         }
       }
     },
-    "responses": {},
+    "responses": {
+      "StubInvalidRequest": {
+        "description": "При обработке запроса не удалось определить модель для выбора канала либо разобрать тело запроса.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "StubUnauthorized": {
+        "description": "Ключ API отсутствует или недействителен.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "StubForbidden": {
+        "description": "У ключа нет доступа к модели.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "StubRateLimited": {
+        "description": "Превышено ограничение частоты запросов.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "StubUnavailable": {
+        "description": "Нет доступного канала для выбранной модели.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
     "securitySchemes": {
       "BearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Authenticate with a bearer token.\nFormat: `Authorization: Bearer sk-xxxxxx`\n"
+        "description": "Передайте ключ API в заголовке `Authorization: Bearer sk-xxxxxx`."
       },
-      "SessionAuth": {
-        "type": "apiKey",
-        "in": "cookie",
-        "name": "session",
-        "description": "Deprecated: Gin sessions are no longer used for dashboard authentication"
-      },
-      "AccessToken": {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT or PAT",
-        "description": "Short-lived dashboard JWT or User.AccessToken PAT. The New-Api-User header is no longer required."
-      },
-      "NewApiUser": {
+      "AnthropicKey": {
         "type": "apiKey",
         "in": "header",
-        "name": "New-Api-User",
-        "description": "Deprecated and no longer used for authentication. PAT clients can remove this header."
-      },
-      "Combination": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination2": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination11": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination3": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination12": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination4": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination13": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination5": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination14": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination6": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination15": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination7": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination16": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination8": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination17": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination9": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination18": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination10": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination19": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination20": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination110": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination21": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination111": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination22": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination112": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination23": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination113": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination24": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination114": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination25": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination115": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination26": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination116": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination27": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination117": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination28": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination118": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination29": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination119": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination30": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination120": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination31": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination121": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination32": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination122": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination33": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination123": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination34": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination124": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination35": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination125": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination36": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination126": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination37": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination127": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination38": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination128": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination39": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination129": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination40": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination130": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination41": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination131": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination42": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination132": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination43": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination133": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination44": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination134": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination45": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination135": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination46": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination136": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination47": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination137": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination48": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination138": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination49": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination139": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination50": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination140": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination51": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination141": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination52": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination142": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination53": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination143": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination54": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination144": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination55": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination145": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination56": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination146": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination57": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination147": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination58": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination148": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination59": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination149": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination60": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination150": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination61": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination151": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination62": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination152": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination63": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination153": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination64": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination154": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination65": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination155": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination66": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination156": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination67": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination157": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination68": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination158": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination69": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination159": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination70": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination160": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination71": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination161": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination72": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination162": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination73": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination163": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination74": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination164": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination75": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination165": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination76": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination166": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination77": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination167": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination78": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination168": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination79": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination169": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination80": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination170": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination81": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination171": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination82": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination172": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination83": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination173": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination84": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination174": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination85": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination175": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination86": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination176": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination87": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination177": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination88": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination178": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination89": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination179": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination90": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination180": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination91": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination181": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination92": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination182": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination93": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination183": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination94": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination184": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination95": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination185": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination96": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination186": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination97": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination187": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination98": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination188": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination99": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination189": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination100": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination190": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination101": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination191": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination102": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination192": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination103": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination193": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination104": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination194": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination105": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination195": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination106": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination196": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination107": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination197": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination108": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination198": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination109": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination199": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination200": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1100": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination201": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1101": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination202": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1102": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination203": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1103": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination204": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1104": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination205": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1105": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination206": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1106": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination207": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1107": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination208": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1108": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination209": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1109": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination210": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1110": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination211": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1111": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination212": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1112": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination213": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1113": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination214": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1114": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination215": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1115": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination216": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1116": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination217": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1117": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination218": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1118": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination219": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1119": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination220": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
-      },
-      "Combination1120": {
-        "group": [
-          {
-            "id": "AccessToken"
-          }
-        ],
-        "type": "combination"
+        "name": "x-api-key"
+      },
+      "GeminiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-goog-api-key"
+      },
+      "GeminiQueryKey": {
+        "type": "apiKey",
+        "in": "query",
+        "name": "key"
       }
     }
   },

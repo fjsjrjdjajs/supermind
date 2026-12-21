@@ -25,7 +25,7 @@ export default defineConfig(({ envMode }) => {
 
   return {
     plugins: [pluginReact(), pluginTailwindcss({ optimize: false })],
-    // Rsbuild 2: replaces deprecated `performance.chunkSplit` (RSPack 2 aligned)
+    // В Rsbuild 2 разделение кода настраивается через splitChunks.
     splitChunks: {
       preset: 'default',
       cacheGroups: {
@@ -72,18 +72,15 @@ export default defineConfig(({ envMode }) => {
       proxy: devProxy,
     },
     output: {
-      // Production optimizations
       minify: isProd,
       target: 'web',
       distPath: {
         root: 'dist',
       },
-      // Rely on Rsbuild default legalComments ("linked" → per-chunk *.LICENSE.txt) in all modes.
-      // Do not set "none" in production: that strips minifier-preserved third-party notices and
-      // extracted license files, which some distributions require for open-source compliance.
+      // Оставляем стандартный режим legalComments, чтобы сохранить уведомления
+      // сторонних библиотек и ссылки на них в собранных файлах.
     },
     performance: {
-      // Remove console in production
       removeConsole: isProd ? ['log'] : false,
       buildCache: false,
     },
@@ -92,8 +89,7 @@ export default defineConfig(({ envMode }) => {
         plugins: [
           tanstackRouter({
             target: 'react',
-            // Dev: avoid per-route async chunks (reduces white flash on navigation + faster HMR feedback).
-            // Prod: keep route-based code splitting.
+            // При разработке единая сборка маршрутов ускоряет горячую перезагрузку.
             autoCodeSplitting: isProd,
           }),
         ],

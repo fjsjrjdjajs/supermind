@@ -1,17 +1,22 @@
-# Auto detect text files and perform LF normalization
+# Определять текстовые файлы автоматически и хранить переводы строк в формате LF.
 * text=auto
 
-# Go files
+# Исходный код Go
 *.go text eol=lf
 
-# Config files
+# Конфигурация и документация
+.env.example text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+makefile text eol=lf
+*.service text eol=lf
 *.json text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
 *.toml text eol=lf
 *.md text eol=lf
 
-# JavaScript/TypeScript files
+# Исходный код веб-интерфейса
 *.js text eol=lf
 *.jsx text eol=lf
 *.ts text eol=lf
@@ -19,10 +24,10 @@
 *.html text eol=lf
 *.css text eol=lf
 
-# Shell scripts
+# Сценарии командной оболочки
 *.sh text eol=lf
 
-# Binary files
+# Двоичные файлы
 *.png binary
 *.jpg binary
 *.jpeg binary
@@ -31,13 +36,10 @@
 *.woff binary
 *.woff2 binary
 
-# ============================================
-# GitHub Linguist - Language Detection
-# ============================================
-# Keep frontend TypeScript logic visible while excluding the TSX view layer,
-# whose markup-heavy files otherwise outweigh the primary Go service by bytes.
+# Статистика языков GitHub Linguist учитывает логику на TypeScript.
+# Разметку TSX и оболочку Electron исключаем из подсчёта.
 web/**/*.tsx -linguist-detectable
 electron/** linguist-vendored
 
-# TanStack Router regenerates this manifest from the route source files.
+# TanStack Router создаёт этот файл из описаний маршрутов.
 web/src/routeTree.gen.ts linguist-generated

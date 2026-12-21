@@ -1,7 +1,9 @@
 {
   "name": "supermind-electron",
+  "desktopName": "supermind-electron.desktop",
   "version": "1.0.0",
-  "description": "SuperMind - AI Workspace Desktop Application",
+  "description": "SuperMind — настольное приложение для работы с моделями ИИ",
+  "homepage": "https://github.com/fjsjrjdjajs/supermind",
   "main": "main.js",
   "scripts": {
     "start-app": "electron .",
@@ -31,6 +33,12 @@
     "directories": {
       "output": "dist"
     },
+    "extraResources": [
+      {
+        "from": "../README.md",
+        "to": "README.md"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -55,22 +63,6 @@
         {
           "from": "../supermind",
           "to": "bin/supermind"
-        },
-        {
-          "from": "../LICENSE",
-          "to": "licenses/LICENSE"
-        },
-        {
-          "from": "../NOTICE",
-          "to": "licenses/NOTICE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSE",
-          "to": "licenses/electron/LICENSE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSES.chromium.html",
-          "to": "licenses/electron/LICENSES.chromium.html"
         }
       ]
     },
@@ -84,26 +76,12 @@
         {
           "from": "../supermind.exe",
           "to": "bin/supermind.exe"
-        },
-        {
-          "from": "../LICENSE",
-          "to": "licenses/LICENSE"
-        },
-        {
-          "from": "../NOTICE",
-          "to": "licenses/NOTICE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSE",
-          "to": "licenses/electron/LICENSE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSES.chromium.html",
-          "to": "licenses/electron/LICENSES.chromium.html"
         }
       ]
     },
     "linux": {
+      "maintainer": "SuperMind",
+      "syncDesktopName": true,
       "icon": "icon.png",
       "target": [
         "AppImage",
@@ -114,22 +92,6 @@
         {
           "from": "../supermind",
           "to": "bin/supermind"
-        },
-        {
-          "from": "../LICENSE",
-          "to": "licenses/LICENSE"
-        },
-        {
-          "from": "../NOTICE",
-          "to": "licenses/NOTICE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSE",
-          "to": "licenses/electron/LICENSE"
-        },
-        {
-          "from": "node_modules/electron/dist/LICENSES.chromium.html",
-          "to": "licenses/electron/LICENSES.chromium.html"
         }
       ]
     },

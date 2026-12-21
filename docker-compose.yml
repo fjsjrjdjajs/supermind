@@ -1,80 +1,56 @@
-# SuperMind Docker Compose configuration
-# Set POSTGRES_PASSWORD and REDIS_PASSWORD before starting. See README.md
-# (Docker Compose) for source builds and migration of existing volumes.
-#
-# Using MySQL instead of PostgreSQL:
-#   Replace the postgres service, SQL_DSN, depends_on entry and volume with
-#   the mysql examples below and set MYSQL_ROOT_PASSWORD.
+# Запуск и обновление описаны в README.md. Для этой конфигурации нужен
+# Docker Compose 2.24 или новее. Используйте отдельный каталог развёртывания.
+# Секреты PostgreSQL и Redis берутся из окружения Compose или из --env-file.
 
 services:
   supermind:
     build: ${SUPERMIND_BUILD_CONTEXT:-.}
     container_name: supermind
     restart: always
-    # Longer than SHUTDOWN_TIMEOUT_SECONDS (default 120) so open streams can
-    # finish and pending quota and dashboard data are saved before Docker
-    # kills the process. Docker's own default is 10 seconds.
+    # Оставьте запас сверх SHUTDOWN_TIMEOUT_SECONDS (по умолчанию 120 с).
     stop_grace_period: 130s
-    # Matches the fixed non-root user created by Dockerfile.
     user: "10001:10001"
     command: --log-dir /app/logs
     ports:
-      - "3000:3000"
+      # Для доступа только с этого компьютера задайте SUPERMIND_PUBLISH=127.0.0.1:3000.
+      - "${SUPERMIND_PUBLISH:-3000}:3000"
     volumes:
       - ./data:/data
       - ./logs:/app/logs
+    # Настройки приложения из .env.example. Значения из environment имеют приоритет.
+    env_file:
+      - path: ./supermind.env
+        required: false
     environment:
-      - SQL_DSN=postgresql://root:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/supermind
-#      - SQL_DSN=root:${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/supermind
-#      - LOG_SQL_DSN=postgresql://root:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/supermind-log # OPTIONAL: separate database for logging
-#      - LOG_SQL_DSN=clickhouse://default:${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}@clickhouse:9000/supermind_logs # OPTIONAL: also enable the clickhouse service and dependency below
-#      - LOG_SQL_CLICKHOUSE_TTL_DAYS=0 # OPTIONAL: ClickHouse log retention days. Unset or 0 disables automatic deletion; set to e.g. 30 to keep 30 days
-      - REDIS_CONN_STRING=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
-      - TZ=Asia/Shanghai
-      - ERROR_LOG_ENABLED=true # Record errors in the log.
-      # In-memory quota batches do not survive a process or database failure.
-      - BATCH_UPDATE_ENABLED=${BATCH_UPDATE_ENABLED:-false}
-      - NODE_NAME=supermind-node-1  # Identifies the node in audit logs. Set this for multi-node or container deployments.
-#      - DEFAULT_LANGUAGE=en  # Language for messages, emails, and notifications when the recipient specifies none. Defaults to en.
-#      - STREAMING_TIMEOUT=300  # Seconds to wait for activity on a stream (default: 120). Increase if completions are empty.
-#      - RELAY_IDLE_CONN_TIMEOUT=90  # Idle timeout in seconds for relay HTTP connections. Uses the Go standard library default if unset; 0 disables the timeout.
-#      - SETUP_TOKEN=random_string  # Required by first-run setup to create the administrator. Unset, a random token is generated at each start until setup is done, and the setup link with it is printed in the log (docker compose logs).
-#      - SESSION_SECRET=random_string  # Recommended: replace the placeholder with a random string (the placeholder itself stops startup). Unset, a new random secret is used at every start and each restart signs all users out. For multi-node deployments, set the same random secret on every node.
-#      - SESSION_COOKIE_SECURE=true  # Enables Secure refresh cookies and strict origin checks for refresh/logout. False or unset disables the checks; use only for local HTTP.
-#      - SESSION_COOKIE_TRUSTED_URL=https://example.com,https://admin.example.com  # Required when SESSION_COOKIE_SECURE=true. List exact HTTPS origins without paths or wildcards. Relay CORS is configured separately.
-#      - TRUSTED_PROXIES=172.20.0.0/16  # Set to your reverse proxy's address. If unset, trusts only loopback proxies and logs a warning, so behind a proxy container every client appears as the proxy. An explicit list replaces the default; none trusts no proxies.
-#      - USER_SESSION_ACTIVE_LIMIT=50
-#      - USER_SESSION_ISSUANCE_LIMIT=100
-#      - USER_SESSION_ISSUANCE_WINDOW_SECONDS=86400  # Must not exceed the retention period for revoked sessions.
-#      - USER_SESSION_REVOKED_RETENTION_DAYS=7
-#      - USER_SESSION_HOURLY_ALERT_THRESHOLD=5000  # Triggers an alert without blocking logins globally.
-#      - SYNC_FREQUENCY=60  # Uncomment if regular database syncing is needed
-#      - GOOGLE_ANALYTICS_ID=G-XXXXXXXXXX  # Google Analytics measurement ID
-#      - UMAMI_WEBSITE_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx  # Umami website ID
-#      - UMAMI_SCRIPT_URL=https://analytics.umami.is/script.js  # Umami script URL (defaults to the official URL)
-
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      SQL_DSN: "postgresql://root:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD}@postgres:5432/supermind"
+      REDIS_CONN_STRING: "redis://:${REDIS_PASSWORD:?Задайте REDIS_PASSWORD}@redis:6379"
+      TZ: "${TZ:-Asia/Shanghai}"
+      ERROR_LOG_ENABLED: "${ERROR_LOG_ENABLED:-true}"
+      BATCH_UPDATE_ENABLED: "${BATCH_UPDATE_ENABLED:-false}"
+      NODE_NAME: "${NODE_NAME:-supermind-node-1}"
     depends_on:
       redis:
         condition: service_healthy
       postgres:
         condition: service_healthy
-#      mysql: {condition: service_started}  # Use instead of postgres for MySQL
-#      clickhouse: {condition: service_started}  # If using ClickHouse for LOG_SQL_DSN
     networks:
       - supermind-network
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O - http://localhost:3000/api/status | grep -o '\"success\":\\s*true' || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/status | grep -q '\"success\":[[:space:]]*true'"]
       interval: 30s
       timeout: 10s
+      start_period: 30s
       retries: 3
 
   redis:
     image: redis:8.12.0@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
     container_name: redis
     restart: always
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Задайте REDIS_PASSWORD}"]
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      REDISCLI_AUTH: "${REDIS_PASSWORD:?Задайте REDIS_PASSWORD}"
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
       interval: 10s
@@ -89,7 +65,7 @@ services:
     restart: always
     environment:
       POSTGRES_USER: root
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD}"
       POSTGRES_DB: supermind
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "root", "-d", "supermind"]
@@ -100,44 +76,9 @@ services:
       - pg_data:/var/lib/postgresql/data
     networks:
       - supermind-network
-#    ports:
-#      - "5432:5432"  # Uncomment if you need to access PostgreSQL from outside Docker
-
-#  mysql:
-#    image: mysql:8.2
-#    container_name: mysql
-#    restart: always
-#    environment:
-#      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
-#      MYSQL_DATABASE: supermind
-#    volumes:
-#      - mysql_data:/var/lib/mysql
-#    networks:
-#      - supermind-network
-#    ports:
-#      - "3306:3306"  # Uncomment if you need to access MySQL from outside Docker
-
-#  clickhouse:
-#    image: clickhouse/clickhouse-server:24.8
-#    container_name: clickhouse
-#    restart: always
-#    environment:
-#      CLICKHOUSE_DB: supermind_logs
-#      CLICKHOUSE_USER: default
-#      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD}
-#      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-#    volumes:
-#      - clickhouse_data:/var/lib/clickhouse
-#    networks:
-#      - supermind-network
-#    ports:
-#      - "8123:8123"  # HTTP interface, uncomment if you need external access
-#      - "9000:9000"  # Native interface used by the LOG_SQL_DSN example above
 
 volumes:
   pg_data:
-#  mysql_data:
-#  clickhouse_data:
 
 networks:
   supermind-network:
