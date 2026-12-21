@@ -300,6 +300,45 @@ describe('dashboard chart colours', () => {
     })
   })
 
+  test('a single legend selection limits the spend total and breakdown on the bar, in gaps, and on an area', () => {
+    const { spec_line, spec_area } = processChartData(data, 'day')
+    const selectedNames = ['small']
+    const params = {
+      chart: {
+        getOption: () => ({
+          globalInstance: { getLegendSelectedDataByIndex: () => selectedNames },
+        }),
+      },
+    }
+    const selected = {
+      key: 'small',
+      value: 1000,
+      datum: { Model: 'small', Time: '06-01', TimeSum: 15000, rawQuota: 1000 },
+    }
+    for (const tooltip of [
+      spec_line.tooltip.mark,
+      spec_line.tooltip.dimension,
+      spec_area.tooltip.dimension,
+    ]) {
+      expect(tooltip.updateContent([selected], [], params)).toMatchObject([
+        { key: 'Total:', value: '$0.0020' },
+        { key: 'small', value: '$0.0020' },
+      ])
+    }
+    const zero = {
+      ...selected,
+      value: 0,
+      datum: { ...selected.datum, rawQuota: 0 },
+    }
+    expect(
+      spec_area.tooltip.dimension.updateContent([zero], [], params)[0].value
+    ).toBe('$0.0000')
+    selectedNames.push('large', 'medium')
+    const all = spec_line.tooltip.mark.updateContent([selected], [], params)
+    expect(all).toHaveLength(4)
+    expect(all[0].value).toBe('$0.0300')
+  })
+
   test('uses the same six slots for tied call counts with a translated aggregate and no phantom calls', () => {
     const calls = [
       'zulu',
@@ -359,6 +398,137 @@ describe('dashboard chart colours', () => {
       )
       expect(rows).toEqual(before)
     }
+  })
+
+  test('focuses a zero-valued trend line and restores the same period on leaving it', () => {
+    const { spec_area } = processChartData(data, 'day')
+    const redraw = vi.fn()
+    const content = [
+      { key: 'Total:', value: '$1.00' },
+      { key: 'large', value: '$1.00', datum: { Model: 'large' } },
+      { key: 'small', value: '$0.00', datum: { Model: 'small' } },
+    ]
+    const spec = { content, data: [] }
+    const params = {
+      changePositionOnly: true,
+      tooltipSpec: spec_area.tooltip,
+      tooltip: { tooltipHandler: { showTooltip: redraw } },
+    }
+    spec_area.tooltip.updateElement(undefined, spec, {
+      ...params,
+      mark: { name: 'line' },
+      datum: [{ Model: 'small' }],
+    })
+    expect(redraw.mock.lastCall?.[2].activeTooltipSpec.content).toMatchObject([
+      content[0],
+      {
+        ...content[2],
+        keyStyle: { fontWeight: 700 },
+        valueStyle: { fontWeight: 700 },
+      },
+      content[1],
+    ])
+    const largeLine = {
+      type: 'line',
+      context: { markType: 'line', data: [{ Model: 'large' }] },
+    }
+    const smallLine = {
+      type: 'line',
+      context: { markType: 'line', data: [{ Model: 'small' }] },
+    }
+    const pick = vi.fn().mockReturnValue(false)
+    const nearby = {
+      ...params,
+      event: { viewX: 20, viewY: 40 },
+      chart: {
+        getCompiler: () => ({ getStage: () => ({ pick }) }),
+      },
+    }
+    pick.mockReturnValueOnce({ graphic: largeLine })
+    spec_area.tooltip.updateElement(undefined, spec, nearby)
+    expect(
+      redraw.mock.lastCall?.[2].activeTooltipSpec.content[1]
+    ).toMatchObject({
+      key: 'large',
+      keyStyle: { fontWeight: 700 },
+    })
+    pick
+      .mockReturnValueOnce({ graphic: largeLine })
+      .mockReturnValueOnce({ graphic: smallLine })
+    spec_area.tooltip.updateElement(undefined, spec, nearby)
+    expect(redraw.mock.lastCall?.[2].activeTooltipSpec.content).toMatchObject([
+      content[0],
+      content[1],
+      { ...content[2], keyStyle: { fontWeight: 'inherit' } },
+    ])
+  })
+
+  test('an overflowing trend keeps the hovered aggregate separate from the sum of omitted rows', () => {
+    const { spec_model_line } = processChartData(data, 'day')
+    const tooltip = spec_model_line.tooltip
+    const values = Array.from({ length: 21 }, (_, i) => ({
+      Model: i === 20 ? 'Other' : `series-${i}`,
+      Count: i + 1,
+    }))
+    const content = tooltip.dimension.updateContent(
+      values.map((datum) => ({
+        key: datum.Model,
+        value: datum.Count,
+        datum,
+      }))
+    )
+    const cached = structuredClone(content)
+    const showTooltip = vi.fn()
+    const params = {
+      tooltipSpec: tooltip,
+      tooltip: { tooltipHandler: { showTooltip } },
+    }
+    const el = { clientHeight: 450, scrollHeight: 930 }
+    tooltip.updateElement(
+      el,
+      { content, data: [] },
+      {
+        ...params,
+        mark: { name: 'line' },
+        datum: [values[20]],
+      }
+    )
+    const visible = showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+    expect(visible).toBeDefined()
+    expect(visible.length).toBeLessThan(content.length)
+    expect(visible[0]).toMatchObject({ key: 'Total:', value: '231' })
+    expect(visible[1]).toMatchObject({
+      key: 'Other',
+      value: '21',
+      keyStyle: { fontWeight: 700 },
+    })
+    expect(visible.at(-1).key).toBe('Remaining series')
+    expect(
+      visible
+        .slice(1)
+        .reduce(
+          (sum: number, row: { value: string }) => sum + Number(row.value),
+          0
+        )
+    ).toBe(231)
+    expect(content).toEqual(cached)
+    tooltip.updateElement(
+      { clientHeight: 300, scrollHeight: 300 },
+      { content, data: [] },
+      {
+        ...params,
+        changePositionOnly: true,
+        mark: { name: 'line' },
+        datum: [values[0]],
+      }
+    )
+    expect(
+      showTooltip.mock.lastCall?.[2].activeTooltipSpec.content[1]
+    ).toMatchObject({ key: 'series-0', value: '1' })
+    expect(
+      showTooltip.mock.lastCall?.[2].activeTooltipSpec.content.at(-1).key
+    ).toBe('Remaining series')
+    expect(content).toEqual(cached)
   })
 
   test('formats the pie tooltip with the console locale even for a tiny non-zero slice', () => {
@@ -568,7 +738,7 @@ describe('the period that holds the present', () => {
   type Style = Record<string, (datum: Record<string, unknown>) => unknown>
   type Spec = {
     bar?: { style: Style }
-    line?: { style: Style }
+    series?: { type: string; line?: { style: Style } }[]
     tooltip: {
       dimension: { title: { value: (datum: object) => string } }
     }
@@ -584,13 +754,14 @@ describe('the period that holds the present', () => {
     const result = processChartData(data, 'hour', (key) => key)
     const bar = result.spec_line as Spec
     const trend = result.spec_model_line as Spec
+    const line = trend.series?.find((series) => series.type === 'line')?.line
     const open = { Time: '06-01 12:00' }
     const closed = { Time: '06-01 11:00' }
 
     expect(bar.bar?.style.texture(open)).toBe('bias-rl')
     expect(bar.bar?.style.texture(closed)).toBeUndefined()
-    expect(trend.line?.style.lineDash(open)).toEqual([4, 4])
-    expect(trend.line?.style.lineDash(closed)).toEqual([0])
+    expect(line?.style.lineDash(open)).toEqual([4, 4])
+    expect(line?.style.lineDash(closed)).toEqual([0])
     expect(bar.tooltip.dimension.title.value(open)).toBe(
       '06-01 12:00 · still counting'
     )

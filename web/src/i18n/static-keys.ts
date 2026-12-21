@@ -615,6 +615,7 @@ export const STATIC_I18N_KEYS = [
   'Image not available',
   'Back to footnote {{id}} reference',
   'Dashboard',
+  'Remaining series',
   'Flow',
   'Flow Filters',
   'Filter the traffic flow view by time range and user.',

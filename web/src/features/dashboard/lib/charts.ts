@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import type { IGraphicContext, ITooltipSpec } from '@visactor/vchart'
 import dayjs from 'dayjs'
 
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
@@ -130,6 +131,175 @@ export function dashboardChartLook(colors: DashboardChartColors) {
         },
       },
     },
+  }
+}
+
+// A VChart area combines its stroke and fill into one hit target. Separate
+// the decorative fill so only a visible line can identify a series.
+function trendSeries(
+  seriesField: 'Model' | 'User',
+  yField: 'Usage' | 'Count' | 'rawQuota',
+  leader: string | undefined,
+  openPeriod: string | undefined,
+  look: ReturnType<typeof dashboardChartLook>
+) {
+  const fields = {
+    xField: 'Time',
+    yField,
+    seriesField,
+    stack: false,
+    point: { visible: false },
+  }
+  const opacity = seriesField === 'Model' ? 0.08 : 0.15
+  return [
+    {
+      ...fields,
+      type: 'area',
+      tooltip: { visible: false },
+      line: { visible: false, interactive: false },
+      area: {
+        interactive: false,
+        style: {
+          curveType: 'monotone',
+          fillOpacity: (datum: Record<string, unknown>) =>
+            datum[seriesField] === leader ? opacity : 0,
+        },
+        state: {
+          highlight: {
+            ...look.focusStates('fill').highlight,
+            fillOpacity: opacity,
+          },
+          blur: { fillOpacity: 0 },
+        },
+      },
+    },
+    {
+      ...fields,
+      type: 'line',
+      line: {
+        style: {
+          curveType: 'monotone',
+          lineWidth: 2,
+          lineDash: (datum: Record<string, unknown>) =>
+            openPeriod !== undefined && datum.Time === openPeriod
+              ? [4, 4]
+              : [0],
+        },
+        state: look.focusStates('stroke'),
+      },
+    },
+  ]
+}
+
+const neighboringPixels = [
+  [-1, 0],
+  [1, 0],
+  [0, -1],
+  [0, 1],
+] as const
+
+type TooltipUpdate = NonNullable<ITooltipSpec['updateElement']>
+type TooltipParams = Parameters<TooltipUpdate>[2]
+
+function hoveredLine(
+  params: TooltipParams,
+  field: 'Model' | 'User'
+): string | undefined {
+  if (params.mark?.name === 'line') {
+    const datum = Array.isArray(params.datum) ? params.datum[0] : params.datum
+    return datum?.[field]
+  }
+  // Segmented strokes can paint a pixel next to the one VChart picks.
+  // Keep direct hits authoritative and leave ties between neighbors unfocused.
+  const stage = params.chart?.getCompiler().getStage()
+  if (!stage || !params.event) return
+  const { viewX, viewY } = params.event
+  let active: string | undefined
+  for (const [dx, dy] of neighboringPixels) {
+    const hit = stage.pick(viewX + dx, viewY + dy)
+    if (!hit || hit.graphic?.type !== 'line') continue
+    const context: Partial<IGraphicContext> | undefined = hit.graphic.context
+    const name = context?.data?.[0]?.[field]
+    if (context?.markType !== 'line' || typeof name !== 'string') continue
+    if (active !== undefined && active !== name) return
+    active = name
+  }
+  return active
+}
+
+// VChart caches the original rows while the pointer stays in one period.
+// Always pick the active line from that full set before fitting the tooltip.
+function periodTooltip(
+  lineField: 'Model' | 'User' | undefined,
+  measure: 'rawQuota' | 'Count',
+  format: (value: number) => string,
+  remainder: string
+): TooltipUpdate {
+  let previous: string | undefined
+  let limit = Infinity
+  return (element, spec, params) => {
+    if (!spec.content?.length || !spec.data || !params.tooltipSpec) return
+    const active = lineField && hoveredLine(params, lineField)
+    if (previous === active && params.changePositionOnly) return
+    if (!params.changePositionOnly) limit = Infinity
+    const clipped = () =>
+      element?.clientHeight > 0 &&
+      element.scrollHeight > element.clientHeight + 1
+    if (previous === undefined && active === undefined && !clipped()) return
+    previous = active
+
+    const [total, ...rows] = spec.content
+    if (active !== undefined) {
+      rows.sort((a, b) => Number(b.key === active) - Number(a.key === active))
+    }
+    if (clipped()) {
+      limit = Math.max(
+        1,
+        Math.floor(
+          (rows.length * element.clientHeight) / element.scrollHeight
+        ) - 2
+      )
+    }
+    const styled = rows.map((row) => {
+      if (!lineField) return row
+      const style =
+        row.key === active
+          ? { fontWeight: 700, fill: 'var(--chart-1-text)' }
+          : {
+              fontWeight: active === undefined ? 'inherit' : 400,
+              fill: 'inherit',
+            }
+      return {
+        ...row,
+        keyStyle: { multiLine: true, ...row.keyStyle, ...style },
+        valueStyle: { ...row.valueStyle, ...style },
+      }
+    })
+    for (;;) {
+      const content = [total, ...styled.slice(0, limit)]
+      if (limit < rows.length) {
+        let label = remainder
+        for (let i = 2; rows.some((row) => row.key === label); i++) {
+          label = `${remainder} (${i})`
+        }
+        const sum = rows
+          .slice(limit)
+          .reduce((n, row) => n + Number(row.datum?.[measure] ?? 0), 0)
+        content.push({ key: label, value: format(sum), hasShape: false })
+      }
+      params.tooltip.tooltipHandler?.showTooltip(
+        spec.activeType ?? 'dimension',
+        spec.data,
+        {
+          ...params,
+          changePositionOnly: false,
+          activeTooltipSpec: { ...spec, content },
+          tooltipSpec: { ...params.tooltipSpec, updateElement: undefined },
+        }
+      )
+      if (!clipped() || limit <= 1) break
+      limit = Math.max(1, Math.floor(Math.min(limit, rows.length) / 2))
+    }
   }
 }
 
@@ -318,8 +488,10 @@ export function processChartData(
     active?: string
   ) => {
     const total =
-      Number(items[0]?.datum?.TimeSum) ||
-      items.reduce((sum, item) => sum + Number(item.value), 0)
+      items.length === 1
+        ? Number(items[0].value)
+        : Number(items[0]?.datum?.TimeSum) ||
+          items.reduce((sum, item) => sum + Number(item.value), 0)
     const sorted = items
       .filter((item) => !active || Number(item.value) !== 0)
       .sort((a, b) => {
@@ -348,6 +520,7 @@ export function processChartData(
       { key: tt('Total:'), value: formatQuotaValue(total) },
       ...visible.map((item) => ({
         ...item,
+        datum: { ...item.datum, rawQuota: Number(item.value) },
         value: formatQuotaValue(Number(item.value)),
         keyStyle: {
           ...(item.key === active ? emphasis : normal),
@@ -574,8 +747,16 @@ export function processChartData(
     className: 'dashboard-model-tooltip',
     style: { keyLabel: { spacing: 12, multiLine: true } },
   }
-  const segmentBreakdown = (items: TooltipLineItem[]) => {
+  const segmentBreakdown = (
+    items: TooltipLineItem[],
+    _data?: unknown,
+    params?: TooltipParams
+  ) => {
     const datum = items[0]?.datum
+    const chart = params?.chart?.getOption().globalInstance
+    if (chart?.getLegendSelectedDataByIndex().length === 1) {
+      return formatBreakdown(items, 6, String(datum?.Model))
+    }
     const period = timeModelMap.get(String(datum?.Time))
     if (!period) return []
     const rows = Array.from(period, ([model, stats]) => ({
@@ -757,6 +938,12 @@ export function processChartData(
       },
       tooltip: {
         ...modelTooltip,
+        updateElement: periodTooltip(
+          undefined,
+          'rawQuota',
+          formatQuotaValue,
+          tt('Remaining series')
+        ),
         mark: { ...periodBreakdown, updateContent: segmentBreakdown },
         dimension: {
           ...periodBreakdown,
@@ -768,18 +955,27 @@ export function processChartData(
       animation: true,
     },
     spec_area: {
-      type: 'area',
+      type: 'common',
       data: [{ id: 'areaData', values: areaValues }],
-      xField: 'Time',
-      yField: 'Usage',
-      seriesField: 'Model',
-      stack: false,
+      series: trendSeries(
+        'Model',
+        'Usage',
+        modelColorDomain[0],
+        openPeriod,
+        look
+      ),
       legends: { visible: true, selectMode: 'single' },
       color: modelColor,
       axes: areaAxes,
       ...look.lineCrosshair,
       ...look.legendHighlight,
       tooltip: {
+        updateElement: periodTooltip(
+          'Model',
+          'rawQuota',
+          formatQuotaValue,
+          tt('Remaining series')
+        ),
         ...modelTooltip,
         mark: { visible: false },
         dimension: {
@@ -787,47 +983,31 @@ export function processChartData(
           updateContent: (items: TooltipLineItem[]) => formatBreakdown(items),
         },
       },
-      area: {
-        style: {
-          // Only the accent fills; the context series stay lines.
-          fillOpacity: (datum: Record<string, unknown>) =>
-            datum?.Model === modelColorDomain[0] ? 0.08 : 0,
-          curveType: 'monotone',
-        },
-        state: {
-          highlight: {
-            ...look.focusStates('fill').highlight,
-            fillOpacity: 0.08,
-          },
-          blur: { fillOpacity: 0 },
-        },
-      },
-      line: {
-        style: {
-          lineWidth: 2,
-          curveType: 'monotone',
-          lineDash: (datum: Record<string, unknown>) =>
-            isInProgress(datum) ? [4, 4] : [0],
-        },
-        state: look.focusStates('stroke'),
-      },
-      point: { visible: false },
       background: { fill: 'transparent' },
       animation: true,
     },
     spec_model_line: {
-      type: 'area',
+      type: 'common',
       data: [{ id: 'lineData', values: modelLineValues }],
-      xField: 'Time',
-      yField: 'Count',
-      seriesField: 'Model',
-      stack: false,
+      series: trendSeries(
+        'Model',
+        'Count',
+        modelColorDomain[0],
+        openPeriod,
+        look
+      ),
       legends: { visible: true, selectMode: 'single' },
       color: modelColor,
       axes: countAxes,
       ...look.lineCrosshair,
       ...look.legendHighlight,
       tooltip: {
+        updateElement: periodTooltip(
+          'Model',
+          'Count',
+          formatInt,
+          tt('Remaining series')
+        ),
         ...modelTooltip,
         // The breakdown of the period under the pointer, not one segment.
         mark: { visible: false },
@@ -867,31 +1047,6 @@ export function processChartData(
           },
         },
       },
-      area: {
-        style: {
-          // Only the accent fills; the context series stay lines.
-          fillOpacity: (datum: Record<string, unknown>) =>
-            datum?.Model === modelColorDomain[0] ? 0.08 : 0,
-          curveType: 'monotone',
-        },
-        state: {
-          highlight: {
-            ...look.focusStates('fill').highlight,
-            fillOpacity: 0.08,
-          },
-          blur: { fillOpacity: 0 },
-        },
-      },
-      line: {
-        style: {
-          lineWidth: 2,
-          curveType: 'monotone',
-          lineDash: (datum: Record<string, unknown>) =>
-            isInProgress(datum) ? [4, 4] : [0],
-        },
-        state: look.focusStates('stroke'),
-      },
-      point: { visible: false },
       background: { fill: 'transparent' },
       animation: true,
     },
@@ -1119,12 +1274,9 @@ export function processUserChartData(
       animation: true,
     },
     spec_user_trend: {
-      type: 'area',
+      type: 'common',
       data: [{ id: 'userTrendData', values: trendValues }],
-      xField: 'Time',
-      yField: 'rawQuota',
-      seriesField: 'User',
-      stack: false,
+      series: trendSeries('User', 'rawQuota', topUsers[0], openPeriod, look),
       legends: { visible: true, selectMode: 'single' },
       axes: moneyAxes(
         trendValues.reduce((max, row) => Math.max(max, row.rawQuota), 0) /
@@ -1134,6 +1286,13 @@ export function processUserChartData(
       ...look.lineCrosshair,
       ...look.legendHighlight,
       tooltip: {
+        className: 'dashboard-model-tooltip',
+        updateElement: periodTooltip(
+          'User',
+          'rawQuota',
+          formatVal,
+          tt('Remaining series')
+        ),
         // The breakdown of the period under the pointer, not one segment.
         mark: { visible: false },
         dimension: {
@@ -1167,33 +1326,6 @@ export function processUserChartData(
           },
         },
       },
-      area: {
-        style: {
-          // Only the accent fills; the context series stay lines.
-          fillOpacity: (datum: Record<string, unknown>) =>
-            datum?.User === topUsers[0] ? 0.15 : 0,
-          curveType: 'monotone',
-        },
-        state: {
-          highlight: {
-            ...look.focusStates('fill').highlight,
-            fillOpacity: 0.15,
-          },
-          blur: { fillOpacity: 0 },
-        },
-      },
-      line: {
-        style: {
-          lineWidth: 2,
-          curveType: 'monotone',
-          lineDash: (datum: Record<string, unknown>) =>
-            openPeriod !== undefined && datum?.Time === openPeriod
-              ? [4, 4]
-              : [0],
-        },
-        state: look.focusStates('stroke'),
-      },
-      point: { visible: false },
       ...userColor,
       background: { fill: 'transparent' },
       animation: true,
