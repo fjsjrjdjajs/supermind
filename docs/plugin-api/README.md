@@ -1,146 +1,77 @@
-# Task plugin API v1
+<a id="task-plugin-api-v1"></a>
 
-Task plugins are single-file synchronous ECMAScript modules. The plugin contract
-is currently unreleased; [`v1.schema.json`](./v1.schema.json) and
-[`v1.d.ts`](./v1.d.ts) are the authoritative v1 contract.
+# API плагинов задач v1
 
-## Contract and lifecycle
+Плагин представляет собой один синхронный модуль ECMAScript. Контракт v1 ещё не выпущен. Сигнатуры функций определяет [декларация TypeScript](./v1.d.ts), а структуру метаданных — [схема JSON](./v1.schema.json). Подробное описание и примеры приведены в [справочнике v1](./v1.md).
 
-Every plugin exports `meta`, `buildSubmitRequest`, `parseSubmitResponse`, and
-`parseTaskResult`. A `per_task` plugin also exports `buildQueryRequest`; a
-`batch` plugin exports `buildBatchQueryRequest` and `parseBatchResult`.
-`meta.author.name` is required and `meta.author.url`, when present, must be an
-absolute HTTP(S) URL. This is self-declared attribution; a future marketplace's
-verified publisher identity is a separate host-owned record.
-Plugins may declare authenticated vendor-native `meta.routes` and claim
-host-owned names through `meta.protocols`. Submit and dynamic routes name a
-`native` decoder and presenter; query routes name only a presenter. Protocol
-bindings are registered once by the host registry, and protocol decoders receive
-the host-parsed `body` union plus the pinned model. Shared protocol hooks are
-synchronous transformations; Go owns connections and wire framing.
+<a id="contract-and-lifecycle"></a>
 
-The host selects a channel, invokes the request-building hook, validates the
-returned URL against the channel host, performs HTTP, and gives the decoded
-response to the matching parse hook. It owns persistence, retries, polling,
-billing, and settlement. Plugins only transform data and report usage facts.
-See [v1.d.ts](./v1.d.ts) for signatures and
-[v1.schema.json](./v1.schema.json) for machine-readable shapes.
+## Контракт и жизненный цикл
 
-Plugins that expose task outputs export `listArtifacts(task)` and
-`buildContentRequest(ctx)` together. Artifacts are projected on explicit reads
-from persisted `Task.Data`; they are never stored as a second source of truth.
-The list contains only stable `key`, `type`, and optional `mimeType` fields.
-The content hook receives the selected key, raw decoded task data, the explicit
-private upstream task id, the producer plugin version, channel authentication,
-and a safe client Range/conditional-header subset. Its URL and headers exist
-only for that proxy request.
+Каждый плагин экспортирует `meta`. Плагин с поддержкой задач также экспортирует `buildSubmitRequest`, `parseSubmitResponse` и `parseTaskResult`. Для режима `per_task` нужен `buildQueryRequest`, а для `batch` — `buildBatchQueryRequest` и `parseBatchResult`. Плагин может обслуживать канал как провайдер или обрабатывать проходящие через шлюз запросы без поддержки задач.
 
-When a Responses observation reaches persisted `SUCCESS`, the host also runs
-the pinned plugin's `listArtifacts` and injects a read-only
-`ctx.artifacts[key] = {key, type, mimeType?, url}` map into `renderEvents` or
-`renderFinal`. Each `url` is a long-lived host-signed capability URL, never the
-provider URL from `Task.Data`. Nonterminal and failed tasks receive no artifact
-map. Capability construction or rendering failure fails only that Responses
-observation; it cannot change the task, billing settlement, or refunds.
-The absolute URL uses `TaskPublicAddress`, falling back only to
-`ServerAddress`; multi-node deployments must share the effective
-`CRYPTO_SECRET`.
-Dashboard artifact reads return each `content_url` (or the legacy
-`legacy_content_url`) directly, without a temporary URL exchange. Capability
-generation and verification are stateless and have no expiry; after
-verification the host still loads the task, owner, and plugin needed to serve
-the artifact. Rotating `CRYPTO_SECRET` invalidates issued URLs. The `access`
-query is redacted before request logging.
-Deployment boundaries and concurrency environment variables are documented in
-[v1.md](./v1.md#generic-task-management-api).
+Поле `meta.author.name` обязательно. Если указано `meta.author.url`, оно должно содержать абсолютный HTTP(S)-адрес. Эти сведения указывает автор. Подтверждённая площадкой личность издателя должна храниться отдельно на стороне хоста.
 
-The host requires `protocols.openai_video.render` to return a JSON object and
-preserves provider extensions, including output URLs and metadata. Plugins may
-return `task.data` to expose the latest persisted upstream snapshot. The host
-still overwrites `id`, `object`, `model`, `status`, `progress`, `created_at`, and
-`completed_at`, and removes legacy `task_id`. This is field-level projection,
-not byte-for-byte HTTP forwarding: known private task IDs are replaced before
-rendering, polling may redact inline video data, and retrieval reads the latest
-saved snapshot rather than issuing a new upstream request. Artifact content
-endpoints remain available for proxied downloads.
+Через `meta.routes` плагин объявляет маршруты API провайдера, требующие аутентификации. Через `meta.protocols` он подключается к именованным протоколам хоста. Для маршрутов `submit` и `dynamic` нужны функции декодирования запроса и формирования ответа из объекта `native`, для `query` — только функция формирования ответа. Хост однократно регистрирует привязки протоколов. Декодер протокола получает разобранное хостом тело `body` и закреплённую модель. Обработчики протокола синхронно преобразуют данные. Соединениями и формированием сетевых сообщений управляет код на Go.
 
-Provider-authenticated content URLs must use the channel base host or a
-plugin-declared `meta.allowedHosts` entry. A public dynamic CDN URL may instead
-set `credentialless: true`; the host then permits only GET/HEAD with no
-plugin-supplied headers or body and applies SSRF checks to the initial URL and
-every redirect.
+Хост выбирает канал, вызывает функцию построения запроса, проверяет адрес назначения с учётом адреса канала, выполняет HTTP-запрос и передаёт декодированный ответ соответствующей функции разбора. Хост хранит задачи, повторяет запросы, опрашивает провайдера, резервирует средства и производит окончательный расчёт. Плагин преобразует данные и сообщает фактический расход.
 
-Registry publication is generation-atomic. A request pins one plugin generation
-for its full lifetime, while background polling may use a later active plugin
-version. New versions must continue parsing responses for in-flight tasks.
-Root administrators can inspect the local node with
-`GET /api/plugin/task/runtime/status`. The response includes the node-local generation,
-a deterministic revision of the active database overrides, the latest rebuild
-outcome, and plugin-level compile or routing errors. Generation numbers are
-local to a node; compare database revisions when diagnosing rollout lag between
-nodes. If the database snapshot is temporarily unavailable, the endpoint keeps
-serving node-local state and the last known revision with `database_error` set.
+### Результаты задач
 
-For live diagnosis, start the process with `DEBUG=true` and filter logs on
-`task_plugin`. Plugin registry, routing, endpoint ownership, channel selection,
-submit durability, polling adapters, and protocol observation emit safe
-key/value lifecycle events. Request-context events carry the request id;
-scheduled, background, and context-less work is labeled `SYSTEM`. Plugin
-`console.log` output is also forwarded in DEBUG mode. Hook-time output is
-prefixed with plugin key/version; module-initialization output may have an empty
-identity during initial upload validation. Do not print credentials, headers,
-request bodies, upstream payloads, or private URLs from plugin code; free-form
-console output cannot be redacted by the host.
+Для выдачи файлов плагин экспортирует пару функций `listArtifacts(task)` и `buildContentRequest(ctx)`. При явном запросе списка первая функция извлекает артефакты из сохранённого `Task.Data`. В списке хранятся только стабильные поля `key`, `type` и необязательное `mimeType`. Хост не сохраняет отдельную копию списка. Функция получения содержимого принимает выбранный ключ, декодированные данные задачи, закрытый идентификатор задачи провайдера, версию создавшего её плагина, данные аутентификации канала и разрешённые клиентские заголовки для диапазонов и условных запросов. Возвращённые URL и заголовки действуют только для этого запроса.
 
-## Fixtures and dry runs
+Когда задача в Responses сохранена со статусом `SUCCESS`, хост вызывает `listArtifacts` закреплённой версии плагина. Затем он передаёт в `renderEvents` или `renderFinal` доступный только для чтения словарь `ctx.artifacts[key] = {key, type, mimeType?, url}`. Поле `url` содержит долгоживущую ссылку, подписанную хостом. Адрес провайдера из `Task.Data` остаётся внутренним. Для незавершённых задач и задач с ошибкой словарь не передаётся. Ошибка создания ссылки или формирования ответа затрагивает только текущее чтение Responses. Состояние задачи, списания и возвраты сохраняются.
 
-A fixture case is `{name?, hook, member?, args, expected?, expectedError?}`.
-Keep deterministic cases for every exported hook, its main error branch, batch
-behavior, renderers, usage, and content requests. Run a fixture locally with:
+Для абсолютных ссылок используется `TaskPublicAddress`, при его отсутствии — `ServerAddress`. Все узлы должны использовать один и тот же ключ подписи: `CRYPTO_SECRET`, а при его отсутствии — значение `SESSION_SECRET`. Консоль получает `content_url` или устаревшее `legacy_content_url` непосредственно при чтении. Ссылки бессрочны, для их выпуска и проверки отдельное хранилище не требуется. После проверки хост загружает задачу, владельца и плагин для выдачи файла. Смена `CRYPTO_SECRET` делает выданные ссылки недействительными. Параметр запроса `access` скрывается до записи в журнал.
+
+При чтении по подписанной ссылке каждый узел отдельно ограничивает одновременные запросы: всего — `TASK_ARTIFACT_GLOBAL_CONCURRENCY` (128), с одного IP — `TASK_ARTIFACT_IP_CONCURRENCY` (64), к одному артефакту — `TASK_ARTIFACT_OBJECT_CONCURRENCY` (16). Для неверных ссылок действует `TASK_ARTIFACT_INVALID_RATE_LIMIT_PER_MINUTE` (60 запросов в минуту с одного IP). При превышении лимита возвращается 429. Настройки читаются при запуске. Некорректные и неположительные значения заменяются значениями по умолчанию.
+
+Функция `protocols.openai_video.render` должна вернуть JSON-объект. Хост сохраняет расширения провайдера, включая URL результатов и метаданные. Чтобы вернуть последний сохранённый снимок ответа, плагин может вернуть `task.data`. Хост заменит поля `id`, `object`, `model`, `status`, `progress`, `created_at`, `completed_at` и удалит устаревшее `task_id`. Известные закрытые идентификаторы провайдера заменяются до формирования ответа. При опросе встроенные видеоданные могут быть удалены. Повторный запрос читает сохранённый снимок без обращения к провайдеру. Файлы также можно скачать через маршруты артефактов.
+
+Для скачивания с учётными данными провайдера допускается базовый хост канала или хост из `meta.allowedHosts`. Для публичного динамического URL CDN можно задать `credentialless: true`. В этом режиме разрешены только GET и HEAD без тела и заголовков от плагина. Хост применяет защиту от SSRF к исходному URL и каждому перенаправлению.
+
+### Версии и диагностика
+
+Реестр публикует каждое поколение плагинов атомарно. Один запрос от начала до конца использует одно поколение. Фоновый опрос может выполняться уже новой активной версией. Она должна уметь разбирать ответы по ранее отправленным задачам.
+
+Администратор с правами root может проверить локальный узел через `GET /api/plugin/task/runtime/status`. Ответ содержит поколение реестра узла, детерминированную ревизию активных переопределений из БД, результат последней пересборки и ошибки компиляции или маршрутизации по плагинам. Для сравнения узлов используйте ревизию БД. Номера поколений локальны. Если снимок БД временно недоступен, ответ содержит локальное состояние, последнюю известную ревизию и поле `database_error`.
+
+Для диагностики запустите процесс с `DEBUG=true` и отфильтруйте журнал по `task_plugin`. События в формате «ключ — значение» отражают работу реестра, маршрутизацию, принадлежность маршрутов, выбор канала, сохранение отправленных задач, опрос и формирование ответов протокола. События запроса содержат его идентификатор. Плановые и фоновые операции, а также операции без контекста запроса помечаются `SYSTEM`. В режиме DEBUG также выводится `console.log` плагина. Сообщения обработчиков получают префикс с ключом и версией плагина. При начальной проверке загружаемого модуля префикс может быть пустым. Не выводите учётные данные, заголовки, тела запросов и ответов провайдера или закрытые URL. Хост не может надёжно скрыть секреты в произвольном тексте.
+
+<a id="fixtures-and-dry-runs"></a>
+
+## Проверка плагина
+
+Файл проверок содержит массив `cases` и, при необходимости, фиксированное время `unixNow`. Формат одного примера — `{name?, hook, member?, path?, args, expected?, expectedError?}`. Поля `member` и `path` взаимоисключающие. Если не задана ожидаемая ошибка `expectedError`, укажите ожидаемый результат `expected`. Подготовьте воспроизводимые примеры для каждой экспортируемой функции, её основной ошибки, пакетного опроса, формирования ответов, учёта расхода и загрузки содержимого. Для локальной проверки выполните:
 
 ```sh
 supermind plugin lint plugin.js
 supermind plugin test plugin.js --fixture golden.json
 ```
 
-Root administrators can open the plugin detail Sandbox tab, choose a hook, and
-submit an `args` JSON array. `POST /api/plugin/task/:key/dryrun` compiles the
-active database source or factory source in a temporary registry and invokes
-only that synchronous function. Dry runs never execute a request descriptor and
-therefore never contact an upstream service.
+Администратор root может открыть вкладку песочницы в карточке плагина, выбрать функцию и передать JSON-массив `args`. Метод `POST /api/plugin/task/:key/dryrun` компилирует активный исходный код из БД или встроенный исходный код во временном реестре и вызывает выбранную синхронную функцию. Хост не исполняет возвращённый дескриптор запроса.
 
-## Upload and release
+<a id="upload-and-release"></a>
 
-Upload from the root-only task plugin page or `POST /api/plugin/task` with
-`{"source":"...","remark":"..."}`. The server compiles the module, validates
-v1 metadata and required exports, and rejects invalid source before saving it.
-Use semantic plugin versions. Reusing a key/version with different source is
-rejected; activate or roll back a stored version through the management page.
+## Загрузка и выпуск
 
-For a third-party platform, create a channel of type `Task Plugin`, select the
-plugin key, provide an explicit base URL, and configure models. Clients may use
-the plugin's declared native routes. The generic management surface remains
-`POST /v1/tasks/:pluginKey`, `GET /v1/tasks/:taskId`, and
-`GET /v1/tasks/:taskId/artifacts` plus
-`GET|HEAD /v1/tasks/:taskId/artifacts/:key/content`.
+Загрузите плагин со страницы управления плагинами задач с правами root или отправьте `POST /api/plugin/task` с телом `{"source":"...","remark":"..."}`. Перед сохранением сервер компилирует модуль, проверяет метаданные v1 и обязательные экспорты. Используйте семантические версии. Сервер отклоняет другой исходный код с уже сохранённой парой ключа и версии. Активировать сохранённую версию или вернуться к предыдущей можно со страницы управления.
 
-## Security boundary
+Для сторонней платформы создайте канал типа `Task Plugin`, выберите ключ плагина, укажите базовый URL (или оставьте предложенный плагином адрес по умолчанию) и настройте модели. Клиенты могут обращаться к собственным маршрутам плагина или использовать общий API:
 
-Plugins have no global `fetch`, filesystem, `require`, imports, async
-functions, code compiled from strings (`eval` and the `Function` constructors
-throw an `EvalError`), or environment access. A few driver hooks may read
-upstream data with [`utils.fetch`](./v1.md#reading-upstream-data-with-utilsfetch):
-`GET` or `HEAD` only, to the hosts a request descriptor may address. The host
-limits execution time, concurrency, input size, allowed request hosts, and
-resolves OAuth credentials outside JavaScript.
-Multipart files enter JavaScript only as opaque references.
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| POST | `/v1/tasks/:pluginKey` | Отправить задачу выбранному плагину |
+| GET | `/v1/tasks/:taskId` | Прочитать задачу |
+| GET | `/v1/tasks/:taskId/artifacts` | Получить список артефактов |
+| GET, HEAD | `/v1/tasks/:taskId/artifacts/:key/content` | Скачать содержимое или получить заголовки |
 
-This is not a hard memory-isolation boundary. A plugin sees data needed for the
-current request and can influence an authenticated upstream request. Uploading a
-plugin is an administrator-level trust decision equivalent to configuring a
-channel credential. Review source and version diffs before activation. Never run
-untrusted plugins merely because they compile.
+<a id="security-boundary"></a>
 
-Usage hooks may return facts such as seconds, resolution, or upstream units, but
-must never calculate prices or attempt quota settlement. The host owns all
-pricing and clamps billing conversions.
+## Границы безопасности
+
+В среде плагина нет глобального `fetch`, доступа к файловой системе и переменным окружения, `require`, импортов или асинхронных функций. Компиляция кода из строк через `eval` или конструкторы `Function` завершается исключением `EvalError`. Некоторым функциям драйвера доступна [утилита utils.fetch](./v1.md#reading-upstream-data-with-utilsfetch). Драйвер может выполнять GET и HEAD к хостам, разрешённым для дескриптора запроса. Отдельным обработчикам провайдера и обработки запросов также доступен POST в пределах их собственных разрешений. Хост ограничивает время исполнения, параллелизм, размер входных данных и список хостов назначения. Учётные данные OAuth разрешаются вне JavaScript. Файлы multipart передаются в JavaScript только как непрозрачные ссылки.
+
+Среда не обеспечивает строгую изоляцию памяти. Плагин видит данные текущего запроса и может влиять на аутентифицированные запросы к провайдеру. Загрузка плагина требует такого же доверия администратора, как настройка учётных данных канала. Проверяйте исходный код и изменения между версиями перед активацией. Успешная компиляция не подтверждает безопасность.
+
+Функции учёта расхода могут возвращать продолжительность в секундах, разрешение или число единиц, сообщённое провайдером. Плагину запрещено рассчитывать цены или списывать квоту. Цены устанавливает хост, он же ограничивает результат при переводе расхода в квоту.
