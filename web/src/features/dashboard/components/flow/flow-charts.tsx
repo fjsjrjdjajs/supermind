@@ -70,6 +70,10 @@ import {
   getFlowStages,
 } from '@/features/dashboard/lib'
 import {
+  getFlowChartSize,
+  resolveVisibleStages,
+} from '@/features/dashboard/lib/flow'
+import {
   compactFlowSelectionLabel,
   flowDisplayState,
   requireSuccessfulFlowRows,
@@ -281,38 +285,6 @@ export function FlowCharts(props: FlowChartsProps) {
   >()
   const [hiddenStages, setHiddenStages] = useState<FlowNodeKind[]>([])
 
-  const stages = useMemo(() => getFlowStages(flowRole), [flowRole])
-  const visibleStages = useMemo(
-    () => stages.filter((stage) => !hiddenStages.includes(stage)),
-    [stages, hiddenStages]
-  )
-  useEffect(() => {
-    const visible = new Set(visibleStages)
-    setSelectedNodes((prev) => {
-      const next = prev.filter((filter) => visible.has(filter.kind))
-      return next.length === prev.length ? prev : next
-    })
-    setActiveFlowNode((prev) =>
-      prev && visible.has(prev.kind) ? prev : undefined
-    )
-    // The graph reshapes when columns are toggled, so any highlighted edge may
-    // no longer exist. Drop the link selection rather than leave it dangling.
-    setActiveFlowLink(undefined)
-  }, [visibleStages])
-  const toggleStage = (stage: FlowNodeKind) => {
-    setHiddenStages((prev) => {
-      const hidden = new Set(prev)
-      if (hidden.has(stage)) {
-        hidden.delete(stage)
-      } else {
-        const remaining = stages.filter((item) => !hidden.has(item)).length
-        if (remaining <= MIN_VISIBLE_STAGES) return prev
-        hidden.add(stage)
-      }
-      return stages.filter((item) => hidden.has(item))
-    })
-  }
-
   const timeRange = useMemo(
     () =>
       computeTimeRange(
@@ -347,6 +319,51 @@ export function FlowCharts(props: FlowChartsProps) {
       requireSuccessfulFlowRows(res, t('Please try again later.')),
     staleTime: 60_000,
   })
+
+  const requestedStages = useMemo(
+    () =>
+      getFlowStages(flowRole).filter((stage) => !hiddenStages.includes(stage)),
+    [flowRole, hiddenStages]
+  )
+  const stages = useMemo(
+    () =>
+      getFlowStages(flowRole, flowRows ?? [], {
+        selectedUsers,
+        selectedNodes,
+        visibleStages: requestedStages,
+      }),
+    [flowRole, flowRows, selectedUsers, selectedNodes, requestedStages]
+  )
+  const visibleStages = useMemo(
+    () => resolveVisibleStages(stages, requestedStages),
+    [stages, requestedStages]
+  )
+  useEffect(() => {
+    const visible = new Set(visibleStages)
+    setSelectedNodes((prev) => {
+      const next = prev.filter((filter) => visible.has(filter.kind))
+      return next.length === prev.length ? prev : next
+    })
+    setActiveFlowNode((prev) =>
+      prev && visible.has(prev.kind) ? prev : undefined
+    )
+    // The graph reshapes when columns are toggled, so any highlighted edge may
+    // no longer exist. Drop the link selection rather than leave it dangling.
+    setActiveFlowLink(undefined)
+  }, [visibleStages])
+  const toggleStage = (stage: FlowNodeKind) => {
+    const visible = new Set(visibleStages)
+    if (visible.has(stage)) {
+      if (visible.size <= MIN_VISIBLE_STAGES) return
+      visible.delete(stage)
+    } else {
+      visible.add(stage)
+    }
+    setHiddenStages((prev) => [
+      ...prev.filter((item) => !stages.includes(item)),
+      ...stages.filter((item) => !visible.has(item)),
+    ])
+  }
 
   const maskSensitive = props.sensitiveVisible === false
   const flowPalette = useMemo(
@@ -520,6 +537,7 @@ export function FlowCharts(props: FlowChartsProps) {
   let chartContent = (
     <VChart
       key={`flow-${chartKey}`}
+      style={getFlowChartSize(flowData.flow.nodes)}
       spec={{
         ...flowSpec,
         theme: themeName,
@@ -668,7 +686,9 @@ export function FlowCharts(props: FlowChartsProps) {
             metricLabel={metricLabel}
             formatMetricValue={formatNodeMetricValue}
             options={nodeFilterOptions}
-            selectedNodes={selectedNodes}
+            selectedNodes={selectedNodes.filter((node) =>
+              visibleStages.includes(node.kind)
+            )}
             onToggleNode={toggleFlowNodeFilter}
             onRemoveNode={removeFlowNodeFilter}
             onClearNodes={clearFlowNodeFilters}
@@ -727,7 +747,7 @@ export function FlowCharts(props: FlowChartsProps) {
               </Tooltip>
               {stages.map((stage, index) => {
                 const meta = FLOW_STAGE_META[stage]
-                const visible = !hiddenStages.includes(stage)
+                const visible = visibleStages.includes(stage)
                 return (
                   <Fragment key={stage}>
                     {index > 0 && (
@@ -770,7 +790,7 @@ export function FlowCharts(props: FlowChartsProps) {
           className={cn(
             'p-2',
             displayState === 'chart'
-              ? 'h-[560px] sm:h-[680px] 2xl:h-[760px]'
+              ? 'visible-scrollbar min-w-0 overflow-x-auto'
               : 'min-h-36'
           )}
         >

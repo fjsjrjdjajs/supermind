@@ -35,6 +35,18 @@ function renderReasoning(isStreaming: boolean) {
 }
 
 describe('Reasoning', () => {
+  test.each([undefined, -1, Number.NaN, Infinity])(
+    'shows a neutral label when the duration is %s',
+    (duration) => {
+      render(
+        <Reasoning duration={duration}>
+          <ReasoningTrigger />
+        </Reasoning>
+      )
+      expect(screen.getByRole('button')).toHaveAccessibleName('Reasoning')
+    }
+  )
+
   test('finished reasoning starts collapsed', () => {
     render(renderReasoning(false))
 
@@ -50,7 +62,13 @@ describe('Reasoning', () => {
       'true'
     )
 
+    act(() => {
+      vi.advanceTimersByTime(1500)
+    })
     rerender(renderReasoning(false))
+    expect(screen.getByRole('button')).toHaveAccessibleName(
+      'Thought for 2 seconds'
+    )
     act(() => {
       vi.advanceTimersByTime(1000)
     })

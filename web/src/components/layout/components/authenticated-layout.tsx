@@ -37,10 +37,11 @@ import { StatusBar } from './status-bar'
 const WIDE_SCREEN_QUERY = '(min-width: 1280px)'
 
 /** The open state the user last chose with the trigger or the shortcut. */
-function readChosenSidebarOpen(): boolean | undefined {
-  const stored = getCookie('sidebar_state')
-  if (stored === undefined) return undefined
-  return stored !== 'false'
+function readChosenSidebarOpen(cookieName: string): boolean | undefined {
+  const stored = getCookie(cookieName)
+  if (stored === 'true') return true
+  if (stored === 'false') return false
+  return undefined
 }
 
 type AuthenticatedLayoutProps = {
@@ -48,21 +49,35 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
+  const userId = useAuthStore((s) => s.auth.user?.id)
+  if (userId === undefined) return null
+  return <AccountLayout key={userId} userId={userId} {...props} />
+}
+
+function AccountLayout({
+  userId,
+  children,
+}: AuthenticatedLayoutProps & { userId: number }) {
+  const cookieName = `sidebar_state_${userId}`
   const wideScreen = useMediaQuery(WIDE_SCREEN_QUERY)
   const defaultCollapsed = useSystemConfigStore(
     (s) => s.config.defaultCollapseSidebar
   )
   // Only an explicit user choice overrides the site and screen defaults.
-  const [chosenOpen, setChosenOpen] = useState(readChosenSidebarOpen)
-  const signedIn = useAuthStore((s) => !!s.auth.user)
-  // Unmount pages on sign-out, otherwise their queries refetch and toast "Session expired!" / "invalid access token"
-  if (!signedIn) return null
+  const [chosenOpen, setChosenOpen] = useState(() =>
+    readChosenSidebarOpen(cookieName)
+  )
+
+  function chooseSidebarOpen(open: boolean) {
+    setChosenOpen(open)
+    document.cookie = `${cookieName}=${open}; path=/; max-age=${60 * 60 * 24 * 7}`
+  }
 
   return (
     <SearchProvider>
       <SidebarProvider
         open={chosenOpen ?? (wideScreen && !defaultCollapsed)}
-        onOpenChange={setChosenOpen}
+        onOpenChange={chooseSidebarOpen}
       >
         <SkipToMain />
         <AppSidebar />
@@ -71,7 +86,7 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
         <div className='flex h-svh min-w-0 flex-1 flex-col'>
           <AppHeader />
           <SidebarInset className='@container/content min-h-0 overflow-hidden'>
-            {props.children ?? <AnimatedOutlet />}
+            {children ?? <AnimatedOutlet />}
             {/* Docs live in the sidebar at every width. */}
             <SiteFooter className='shrink-0 md:hidden' />
           </SidebarInset>

@@ -1,8 +1,11 @@
 export const meta = {
   apiVersion: 1,
   key: "image-compress",
-  name: "Image compression",
-  description: "Compresses large images in requests before they are sent upstream",
+  name: { en: "Image compression", ru: "Сжатие изображений" },
+  description: {
+    en: "Compresses large images in requests before they are sent upstream",
+    ru: "Сжимает крупные изображения в запросах перед отправкой провайдеру",
+  },
   version: "1.0.0",
   author: { name: "SuperMind" },
   // A failure sends the images as they are, which is safe.
@@ -12,24 +15,33 @@ export const meta = {
     properties: {
       mode: {
         type: "string",
-        title: "Compression mode",
-        description: "Lossless keeps every pixel and turns PNG and GIF images into WebP, so the upstream must accept WebP",
+        title: { en: "Compression mode", ru: "Режим сжатия" },
+        description: {
+          en: "Lossless keeps every pixel and turns PNG and GIF images into WebP, so the upstream must accept WebP",
+          ru: "Сжатие без потерь сохраняет каждый пиксель и преобразует PNG и GIF в WebP. Провайдер должен поддерживать WebP",
+        },
         enum: ["lossless", "lossy"],
-        enumTitles: ["Lossless", "Lossy"],
+        enumTitles: [
+          { en: "Lossless", ru: "Без потерь" },
+          { en: "Lossy", ru: "С потерями" },
+        ],
         default: "lossless",
       },
       minBytes: {
         type: "integer",
-        title: "Minimum image size",
-        description: "Images at least this large are compressed",
+        title: { en: "Minimum image size", ru: "Минимальный размер изображения" },
+        description: { en: "Images at least this large are compressed", ru: "Сжимать изображения указанного размера и крупнее" },
         unit: "byte",
         minimum: 0,
         default: 512000,
       },
       maxSide: {
         type: "integer",
-        title: "Maximum side length",
-        description: "Images with a longer side are compressed and scaled down to fit",
+        title: { en: "Maximum side length", ru: "Максимальная длина стороны" },
+        description: {
+          en: "Images with a longer side are compressed and scaled down to fit",
+          ru: "Если сторона длиннее указанной, изображение сжимается и уменьшается до заданного размера",
+        },
         unit: "pixel",
         minimum: 16,
         maximum: 16384,
@@ -38,18 +50,28 @@ export const meta = {
       },
       format: {
         type: "string",
-        title: "Output format",
-        description: "Automatic uses PNG for images with transparency and JPEG for the rest",
+        title: { en: "Output format", ru: "Формат результата" },
+        description: {
+          en: "Automatic uses PNG for images with transparency and JPEG for the rest",
+          ru: "В автоматическом режиме для изображений с прозрачностью используется PNG, для остальных — JPEG",
+        },
         enum: ["auto", "jpeg", "png"],
-        enumTitles: ["Automatic", "JPEG", "PNG"],
+        enumTitles: [
+          { en: "Automatic", ru: "Автоматически" },
+          { en: "JPEG", ru: "JPEG" },
+          { en: "PNG", ru: "PNG" },
+        ],
         default: "auto",
         visibleWhen: { mode: "lossy" },
       },
       // The host applies quality to JPEG output only.
       quality: {
         type: "integer",
-        title: "JPEG quality",
-        description: "Higher keeps more detail and saves less space",
+        title: { en: "JPEG quality", ru: "Качество JPEG" },
+        description: {
+          en: "Higher keeps more detail and saves less space",
+          ru: "Чем выше качество, тем больше деталей сохраняется и тем меньше экономия места",
+        },
         minimum: 1,
         maximum: 100,
         default: 85,
@@ -65,6 +87,15 @@ export const meta = {
       body: {
         model: "gpt-4o-mini",
         messages: [{ role: "user", content: [{ type: "text", text: "What is in this picture?" }, "[sample-image]"] }],
+      },
+    },
+    {
+      name: { en: "Describe an image", ru: "Описание изображения" },
+      lang: "ru",
+      format: "openai",
+      body: {
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: [{ type: "text", text: "Что изображено на картинке?" }, "[sample-image]"] }],
       },
     },
   ],

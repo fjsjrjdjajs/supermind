@@ -106,6 +106,18 @@ export function toMessageUsage(
   }
 }
 
+export function getPublicReasoningText(
+  primary: unknown,
+  alternate: unknown
+): string | undefined {
+  const preferred = typeof primary === 'string' ? primary : undefined
+  const fallback = typeof alternate === 'string' ? alternate : undefined
+  if (preferred?.trim()) return preferred
+  if (fallback?.trim()) return fallback
+  // Keep whitespace-only deltas: a space may separate two streamed words.
+  return preferred || fallback
+}
+
 export function parseStreamMessageUpdates(data: string): StreamMessageUpdate[] {
   const chunk = JSON.parse(data) as ChatCompletionChunk & StreamErrorPayload
   // The relay reports failures after headers are sent as an in-band error chunk.
@@ -124,13 +136,16 @@ export function parseStreamMessageUpdates(data: string): StreamMessageUpdate[] {
   if (!delta) {
     return updates
   }
-  const reasoning = delta.reasoning_content ?? delta.reasoning
+  const reasoning = getPublicReasoningText(
+    delta.reasoning_content,
+    delta.reasoning
+  )
 
   if (reasoning) {
     updates.push({ type: 'reasoning', chunk: reasoning })
   }
 
-  if (delta.content) {
+  if (typeof delta.content === 'string' && delta.content) {
     updates.push({ type: 'content', chunk: delta.content })
   }
 

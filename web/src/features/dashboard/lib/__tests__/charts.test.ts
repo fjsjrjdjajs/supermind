@@ -209,6 +209,195 @@ describe('dashboard chart colours', () => {
     expect(result.spec_line.color).toEqual(result.spec_area.color)
   })
 
+  test('keeps the call share readable without dropping models or merging a real Other', () => {
+    const calls = Array.from({ length: 45 }, (_, i) => ({
+      ...usage(i === 0 ? 'Other' : `model-${i}`, 'alice', i + 1),
+      count: 45 - i,
+    }))
+    const { spec_pie, modelCalls } = processChartData(
+      [...calls, { ...calls[0], count: 3 }],
+      'day',
+      undefined,
+      undefined,
+      colors
+    )
+    expect(spec_pie.label.visible).toBe(false)
+    expect(spec_pie.legends.visible).toBe(false)
+    expect(modelCalls.all).toHaveLength(45)
+    expect(modelCalls.total).toBe(1038)
+    expect(modelCalls.slices.map((item) => item.Count)).toEqual([
+      48, 44, 43, 42, 41, 820,
+    ])
+    expect(modelCalls.slices[0].Model).toBe('Other')
+    expect(new Set(modelCalls.slices.map((item) => item.Model)).size).toBe(6)
+    expect(spec_pie.data[0].values).toEqual(modelCalls.slices)
+    const small = processChartData(calls.slice(0, 6), 'hour').modelCalls
+    expect(small.slices.map((item) => item.Model)).toEqual(
+      small.all.map((item) => item.Model)
+    )
+  })
+
+  test('follows the hovered stack segment down to the smallest amount and counts it once', () => {
+    const rows = Array.from({ length: 20 }, (_, i) =>
+      usage(`model-${i}`, 'alice', (20 - i) * 500)
+    )
+    const { spec_line } = processChartData(
+      rows,
+      'day',
+      undefined,
+      undefined,
+      colors
+    )
+    const breakdown = (model: string) =>
+      spec_line.tooltip.mark.updateContent([
+        { key: model, datum: { Model: model, Time: '06-01' } },
+      ]) as Array<{
+        key: string
+        value: string
+        keyStyle?: { fontWeight: number }
+      }>
+    for (const [model, amount] of [
+      ['model-0', '$0.0200'],
+      ['model-19', '$0.0010'],
+    ]) {
+      const tip = breakdown(model)
+      expect(tip[0]).toMatchObject({ key: 'Total:', value: '$0.2100' })
+      expect(tip[1]).toMatchObject({
+        key: model,
+        value: amount,
+        keyStyle: { fontWeight: 700 },
+      })
+      expect(
+        tip.filter((item) => item.keyStyle?.fontWeight === 700)
+      ).toHaveLength(1)
+      expect(tip.filter((item) => item.key === model)).toHaveLength(1)
+      expect(
+        tip.slice(1).reduce((sum, item) => sum + Number(item.value.slice(1)), 0)
+      ).toBeCloseTo(0.21)
+      expect(tip.at(-1)?.key).toBe('Other')
+    }
+    const tip = spec_line.tooltip.dimension.updateContent([
+      {
+        key: 'model-0',
+        value: 10000,
+        datum: { TimeSum: 105000, rawQuota: 10000 },
+      },
+      {
+        key: 'model-1',
+        value: 9500,
+        datum: { TimeSum: 105000, rawQuota: 9500 },
+      },
+    ])
+    expect(tip[0].value).toBe('$0.2100')
+    expect(tip[1].keyStyle).toEqual({
+      fontWeight: 'inherit',
+      fill: 'inherit',
+      multiLine: true,
+    })
+    expect(tip[1].valueStyle).toEqual({
+      fontWeight: 'inherit',
+      fill: 'inherit',
+    })
+  })
+
+  test('uses the same six slots for tied call counts with a translated aggregate and no phantom calls', () => {
+    const calls = [
+      'zulu',
+      'alpha',
+      'charlie',
+      'delta',
+      'bravo',
+      'foxtrot',
+      'Другое',
+    ].map((name) => usage(name, 'alice', 100))
+    const summaries = (rows: QuotaDataItem[]) =>
+      processChartData(rows, 'day', (s) => (s === 'Other' ? 'Другое' : s))
+        .modelCalls
+    const breakdown = summaries(calls)
+    expect(summaries([...calls].reverse())).toEqual(breakdown)
+    expect(breakdown.all).toHaveLength(7)
+    expect(breakdown.slices).toHaveLength(6)
+    expect(breakdown.slices.at(-1)).toMatchObject({
+      Model: 'Другое (2)',
+      Count: 2,
+    })
+    const six = summaries([...calls.slice(1), { ...calls[0], count: 0 }])
+    expect(six.slices).toHaveLength(6)
+    expect(six.slices.map((row) => row.Model)).toEqual(
+      six.all.map((row) => row.Model)
+    )
+    expect(summaries([])).toEqual({ total: 0, all: [], slices: [] })
+  })
+
+  test('keeps every area series and the original period breakdown outside the bar', () => {
+    const models = Array.from({ length: 21 }, (_, i) =>
+      usage(`series-${i}`, 'alice', (i + 1) * 500)
+    )
+    const { spec_area, spec_line } = processChartData(models, 'day')
+    for (const spec of [spec_area, spec_line]) {
+      const points: Array<{
+        Model: string
+        Time: string
+        rawQuota: number
+        TimeSum: number
+      }> = spec.data[0].values
+      const rows = points
+        .filter((datum) => datum.Time === '06-01')
+        .map((datum) => ({
+          key: datum.Model,
+          value: datum.rawQuota,
+          datum,
+        }))
+      const before = structuredClone(rows)
+      const tip: Array<{ key: string; value: string }> =
+        spec.tooltip.dimension.updateContent(rows)
+      expect(tip).toHaveLength(17)
+      expect(tip.at(0)?.value).toBe('$0.2310')
+      expect(tip.at(-1)).toMatchObject({ key: 'Other', value: '$0.0210' })
+      expect(tip).toContainEqual(
+        expect.objectContaining({ key: 'series-6', value: '$0.0070' })
+      )
+      expect(rows).toEqual(before)
+    }
+  })
+
+  test('formats the pie tooltip with the console locale even for a tiny non-zero slice', () => {
+    const items = [
+      { ...usage('main', 'alice', 7), count: 10000 },
+      { ...usage('other', 'alice', 2), count: 3333 },
+      { ...usage('rare', 'alice', 1), count: 1 },
+    ]
+    const { spec_pie } = processChartData(
+      items,
+      'day',
+      undefined,
+      undefined,
+      colors,
+      undefined,
+      'ru-RU'
+    )
+    const value = spec_pie.tooltip.mark.content[0].value
+    expect(value({ Count: 3333 })).toMatch(/3\s333 · 25\s%/)
+    expect(value({ Count: 1 })).toMatch(/1 · <0,01\s%/)
+  })
+
+  test('keeps the visible call leaders distinguishable even when the most expensive models are in the tail', () => {
+    const rows = Array.from({ length: 24 }, (_, i) => ({
+      ...usage(`sample-${i}`, 'alice', 24 - i),
+      count: i % 4 === 1 ? i + 2 : 1,
+    }))
+    const { modelCalls } = processChartData(
+      rows,
+      'hour',
+      undefined,
+      undefined,
+      colors
+    )
+    const palette = new Set(modelCalls.slices.map((item) => item.color))
+    expect(palette.size).toBe(6)
+    expect(palette.has(series[0])).toBe(true)
+  })
+
   test('stacks every bar in overall rank so the leader sits on the baseline', () => {
     const later = (model: string, quota: number): QuotaDataItem => ({
       ...usage(model, 'alice', quota),

@@ -25,6 +25,7 @@ import {
 import { normalizeParameterNumberValue } from '../../parameters/playground-parameters'
 import { buildChatCompletionPayload } from '../../streaming/payload-builder'
 import { parseStreamMessageUpdates } from '../../streaming/stream-utils'
+import { getMessageContentState } from '../message-content-utils'
 import {
   addMessageSources,
   applyChatCompletionResponse,
@@ -41,6 +42,21 @@ import {
 } from '../message-utils'
 
 const reasoningCases = [
+  ...['  ', { signature: 'fixture' }].map((primary: unknown) => ({
+    name: `selects alternate text for primary ${JSON.stringify(primary)}`,
+    fields: { reasoning_content: primary as string, reasoning: 'Summary' },
+    expected: 'Summary',
+  })),
+  {
+    name: 'discards whitespace-only reasoning',
+    fields: { reasoning_content: '  \n ' },
+    expected: undefined,
+  },
+  {
+    name: 'keeps tagged summary when reasoning field is blank',
+    fields: { reasoning_content: ' ', content: '<think>Summary</think>Answer' },
+    expected: 'Summary',
+  },
   {
     name: 'preserves reasoning_content',
     fields: { reasoning_content: 'Thought' },
@@ -62,9 +78,9 @@ const reasoningCases = [
     expected: 'Thought',
   },
   {
-    name: 'preserves an explicitly empty reasoning_content',
+    name: 'uses the alternative when the primary field is empty',
     fields: { reasoning_content: '', reasoning: 'Other thought' },
-    expected: undefined,
+    expected: 'Other thought',
   },
   {
     name: 'keeps content-only responses free of reasoning',
@@ -84,6 +100,28 @@ const reasoningCases = [
 ]
 
 describe('chat completion reasoning', () => {
+  test('shows progress for blank streaming chunks and hides blank history', () => {
+    const pending = applyStreamingChunk(
+      createLoadingAssistantMessage(0),
+      'reasoning',
+      ' '
+    )
+    expect(getMessageContentState(pending, '')).toMatchObject({
+      hasReasoning: false,
+      showLoader: true,
+    })
+    expect(
+      getMessageContentState(
+        {
+          ...pending,
+          status: MESSAGE_STATUS.COMPLETE,
+          isReasoningStreaming: false,
+        },
+        'Answer'
+      )
+    ).toMatchObject({ hasReasoning: false, displayContent: 'Answer' })
+  })
+
   test.each(reasoningCases)('streaming: $name', ({ fields, expected }) => {
     const updates = parseStreamMessageUpdates(
       JSON.stringify({
@@ -128,6 +166,84 @@ describe('chat completion reasoning', () => {
     expect(completed?.versions[0].content).toBe('Answer')
     expect(completed?.status).toBe('complete')
     expect(completed?.isReasoningStreaming).toBe(false)
+  })
+
+  test('preserves a space-only delta between two words', () => {
+    let message = createLoadingAssistantMessage(0)
+    for (const reasoning of ['First', ' ', 'second']) {
+      const updates = parseStreamMessageUpdates(
+        JSON.stringify({
+          choices: [{ delta: { reasoning_content: '', reasoning } }],
+        })
+      )
+      for (const update of updates) {
+        if (update.type === 'reasoning') {
+          message = applyStreamingChunk(message, update.type, update.chunk)
+        }
+      }
+    }
+    expect(completeAssistantMessage(message).reasoning?.content).toBe(
+      'First second'
+    )
+  })
+
+  test('keeps visible answers when pending reasoning has no text', () => {
+    const message = {
+      ...createLoadingAssistantMessage(0),
+      isReasoningStreaming: true,
+      reasoning: {
+        duration: 1,
+        content: { signature: 'fixture' } as unknown as string,
+      },
+    }
+    expect(getMessageContentState(message, 'Answer')).toMatchObject({
+      hasReasoning: false,
+      showLoader: false,
+      showMessageContent: true,
+    })
+    expect(getMessageContentState(message, '')).toMatchObject({
+      hasReasoning: false,
+      showLoader: true,
+    })
+  })
+
+  test('ignores non-text stream metadata', () => {
+    expect(
+      parseStreamMessageUpdates(
+        JSON.stringify({
+          choices: [
+            {
+              delta: { reasoning: { signature: 'fixture' }, content: 'Answer' },
+            },
+          ],
+        })
+      )
+    ).toEqual([{ type: 'content', chunk: 'Answer' }])
+  })
+
+  test('shows progress for a bare opening marker and restores tagged history', () => {
+    const pending = applyStreamingChunk(
+      createLoadingAssistantMessage(0),
+      'content',
+      '<think>'
+    )
+    expect(getMessageContentState(pending, '<think>')).toMatchObject({
+      hasReasoning: false,
+      showLoader: true,
+    })
+    expect(
+      getMessageContentState(
+        {
+          ...pending,
+          status: MESSAGE_STATUS.COMPLETE,
+          isReasoningStreaming: false,
+        },
+        '<think>Summary</think>Answer'
+      )
+    ).toMatchObject({
+      reasoningContent: 'Summary',
+      displayContent: 'Answer',
+    })
   })
 
   test('emits reasoning before content when both occur in one delta', () => {

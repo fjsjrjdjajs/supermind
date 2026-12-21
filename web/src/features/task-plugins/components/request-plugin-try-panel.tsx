@@ -551,13 +551,10 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
   const [mode, setMode] = useState<'sample' | 'paste'>('sample')
   const [sampleIndex, setSampleIndex] = useState(0)
   const [format, setFormat] = useState<string>(SAMPLE_FORMAT.value)
-  const [pasted, setPasted] = useState(() =>
-    JSON.stringify(
-      requestPluginDryRunExample(SAMPLE_FORMAT.value, SAMPLE_FORMAT.model),
-      null,
-      2
-    )
-  )
+  const [editedPaste, setPasted] = useState<string | null>(null)
+  const pasted =
+    editedPaste ??
+    JSON.stringify(requestPluginDryRunExample(format, t), null, 2)
   const [pastedReply, setPastedReply] = useState('')
   const [inputError, setInputError] = useState('')
   const [run, setRun] = useState<{

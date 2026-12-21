@@ -17,11 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { describe, expect, test } from 'vitest'
 
-import type { FlowQuotaDataItem } from '../types'
+import type { FlowNodeKind, FlowQuotaDataItem } from '../types'
 import {
   buildDashboardFlowData,
   buildFlowFilterOptions,
   buildFlowSankeySpec,
+  getFlowChartSize,
+  getFlowStages,
+  resolveVisibleStages,
 } from './flow'
 
 const rows: FlowQuotaDataItem[] = [
@@ -106,6 +109,117 @@ const topLimitRows: FlowQuotaDataItem[] = [
 ]
 
 describe('dashboard flow data', () => {
+  test('omits empty key stages and reconnects the remaining selected stages', () => {
+    const noKeys = rows.map((row) => ({ ...row, token_id: 0, token_name: ' ' }))
+    const result = buildDashboardFlowData(noKeys, 'requests', {
+      role: 'user',
+      visibleStages: ['token', 'model'],
+    })
+    expect(result.summary.requests).toBe(6)
+    expect(result.flow.links.map((link) => link.value)).toEqual([3, 3])
+    expect(
+      result.filterOptions.nodes.some((node) => node.kind === 'token')
+    ).toBe(false)
+    expect(
+      buildFlowFilterOptions(noKeys).nodes.some((node) => node.kind === 'token')
+    ).toBe(false)
+  })
+
+  test('keeps an explicit key filter when a selected user has no keys, until it is cleared', () => {
+    const mixed = [rows[0], { ...rows[2], token_id: 0, token_name: '' }]
+    const selectedUsers = ['user:2']
+    const selectedNodes = [{ kind: 'token' as const, id: 'token:11' }]
+    const selected = buildDashboardFlowData(mixed, 'requests', {
+      role: 'root',
+      selectedUsers,
+      selectedNodes,
+    })
+    expect(selected.summary.requests).toBe(0)
+    expect(selected.flow.links).toHaveLength(0)
+    expect(
+      getFlowStages('root', mixed, { selectedUsers, selectedNodes })
+    ).toContain('token')
+    const cleared = buildDashboardFlowData(mixed, 'requests', {
+      role: 'root',
+      selectedUsers,
+    })
+    expect(cleared.summary.requests).toBe(3)
+    expect(getFlowStages('root', mixed, { selectedUsers })).not.toContain(
+      'token'
+    )
+    const manuallyHidden = buildDashboardFlowData(mixed, 'requests', {
+      role: 'root',
+      selectedUsers,
+      selectedNodes,
+      visibleStages: ['group', 'model'],
+    })
+    expect(manuallyHidden.summary.requests).toBe(3)
+    expect(
+      manuallyHidden.flow.nodes.some((node) => node.kind === 'token')
+    ).toBe(false)
+  })
+
+  test('restores a name-only key when the selected user changes', () => {
+    const mixed = [
+      { ...rows[0], token_id: 0, token_name: ' ' },
+      { ...rows[2], token_id: 0, token_name: 'backup' },
+    ]
+    const build = (selectedUsers: string[]) =>
+      buildDashboardFlowData(mixed, 'requests', { role: 'root', selectedUsers })
+    expect(
+      build(['user:1']).flow.nodes.some((node) => node.kind === 'token')
+    ).toBe(false)
+    expect(
+      build([])
+        .flow.nodes.filter((node) => node.kind === 'token')
+        .map((node) => node.label)
+        .sort()
+    ).toEqual(['API key not recorded', 'backup'])
+  })
+
+  test('removes a keyless stage after filtering by model and keeps the selected key filter removable', () => {
+    const mixed = [{ ...rows[0], token_id: 0, token_name: '' }, rows[2]]
+    const filter = [{ kind: 'model' as const, id: 'model:gpt-4.1' }]
+    const byModel = buildDashboardFlowData(mixed, 'requests', {
+      role: 'root',
+      selectedNodes: filter,
+    })
+    expect(byModel.flow.nodes.some((node) => node.kind === 'token')).toBe(false)
+    expect(
+      byModel.filterOptions.nodes.some((node) => node.kind === 'token')
+    ).toBe(false)
+    expect(byModel.summary.requests).toBe(2)
+    expect(byModel.flow.links.map((item) => item.value)).toEqual([2, 2, 2, 2])
+    const keyed = buildDashboardFlowData(mixed, 'requests', {
+      role: 'root',
+      selectedNodes: [{ kind: 'token', id: 'token#missing' }],
+    })
+    expect(keyed.summary.requests).toBe(2)
+    expect(keyed.flow.nodes.some((node) => node.kind === 'token')).toBe(true)
+    expect(
+      keyed.filterOptions.nodes.filter((node) => node.kind === 'token')
+    ).toHaveLength(2)
+  })
+
+  test('keeps the minimum pair in role order and restores the requested columns', () => {
+    const requested: FlowNodeKind[] = ['token', 'model']
+    const noKeys = rows.map((row) => ({ ...row, token_id: 0, token_name: '' }))
+    const columns = (data: FlowQuotaDataItem[]) =>
+      resolveVisibleStages(getFlowStages('root', data), requested)
+    expect(columns(rows)).toEqual(['token', 'model'])
+    expect(columns(noKeys)).toEqual(['user', 'model'])
+    expect(columns([{ ...rows[0], token_name: '' }])).toEqual([
+      'token',
+      'model',
+    ])
+    expect(getFlowStages('admin', rows)).toEqual([
+      'user',
+      'group',
+      'model',
+      'channel',
+    ])
+  })
+
   test('translates the group in the diagram and filter without changing its ID', () => {
     const result = buildDashboardFlowData([rows[2]], 'quota', {
       role: 'user',
@@ -837,6 +951,37 @@ describe('dashboard flow data', () => {
       ['Requests', '2'],
       ['Share', '100.0%'],
     ])
+  })
+
+  test('reserves one label lane per rendered stage including the last column', () => {
+    const dense = Array.from({ length: 45 }, (_, i) => ({
+      ...rows[0],
+      model_name: `long-model-name-${i}`,
+      quota: i === 0 ? 100000 : 1,
+    }))
+    const { flow } = buildDashboardFlowData(dense, 'quota', {
+      role: 'root',
+      topNodeLimit: 50,
+    })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const { minWidth, height } = getFlowChartSize(flow.nodes)
+    const lane = spec.label.limit + spec.nodeWidth
+    expect(spec.label.position).toBe('right')
+    expect(spec.label.overlap).toBe(false)
+    expect(spec.padding.right).toBeGreaterThanOrEqual(spec.label.limit)
+    expect(
+      minWidth - spec.padding.left - spec.padding.right - spec.nodeWidth
+    ).toBeGreaterThanOrEqual(5 * lane)
+    expect(
+      height - spec.padding.top - spec.padding.bottom
+    ).toBeGreaterThanOrEqual(45 * spec.minNodeHeight + 44 * spec.nodeGap)
+    const small = buildDashboardFlowData([rows[0]], 'quota', {
+      role: 'root',
+      visibleStages: ['user', 'model'],
+    })
+    const compact = getFlowChartSize(small.flow.nodes)
+    expect(compact.minWidth).toBeLessThan(minWidth / 2)
+    expect(compact.height).toBeLessThan(height / 2)
   })
 
   test('draws labels and the active node outline in the theme text color', () => {

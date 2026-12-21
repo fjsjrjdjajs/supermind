@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -24,10 +25,13 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type { TaskPluginOption } from '@/features/channels/api'
+import ru from '@/i18n/locales/ru.json'
 
+import { RequestPluginConfigField } from '../components/request-plugin-config-field'
 import { RequestPluginInstanceEditor } from '../components/request-plugin-instance-editor'
 import type { RequestPluginInstance } from '../types'
 
@@ -96,6 +100,12 @@ const filterPlugin: TaskPluginOption = {
         maxLength: 24,
         examples: ['spam\nscam'],
       },
+      message: {
+        type: 'string',
+        title: 'Rejection message',
+        examples: ['English hint'],
+        placeholder: { en: 'English hint', ru: 'Русская подсказка' },
+      },
       blocked: {
         type: 'string',
         title: 'Keyword list',
@@ -112,7 +122,13 @@ const filterPlugin: TaskPluginOption = {
           title: 'Rule',
           required: ['pattern'],
           properties: {
-            pattern: { type: 'string', title: 'Pattern', maxLength: 1024 },
+            pattern: {
+              type: 'string',
+              title: 'Pattern',
+              description: 'Match a keyword or regular expression',
+              maxLength: 1024,
+              placeholder: { en: 'Pattern hint', ru: 'Пример шаблона' },
+            },
             type: {
               type: 'string',
               title: 'Match type',
@@ -440,4 +456,73 @@ test('the rule table may shrink to its card and scroll inside it', async () => {
 
   const row = within(dialog).getByRole('group', { name: 'Rule 1' })
   expect(row.closest('fieldset')).toHaveClass('min-w-0')
+  const hint = within(dialog).getByRole('button', {
+    name: 'Match a keyword or regular expression',
+  })
+  expect(hint.parentElement).not.toHaveClass('whitespace-nowrap')
+  expect(hint.parentElement).toHaveClass('min-w-0')
+})
+
+test('a placeholder instruction is never presented as a sample value', () => {
+  const field = {
+    type: 'string' as const,
+    title: 'Address',
+    placeholder: { en: 'Enter the server address' },
+  }
+  const props = {
+    id: 'address',
+    name: 'address',
+    field,
+    onChange: vi.fn(),
+    value: 'server.local',
+  }
+  const view = render(<RequestPluginConfigField {...props} />)
+  expect(screen.getByRole('textbox')).toHaveAttribute(
+    'placeholder',
+    'Enter the server address'
+  )
+  expect(screen.queryByText(/^Example:/)).toBeNull()
+  view.rerender(
+    <RequestPluginConfigField
+      {...props}
+      field={{ ...field, examples: ['example.com'] }}
+    />
+  )
+  expect(screen.getByText('Example: example.com')).toBeVisible()
+  expect(screen.queryByText('Example: Enter the server address')).toBeNull()
+})
+
+test('localized hints stay visible for saved text and preserve example fallback', async () => {
+  const { dialog, user, onSave } = await openEditor('Request filter')
+  const field = within(dialog).getByRole('textbox', {
+    name: 'Rejection message',
+  })
+  expect(field).toHaveAttribute('placeholder', 'English hint')
+  expect(
+    within(dialog).getByPlaceholderText('spam\nscam', { normalizer: (s) => s })
+  ).toBeVisible()
+  expect(dialog).not.toHaveTextContent('Example: English hint')
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }))
+  const row = within(dialog).getByRole('group', { name: 'Rule 1' })
+  const pattern = within(row).getByRole('textbox', { name: 'Pattern' })
+  await user.type(pattern, 'secret')
+  expect(row).not.toHaveTextContent('Pattern hint')
+  i18next.addResourceBundle('ru', 'translation', ru.translation)
+  try {
+    await act(() => i18next.changeLanguage('ru'))
+    expect(pattern).toHaveAttribute('placeholder', 'Пример шаблона')
+    expect(row).not.toHaveTextContent('Пример шаблона')
+    expect(dialog).not.toHaveTextContent('Пример: Русская подсказка')
+    expect(field).toHaveAttribute('placeholder', 'Русская подсказка')
+    await user.type(field, 'Custom text')
+    expect(field).toHaveFocus()
+    expect(within(dialog).getByText('Пример: Русская подсказка')).toBeVisible()
+    expect(dialog).not.toHaveTextContent('English hint')
+  } finally {
+    await act(() => i18next.changeLanguage('en'))
+    i18next.removeResourceBundle('ru', 'translation')
+  }
+  expect(within(dialog).getByText('Example: English hint')).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(onSave.mock.calls[0][0].config.message).toBe('Custom text')
 })

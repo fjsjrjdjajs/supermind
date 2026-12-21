@@ -40,57 +40,33 @@ type MessageContentState = MessageContentStateBase &
       }
   )
 
-function shouldShowMessageLoader(
-  message: Message,
-  isAssistant: boolean,
-  versionContent: string
-): boolean {
-  return (
-    isAssistant &&
-    !message.isReasoningStreaming &&
-    (message.status === MESSAGE_STATUS.LOADING ||
-      (message.status === MESSAGE_STATUS.STREAMING && !versionContent))
-  )
-}
-
-function shouldShowMessageContent(
-  message: Message,
-  versionContent: string
-): boolean {
-  return (
-    (message.from === MESSAGE_ROLES.USER || !message.isReasoningStreaming) &&
-    versionContent.length > 0
-  )
-}
-
-function getDisplayContent(message: Message, versionContent: string): string {
-  if (message.from !== MESSAGE_ROLES.ASSISTANT) {
-    return versionContent
-  }
-
-  if (!versionContent.includes('<think>')) {
-    return versionContent
-  }
-
-  return parseThinkTags(versionContent).visibleContent
-}
-
 export function getMessageContentState(
   message: Message,
   versionContent: string
 ): MessageContentState {
   const isAssistant = message.from === MESSAGE_ROLES.ASSISTANT
   const sources = message.sources ?? []
-  const reasoningContent = isAssistant ? message.reasoning?.content : undefined
-  const showLoader = shouldShowMessageLoader(
-    message,
-    isAssistant,
-    versionContent
-  )
-  const showMessageContent = shouldShowMessageContent(message, versionContent)
+  const text = typeof versionContent === 'string' ? versionContent : ''
+  const parsed =
+    isAssistant && text.includes('<think>') ? parseThinkTags(text) : undefined
+  const displayContent = parsed?.visibleContent ?? text
+  const storedReasoning = isAssistant ? message.reasoning?.content : undefined
+  const reasoningContent =
+    typeof storedReasoning === 'string' && storedReasoning.trim()
+      ? storedReasoning
+      : parsed?.reasoning
+  const pending =
+    message.status === MESSAGE_STATUS.LOADING ||
+    message.status === MESSAGE_STATUS.STREAMING
+  const receivingReasoning =
+    pending && message.isReasoningStreaming && Boolean(reasoningContent)
+  const showLoader =
+    isAssistant && pending && !displayContent && !receivingReasoning
+  const showMessageContent =
+    !receivingReasoning && (pending ? displayContent : text).length > 0
 
   const baseState: MessageContentStateBase = {
-    displayContent: getDisplayContent(message, versionContent),
+    displayContent,
     hasSources: sources.length > 0,
     isAssistant,
     showLoader,

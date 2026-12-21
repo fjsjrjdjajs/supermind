@@ -15,6 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import type { TFunction } from 'i18next'
+
 import { formatBytes } from '@/lib/format'
 
 import type { RequestPluginConfigField } from '../types'
@@ -518,16 +520,20 @@ export function requestPluginDryRunPath(format: string, model: string) {
   return '/v1/chat/completions'
 }
 
-const EXAMPLE_PROMPT =
-  'My email is alice@example.com. Summarize the attached sales notes in three bullet points.'
-
 /** A realistic request in each format, for the dry run body. */
-export function requestPluginDryRunExample(format: string, model: string) {
+export function requestPluginDryRunExample(format: string, t: TFunction) {
+  const model =
+    REQUEST_PLUGIN_DRY_RUN_FORMATS.find((item) => item.value === format)
+      ?.model ?? REQUEST_PLUGIN_DRY_RUN_FORMATS[0].model
+  const instruction = t('You are a concise assistant.')
+  const prompt = t(
+    'My email is alice@example.com. Summarize the attached sales notes in three bullet points.'
+  )
   if (format === 'openai_responses') {
     return {
       model,
-      instructions: 'You are a concise assistant.',
-      input: [{ role: 'user', content: EXAMPLE_PROMPT }],
+      instructions: instruction,
+      input: [{ role: 'user', content: prompt }],
       reasoning: { effort: 'low' },
     }
   }
@@ -535,22 +541,22 @@ export function requestPluginDryRunExample(format: string, model: string) {
     return {
       model,
       max_tokens: 1024,
-      system: 'You are a concise assistant.',
-      messages: [{ role: 'user', content: EXAMPLE_PROMPT }],
+      system: instruction,
+      messages: [{ role: 'user', content: prompt }],
     }
   }
   if (format === 'gemini') {
     return {
-      systemInstruction: { parts: [{ text: 'You are a concise assistant.' }] },
-      contents: [{ role: 'user', parts: [{ text: EXAMPLE_PROMPT }] }],
+      systemInstruction: { parts: [{ text: instruction }] },
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
       generationConfig: { maxOutputTokens: 1024 },
     }
   }
   return {
     model,
     messages: [
-      { role: 'system', content: 'You are a concise assistant.' },
-      { role: 'user', content: EXAMPLE_PROMPT },
+      { role: 'system', content: instruction },
+      { role: 'user', content: prompt },
     ],
     stream: false,
   }

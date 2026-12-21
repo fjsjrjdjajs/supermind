@@ -23,7 +23,10 @@ import type {
   Message,
   MessageSource,
 } from '../../types'
-import { parseAnnotationSources } from '../streaming/stream-utils'
+import {
+  getPublicReasoningText,
+  parseAnnotationSources,
+} from '../streaming/stream-utils'
 import { parseThinkTags } from './message-reasoning-utils'
 import {
   completeAssistantTiming,
@@ -134,11 +137,11 @@ export function finalizeMessage(
     : undefined
   const visibleContent =
     parsedThinkTags?.visibleContent ?? currentVersion.content
-  const finalReasoning =
-    apiReasoningContent ||
-    message.reasoning?.content ||
-    parsedThinkTags?.reasoning ||
-    ''
+  const finalReasoning = [
+    apiReasoningContent,
+    message.reasoning?.content,
+    parsedThinkTags?.reasoning,
+  ].find((text) => typeof text === 'string' && text.trim())
 
   const finalized = {
     ...updateCurrentVersionContent(message, visibleContent),
@@ -197,10 +200,18 @@ export function applyChatCompletionChoice(
   return completeAssistantTiming({
     ...finalizeMessage(
       addMessageSources(
-        updateCurrentVersionContent(message, choice.message?.content || ''),
+        updateCurrentVersionContent(
+          message,
+          typeof choice.message?.content === 'string'
+            ? choice.message.content
+            : ''
+        ),
         parseAnnotationSources(choice.message?.annotations)
       ),
-      choice.message?.reasoning_content ?? choice.message?.reasoning
+      getPublicReasoningText(
+        choice.message?.reasoning_content,
+        choice.message?.reasoning
+      )
     ),
     status: MESSAGE_STATUS.COMPLETE,
   })

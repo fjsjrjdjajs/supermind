@@ -205,6 +205,10 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
       exampleText = String(example)
     }
   }
+  const hint = resolveLocalizedText(field.placeholder, i18n.language)
+  const hintIsExample =
+    Boolean(hint) &&
+    field.examples?.[0] === resolveLocalizedText(field.placeholder, 'en')
   const slider = requestPluginFieldUsesSlider(field)
   let rangeText = ''
   if ((kind === 'number' || kind === 'bytes') && !slider) {
@@ -258,7 +262,9 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
         }
       >
         <SelectTrigger id={props.id} className='w-full'>
-          <SelectValue placeholder={defaultItem?.label ?? t('Not set')} />
+          <SelectValue
+            placeholder={hint || (defaultItem?.label ?? t('Not set'))}
+          />
         </SelectTrigger>
         <SelectContent>
           {items.map((item) => (
@@ -289,7 +295,7 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
           id={props.id}
           value={text}
           disabled={props.disabled}
-          placeholder={exampleText}
+          placeholder={hint || exampleText}
           aria-invalid={invalid}
           className='min-h-28 break-words whitespace-pre-wrap'
           onChange={(event) => props.onChange(event.target.value)}
@@ -411,7 +417,7 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
         id={props.id}
         value={text}
         disabled={props.disabled}
-        placeholder={exampleText}
+        placeholder={hint || exampleText}
         autoComplete='off'
         aria-invalid={invalid}
         onChange={(event) => props.onChange(event.target.value)}
@@ -423,12 +429,25 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
         id={props.id}
         value={text}
         disabled={props.disabled}
-        placeholder={exampleText}
+        placeholder={hint || exampleText}
         aria-invalid={invalid}
         type={field.format === 'url' ? 'url' : 'text'}
         className={field.format === 'regex' ? 'font-mono' : undefined}
         onChange={(event) => props.onChange(event.target.value)}
       />
+    )
+  }
+
+  if (hintIsExample && layout === 'row') {
+    control = (
+      <div className='min-w-0 space-y-1'>
+        {control}
+        {text && (
+          <FieldDescription>
+            {t('Example: {{value}}', { value: hint })}
+          </FieldDescription>
+        )}
+      </div>
     )
   }
 
@@ -503,7 +522,7 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
   }
 
   // A multi-line text shows its example as the placeholder.
-  const exampleBelow = kind !== 'enum' && kind !== 'textarea'
+  const exampleBelow = !hintIsExample && kind !== 'enum' && kind !== 'textarea'
   const multilineExample = exampleBelow && exampleText.includes('\n')
   return (
     <Field data-invalid={invalid}>

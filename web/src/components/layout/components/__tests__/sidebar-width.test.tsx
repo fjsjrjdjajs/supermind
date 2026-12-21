@@ -15,12 +15,19 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { act, render, screen } from '@testing-library/react'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query'
+import { act, render, renderHook, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { useSidebar } from '@/components/ui/sidebar'
-import { mapStatusDataToConfig } from '@/lib/status-query'
+import { useUpdateOption } from '@/features/system-settings/hooks/use-update-option'
+import { api } from '@/lib/api'
+import { mapStatusDataToConfig, statusQueryOptions } from '@/lib/status-query'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -32,10 +39,14 @@ vi.mock('../app-header', () => ({
 
 vi.mock('../app-sidebar', () => ({
   AppSidebar: () => {
-    const { state, toggleSidebar } = useSidebar()
+    const { state, toggleSidebar, openMobile } = useSidebar()
     return (
       <nav aria-label='Sidebar' data-state={state}>
-        <button type='button' onClick={toggleSidebar}>
+        <button
+          type='button'
+          aria-expanded={openMobile}
+          onClick={toggleSidebar}
+        >
           Toggle
         </button>
       </nav>
@@ -99,6 +110,8 @@ afterEach(() => {
   setMatchMedia(originalMatchMedia)
   listeners.clear()
   document.cookie = 'sidebar_state=; path=/; max-age=0'
+  document.cookie = 'sidebar_state_1=; path=/; max-age=0'
+  document.cookie = 'sidebar_state_2=; path=/; max-age=0'
   screenWidth = 1024
   window.innerWidth = 1024
 })
@@ -141,14 +154,14 @@ test('keeps the state the user chose at every width', async () => {
   renderLayoutAt(1024)
   await userEvent.click(screen.getByRole('button', { name: 'Toggle' }))
   expect(sidebarState()).toBe('expanded')
-  expect(document.cookie).toContain('sidebar_state=true')
+  expect(document.cookie).toContain('sidebar_state_1=true')
 
   resizeTo(900)
   expect(sidebarState()).toBe('expanded')
 })
 
 test('opens collapsed on a wide screen when the user collapsed it before', () => {
-  document.cookie = 'sidebar_state=false; path=/'
+  document.cookie = 'sidebar_state_1=false; path=/'
   renderLayoutAt(1920)
   expect(sidebarState()).toBe('collapsed')
 })
@@ -157,13 +170,15 @@ test('a wide sidebar follows the site default until the user chooses', async () 
   const { setConfig } = useSystemConfigStore.getState()
   setConfig(mapStatusDataToConfig({ default_collapse_sidebar: true }))
   const view = renderLayoutAt(1440)
+  const page = screen.getByText('Page')
   expect(sidebarState()).toBe('collapsed')
-  expect(document.cookie).not.toContain('sidebar_state=')
+  expect(document.cookie).not.toContain('sidebar_state_1=')
 
   act(() =>
     setConfig(mapStatusDataToConfig({ default_collapse_sidebar: false }))
   )
   expect(sidebarState()).toBe('expanded')
+  expect(screen.getByText('Page')).toBe(page)
   act(() =>
     setConfig(mapStatusDataToConfig({ default_collapse_sidebar: true }))
   )
@@ -174,4 +189,59 @@ test('a wide sidebar follows the site default until the user chooses', async () 
   view.unmount()
   renderLayoutAt(1440)
   expect(sidebarState()).toBe('expanded')
+})
+
+test('keeps choices separate when accounts share a browser', async () => {
+  document.cookie = 'sidebar_state=true; path=/'
+  const client = new QueryClient()
+  client.setQueryData(statusQueryOptions.queryKey, () => ({
+    default_collapse_sidebar: false,
+  }))
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { default_collapse_sidebar: true } },
+  })
+  const observer = renderHook(
+    () => {
+      useQuery(statusQueryOptions)
+      return useUpdateOption()
+    },
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }
+  )
+  const update = { key: 'DefaultCollapseSidebar', value: true }
+  await act(() => observer.result.current.saveOptions([update]))
+  expect(put).toHaveBeenCalledWith('/api/option/', update)
+  expect(get.mock.calls.map(([url]) => url)).toEqual(['/api/status'])
+  observer.unmount()
+  client.clear()
+
+  renderLayoutAt(1440)
+  expect(sidebarState()).toBe('collapsed')
+  await userEvent.click(screen.getByRole('button', { name: 'Toggle' }))
+  expect(sidebarState()).toBe('expanded')
+
+  act(() => useAuthStore.getState().auth.setUser({ id: 2 } as AuthUser))
+  expect(sidebarState()).toBe('collapsed')
+  await userEvent.click(screen.getByRole('button', { name: 'Toggle' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Toggle' }))
+  expect(document.cookie).toContain('sidebar_state_2=false')
+  act(() => useAuthStore.getState().auth.setUser({ id: 1 } as AuthUser))
+  expect(sidebarState()).toBe('expanded')
+})
+
+test('opening the mobile drawer keeps the desktop preference intact', async () => {
+  document.cookie = 'sidebar_state_1=false; path=/'
+  renderLayoutAt(390)
+  const trigger = screen.getByRole('button', { name: 'Toggle' })
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  await userEvent.click(trigger)
+  expect(trigger.getAttribute('aria-expanded')).toBe('true')
+  expect(sidebarState()).toBe('collapsed')
+  expect(document.cookie).toContain('sidebar_state_1=false')
 })
