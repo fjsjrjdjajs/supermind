@@ -1,31 +1,27 @@
-# Frontend billing expressions
+# Тарифные выражения в веб-интерфейсе
 
-The frontend shares expression semantics across views, but each view has its own display rules. The backend (`pkg/billingexpr`) determines actual charges. Browser simulation does not update settings, make requests, or deduct quota.
+Фактические списания рассчитывает серверный пакет `pkg/billingexpr`. Браузер моделирует расчёт локально. Предпросмотр не отправляет запросов провайдеру, не сохраняет настройки и не списывает квоту.
 
-## Three distinct capabilities
+## Вычисление, отображение и редактирование
 
-1. **Execution:** the parser and interpreter support the expression, and the required context is available.
-2. **Structured display:** the entire expression matches a pricing pattern recognized by the display adapter.
-3. **Visual editing:** the form can represent and regenerate the expression without loss.
+Для вычисления выражения нужны поддерживаемый синтаксис и контекст. Чтобы показать структурированный тариф, адаптер должен распознать выражение целиком. Визуальный редактор применим, только если может восстановить исходное выражение без потерь. Например, симулятор вычислит `max(p * 2, 100)`, но карточка модели не может представить его как цену входного токена 2. Неизвестный параметр запроса нельзя подменять нулём, пустым объектом, `false` или базовой ветвью.
 
-None implies another. For example, `max(p * 2, 100)` can be simulated, but does not imply an input unit price of 2. Never substitute an empty object, zero, false, or a default tier for unknown request parameters.
+## API
 
-## API and data flow
+- `compileBillingExpression(source)` возвращает `ready` с исходником, синтаксическим деревом (AST), зависимостями и позициями правил либо ошибку с диагностикой.
+- `evaluateBillingExpression(sourceOrCompiled, context)` при успехе возвращает `success`, стоимость `cost`, выбранный тариф `matchedTier` и след правил `requestRules`. Другие результаты — `invalid`, `unsupported`, `missing_context`.
+- `display.ts` распознаёт стандартные токенные тарифы, тарифы задач по перечислениям схемы и внешние временные ветви над стандартными тарифами. Недостижимую ветвь с необъявленным значением перечисления пропускают; в `task-display.ts` такое сравнение всегда ложно.
+- `structure.ts` разделяет выражения верхнего уровня с учётом кавычек, экранирования и скобок. `condition-display.ts` извлекает из AST описания диапазонов времени, дней недели, составных условий и их дополнений. Таблицы групп, детали, журнал и симулятор используют общий перевод. Нераспознанное условие отображается исходным текстом.
+- `parseVisualBillingDocument(source)` в `visual.ts` преобразует дерево в условия и конечные цены. `serializeVisualBillingDocument(document)` возвращает полное выражение или ошибки полей. Документ хранит текст, идентификаторы и позиции узлов, присутствие переменных и черновые строки. Изменённый узел сравнивается с исходным и заменяется локально.
+- `billing-expr.ts`, `tier-expr.ts` и `task-expr.ts` сохраняют интерфейсы совместимости, имена полей, порядок, единицы и резервные значения адаптеров.
 
-- `compileBillingExpression(source)` returns `ready` with source text, AST, dependencies, and rule locations, or a failure with diagnostics.
-- `evaluateBillingExpression(sourceOrCompiled, context)` returns `success` with `cost`, `matchedTier`, and `requestRules`, or `invalid`, `unsupported`, or `missing_context`.
-- `display.ts` recognizes complete standard token tiers, task enum tiers supported by the schema, and outer time branches around standard tiers. A task tier comparing against an undeclared enum value is unreachable and skipped; other tiers are still recognized. `task-display.ts` treats such comparisons as always false.
-- `structure.ts` splits top-level expressions without loss. Parentheses, operators, and escapes inside strings are not structural elements.
-- `condition-display.ts` describes weekday and hour ranges, combined conditions, and their complements using the AST. Details, group tables, logs, and simulation rules share these localized descriptions; only unrecognized conditions fall back to source text.
-- In `visual.ts`, `parseVisualBillingDocument(source)` converts the AST into condition branches and price leaves. `serializeVisualBillingDocument(document)` returns complete source or field errors, never a partial expression. The document preserves source text, node identity, source spans, variable presence, and string drafts. Edits are detected by comparison with the source node and applied locally.
-- `billing-expr.ts`, `tier-expr.ts`, and `task-expr.ts` remain compatibility entry points. Display adapters preserve field names, order, cost units, and fallback values.
+До 128 результатов компиляции кешируются по точному исходному тексту. У каждого вычисления своё состояние, включая время, тарифы и срабатывания правил. Интерпретатор работает без `eval`, `new Function`, доступа к глобальным объектам и разрешения произвольных свойств JavaScript.
 
-Compilation results are cached by exact source string, up to 128 entries. Each evaluation has fresh execution state; tiers, cached times, and matched rules cannot leak into another request. The interpreter does not use `eval` or `new Function`, resolve JavaScript object members, or access global objects.
-
-`BillingSimulationContext`:
+### Контекст симуляции
 
 ```ts
-{
+type BillingSimulationContext = {
+  imageCount?: number
   tokens?: Partial<Record<TokenVariable, number>>
   request?: { body?: unknown; headers?: Record<string, string> }
   usage?: Record<string, unknown>
@@ -33,91 +29,67 @@ Compilation results are cached by exact source string, up to 128 entries. Each e
 }
 ```
 
-- `tokens` contains normalized billing variables. The simulator does not subtract cached tokens again. `p` and `c` have the same meanings as in the existing estimate inputs.
-- The base estimate defaults `len` to `p + cr + cc + cc1h + cc12h`; callers can override it. It does not infer tokens from request JSON.
-- If `cc` has a price but `cc1h` or `cc12h` does not, the base estimate follows the backend: it counts the respective writes toward `cc`, at 6/3.75 times the one-hour writes and twice the 12-hour writes. Without a price for `cc` itself, these writes incur no charge.
-- Omitting `request` means there is no simulated request context. Explicit `{}` represents a request without headers or body fields. The UI supplies an empty request only after request simulation is enabled.
-- `usage` supplies task fields for `u()`. Do not infer task usage from the request body.
-- `now` is an absolute instant shared by a single evaluation. When omitted, it defaults to the time evaluation begins.
-- Input token counts must be finite and nonnegative. Failed execution returns no usable cost; zero is not a substitute for an error.
+`tokens` содержит уже нормализованные, конечные и неотрицательные величины. Симулятор повторно не вычитает кеш. Базовая оценка принимает `len = p + cr + cc + cc1h + cc12h`, если вызывающая сторона не задала длину явно. Из JSON запроса токены не выводятся. При заданной ставке `cc` и отсутствии отдельных ставок записи `cc1h` учитываются как 6/3,75, а `cc12h` — как две короткие записи. Без ставки `cc` базовая форма не добавляет отдельную плату за эти записи. Для `image_count` используется `imageCount` (целое 1–128, по умолчанию 1).
 
-## Syntax and backend semantics
+Отсутствие `request` означает неизвестный контекст, явный `{}` — запрос без заголовков и полей. Интерфейс передаёт пустой запрос только после включения его симуляции. `usage` содержит явно переданные факты задачи для `u()`; тело запроса не является их источником. `now` задаёт один абсолютный момент всего вычисления. По умолчанию берётся время его начала. При ошибке результат не содержит пригодной для использования стоимости.
 
-The default version and `v1:` support decimal numbers and scientific notation, single- and double-quoted strings with common escapes, `true`, `false`, `nil`, parentheses, `+ - * / %`, comparisons, `!`, `&&`, `||`, and ternary expressions.
+## Синтаксис
 
-Functions: `tier`, `param`, `header`, `has`, `u`, `hour`, `minute`, `weekday`, `month`, `day`, `min`, `max`, `abs`, `ceil`, `floor`.
+Без префикса и с `v1:` поддерживаются десятичные числа и экспоненты, строки в обоих видах кавычек с экранированием, `true`, `false`, `nil`, скобки, `+ - * / %`, сравнения, `!`, `&&`, `||` и тернарные выражения. Доступны `tier`, `fixed`, `param`, `header`, `has`, `u`, `hour`, `minute`, `weekday`, `month`, `day`, `min`, `max`, `abs`, `ceil`, `floor`.
 
-- Logical operators and conditional branches short-circuit. Conditions must be Boolean; JavaScript truthiness does not apply.
-- Numbers and strings do not undergo JavaScript implicit conversion. Division returns a number; modulo requires integer operands. Token and JSON numbers follow backend floating-point semantics.
-- `param` trims its path. It supports `a.b`, `items.0.price`, escaped keys, and `items.#` for length. Missing values and JSON null return `nil`; explicit zero, false, and empty strings remain distinct.
-- Header names are case-insensitive. Names and values are trimmed; empty names or values are skipped. Missing headers return an empty string.
-- `has` distinguishes an empty substring from nil and represents JSON containers as backend `fmt.Sprint` does.
-- `u` reads explicit task facts. A missing field returns nil; a missing task context reports `missing_context`.
-- The five time functions use the IANA time zone specified in the expression. Hours run from 0–23, minutes from 0–59, Sunday is 0, and months run from 1–12. Empty or invalid zones fall back to UTC. The browser does not support `Local`, which depends on the server process's time zone.
-- As on the backend, the rule trace records ternaries only when the condition probes the request or time, both branches are numeric literals, and the fallback is 1. Rules skipped by short-circuit evaluation remain unmatched.
+- Логические операторы и ветвления вычисляются до первого достаточного результата. Условия требуют логического значения. Неявного преобразования строк и чисел нет. Деление возвращает число, остаток требует целых операндов. Токены и числа JSON следуют серверной семантике чисел с плавающей точкой.
+- `param` обрезает пробелы в пути, поддерживает `a.b`, `items.0.price`, экранированные ключи и длину `items.#`. Отсутствие значения и JSON null дают `nil`, но ноль, false и пустая строка сохраняются.
+- `header` игнорирует регистр имени, обрезает пробелы в именах и значениях, пропускает пустые пары. Для отсутствующего заголовка возвращает пустую строку. `has` различает пустую подстроку и nil, представляет контейнеры JSON по правилам серверного `fmt.Sprint`.
+- `u` возвращает nil для отсутствующего поля и `missing_context` при отсутствии контекста задачи.
+- Временные функции принимают часовой пояс IANA. Час — 0–23, минута — 0–59, воскресенье — 0, месяц — 1–12. Пустой и некорректный пояс дают UTC. Браузер не поддерживает серверный пояс `Local`.
+- В след правил попадают тернарные множители, если условие обращается к запросу или времени, обе ветви — числовые литералы, запасная ветвь равна 1. Пропущенные при коротком вычислении правила остаются несработавшими.
 
-The simulator does not implement all of Expr or GJSON. Advanced queries, pipes, wildcards, arbitrary functions, and object operations are reported as unsupported; the source is preserved. Integer arithmetic beyond JavaScript's safe integer range is not guaranteed to match Go. Limits on expression length, token count, and depth trigger an explicit fallback when exceeded.
+Сложные запросы GJSON, конвейеры, шаблоны, произвольные функции и операции над объектами могут вернуть `unsupported`. Исходник сохраняется. За пределами безопасного диапазона целых JavaScript совпадение с Go не гарантируется. При превышении лимита длины, числа лексем или глубины применяется явный переход к исходному представлению.
 
-## Monetary units
+## Денежные единицы
 
-The interpreter returns the raw expression value **without currency, group, or top-up conversions**.
+Интерпретатор возвращает числовое значение выражения до валютных и групповых преобразований. Для стоимости токенного запроса делите результат на миллион ровно один раз. Для задач выражение уже возвращает стоимость вызова в USD, включая собственное деление на миллион для ставки за миллион токенов. При показе используются существующие средства форматирования валюты, коэффициента пополнения и группы. Серверное округление и насыщение квоты в браузере не моделируются.
 
-- Tokens: divide by `1_000_000` exactly once to display a per-call cost.
-- Tasks: the expression already returns a per-call cost. Do not divide the total by a million. A task token field's `/ 1000000` belongs to the expression itself.
-- Display still uses the existing currency, top-up ratio, and group multiplier formatters. Browser simulation does not apply actual quota rounding or saturation.
+## Отображение тарифов
 
-## Contracts by view
+| Представление                       | Правило                                                                                                                                 |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Карточки, список моделей, кеш       | Без выбранной группы — минимальный доступный коэффициент, иначе — коэффициент группы, в том числе нулевой                               |
+| Краткий токенный тариф              | Первый уровень и существующий порядок полей, без поиска минимума по уровням                                                             |
+| Множители запроса                   | Базовая цена отдельно от дополнительных правил, включая множители времени                                                               |
+| Краткий тариф задачи                | Последний уровень базовый. Диапазон по каждому полю включает бесплатные уровни; при равных ценах показывается одно значение             |
+| Подробности                         | Базовая цена с коэффициентом 1. Полная разбивка показывает все группы, условия и уровни                                                 |
+| Матрица и примеры задач             | Сохраняются выбор примеров, единственное дополнение и существующая матрица. Общие примеры исключают множители запроса                   |
+| Журнал расхода                      | Приоритет имеют серверные тарифы и след правил. Сначала сопоставляется метка, затем факты задачи. Для неизвестных меток цену не выводят |
+| Редактор, снимки, синхронизация цен | Только обратимые преобразования, сохранение исходника и резервных представлений                                                         |
+| Особые выражения и пустые настройки | Сохранение особого или пустого состояния без извлечения частичной цены                                                                  |
 
-| View                                          | Rules to preserve                                                                                                            |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Model square cards, list prices, cache prices | Without a selected group, use the lowest available multiplier. Otherwise use the selected group's multiplier. Zero is valid. |
-| Token summary                                 | Use the first tier and existing field order. Do not calculate a cross-tier minimum or general price range.                   |
-| Request multipliers                           | Keep the base price separate from additional rules, including standalone time multipliers.                                   |
-| Task summary                                  | The last tier is the base. Keep per-field ranges, include free tiers, and omit the range when prices are equal.              |
-| Detail base price                             | Use a multiplier of 1.                                                                                                       |
-| Detail group table and full breakdown         | Show all tiers, conditions, and groups. Do not replace them with a summary for the current time.                             |
-| Task matrix and examples                      | Preserve the existing matrix, unique complement, and example selection. Shared examples exclude request multipliers.         |
-| Usage logs                                    | Prefer backend tiers and rule traces. Match by label first, then by usage facts. Do not infer prices for unknown labels.     |
-| Visual editing, snapshots, price sync         | Convert only when lossless. Preserve the original text and existing fallbacks.                                               |
-| Special expressions and unconfigured prices   | Preserve special expressions and empty states. Do not extract partial prices.                                                |
+Для временных тарифов адаптер принимает внешнее условие, зависящее только от времени, со стандартными токенными уровнями внутри. Сводка выбирает текущую ветвь, затем её первый уровень независимо от цены. Неизвестные параметры запроса автоматически не превращаются в диапазоны. `getDynamicPricingTiers` и `parseTiersFromExpr` возвращают все уровни, `getCurrentTimePricingTiers` предназначен для текущей сводки. Детали и журнал получают полный набор с текстом условий. Идентификаторы поясов (например, `Asia/Shanghai`) сохраняются. Описания диапазонов локализуются. `useBillingTime` обновляет общие часы на границе минуты и при изменении видимости страницы. Журналы и представления без зависимости от времени на часы не подписываются.
 
-The time-branch adapter accepts only an outer condition that depends solely on time, with existing standard token tiers inside its branches. Summaries select the current time branch, then take its first tier even when it is more expensive. Conditions with unknown request parameters do not automatically become ranges.
+## Редактор
 
-`getDynamicPricingTiers` and `parseTiersFromExpr` return all tiers; `getCurrentTimePricingTiers` is only for live summaries. Details and logs receive the time condition text with the full tiers. Descriptions retain original time zone identifiers such as `Asia/Shanghai` rather than localized place names. Chinese weekday and time ranges use the local word for “to.” `useBillingTime` shares a minute clock that updates on minute boundaries and page visibility changes. Views without time dependencies do not subscribe; logs never subscribe.
+Базовая оценка исключает множители запроса и группы. Отдельная панель симуляции вычисляет выражение со всеми правилами запроса, без группового коэффициента. Тело редактируется через `JsonCodeEditor`, заголовки через `JsonEditor` в режиме строкового словаря. Время задаётся в ISO со смещением пояса. Ошибка входных данных делает результат недействительным. Логические факты задачи вводятся селектором схемы и сохраняют тип. Это не меняет распознавание матрицы задач.
 
-## Editor conventions
+Контекст запроса хранится только в состоянии интерфейса. Предпросмотр и обновление времени не вызывают сохранение настроек. При невозможности обратимого преобразования исходное выражение сохраняется. Токенный редактор предпочитает простую форму уровней, затем документ-дерево. `tryParseVisualConfig` сохраняет прежний контракт синхронизации цен. Простая форма при генерации пропускает нулевые дополнительные цены, поэтому явный `cr * 0` требует документа даже для одного уровня.
 
-The base estimate excludes both request and group multipliers. The separate request simulation panel evaluates the whole expression, including request rules, but still excludes group multipliers. The request body uses `JsonCodeEditor`; headers use `JsonEditor` in string-map mode. An explicit time must be an ISO date-time with a time zone offset. Invalid input invalidates the current result.
+Дерево поддерживает:
 
-The request simulation panel uses the schema's selection control for Boolean task usage and preserves true/false types. This does not change task matrix recognition.
+- `&&`, `||`, `!` в пределах глубины синтаксического анализатора, пять временных функций и сравнения `p`, `c`, `len` с конечными неотрицательными числами. Значения времени целые.
+- Вложенные тарифы. Альтернативная ветвь — дополнение предыдущего условия, отдельная проверка не нужна.
+- Листья `tier(name, variable * price + ...)` и `tier(name, fixed(amount))` в одном дереве. Допустима одна переменная или несколько в любом порядке, каждая не более одного раза.
+- Общий ввод границ с сохранением каждого из знаков `>`, `>=`, `<`, `<=`. Для диапазона через полночь достаточно любого из двух условий. Конечная граница часа допускает `< 24`. Остальные сравнения вводятся отдельно.
+- Экранирование меток уровня. Отсутствие переменной отличается от явного нуля. Пересчёт валюты применяется только к цене.
 
-The request context exists only in UI state. Previewing and refreshing the time do not call configuration update callbacks. If a raw expression cannot be converted losslessly, switching to visual mode must not overwrite it with a default price.
+Без правок смена режима или валюты, симуляция и сохранение оставляют исходный текст неизменным. Изменение цены или условия заменяет его участок. Структурные правки перестраивают затронутое поддерево с сохранением скобок. Правила запроса хранят свой исходник и обновляются только при их редактировании. Временные ветви тарифа сохраняют своё назначение.
 
-The token editor prefers the existing tier form and uses the condition tree document when that form cannot represent the expression. `tryParseVisualConfig` retains its return semantics, and price-sync callers are unchanged. The old form omits zero prices for additional variables when generating source, so even a single tier with an explicit zero cache price uses the document form.
+При добавлении ветви цена копируется в оба исхода, условие остаётся пустым. Простая форма и дерево позволяют переключаться между оплатой за токены и за вызов с сохранением черновика второго режима. Новая фиксированная цена пустая и блокирует сохранение; только явный 0 означает бесплатный вызов. Суммы хранятся в USD. Переключение между 1 тыс. и 1 млн токенов не масштабирует цену за вызов. Для смешанных тарифов указываются обе единицы.
 
-The condition tree editor supports:
+В журналах приоритет у записанных сервером `billing_unit` и `fixed_price`. При одинаковых метках учитываются единица и фиксированная цена. Пустые группы, недопустимые числа, новые неверные пояса и некомпилируемые черновики блокируют сохранение и смену режима. Последняя корректная конфигурация сохраняется. Старые идентификаторы поясов используют серверный резервный пояс; новый ввод требует действительного имени IANA.
 
-- Combinations of `&&`, `||`, and `!` up to the parser's depth limit, the five time functions, and comparisons of `p`, `c`, and `len` with finite nonnegative numbers. Time values must be integers.
-- Nested token tiers within condition branches. The else branch is the preceding condition's complement; no separate potentially overlapping or incomplete condition is needed.
-- Standard token price leaves `tier(name, variable * price + ...)` and per-call leaves `tier(name, fixed(amount))`, including both in the same tree. Token variables may occur at most once each. Any order of terms and single-term prices are supported.
-- A shared range input for paired start/end comparisons that preserves `>`, `>=`, `<`, and `<=` individually. Ranges crossing midnight use “match any.” The hour end boundary supports `< 24`. Other comparisons retain separate condition inputs.
-- Tier names saved with string escaping. A missing variable and explicit `cr * 0` are distinct. Currency conversion applies only to price fields, never time periods, token thresholds, or request multipliers.
+Редактор использует общие поля, селекторы и меню. Голубая группа требует всех условий, фиолетовая — любого, янтарная обозначает отрицание. Номера и соединительные линии показывают вложенность. Простые условия занимают одну строку. Соседние границы могут использовать одно поле диапазона без изменения AST до первой правки. Дополнительные действия доступны в меню, оба исхода показывают целевой тариф. Условия, распознаваемые редактором и сводкой, могут различаться; фиксированные цены поддерживаются обоими.
 
-Without edits, switching modes or currency, simulating, or saving directly preserves the original expression. A price or condition edit replaces just its source span. Structural changes rebuild the affected subtree and preserve parentheses. Additional request rules have separate source state and regenerate only when those rules are edited; time-based pricing tiers do not become request multipliers.
+## Регрессионные проверки
 
-Adding a billing branch copies the current price to both outcomes and leaves the condition blank. Simple tiers and tree price sections both support switching between per-token and per-call billing, retaining the other mode's local draft. A new per-call price starts blank and blocks saving until entered; only an explicit `0` means free. Stored amounts are always USD. The 1K/1M token display unit does not scale per-call prices. Mixed billing summaries and details label each unit separately.
+Go и браузер используют общие примеры из `pkg/billingexpr/testdata/frontend_simulation.json`. Для аудио поле `conversion` связывает вход с серверным преобразованием, `displayTiers` проверяет ветви и цены. При изменении шаблона обновляйте контракт. Эквивалентные варианты скобок, порядка аргументов `max`, множителей цены и операндов аудиоусловия ИЛИ должны отображаться одинаково.
 
-Logs prefer the backend's recorded `billing_unit` and `fixed_price`. Highlighting branches with the same name also checks the unit and fixed price. Empty condition groups, illegal numbers, invalid newly entered time zones, and drafts that fail compilation show errors, block saving and mode switching, and preserve the last valid configuration. Existing time zone identifiers retain backend fallback semantics; new entries must be valid IANA identifiers.
-
-The condition tree uses existing inputs, selectors, and menus. Light blue (match all), purple (match any), and amber (negation) backgrounds, group numbers, and connectors identify group membership. Ordinary conditions stay on a compact single line. Adjacent start/end comparisons within a group may share a range control; this affects only the form and does not create or rewrite AST groups without an edit. Secondary actions go in menus; both branch outcomes identify the destination tier directly.
-
-Expressions outside these editable patterns, including `min`, `max`, nonlinear prices, repeated variables, and request parameter conditions, retain their source. Computability or displayability does not imply editability. Condition editing and price summaries retain their respective condition recognition limits, and both support fixed-price leaves.
-
-## Regression checks
-
-- Go and the browser read the same contract fixtures from `pkg/billingexpr/testdata/frontend_simulation.json`.
-- Audio conversion fixtures bind backend-generated input via `conversion` and check both branches and displayed prices via `displayTiers`. Update the contract when the conversion template changes. Equivalent AST variations within supported limits (parentheses, `max` argument order, price multiplication order, audio OR order) must display identically.
-- Fix absolute times in tests. Cover peak boundaries, weekends, midnight across a month boundary, and daylight saving time.
-- Preserve existing business expectations in pricing, group, task, log, editor, and sync tests.
-- Component tests cover explicitly enabling the request panel, JSON and time errors, multiplier results, units, unchanged configuration, and time-based card refresh.
-- Do not use full DOM snapshots, network services, or the browser's actual current time to calculate expected results.
+Фиксируйте абсолютное время в тестах. Покрывайте границы пика, выходные, полночь на границе месяцев и переходы летнего времени. Проверяйте существующие ожидания для тарифов, групп, задач, журнала, редактора и синхронизации. Компонентные тесты охватывают включение симулятора, ошибки JSON и времени, множители, единицы, сохранение конфигурации и обновление карточек по времени. Ожидания не должны зависеть от сетевых сервисов, реальных часов или полного снимка DOM.

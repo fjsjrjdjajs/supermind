@@ -1,25 +1,15 @@
-# Data Table Components
+# Компоненты таблиц
 
-This package keeps a stable public API through `index.ts`; feature code should
-continue importing from `@/components/data-table`.
+Публичный интерфейс экспортируется из `index.ts`. В коде разделов импортируйте компоненты из `@/components/data-table`.
 
-- `core/`: TanStack table rendering primitives, headers, rows, pagination,
-  loading, empty states, and pinned-column behavior.
-- `layout/`: responsive page-level composition that combines toolbar, desktop
-  table, mobile list, bulk actions, and pagination placement.
-- `toolbar/`: filter/search/view-option controls and selection action toolbar.
-- `static/`: lightweight table rendering for local/static arrays that do not
-  need TanStack state.
-- `hooks/`: table state and filter hooks.
+| Каталог    | Назначение                                                                                                                    |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `core/`    | Отрисовка TanStack Table, заголовки, строки, страницы, загрузка, пустое состояние и закреплённые столбцы                      |
+| `layout/`  | Адаптивная компоновка панели инструментов, настольной таблицы, мобильного списка, групповых действий и навигации по страницам |
+| `toolbar/` | Фильтры, поиск, настройка вида и действия с выделенными строками                                                              |
+| `static/`  | Таблицы локальных массивов без состояния TanStack                                                                             |
+| `hooks/`   | Хуки состояния таблицы и фильтров                                                                                             |
 
-Keep feature-specific columns, actions, and dialogs inside their feature
-folders. Shared table code belongs here only when it is reusable across more
-than one feature.
+Столбцы, действия и диалоги отдельного раздела храните внутри этого раздела. Сюда выносите компоненты, общие для нескольких разделов.
 
-`DataTablePage` keeps a single table header. In a narrow pane, set
-`meta.detailsBelow` (CSS pixels) on secondary, unsortable columns to move their
-values into expandable rows. Give the column a string header or a `meta.label`.
-The column picker marks these fields and still controls whether they appear.
-Changing the pane width never changes the saved visibility settings.
-User-resizable tables keep their widths and scroll inside the table frame.
-Phones keep the feature's mobile layout.
+У `DataTablePage` один заголовок таблицы. Чтобы в узкой панели переносить значения второстепенного несортируемого столбца в раскрываемую строку, задайте порог `meta.detailsBelow` в CSS-пикселях. Укажите строковый заголовок или `meta.label`. Меню столбцов помечает эти поля и управляет их видимостью. При изменении ширины панели сохранённый выбор сохраняется. Таблицы с ручным изменением ширины столбцов прокручиваются внутри своей области. На телефонах используется мобильная компоновка раздела.

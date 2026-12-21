@@ -1,66 +1,42 @@
-# Translation Glossary
+# Термины интерфейса SuperMind
 
-Use these English terms and definitions as a reference when translating the project. See also the [Russian](translation-glossary.ru.md) glossary for language-specific guidance.
+Это памятка о значении терминов. [Русский словарь](translation-glossary.ru.md) помогает подобрать формулировку для конкретного экрана. В исходниках интерфейса ключом перевода служит английская фраза. Она должна оставаться одинаковой в `web/src/i18n/locales/en.json` и `ru.json`.
 
-## Core Concepts
+## Доступ к сервису
 
-| Term | Description |
+- **Канал** описывает подключение к API. Поставщик модели, формат протокола и название канала могут различаться.
+- **Группа** определяет доступные модели и коэффициенты цены. Ключ может наследовать группу учётной записи.
+- **Приоритет** задаёт порядок выбора каналов. **Вес** участвует в распределении запросов между подходящими каналами с одинаковым приоритетом.
+- **Прокси** задаёт промежуточный сервер для соединения. **Перенаправление модели** заменяет имя модели при отправке запроса.
+- Суперадминистратор имеет высшие права. Доступ администратора зависит от назначенных разрешений. Обычный пользователь работает со своей учётной записью.
+
+## Модели и расчёты
+
+| Понятие | Значение |
 | --- | --- |
-| Ratio | Multiplier used to calculate a price. |
-| Token | An API credential or a unit of text processed by a model; see the context notes below. |
-| Channel | A connection through which the gateway accesses an API provider. |
-| Group | A classification of users or API tokens that affects pricing ratios. |
-| Balance | Money on a client's account, spent on requests and subscriptions. |
-| Spend | What requests have cost; "spent" where a verb reads better. |
-| Key limit | How much an API key may spend; a key with no limit is bounded only by the balance or a subscription. |
-| Plan allowance | The amount a subscription includes for each reset period, or for its whole term when the plan does not reset. |
-| Quota | The internal billing unit. Do not show the word to a client, who reads balance, spend, key limit or plan allowance instead. Admin screens use the same words and name the unit only as "quota units" on a field entered in it, or for events about the unit itself. |
+| Ввод | Данные, которые получает модель |
+| Вывод | Данные, которые модель возвращает |
+| Коэффициент модели | Множитель для расчёта стоимости модели |
+| Коэффициент вывода | Дополнительный множитель для выходных данных |
+| Оплата по объёму | Стоимость зависит от фактического использования |
+| Цена за запрос | Фиксированная стоимость одного вызова |
+| Баланс | Доступные средства пользователя |
+| Расход | Сумма, потраченная на запросы |
+| Лимит ключа | Максимальный расход через API-ключ. Для ключа без собственного лимита остаются ограничения баланса или подписки |
+| Лимит тарифа | Сумма на период до сброса или на весь срок подписки, если сброса нет |
+| Пополнение | Зачисление средств на баланс |
+| Код активации | Код для пополнения баланса |
 
-## Models and Billing
+Квота — внутренняя единица расчёта. В клиентской части показывайте баланс, расход и лимиты. В административной части указывайте «в единицах квоты» для полей, принимающих такие единицы, и упоминайте квоту в событиях о самих единицах. Для кода активации используйте «Сумма». Это проверяет `web/src/i18n/__tests__/admin-money-words.test.ts`.
 
-| Term | Description |
-| --- | --- |
-| Prompt / Input | Content sent to a model. |
-| Completion / Output | Content returned by a model. |
-| Model Ratio | Billing multiplier for a particular model. |
-| Completion Ratio | Additional billing multiplier for output. |
-| Price per call | A fixed price for one invocation. |
-| Pay-as-you-go | Billing based on the quantity used. |
-| Per-call billing | Charging a fixed price for each invocation. |
+## Подсказки в пустых полях
 
-## User Management
+Правила для обоих языков проверяет `web/src/i18n/__tests__/placeholder-text.test.ts`.
 
-| Term | Description |
-| --- | --- |
-| Root User | Administrator with the highest privileges. |
-| Admin User | System administrator. |
-| Normal User | User with standard privileges. |
-| Top Up | Add money to an account's balance. |
-| Redemption Code | Code that adds money to the balance when redeemed. |
+- Завершайте подсказку без многоточия. Исключение — шаблон значения, например `org-...`. Надпись «Загрузка…» обозначает состояние и может содержать многоточие.
+- Если список меняется по мере ввода, используйте «Поиск моделей», «Поиск по имени» или «Поиск по API-ключу». В начале поля ставьте значок лупы через `InputGroup` и `MagnifyingGlassIcon`. Поле `CommandInput` уже выводит лупу.
+- В форме с отдельной кнопкой применения и в раскрывающемся списке указывайте ожидаемое значение, например «Название модели» или «Группа». Лупа в этих полях не нужна.
 
-## Channel Management
+## Безопасность
 
-| Term | Description |
-| --- | --- |
-| Key | API access key. |
-| Priority | Determines which channels are considered first. |
-| Weight | Controls load balancing between channels. |
-| Proxy | Address of the proxy server. |
-| Model Mapping | Replacement of a model name in a request body. |
-
-## Placeholders
-
-The text inside an empty field follows one rule in both languages, checked by `web/src/i18n/__tests__/placeholder-text.test.ts`:
-
-- A placeholder never ends with an ellipsis ("..." or "…"). The only exception is a value pattern, where "..." stands for the characters the user types (`org-...`). Progress text such as "Loading..." is not a placeholder and keeps its ellipsis.
-- A field that searches a list as the user types reads "Search …": "Search models", "Search by name", "Search by API key" («Поиск моделей», «Поиск по имени», «Поиск по API-ключу»). Do not use "Filter" for it. Such a field shows the magnifying glass at its start (`InputGroup` with `MagnifyingGlassIcon`, as the data table toolbar does); a command menu input (`CommandInput`) draws it itself.
-- A criteria field of a filter form that is applied with a button, such as the usage log filters, and a select or combobox name the value they take ("Model Name", "Group") and show no magnifying glass.
-
-## Security and Token Terminology
-
-- **Two-Factor Authentication (2FA)** adds a second authentication factor to protect an account.
-- **API token** means a credential used to call the API.
-- **Text token** means a unit of text processed by a model.
-- **Access token** means a credential used to access the system.
-
-If you find inconsistent terminology or have a better translation, open an issue or pull request.
+Слово `token` зависит от контекста. Модель обрабатывает **токены** текста. Для вызова модели клиент использует **API-ключ**. В панели **токен доступа** подтверждает права на запрос. Персональный токен доступа имеет собственные разрешения и срок действия. Двухфакторная аутентификация (2FA) требует второго фактора для подтверждения личности.
