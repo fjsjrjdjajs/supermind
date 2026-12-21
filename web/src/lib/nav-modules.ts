@@ -18,11 +18,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import type { QueryClient } from '@tanstack/react-query'
 
 import { parseSidebarModulesAdmin } from '@/lib/sidebar-modules'
-import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
+import { statusQueryOptions } from '@/lib/status-query'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
 
-export type HeaderNavModule = 'rankings' | 'pricing'
+export type HeaderNavModule = 'rankings' | 'pricing' | 'playground'
+
+export async function fetchSidebarModules(queryClient: QueryClient) {
+  const status = await queryClient.fetchQuery(statusQueryOptions)
+  return parseSidebarModulesAdmin(status?.SidebarModulesAdmin)
+}
 
 /**
  * Resolve module access for a router `beforeLoad` guard.
@@ -42,30 +47,10 @@ export async function getModuleAccessForGuard(
   module: HeaderNavModule
 ): Promise<ModuleAccess> {
   try {
-    const status = await queryClient.fetchQuery(statusQueryOptions)
-    const section = parseSidebarModulesAdmin(
-      status?.SidebarModulesAdmin
-    ).console
+    const config = await fetchSidebarModules(queryClient)
+    const section = module === 'playground' ? config.chat : config.console
     return { enabled: section.enabled && section[module], requireAuth: true }
   } catch {
     return { enabled: false, requireAuth: true }
   }
-}
-
-/**
- * Whether an admin sidebar entry is enabled by `SidebarModulesAdmin`.
- *
- * Fails open: an absent, blank, or unparsable configuration keeps every module
- * visible, so a status read that has not landed yet cannot blank the sidebar.
- */
-export function isSidebarModuleEnabled(
-  section: string,
-  module: string
-): boolean {
-  const config = parseSidebarModulesAdmin(
-    readCachedStatus()?.SidebarModulesAdmin
-  )
-  return (
-    config[section]?.enabled !== false && config[section]?.[module] !== false
-  )
 }

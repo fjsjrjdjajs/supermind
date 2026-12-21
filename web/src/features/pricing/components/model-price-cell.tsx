@@ -19,6 +19,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getCurrencyLabel } from '@/lib/currency'
+import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
@@ -168,14 +169,22 @@ export function ModelPriceCell(props: {
     caption += ` · ${t('{{count}} tiers', { count: dynamic.tierCount })}`
   }
   return (
-    <span className='block w-full max-w-full min-w-0 space-y-1.5 in-data-[slot=table-cell]:mx-auto in-data-[slot=table-cell]:w-fit'>
+    <span className='block w-full max-w-full min-w-0 space-y-1.5 in-data-[slot=table-cell]:space-y-0.5'>
       <span
-        className={metrics.length > 1 ? 'grid grid-cols-2 gap-x-4' : 'grid'}
+        className={cn(
+          'grid max-w-full in-data-[slot=table-cell]:mx-auto',
+          metrics.length > 1 &&
+            'grid-cols-[repeat(auto-fit,minmax(min(7rem,100%),1fr))] gap-x-4',
+          metrics.length === 2 &&
+            'in-data-[slot=table-cell]:w-48 in-data-column-id:grid-cols-2',
+          metrics.length === 3 &&
+            'in-data-[slot=table-cell]:w-72 in-data-column-id:grid-cols-3'
+        )}
       >
         {metrics.map((metric) => (
           <span
             key={metric.label}
-            className='flex min-w-0 flex-col items-start gap-y-0.5 sm:flex-row sm:flex-wrap sm:items-baseline sm:gap-x-1.5'
+            className='flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 tabular-nums in-data-[slot=table-cell]:grid in-data-[slot=table-cell]:content-start in-data-[slot=table-cell]:gap-y-0 in-data-[slot=table-cell]:text-center'
           >
             <span
               className='text-muted-foreground min-w-0 truncate text-xs font-normal'
@@ -184,7 +193,7 @@ export function ModelPriceCell(props: {
               {metric.label}
             </span>
             <span
-              className='min-w-0 font-mono text-sm break-words whitespace-normal tabular-nums'
+              className='max-w-full min-w-0 font-mono text-sm wrap-anywhere whitespace-normal'
               title={metric.value}
             >
               {metric.value}
@@ -193,7 +202,7 @@ export function ModelPriceCell(props: {
         ))}
       </span>
       <span
-        className='text-muted-foreground block text-xs font-normal break-words whitespace-normal sm:truncate'
+        className='text-muted-foreground block text-xs font-normal break-words whitespace-normal in-data-[slot=table-cell]:mx-auto in-data-[slot=table-cell]:max-w-72 in-data-[slot=table-cell]:text-center in-data-[slot=table-cell]:text-balance sm:not-in-data-[slot=table-cell]:truncate'
         title={caption}
       >
         {caption}

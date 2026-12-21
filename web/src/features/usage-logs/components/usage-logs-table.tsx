@@ -253,14 +253,17 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const isCommon = logCategory === 'common'
-  const emptyDescription =
-    logCategory === 'task'
-      ? t(
-          'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
-        )
-      : t(
-          'No usage logs available. Logs will appear here once API calls are made.'
-        )
+  const emptyDescription = {
+    common: t(
+      'No usage logs available. Logs will appear here once API calls are made.'
+    ),
+    drawing: t(
+      'Only Midjourney image tasks submitted through MjProxy appear here.'
+    ),
+    task: t(
+      'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
+    ),
+  }[logCategory]
 
   return (
     <DataTablePage

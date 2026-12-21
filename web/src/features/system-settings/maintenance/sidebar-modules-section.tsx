@@ -49,11 +49,6 @@ type SidebarModulesSectionProps = {
 
 type SidebarFormValues = SidebarModulesAdminConfig
 
-const toTitleCase = (value: string) =>
-  value
-    .replaceAll(/[_-]+/g, ' ')
-    .replaceAll(/\b\w/g, (char) => char.toUpperCase())
-
 export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
@@ -61,12 +56,14 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
   const sectionMeta: Record<string, { title: string; description: string }> = {
     chat: {
       title: t('Chat'),
-      description: t('Playground experiments and live conversations.'),
+      description: t('Experiment with prompts and models in real time.'),
     },
     // The console section holds the entries of two sidebar groups.
     console: {
       title: t('General and Activity'),
-      description: t('Dashboards, tokens, and usage analytics.'),
+      description: t(
+        'Model catalog, API keys, analytics and logs. Task and drawing logs share one menu entry.'
+      ),
     },
     personal: {
       title: t('Personal'),
@@ -82,16 +79,11 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
     string,
     Record<string, { title: string; description: string }>
   > = {
-    chat: {
-      playground: {
-        title: t('Chat'),
-        description: t('Experiment with prompts and models in real time.'),
-      },
-    },
+    chat: {},
     console: {
       pricing: {
         title: t('Models'),
-        description: t('Public model catalog and pricing page.'),
+        description: t('Model catalog and prices for signed-in users.'),
       },
       rankings: {
         title: t('Rankings'),
@@ -115,12 +107,12 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
         description: t('Login, security and access records'),
       },
       midjourney: {
-        title: t('Drawing logs'),
-        description: t('History of MjProxy-style image tasks.'),
+        title: t('Drawing Logs'),
+        description: t('Midjourney image tasks submitted through MjProxy.'),
       },
       task: {
         title: t('Task Logs'),
-        description: t('Background job tracker for queued work.'),
+        description: t('Asynchronous video, music and plugin tasks.'),
       },
     },
     personal: {
@@ -154,13 +146,25 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
         title: t('Users'),
         description: t('Administer user accounts and roles.'),
       },
-      setting: {
-        title: t('System Settings'),
-        description: t('Advanced platform configuration.'),
-      },
       subscription: {
         title: t('Subscriptions'),
         description: t('Manage subscription plans and pricing.'),
+      },
+      system_info: {
+        title: t('System Info'),
+        description: t('Server status and resource usage.'),
+      },
+      task_plugins: {
+        title: t('Plugins'),
+        description: t('Manage plugins and their versions.'),
+      },
+      request_processing: {
+        title: t('Request processing'),
+        description: t('Configure and test request processing rules.'),
+      },
+      setting: {
+        title: t('System Settings'),
+        description: t('Advanced platform configuration.'),
       },
     },
   }
@@ -188,10 +192,14 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
   }
 
   const resetToDefault = () => {
-    form.reset(SIDEBAR_MODULES_DEFAULT, { keepDefaultValues: true })
+    const reset = { ...config }
+    for (const [section, defaults] of Object.entries(SIDEBAR_MODULES_DEFAULT)) {
+      reset[section] = { ...config[section], ...defaults }
+    }
+    form.reset(reset, { keepDefaultValues: true })
   }
 
-  const sections = Object.entries(config)
+  const playground = form.watch('chat.playground')
 
   return (
     <SettingsSection title={t('Sidebar modules')}>
@@ -204,14 +212,10 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
             resetLabel='Reset to default'
             saveLabel='Save sidebar modules'
           />
-          {sections.map(([sectionKey, sectionConfig]) => {
-            const sectionInfo = sectionMeta[sectionKey] ?? {
-              title: toTitleCase(sectionKey),
-              description: t('Custom sidebar section'),
-            }
-            const modules = Object.entries(sectionConfig).filter(
-              ([moduleKey]) => moduleKey !== 'enabled'
-            )
+          {Object.entries(sectionMeta).map(([sectionKey, sectionInfo]) => {
+            const modules = Object.entries(moduleMeta[sectionKey])
+            const isChat = sectionKey === 'chat'
+            const enabled = form.watch(`${sectionKey}.enabled`)
 
             return (
               <SettingsControlGroup key={sectionKey}>
@@ -228,21 +232,26 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
                       </SettingsSwitchContent>
                       <FormControl>
                         <Switch
-                          checked={Boolean(field.value)}
-                          onCheckedChange={field.onChange}
+                          checked={
+                            Boolean(field.value) && (!isChat || playground)
+                          }
+                          onCheckedChange={(checked) => {
+                            if (isChat) {
+                              form.setValue('chat.playground', checked, {
+                                shouldDirty: true,
+                              })
+                            }
+                            field.onChange(checked)
+                          }}
                         />
                       </FormControl>
                     </SettingsSwitchItem>
                   )}
                 />
 
-                <SettingsControlChildren className='grid gap-3 md:grid-cols-2'>
-                  {modules.map(([moduleKey]) => {
-                    const moduleInfo = moduleMeta[sectionKey]?.[moduleKey] ?? {
-                      title: toTitleCase(moduleKey),
-                      description: t('Custom module'),
-                    }
-                    return (
+                {modules.length > 0 && (
+                  <SettingsControlChildren className='grid gap-3 md:grid-cols-2'>
+                    {modules.map(([moduleKey, moduleInfo]) => (
                       <FormField
                         key={`${sectionKey}.${moduleKey}`}
                         control={form.control}
@@ -259,15 +268,15 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
                               <Switch
                                 checked={Boolean(field.value)}
                                 onCheckedChange={field.onChange}
-                                disabled={!form.watch(`${sectionKey}.enabled`)}
+                                disabled={!enabled}
                               />
                             </FormControl>
                           </SettingsSwitchItem>
                         )}
                       />
-                    )
-                  })}
-                </SettingsControlChildren>
+                    ))}
+                  </SettingsControlChildren>
+                )}
               </SettingsControlGroup>
             )
           })}

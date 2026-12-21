@@ -48,7 +48,11 @@ const DASHBOARD_SECTIONS = [
 
 export type DashboardSectionId = (typeof DASHBOARD_SECTIONS)[number]['id']
 
-const ADMIN_ONLY_SECTIONS = new Set<string>(['users'])
+export function canViewDashboardSection(section: string, isAdmin: boolean) {
+  const definition = DASHBOARD_SECTIONS.find((item) => item.id === section)
+  if (!definition) return false
+  return isAdmin || !('adminOnly' in definition && definition.adminOnly)
+}
 
 const dashboardRegistry = createSectionRegistry<
   DashboardSectionId,
@@ -70,7 +74,7 @@ export function getDashboardSectionNavItems(
 ) {
   const all = dashboardRegistry.getSectionNavItems(t)
   if (options?.isAdmin) return all
-  return all.filter(
-    (_, idx) => !ADMIN_ONLY_SECTIONS.has(DASHBOARD_SECTIONS[idx].id)
+  return all.filter((_, idx) =>
+    canViewDashboardSection(DASHBOARD_SECTIONS[idx].id, false)
   )
 }

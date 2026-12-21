@@ -19,7 +19,10 @@ import { useMemo } from 'react'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
-import { parseSidebarModulesAdmin } from '@/lib/sidebar-modules'
+import {
+  getTaskLogNavigation,
+  parseSidebarModulesAdmin,
+} from '@/lib/sidebar-modules'
 
 const URL_TO_CONFIG_MAP: Record<string, [string, string?]> = {
   '/pricing': ['console', 'pricing'],
@@ -28,6 +31,7 @@ const URL_TO_CONFIG_MAP: Record<string, [string, string?]> = {
   '/dashboard': ['console', 'detail'],
   '/dashboard/overview': ['console', 'detail'],
   '/dashboard/models': ['console', 'detail'],
+  '/dashboard/flow': ['console', 'detail'],
   '/dashboard/users': ['console', 'detail'],
   '/keys': ['console', 'token'],
   '/usage-logs': ['console', 'log'],
@@ -44,25 +48,33 @@ const URL_TO_CONFIG_MAP: Record<string, [string, string?]> = {
   '/users': ['admin', 'user'],
   '/redemption-codes': ['admin', 'redemption'],
   '/subscriptions': ['admin', 'subscription'],
-  '/system-info': ['admin'],
-  '/task-plugins': ['admin'],
-  '/request-processing': ['admin'],
+  '/system-info': ['admin', 'system_info'],
+  '/task-plugins': ['admin', 'task_plugins'],
+  '/request-processing': ['admin', 'request_processing'],
   '/system-settings': ['admin', 'setting'],
   '/system-settings/site': ['admin', 'setting'],
 }
 
-export function useSidebarModuleVisibility() {
+function useSidebarModules() {
   const { status } = useStatus()
   const raw = status?.SidebarModulesAdmin
+  return useMemo(() => parseSidebarModulesAdmin(raw), [raw])
+}
+
+export function useTaskLogNavigation() {
+  return getTaskLogNavigation(useSidebarModules())
+}
+
+export function useSidebarModuleVisibility() {
+  const config = useSidebarModules()
   return useMemo(() => {
-    const config = parseSidebarModulesAdmin(raw)
     return (url: string | undefined): boolean => {
       const mapping = url && URL_TO_CONFIG_MAP[url]
       if (!mapping) return true
       const [section, module] = mapping
       return config[section].enabled && (!module || config[section][module])
     }
-  }, [raw])
+  }, [config])
 }
 
 export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
@@ -74,12 +86,10 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
           ...group,
           items: group.items.flatMap<NavItem>((item) => {
             if (item.items) {
-              const items = item.items.filter((link) =>
-                (link.configUrls ?? [link.url]).some(isVisible)
-              )
+              const items = item.items.filter((link) => isVisible(link.url))
               return items.length ? [{ ...item, items }] : []
             }
-            return (item.configUrls ?? [item.url]).some(isVisible) ? [item] : []
+            return isVisible(item.url) ? [item] : []
           }),
         }))
         .filter((group) => group.items.length > 0),

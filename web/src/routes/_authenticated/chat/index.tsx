@@ -19,12 +19,16 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { Main } from '@/components/layout'
 import { Playground } from '@/features/playground'
-import { isSidebarModuleEnabled } from '@/lib/nav-modules'
+import { getModuleAccessForGuard } from '@/lib/nav-modules'
 
 export const Route = createFileRoute('/_authenticated/chat/')({
-  beforeLoad: () => {
-    if (!isSidebarModuleEnabled('chat', 'playground')) {
-      throw redirect({ to: '/dashboard' })
+  beforeLoad: async ({ context }) => {
+    const access = await getModuleAccessForGuard(
+      context.queryClient,
+      'playground'
+    )
+    if (!access.enabled) {
+      throw redirect({ to: '/dashboard', replace: true })
     }
   },
   component: PlaygroundPage,
