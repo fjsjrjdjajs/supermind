@@ -23,7 +23,7 @@ import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { Combobox } from '@/components/ui/combobox'
+import { ComboboxInput } from '@/components/ui/combobox-input'
 import {
   Select,
   SelectContent,
@@ -348,9 +348,10 @@ export function CommonLogsFilterBar<TData>(
   )
   const groupFilter = (
     <LogsFilterField className={sensitiveInputClass}>
-      <Combobox
+      <ComboboxInput
         options={groupOptions}
         allowCustomValue
+        clearOnReselect
         aria-label={t('Group')}
         emptyText={t('No group found.')}
         placeholder={t('Group')}
@@ -360,7 +361,7 @@ export function CommonLogsFilterBar<TData>(
         customValueLabel={
           filters.group ? getGroupLabel(filters.group, t) : undefined
         }
-        onValueChange={(value) => handleChange('group', value ?? '')}
+        onValueChange={(value) => handleChange('group', value)}
         onKeyDown={handleKeyDown}
       />
     </LogsFilterField>

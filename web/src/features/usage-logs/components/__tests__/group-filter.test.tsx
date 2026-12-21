@@ -151,6 +151,42 @@ it('loads personal groups and filters choices without submitting until Search', 
   expect(api.get).not.toHaveBeenCalledWith('/api/group/')
 })
 
+it.each(['pointer', 'keyboard'])(
+  'clears the only selected group with the %s and applies on Search',
+  async (inputMethod) => {
+    const router = await renderFilter('/usage-logs/common?group=default', {
+      default: { desc: '', ratio: 1 },
+    })
+    const input = screen.getByRole('combobox', { name: 'Group' })
+    await userEvent.click(input)
+    const option = await screen.findByRole('option', { name: 'Main group' })
+    expect(option).toHaveAttribute('aria-selected', 'true')
+    if (inputMethod === 'pointer') {
+      await userEvent.click(option)
+    } else {
+      await userEvent.keyboard('{ArrowDown}{Enter}')
+    }
+    expect(input).toHaveValue('')
+    expect(router.state.location.search).toMatchObject({ group: 'default' })
+    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(router.state.location.search).not.toHaveProperty('group')
+    )
+  }
+)
+
+it('confirms an exact typed group when its matching option is clicked', async () => {
+  const router = await renderFilter()
+  const input = screen.getByRole('combobox', { name: 'Group' })
+  await userEvent.type(input, 'premium')
+  await userEvent.click(await screen.findByRole('option', { name: 'premium' }))
+  expect(input).toHaveValue('premium')
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ group: 'premium' })
+  )
+})
+
 it('loads all groups in the administrator view', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
   await renderFilter()
@@ -333,8 +369,17 @@ it('lets mobile users select a long group name inside the filter drawer and subm
   await userEvent.click(input)
   const option = await within(dialog).findByRole('option', { name: longGroup })
   expect(option).toBeVisible()
+  expect(option.closest('[data-side]')?.closest('[role="dialog"]')).toBe(dialog)
+  expect(input).toHaveAttribute(
+    'aria-controls',
+    within(dialog).getByRole('listbox').id
+  )
+  await userEvent.keyboard('{ArrowDown}')
+  expect(input).toHaveFocus()
   await userEvent.click(option)
   expect(input).toHaveValue(longGroup)
+  expect(input).toHaveFocus()
+  expect(within(dialog).queryByRole('listbox')).toBeNull()
   expect(dialog).toBeVisible()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Search' }))
   await waitFor(() =>

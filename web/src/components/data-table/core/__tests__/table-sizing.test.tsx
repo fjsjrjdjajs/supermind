@@ -22,7 +22,8 @@ import {
 } from '@tanstack/react-table'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { compile } from 'tailwindcss'
+import { assert, expect, it, vi } from 'vitest'
 
 import {
   DataTablePage,
@@ -66,6 +67,7 @@ function Fixture(props: {
   empty?: boolean
   disabled?: boolean
   hideNote?: boolean
+  splitHeader?: boolean
   withPicker?: boolean
 }) {
   const table = useReactTable({
@@ -88,6 +90,7 @@ function Fixture(props: {
   return (
     <DataTableView
       table={table}
+      splitHeader={props.splitHeader}
       applyHeaderSize
       tableBodyRowClassName={props.disabled ? DISABLED_ROW_DESKTOP : undefined}
     />
@@ -128,6 +131,28 @@ it('keeps the pinned action on the disabled row background through hover', () =>
   expect(action.closest('tr')).toHaveClass(
     '[--table-row:var(--table-disabled)]',
     '[--table-row-hover:var(--table-disabled-hover)]'
+  )
+})
+
+it('layers the sticky header above horizontally pinned body cells', async () => {
+  const { container } = render(<Fixture splitHeader />)
+  const head = screen.getByRole('columnheader', { name: 'Actions' })
+  const cell = screen.getByRole('cell', { name: 'edit' })
+  const header = head.closest('thead')
+  assert.isNotNull(header)
+  const utilities = await compile('@tailwind utilities;')
+  const style = document.createElement('style')
+  style.textContent = utilities.build([
+    ...header.classList,
+    ...head.classList,
+    ...cell.classList,
+  ])
+  container.prepend(style)
+  expect(getComputedStyle(head).position).toBe('sticky')
+  expect(getComputedStyle(cell).position).toBe('sticky')
+  expect(getComputedStyle(header).position).toBe('sticky')
+  expect(Number(getComputedStyle(header).zIndex)).toBeGreaterThan(
+    Number(getComputedStyle(cell).zIndex)
   )
 })
 
