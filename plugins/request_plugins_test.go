@@ -975,22 +975,43 @@ func TestAutoReasoningDefaultRules(t *testing.T) {
 	}
 }
 
-func TestBuiltInRequestPluginSamples(t *testing.T) {
+func checkRequestFieldLabels(t *testing.T, field gjson.Result) {
+	t.Helper()
+	for _, key := range []string{"title", "description"} {
+		if label := field.Get(key); label.Exists() {
+			assert.NotEmpty(t, label.Get("ru").String(), label.Raw)
+		}
+	}
+	for _, title := range field.Get("enumTitles").Array() {
+		assert.NotEmpty(t, title.Get("ru").String(), title.Raw)
+	}
+	for _, child := range field.Get("properties").Map() {
+		checkRequestFieldLabels(t, child)
+	}
+	if items := field.Get("items"); items.Exists() {
+		checkRequestFieldLabels(t, items)
+	}
+}
+
+func TestBuiltInRequestPluginMetadataAndSamples(t *testing.T) {
 	for _, key := range []string{"auto-reasoning", "content-moderation", "image-compress", "param-override", "request-filter", "request-redact"} {
 		t.Run(key, func(t *testing.T) {
 			plugin, found := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, found)
+			assert.NotEmpty(t, plugin.Meta.NameI18n["ru"])
+			assert.Equal(t, plugin.Meta.Name, plugin.Meta.NameI18n["en"])
+			assert.NotEmpty(t, plugin.Meta.Description["ru"])
+			checkRequestFieldLabels(t, gjson.ParseBytes(plugin.Meta.ConfigSchemaJSON()))
 			samples := plugin.Meta.Samples
 			langs := map[string]int{}
 			for _, sample := range samples {
 				langs[sample.Lang]++
-				assert.NotEmpty(t, sample.Name["en"])
+				assert.NotEmpty(t, sample.Name[sample.Lang])
 				assert.Equal(t, "openai", sample.Format)
 			}
-			// One to three samples in English.
-			assert.Len(t, langs, 1)
-			assert.GreaterOrEqual(t, langs["en"], 1)
-			assert.LessOrEqual(t, langs["en"], 3)
+			for _, language := range []string{"en", "ru"} {
+				assert.Positive(t, langs[language])
+			}
 		})
 	}
 	sample := func(key, lang string) jsplugin.Sample {
@@ -1004,23 +1025,30 @@ func TestBuiltInRequestPluginSamples(t *testing.T) {
 		return jsplugin.Sample{}
 	}
 
-	// Both the request and the reply contain an email and a phone number.
-	redact := sample("request-redact", "en")
-	result := runRequestPlugin(t, "request-redact", "ingress", `{}`, jsplugin.TransformRequest{Body: redact.Body})
-	body, _ := applyEffects(t, string(redact.Body), result)
-	assert.Equal(t, 2, strings.Count(gjson.Get(body, "messages.0.content").Str, "[REDACTED]"))
-	reply := runReplyHook(t, "request-redact", `{"replies": true}`, false, true, redact.Reply)
-	assert.Len(t, reply.Masks, 2)
-	// The filter sample hits the rule its schema shows as an example.
-	filter := sample("request-filter", "en")
-	result = runRequestPlugin(t, "request-filter", "ingress", `{"rules": [{"pattern": "internal use only"}]}`, jsplugin.TransformRequest{Body: filter.Body})
-	assert.Equal(t, "reject", result.Action)
-	// The reasoning samples have a tool, so the default rules apply.
-	assert.True(t, gjson.GetBytes(sample("auto-reasoning", "en").Body, "tools.0").Exists())
-	assert.Equal(t, "[sample-image]", gjson.GetBytes(sample("image-compress", "en").Body, "messages.0.content.1").Str)
-	encoded, err := common.Marshal(sample("param-override", "en"))
-	require.NoError(t, err)
-	assert.False(t, gjson.GetBytes(encoded, "reply").Exists())
+	for _, lang := range []string{"en", "ru"} {
+		// Both the request and the reply contain an email and a phone number.
+		redact := sample("request-redact", lang)
+		result := runRequestPlugin(t, "request-redact", "ingress", `{}`, jsplugin.TransformRequest{Body: redact.Body})
+		body, _ := applyEffects(t, string(redact.Body), result)
+		assert.Equal(t, 2, strings.Count(gjson.Get(body, "messages.0.content").Str, "[REDACTED]"))
+		reply := runReplyHook(t, "request-redact", `{"replies": true}`, false, true, redact.Reply)
+		assert.Len(t, reply.Masks, 2)
+		// The filter sample hits the rule its schema shows as an example.
+		filter := sample("request-filter", lang)
+		result = runRequestPlugin(t, "request-filter", "ingress", `{"rules": [{"pattern": "internal use only"}]}`, jsplugin.TransformRequest{Body: filter.Body})
+		assert.Equal(t, "reject", result.Action)
+		if lang == "ru" {
+			result = runRequestPlugin(t, "request-filter", "ingress", `{"rules":[{"pattern":"только для внутреннего использования"}],"message":"Моё сообщение"}`, jsplugin.TransformRequest{Body: filter.Body})
+			assert.Equal(t, "reject", result.Action)
+			assert.Equal(t, "Моё сообщение", result.Message)
+		}
+		// The reasoning samples have a tool, so the default rules apply.
+		assert.True(t, gjson.GetBytes(sample("auto-reasoning", lang).Body, "tools.0").Exists())
+		assert.Equal(t, "[sample-image]", gjson.GetBytes(sample("image-compress", lang).Body, "messages.0.content.1").Str)
+		encoded, err := common.Marshal(sample("param-override", lang))
+		require.NoError(t, err)
+		assert.False(t, gjson.GetBytes(encoded, "reply").Exists())
+	}
 }
 
 func TestRequestPluginsReadTaskSubmissions(t *testing.T) {

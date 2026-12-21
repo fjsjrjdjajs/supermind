@@ -1,8 +1,11 @@
 export const meta = {
   apiVersion: 1,
   key: "request-filter",
-  name: "Request filter",
-  description: "Rejects requests whose text matches a keyword or regular expression",
+  name: { en: "Request filter", ru: "Фильтр запросов" },
+  description: {
+    en: "Rejects requests whose text matches a keyword or regular expression",
+    ru: "Отклоняет запросы, текст которых содержит ключевое слово или соответствует регулярному выражению",
+  },
   version: "1.0.0",
   author: { name: "SuperMind" },
   configSchema: {
@@ -10,42 +13,49 @@ export const meta = {
     properties: {
       rules: {
         type: "array",
-        title: "Rules",
-        description: "The request is rejected when any rule matches",
+        title: { en: "Rules", ru: "Правила" },
+        description: { en: "The request is rejected when any rule matches", ru: "Запрос отклоняется при совпадении с любым правилом" },
         default: [],
         maxItems: 500,
         items: {
           type: "object",
-          title: "Rule",
-          description: "Text that causes a rejection",
+          title: { en: "Rule", ru: "Правило" },
+          description: { en: "Text that causes a rejection", ru: "Текст, при обнаружении которого запрос отклоняется" },
           required: ["pattern"],
           properties: {
             pattern: {
               type: "string",
-              title: "Keyword or expression",
-              description: "Keyword or regular expression to match",
+              title: { en: "Keyword or expression", ru: "Шаблон" },
+              description: { en: "Keyword or regular expression to match", ru: "Ключевое слово или регулярное выражение для поиска" },
               minLength: 1,
               maxLength: 1024,
+              placeholder: { en: "internal use only", ru: "только для внутреннего использования" },
               examples: ["internal use only"],
             },
             type: {
               type: "string",
-              title: "Match type",
-              description: "How the pattern is matched",
+              title: { en: "Match type", ru: "Тип совпадения" },
+              description: { en: "How the pattern is matched", ru: "Способ поиска по шаблону" },
               enum: ["keyword", "regex"],
-              enumTitles: ["Keyword", "Regular expression"],
+              enumTitles: [
+                { en: "Keyword", ru: "Подстрока" },
+                { en: "Regular expression", ru: "Рег. выражение" },
+              ],
               default: "keyword",
             },
             caseSensitive: {
               type: "boolean",
-              title: "Case sensitive",
-              description: "Whether letter case must match",
+              title: { en: "Case sensitive", ru: "Учитывать регистр" },
+              description: { en: "Whether letter case must match", ru: "Регистр букв должен совпадать с шаблоном" },
               default: false,
             },
             id: {
               type: "string",
-              title: "Rule ID",
-              description: "Recorded in logs when the rule matches; leave empty to number rules in order",
+              title: { en: "Rule ID", ru: "ID правила" },
+              description: {
+                en: "Recorded in logs when the rule matches; leave empty to number rules in order",
+                ru: "Записывается в журнал при совпадении. Оставьте поле пустым, чтобы использовать порядковый номер правила",
+              },
               maxLength: 64,
               examples: ["internal-docs"],
             },
@@ -55,28 +65,35 @@ export const meta = {
       keywords: {
         type: "string",
         format: "keywords",
-        title: "Keyword list",
-        description: "One per line; the request is rejected when any of them appears",
+        title: { en: "Keyword list", ru: "Список ключевых слов" },
+        description: {
+          en: "One per line; the request is rejected when any of them appears",
+          ru: "По одному слову на строку. Запрос отклоняется, если встречается любое из них",
+        },
         default: "",
         maxLength: 1048576,
       },
       keywordsCaseSensitive: {
         type: "boolean",
-        title: "Keywords are case sensitive",
+        title: { en: "Keywords are case sensitive", ru: "Учитывать регистр ключевых слов" },
         default: false,
       },
       message: {
         type: "string",
-        title: "Rejection message",
-        description: "Shown to the client; leave empty for the default message",
+        title: { en: "Rejection message", ru: "Сообщение об отклонении" },
+        description: {
+          en: "Shown to the client; leave empty for the default message",
+          ru: "Показывается клиенту. Оставьте поле пустым, чтобы использовать стандартное сообщение",
+        },
         default: "",
         maxLength: 256,
+        placeholder: { en: "This request contains content that is not allowed", ru: "Запрос содержит недопустимый контент" },
         examples: ["This request contains content that is not allowed"],
       },
       replies: {
         type: "boolean",
-        title: "Check replies",
-        description: "Also stop model replies that match a rule",
+        title: { en: "Check replies", ru: "Проверять ответы" },
+        description: { en: "Also stop model replies that match a rule", ru: "Останавливать и ответы модели при совпадении с правилом" },
         default: false,
       },
     },
@@ -91,6 +108,22 @@ export const meta = {
         messages: [{ role: "user", content: "Summarize this memo. It is marked internal use only: Q3 revenue grew 12 percent." }],
       },
       reply: "This memo is for internal use only. It reports that Q3 revenue grew 12 percent.",
+    },
+    {
+      name: { en: "Internal memo", ru: "Служебная записка" },
+      lang: "ru",
+      format: "openai",
+      body: {
+        model: "gpt-4o-mini",
+        messages: [
+          {
+            role: "user",
+            content:
+              "Перескажи записку с пометкой «только для внутреннего использования» (internal use only): выручка за третий квартал выросла на 12 процентов.",
+          },
+        ],
+      },
+      reply: "На записке стоит пометка «только для внутреннего использования» (internal use only). Выручка за третий квартал выросла на 12 процентов.",
     },
   ],
 };

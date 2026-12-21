@@ -1327,7 +1327,7 @@ func TestConfigSchemaContract(t *testing.T) {
     pattern: {type: "string", title: {en: "Pattern", "en-GB": "Rule"}, format: "regex", minLength: 1},
     mode: {type: "string", title: "Mode", enum: ["keyword", "regex"], enumTitles: ["Keyword", {en: "Regex", "EN-gb": "Regular expression"}], default: "keyword"},
   }, required: ["pattern"]}},
-  message: {type: "string", title: "Message", format: "textarea", examples: ["Blocked"]},
+  message: {type: "string", title: "Message", format: "textarea", placeholder: {en: "Blocked", ru: "Запрос отклонён"}, examples: ["Blocked"]},
   extra: {type: "object", title: "Extra", format: "json"},
 }}`)
 	require.NoError(t, err)
@@ -1336,7 +1336,7 @@ func TestConfigSchemaContract(t *testing.T) {
 		`"pattern":{"type":"string","title":{"en":"Pattern","en-GB":"Rule"},"minLength":1,"format":"regex"},`+
 		`"mode":{"type":"string","title":{"en":"Mode"},"default":"keyword","enum":["keyword","regex"],"enumTitles":[{"en":"Keyword"},{"en":"Regex","en-GB":"Regular expression"}]}},`+
 		`"required":["pattern"]}},`+
-		`"message":{"type":"string","title":{"en":"Message"},"examples":["Blocked"],"format":"textarea"},`+
+		`"message":{"type":"string","title":{"en":"Message"},"placeholder":{"en":"Blocked","ru":"Запрос отклонён"},"examples":["Blocked"],"format":"textarea"},`+
 		`"extra":{"type":"object","title":{"en":"Extra"},"format":"json"}},"required":["rules"]}`, string(plugin.Meta.ConfigSchemaJSON()))
 	encoded, err := common.Marshal(plugin.Meta)
 	require.NoError(t, err)
@@ -1373,7 +1373,10 @@ func TestConfigSchemaContract(t *testing.T) {
 	require.ErrorContains(t, err, "config.maxSide must be at least 16")
 
 	for name, tc := range map[string]struct{ schema, message string }{
-		"unknown member":                     {`{type: "object", properties: {a: {type: "string", title: "A", placeholder: "x"}}}`, `properties.a has unknown member "placeholder"`},
+		"unknown member":                     {`{type: "object", properties: {a: {type: "string", title: "A", hintText: "x"}}}`, `properties.a has unknown member "hintText"`},
+		"placeholder type":                   {`{type:"object",properties:{a:{type:"integer",title:"A",placeholder:"x"}}}`, "placeholder does not apply to a field of type integer"},
+		"placeholder on root":                {`{type:"object",properties:{},placeholder:"x"}`, "unknown member"},
+		"placeholder without en":             {`{type:"object",properties:{a:{type:"string",title:"A",placeholder:{ru:"Текст"}}}}`, `must include a non-empty "en" value`},
 		"unknown schema member":              {`{type: "object", properties: {}, title: "Config"}`, `configSchema has unknown member "title"`},
 		"member of another type":             {`{type: "object", properties: {a: {type: "number", title: "A", pattern: "x"}}}`, "pattern does not apply to a field of type number"},
 		"missing title":                      {`{type: "object", properties: {a: {type: "string"}}}`, "properties.a.title is required"},

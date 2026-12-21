@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -24,6 +25,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import type { TaskPluginOption } from '@/features/channels/api'
@@ -230,4 +232,59 @@ test('a body that is not a JSON object is reported before anything is sent', asy
     'Request body must be a JSON object.'
   )
   expect(post).not.toHaveBeenCalled()
+})
+
+test('all four sample formats follow the language until the body is edited', async () => {
+  const { user } = renderDryRun({
+    rejected: null,
+    failed: null,
+    steps: [],
+    body: {},
+  })
+  const instruction = 'You are a concise assistant.'
+  const prompt =
+    'My email is alice@example.com. Summarize the attached sales notes in three bullet points.'
+  const translations = {
+    [instruction]: 'Отвечай кратко.',
+    [prompt]:
+      'Моя почта — alice@example.com. Изложи заметки о продажах в трёх пунктах.',
+  }
+  i18next.addResourceBundle('ru', 'translation', translations)
+  const editor = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: 'Request body',
+  })
+  try {
+    for (const format of [
+      'OpenAI Chat Completions',
+      'OpenAI Responses',
+      'Claude Messages',
+      'Gemini',
+    ]) {
+      if (format !== 'OpenAI Chat Completions') {
+        await user.click(screen.getByRole('combobox', { name: 'Format' }))
+        await user.click(await screen.findByRole('option', { name: format }))
+      }
+      const english = editor.value
+      expect(english).toContain(instruction)
+      expect(english).toContain(prompt)
+      await act(() => i18next.changeLanguage('ru'))
+      expect(editor.value).toBe(
+        english
+          .replace(instruction, translations[instruction])
+          .replace(prompt, translations[prompt])
+      )
+      await act(() => i18next.changeLanguage('en'))
+      expect(editor.value).toBe(english)
+    }
+    const custom = JSON.stringify({ model: 'my-model', prompt: instruction })
+    fireEvent.input(editor, { target: { value: custom } })
+    await act(() => i18next.changeLanguage('ru'))
+    expect(editor.value).toBe(custom)
+    fireEvent.input(editor, { target: { value: '' } })
+    await act(() => i18next.changeLanguage('en'))
+    expect(editor.value).toBe('')
+  } finally {
+    await act(() => i18next.changeLanguage('en'))
+    i18next.removeResourceBundle('ru', 'translation')
+  }
 })

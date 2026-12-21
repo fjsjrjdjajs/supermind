@@ -1,14 +1,24 @@
 // Efforts in ascending strength; "none" turns thinking off.
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-const EFFORT_TITLES = ["Off", "Minimal", "Low", "Medium", "High", "Extra high", "Max"];
-const NOT_SET_TITLE = "Not set";
+const EFFORT_TITLES = [
+  { en: "Off", ru: "Выкл." },
+  { en: "Minimal", ru: "Минимальный" },
+  { en: "Low", ru: "Низкий" },
+  { en: "Medium", ru: "Средний" },
+  { en: "High", ru: "Высокий" },
+  { en: "Extra high", ru: "Очень высокий" },
+  { en: "Max", ru: "Максимальный" },
+];
+const NOT_SET_TITLE = { en: "Not set", ru: "Не задано" };
 
 export const meta = {
   apiVersion: 1,
   key: "auto-reasoning",
-  name: "Automatic reasoning effort",
-  description:
-    "Sets the reasoning effort from the size of each request; under Where it runs, choose models that support reasoning, as other models may refuse the request",
+  name: { en: "Automatic reasoning effort", ru: "Автоматический выбор уровня рассуждений" },
+  description: {
+    en: "Sets the reasoning effort from the size of each request; under Where it runs, choose models that support reasoning, as other models may refuse the request",
+    ru: "Выбирает уровень рассуждений по размеру запроса. В разделе «Где работает» выберите модели с поддержкой рассуждений. Другие модели могут отклонить запрос",
+  },
   version: "1.0.0",
   author: { name: "SuperMind" },
   // A failure keeps the effort the request has, which is safe.
@@ -18,8 +28,8 @@ export const meta = {
     properties: {
       rules: {
         type: "array",
-        title: "Rules",
-        description: "Checked in order; the first matching rule sets the effort",
+        title: { en: "Rules", ru: "Правила" },
+        description: { en: "Checked in order; the first matching rule sets the effort", ru: "Уровень задаёт первое подходящее правило в списке" },
         // Requests with tools or long text think harder; others keep the
         // effort they have.
         default: [
@@ -29,45 +39,54 @@ export const meta = {
         maxItems: 50,
         items: {
           type: "object",
-          title: "Rule",
-          description: "Conditions and the effort they set",
+          title: { en: "Rule", ru: "Правило" },
+          description: { en: "Conditions and the effort they set", ru: "Условия и уровень рассуждений для подходящих запросов" },
           required: ["effort"],
           properties: {
             minMessages: {
               type: "integer",
-              title: "Minimum messages",
-              description: "Matches requests with at least this many messages",
+              title: { en: "Minimum messages", ru: "Минимум сообщений" },
+              description: {
+                en: "Matches requests with at least this many messages",
+                ru: "Правило действует, если в запросе не меньше указанного числа сообщений",
+              },
               minimum: 0,
             },
             minTools: {
               type: "integer",
-              title: "Minimum tools",
-              description: "Matches requests with at least this many tools",
+              title: { en: "Minimum tools", ru: "Минимум инструментов" },
+              description: {
+                en: "Matches requests with at least this many tools",
+                ru: "Правило действует, если в запросе не меньше указанного числа инструментов",
+              },
               minimum: 0,
             },
             minLastUserChars: {
               type: "integer",
-              title: "Last user message length",
-              description: "Matches when the last user message has at least this many characters",
+              title: { en: "Last user message length", ru: "Длина последнего сообщения пользователя" },
+              description: {
+                en: "Matches when the last user message has at least this many characters",
+                ru: "Минимальное число символов в последнем сообщении пользователя",
+              },
               unit: "character",
               minimum: 0,
             },
             minTotalChars: {
               type: "integer",
-              title: "Total text length",
-              description: "Matches when all text together has at least this many characters",
+              title: { en: "Total text length", ru: "Общая длина текста" },
+              description: { en: "Matches when all text together has at least this many characters", ru: "Минимальное число символов во всём тексте запроса" },
               unit: "character",
               minimum: 0,
             },
             hasImages: {
               type: "boolean",
-              title: "Images only",
-              description: "Whether only requests with images match",
+              title: { en: "Images only", ru: "Только с изображениями" },
+              description: { en: "Whether only requests with images match", ru: "Применять правило только к запросам с изображениями" },
             },
             effort: {
               type: "string",
-              title: "Reasoning effort",
-              description: "Effort set when the rule matches",
+              title: { en: "Reasoning effort", ru: "Уровень рассуждений" },
+              description: { en: "Effort set when the rule matches", ru: "Уровень для запросов, которые соответствуют правилу" },
               enum: EFFORTS,
               enumTitles: EFFORT_TITLES,
             },
@@ -76,32 +95,32 @@ export const meta = {
       },
       defaultEffort: {
         type: "string",
-        title: "Default effort",
-        description: "Effort set when no rule matches",
+        title: { en: "Default effort", ru: "Уровень по умолчанию" },
+        description: { en: "Effort set when no rule matches", ru: "Уровень для запросов, которым не подошло ни одно правило" },
         enum: [""].concat(EFFORTS),
         enumTitles: [NOT_SET_TITLE].concat(EFFORT_TITLES),
         default: "",
       },
       minEffort: {
         type: "string",
-        title: "Lowest effort",
-        description: "Lower efforts are raised to this one",
+        title: { en: "Lowest effort", ru: "Минимальный уровень" },
+        description: { en: "Lower efforts are raised to this one", ru: "Более низкий уровень повышается до указанного" },
         enum: [""].concat(EFFORTS),
         enumTitles: [NOT_SET_TITLE].concat(EFFORT_TITLES),
         default: "",
       },
       maxEffort: {
         type: "string",
-        title: "Highest effort",
-        description: "Higher efforts are lowered to this one",
+        title: { en: "Highest effort", ru: "Максимальный уровень" },
+        description: { en: "Higher efforts are lowered to this one", ru: "Более высокий уровень снижается до указанного" },
         enum: [""].concat(EFFORTS),
         enumTitles: [NOT_SET_TITLE].concat(EFFORT_TITLES),
         default: "",
       },
       overrideClient: {
         type: "boolean",
-        title: "Replace the request's effort",
-        description: "Whether an effort already set in the request is replaced",
+        title: { en: "Replace the request's effort", ru: "Заменять уровень из запроса" },
+        description: { en: "Whether an effort already set in the request is replaced", ru: "Заменять уровень рассуждений, даже если он уже указан в запросе" },
         default: false,
       },
     },
@@ -125,6 +144,34 @@ export const meta = {
             function: {
               name: "get_weather",
               description: "Get the weather forecast for a city on a date",
+              parameters: {
+                type: "object",
+                properties: { city: { type: "string" }, date: { type: "string" } },
+                required: ["city", "date"],
+              },
+            },
+          },
+        ],
+      },
+    },
+    {
+      name: { en: "Trip planning with a tool", ru: "Планирование поездки с инструментом" },
+      lang: "ru",
+      format: "openai",
+      body: {
+        model: "gpt-5-mini",
+        messages: [
+          { role: "system", content: "Ты помогаешь планировать путешествия." },
+          { role: "user", content: "Я планирую поездку в Киото на три дня в апреле." },
+          { role: "assistant", content: "Что вас интересует: храмы, еда или однодневные экскурсии?" },
+          { role: "user", content: "Храмы и еда. Проверь прогноз погоды на первый день и предложи маршрут." },
+        ],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "get_weather",
+              description: "Узнать прогноз погоды в городе на указанную дату",
               parameters: {
                 type: "object",
                 properties: { city: { type: "string" }, date: { type: "string" } },

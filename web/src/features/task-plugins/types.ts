@@ -93,6 +93,7 @@ export type RequestPluginConfigField = {
   type: 'string' | 'number' | 'integer' | 'boolean' | 'array' | 'object'
   title: LocalizedTextValue
   description?: LocalizedTextValue
+  placeholder?: LocalizedTextValue
   default?: unknown
   examples?: unknown[]
   enum?: (string | number)[]

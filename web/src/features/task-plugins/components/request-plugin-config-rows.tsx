@@ -58,7 +58,7 @@ type RequestPluginConfigRowsProps = {
 /** How wide a table column is: patterns and long text take the room left. */
 function columnWidth(field: ConfigField) {
   const kind = requestPluginFieldKind(field)
-  if (kind === 'boolean') return 'auto'
+  if (kind === 'boolean') return 'minmax(5.5rem, 1fr)'
   if (kind === 'enum') return '8.5rem'
   if (kind === 'number') return '6.5rem'
   if (
@@ -66,9 +66,9 @@ function columnWidth(field: ConfigField) {
     field.maxLength === undefined ||
     field.maxLength > 64
   ) {
-    return 'minmax(8rem, 2fr)'
+    return 'minmax(7rem, 2fr)'
   }
-  return 'minmax(6rem, 1fr)'
+  return 'minmax(5rem, 1fr)'
 }
 
 /**
@@ -196,23 +196,22 @@ export function RequestPluginConfigRows(props: RequestPluginConfigRowsProps) {
       )}
       {table && props.rows.length > 0 && (
         <div className='visible-scrollbar overflow-x-auto'>
-          <div
-            className='grid min-w-max items-start gap-x-2 gap-y-2 sm:min-w-0'
-            style={gridStyle}
-          >
+          <div className='grid min-w-0 items-start gap-2' style={gridStyle}>
             {fields.map(([fieldName, field]) => (
               <div
                 key={fieldName}
-                aria-hidden='true'
-                className='text-muted-foreground flex items-center gap-1 text-xs whitespace-nowrap'
+                className='text-muted-foreground flex min-w-0 items-center gap-1 self-end text-xs'
               >
-                <span>
+                <span className='min-w-0 wrap-anywhere'>
                   {resolveLocalizedText(field.title, i18n.language) ||
                     fieldName}
+                  {required.has(fieldName) && (
+                    <span aria-hidden='true' className='text-destructive'>
+                      {' '}
+                      *
+                    </span>
+                  )}
                 </span>
-                {required.has(fieldName) && (
-                  <span className='text-destructive'>*</span>
-                )}
                 <RequestPluginFieldHint
                   text={resolveLocalizedText(field.description, i18n.language)}
                 />
@@ -220,17 +219,16 @@ export function RequestPluginConfigRows(props: RequestPluginConfigRowsProps) {
             ))}
             <div />
             {props.rows.map((row, index) => (
-              <div
+              <fieldset
                 key={row.key}
-                role='group'
                 aria-label={`${itemTitle} ${index + 1}`}
-                className='contents'
+                className='contents min-w-0'
               >
                 {fields.map(([fieldName, field]) =>
                   renderField(row, fieldName, field)
                 )}
                 {rowActions(row, index)}
-              </div>
+              </fieldset>
             ))}
           </div>
         </div>

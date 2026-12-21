@@ -100,13 +100,9 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
   const [model, setModel] = useState<string>(DEFAULT_FORMAT.model)
   const [group, setGroup] = useState('')
   const [channelId, setChannelId] = useState('')
-  const [body, setBody] = useState(() =>
-    JSON.stringify(
-      requestPluginDryRunExample(DEFAULT_FORMAT.value, DEFAULT_FORMAT.model),
-      null,
-      2
-    )
-  )
+  const [editedBody, setBody] = useState<string | null>(null)
+  const body =
+    editedBody ?? JSON.stringify(requestPluginDryRunExample(format, t), null, 2)
   const [inputError, setInputError] = useState('')
   const [sentBody, setSentBody] = useState('')
   const mutation = useMutation({
@@ -172,13 +168,7 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
               if (!next) return
               setFormat(next.value)
               setModel(next.model)
-              setBody(
-                JSON.stringify(
-                  requestPluginDryRunExample(next.value, next.model),
-                  null,
-                  2
-                )
-              )
+              setBody(null)
             }}
           >
             <SelectTrigger

@@ -1,9 +1,11 @@
 export const meta = {
   apiVersion: 1,
   key: "param-override",
-  name: "Global parameter override",
-  description:
-    "Applies parameter override rules to all requests or to chosen groups, with the same syntax as a channel's parameter override. To change a single channel, use that channel's own parameter override; on the same parameter, the channel's setting wins",
+  name: { en: "Global parameter override", ru: "Глобальное переопределение параметров" },
+  description: {
+    en: "Applies parameter override rules to all requests or to chosen groups, with the same syntax as a channel's parameter override. To change a single channel, use that channel's own parameter override; on the same parameter, the channel's setting wins",
+    ru: "Меняет параметры запросов для всех или выбранных групп по тем же правилам, что и в настройках канала. Чтобы изменить один канал, задайте правило в его настройках. Оно имеет приоритет для того же параметра",
+  },
   version: "1.0.0",
   author: { name: "SuperMind" },
   configSchema: {
@@ -12,8 +14,8 @@ export const meta = {
       override: {
         type: "object",
         format: "json",
-        title: "Parameter override",
-        description: "Same syntax as the channel parameter override",
+        title: { en: "Parameter override", ru: "Переопределение параметров" },
+        description: { en: "Same syntax as the channel parameter override", ru: "Синтаксис совпадает с правилами переопределения параметров канала" },
         default: {},
         examples: [
           {
@@ -40,6 +42,15 @@ export const meta = {
       body: {
         model: "gpt-4o-mini",
         messages: [{ role: "user", content: "Explain what an API rate limit is in two sentences." }],
+      },
+    },
+    {
+      name: { en: "Plain chat", ru: "Обычный чат" },
+      lang: "ru",
+      format: "openai",
+      body: {
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: "Объясни в двух предложениях, что такое ограничение частоты запросов к API." }],
       },
     },
   ],

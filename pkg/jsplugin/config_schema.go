@@ -45,6 +45,7 @@ var configKeywordTypes = map[string][]string{
 	"type":        nil,
 	"title":       nil,
 	"description": nil,
+	"placeholder": {"string"},
 	"default":     nil,
 	"examples":    nil,
 	"enum":        {"string", "number", "integer"},
@@ -379,6 +380,7 @@ type configField struct {
 	Type        string            `json:"type"`
 	Title       LocalizedText     `json:"title,omitempty"`
 	Description LocalizedText     `json:"description,omitempty"`
+	Placeholder LocalizedText     `json:"placeholder,omitempty"`
 	Default     json.RawMessage   `json:"default,omitempty"`
 	Examples    []json.RawMessage `json:"examples,omitempty"`
 	Enum        []json.RawMessage `json:"enum,omitempty"`
@@ -553,6 +555,11 @@ func decodeConfigField(value gjson.Result, subject string, depth int, channel bo
 	}
 	if member, exists := members["description"]; exists {
 		if field.Description, err = decodeLocalizedText(member.Value(), subject+".description", maxConfigDescriptionRunes); err != nil {
+			return nil, err
+		}
+	}
+	if member, exists := members["placeholder"]; exists {
+		if field.Placeholder, err = decodeLocalizedText(member.Value(), subject+".placeholder", maxConfigTitleRunes); err != nil {
 			return nil, err
 		}
 	}
