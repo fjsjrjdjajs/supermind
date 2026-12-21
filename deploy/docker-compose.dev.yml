@@ -1,43 +1,36 @@
-# Frontend Development - Backend built from local source
-#
-# Usage:
-#   1. DEV_POSTGRES_PASSWORD=... DEV_REDIS_PASSWORD=... docker compose -f deploy/docker-compose.dev.yml up -d
-#   2. make dev-web
-#   3. Open http://localhost:5173 (Rsbuild dev server, API auto-proxied to :3000)
-#
-# Rebuild backend after Go code changes:
-#   docker compose -f deploy/docker-compose.dev.yml up -d --build supermind
-#
-# Stop:
-#   docker compose -f deploy/docker-compose.dev.yml down
-#
-# Reset data:
-#   docker compose -f deploy/docker-compose.dev.yml down -v
+# Для разработки интерфейса. Запускайте команды из корня репозитория.
+# Задайте DEV_POSTGRES_PASSWORD и DEV_REDIS_PASSWORD, затем выполните make dev.
+# Откройте http://localhost:5173. На порту 3000 доступен только сервер с API.
+# После изменения кода Go выполните make dev-api-rebuild.
+# Остановка с сохранением данных: docker compose -f deploy/docker-compose.dev.yml down
 
-name: supermind
+name: supermind-dev
 
 services:
   supermind:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.dev
-    image: supermind-dev:local
     container_name: supermind-dev
     restart: unless-stopped
+    stop_grace_period: 130s
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
       - dev_data:/data
     environment:
-      - SQL_DSN=postgresql://root:${DEV_POSTGRES_PASSWORD:?Set DEV_POSTGRES_PASSWORD}@postgres:5432/supermind
-      - REDIS_CONN_STRING=redis://:${DEV_REDIS_PASSWORD:?Set DEV_REDIS_PASSWORD}@redis:6379
+      - SQL_DSN=postgresql://root:${DEV_POSTGRES_PASSWORD:?Задайте DEV_POSTGRES_PASSWORD}@postgres:5432/supermind
+      - REDIS_CONN_STRING=redis://:${DEV_REDIS_PASSWORD:?Задайте DEV_REDIS_PASSWORD}@redis:6379
       - TZ=Asia/Shanghai
       - BATCH_UPDATE_ENABLED=true
-      # Local HTTP dev mode: keep Secure=false and leave TRUSTED_URL unset. This disables the refresh/logout OriginGuard so the :5173 -> :3000 dev proxy works.
+      # Локальная разработка по HTTP через прокси Rsbuild. Не задавайте SESSION_COOKIE_TRUSTED_URL.
       - SESSION_COOKIE_SECURE=false
-      # For HTTPS only: set Secure=true and list every exact trusted HTTPS browser Origin. This does not configure relay CORS.
-      # - SESSION_COOKIE_SECURE=true
-      # - SESSION_COOKIE_TRUSTED_URL=https://example.com,https://admin.example.com
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/status | grep -q '\"success\":[[:space:]]*true'"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 6
     depends_on:
       redis:
         condition: service_healthy
@@ -50,9 +43,9 @@ services:
     image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: supermind-dev-redis
     restart: unless-stopped
-    command: ["redis-server", "--requirepass", "${DEV_REDIS_PASSWORD:?Set DEV_REDIS_PASSWORD}"]
+    command: ["redis-server", "--requirepass", "${DEV_REDIS_PASSWORD:?Задайте DEV_REDIS_PASSWORD}"]
     environment:
-      REDISCLI_AUTH: ${DEV_REDIS_PASSWORD:?Set DEV_REDIS_PASSWORD}
+      REDISCLI_AUTH: "${DEV_REDIS_PASSWORD:?Задайте DEV_REDIS_PASSWORD}"
     networks:
       - dev-network
     healthcheck:
@@ -67,7 +60,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: root
-      POSTGRES_PASSWORD: ${DEV_POSTGRES_PASSWORD:?Set DEV_POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: "${DEV_POSTGRES_PASSWORD:?Задайте DEV_POSTGRES_PASSWORD}"
       POSTGRES_DB: supermind
     volumes:
       - dev_pg_data:/var/lib/postgresql/data

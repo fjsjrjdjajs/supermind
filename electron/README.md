@@ -1,87 +1,66 @@
-# SuperMind Electron Desktop App
+# Настольное приложение SuperMind
 
-This directory contains the Electron wrapper for SuperMind, providing a native desktop application with system tray support for Windows, macOS, and Linux.
+Оболочка Electron открывает панель SuperMind в отдельном окне и добавляет значок в системный лоток. В режиме разработки серверы запускает разработчик. В собранном приложении локальный сервер запускается вместе с окном.
 
-## Prerequisites
+## Разработка
 
-### 1. Go Binary (Required)
-Packaging requires a compiled Go binary for the target OS and architecture. Development mode uses a separately started backend instead.
+Нужны Node.js 24 с npm, Bun и [окружение разработки](../README.md#разработка). Предварительно настройте `DEV_POSTGRES_PASSWORD` и `DEV_REDIS_PASSWORD`. Порты 3000 и 5173 должны быть свободны.
 
-**Option A: Use existing binary (without Go installed)**
-```bash
-# If you have a pre-built binary (e.g., supermind-macos)
-cp ../supermind-macos ../supermind
-```
+1. В корне репозитория запустите `make dev`. Эта команда поднимет API, PostgreSQL и Redis в Docker и запустит Rsbuild. Убедитесь, что интерфейс открылся именно на порту 5173.
+2. Во втором терминале из корня репозитория выполните команды ниже.
 
-**Option B: Build from source (requires Go)**
-Follow the [repository build instructions](../README.md#build) through `go build`, without starting the binary. On Windows use `-o supermind.exe`. Alternatively, `./build.sh` from `electron/` builds the frontend, backend, and desktop package together.
-
-### 2. Electron Dependencies
 ```bash
 cd electron
-npm ci
-```
-
-## Development
-
-Start the backend, the frontend, and Electron in separate terminals:
-```bash
-# Repository root
-make dev-api
-
-# Repository root
-make dev-web
-
-# electron/
+npm ci --include=dev
 npm run dev-app
 ```
 
-This will:
-- Use the Go backend on port 3000
-- Use the Rsbuild frontend development server on port 5173
-- Open an Electron window with DevTools enabled
-- Create a system tray icon (menu bar on macOS)
-- Use the dev Compose PostgreSQL volume (`dev_pg_data`); Electron does not start or configure a database in dev mode. The Compose build requires the distribution files listed in the [Docker Compose instructions](../README.md#docker-compose).
+В этом режиме доступны инструменты разработчика. Данные хранятся в БД запущенного сервера. Для первого входа возьмите путь к мастеру настройки из журнала контейнера `supermind-dev` и откройте его по адресу интерфейса. Проверки оболочки запускаются из каталога `electron` командой `node --test test/*.test.js`.
 
-## Building for Production
+## Сборка для текущей системы
 
-### Quick Build
+Выполните из корня репозитория в Bash. Нужны [инструменты сборки](../README.md#сборка-из-исходников), npm и компилятор C для `CGO_ENABLED=1`. Для первой упаковки понадобится доступ к источникам пакетов и бинарным сборкам Electron.
+
 ```bash
-# From electron/, build the frontend, Go binary, and desktop package
-./build.sh
-
-# Or package an existing binary for the current platform
-npm run build
-
-# Platform-specific builds
-npm run build:mac    # Creates .dmg and .zip
-npm run build:win    # Creates .exe installer
-npm run build:linux  # Creates .AppImage and .deb
+./electron/build.sh
 ```
 
-### Build Output
-- Built applications are in `electron/dist/`
-- macOS: `.dmg` (installer) and `.zip` (portable)
-- Windows: `.exe` (installer) and portable exe
-- Linux: `.AppImage` and `.deb`
+Сценарий собирает интерфейс, затем исполняемый файл сервера и пакет приложения. Для установки зависимостей используются `web/bun.lock` и `electron/package-lock.json`. Результат находится в `electron/dist/`.
 
-## Configuration
+| Платформа | Файл сервера в корне проекта | Команда из `electron/` | Результат |
+| --- | --- | --- | --- |
+| Linux | `supermind` | `npm run build:linux` | AppImage и DEB |
+| macOS | `supermind` | `npm run build:mac` | DMG и ZIP |
+| Windows | `supermind.exe` | `npm run build:win` | Установщик NSIS и переносимый EXE |
 
-### Port
-The packaged backend binds to `127.0.0.1:3000` even if the parent environment sets `HOST`, and answers only to the host names `127.0.0.1` and `localhost` (`ALLOWED_HOSTS`) and the host names of the **Server Address** and payment callback address settings, so a DNS-rebinding page cannot use it. The window opens once the backend reports that it holds the port; if another program already listens there, the app shows the "Port in use" error instead of that program's pages. To change the port, edit `main.js`:
-```javascript
-const PORT = 3000; // Change to desired port
-```
+Если подходящий исполняемый файл уже есть, перейдите в `electron/`, выполните `npm ci --include=dev` и команду из таблицы. Включённый файл Go должен соответствовать системе и архитектуре пакета. Для выбора платформы текущей машины можно использовать `npm run build`. Подпись пакетов macOS и автоматическая публикация в этой конфигурации не настроены.
 
-### Server Address and OAuth Sign-in
-OAuth providers (Telegram, and plugin logins that redirect) return the browser to the **Server Address** system setting, and the sign-in binding and session cookies only reach the host name that set them. After the backend starts, the window opens on the host name of the Server Address when it is `http://localhost:<PORT>` (the default, `http://localhost:3000`) or `http://127.0.0.1:<PORT>`; any other value keeps the window on `http://127.0.0.1:<PORT>`. Register the provider callback with that same address (for example `http://localhost:3000/oauth/telegram`). If the Server Address names another host, the backend refuses to start an OAuth flow from the window and names the address to open instead; the backend answers to that address's host name, such as a hosts-file alias or a tunnel that keeps the Host header, as soon as the setting is saved. A changed Server Address applies to the window after the app restarts. Sessions and browser storage belong to the window's host name, so changing it signs the window out once.
+## Первый запуск и сетевой доступ
 
-### Links and External Pages
-App windows show only the gateway's own pages: the window's origin and the backend port on the same host name. An OAuth sign-in whose `redirect_uri` returns to the gateway, and the provider's own pages on that https site, also stay in the window so the sign-in cookies reach the callback. Every other web page, including payment checkouts and links in model output, opens in the system browser; `mailto:` and `ccswitch:` links go to their apps, and other schemes are refused. Gateway pages get only the permissions the console uses (clipboard, full screen, microphone, and opening `mailto:` and `ccswitch:` links); other permissions, and every permission for other origins, are denied. The `window.electron` bridge, which carries the data directory path, is offered only to gateway pages, not to the OAuth provider's pages shown in the window.
+Приложение запускает сервер на `127.0.0.1:3000` и ожидает подтверждения, что именно этот процесс занял порт. Если он занят другой программой, освободите порт и перезапустите приложение. Серверу передаются `ALLOWED_HOSTS=127.0.0.1,localhost` и одноразовый токен настройки. При первом запуске окно открывает мастер. Дополнительно допустимы имена узлов из настроек адреса сервера и обратного вызова платёжной системы.
 
-### Database Location
-- **Development**: determined by the separately started backend (PostgreSQL with `make dev-api`).
-- **Production**: `data/supermind.db` under Electron's per-user `userData` directory. Backend logs are written to Electron's per-user `logs` directory, outside the installed application. Typical data directories:
-  - macOS: `~/Library/Application Support/SuperMind/data/`
-  - Windows: `%APPDATA%/SuperMind/data/`
-  - Linux: `~/.config/SuperMind/data/`
+Порт задаётся константой `PORT` в [main.js](main.js), а порт интерфейса для разработки — `DEV_FRONTEND_PORT`. После изменения пересоберите приложение. Переменные `HOST` и `PORT` из родительского процесса не меняют адрес встроенного сервера.
+
+### Вход через внешнего поставщика
+
+Адрес возврата и адрес окна должны использовать одно и то же имя узла. Если адрес сервера в панели равен `http://localhost:3000` или `http://127.0.0.1:3000`, окно использует соответствующее имя. Для остальных адресов приложение открывает `http://127.0.0.1:3000`. При смене имени узла перезапустите приложение и войдите заново. Учтите, что браузер разделяет cookie и локальные данные этих адресов.
+
+Зарегистрируйте у поставщика тот же адрес возврата, например `http://localhost:3000/oauth/telegram`. Если в панели указан внешний сервер, локальное окно может получить отказ в начале входа через OAuth. Откройте указанный в сообщении адрес. Для туннеля сохраняйте исходный заголовок `Host`.
+
+### Внешние ссылки
+
+В окне открываются страницы шлюза и страницы поставщика HTTPS для входа с возвратом в шлюз. Ссылки из ответов моделей и страницы оплаты открываются в системном браузере. Для `mailto:` и `ccswitch:` используются зарегистрированные обработчики. Остальные внешние схемы запрещены.
+
+Разрешения на буфер обмена, полноэкранный режим и микрофон ограничены страницами приложения. Доступ к `window.electron` и к пути каталога данных предоставляется только страницам шлюза.
+
+## Данные и резервная копия
+
+По умолчанию встроенный сервер использует `supermind.db` в подкаталоге `data` пользовательского профиля Electron. Проверьте, что процесс не наследует `SQL_DSN` внешней БД. При наличии `SQL_DSN` сервер выбирает указанное подключение. Точный путь к локальным данным приложение выводит при запуске.
+
+| Система | Обычный каталог |
+| --- | --- |
+| Linux | `~/.config/SuperMind/data/` |
+| macOS | `~/Library/Application Support/SuperMind/data/` |
+| Windows | `%APPDATA%\SuperMind\data\` |
+
+Полностью завершите работу приложения через меню значка в лотке и скопируйте весь каталог, включая сопутствующие файлы SQLite и `session-secret`. Этот файл хранит постоянный секрет профиля, когда `SESSION_SECRET` не задан в окружении. Если секреты переданы извне, сохраните и их в защищённом месте. Сервер пишет журналы в каталог `logs`, выбранный Electron для текущего пользователя.
