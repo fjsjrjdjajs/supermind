@@ -43,6 +43,8 @@ import { useTranslation } from 'react-i18next'
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
 
+import { useTaskLogNavigation } from './use-sidebar-config'
+
 /**
  * Root navigation groups for the application sidebar.
  *
@@ -51,6 +53,7 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const { entry, tabs } = useTaskLogNavigation()
 
   return {
     navGroups: [
@@ -93,13 +96,16 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/usage-logs/audit',
             icon: ClipboardTextIcon,
           },
-          {
-            title: t('Task Logs'),
-            url: '/usage-logs/task',
-            activeUrls: ['/usage-logs/drawing'],
-            configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
-            icon: ListChecksIcon,
-          },
+          ...(entry
+            ? [
+                {
+                  title: t(entry.titleKey),
+                  url: entry.url,
+                  activeUrls: tabs.map((tab) => tab.url),
+                  icon: ListChecksIcon,
+                },
+              ]
+            : []),
           {
             // The models, flow and users tabs of the dashboard; the overview
             // keeps its own entry.

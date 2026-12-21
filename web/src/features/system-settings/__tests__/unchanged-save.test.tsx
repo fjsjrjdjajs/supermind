@@ -245,6 +245,70 @@ test('a second notice edit can clear the text submitted by the first save', asyn
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
+test.each([
+  { enabled: false, playground: true },
+  { enabled: true, playground: false },
+])(
+  'one Chat control reflects both legacy switches and can turn chat back on (%j)',
+  async (chat) => {
+    const config = parseSidebarModulesAdmin({ chat })
+    await renderSection(<SidebarModulesSection config={config} />)
+    const toggle = screen.getByRole('switch', { name: 'Chat' })
+    expect(toggle).not.toBeChecked()
+    await userEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Save sidebar modules' })
+    )
+    await screen.findByText('Setting updated successfully')
+    expect(JSON.parse(put.mock.calls[0][1].value).chat).toEqual({
+      enabled: true,
+      playground: true,
+    })
+  }
+)
+
+test('sidebar reset applies to supported modules and retains unknown settings without presenting dead switches', async () => {
+  const initial = parseSidebarModulesAdmin({
+    custom: { enabled: false, extra: true },
+    console: { task: false, midjourney: true, retired: false },
+    admin: { system_info: false },
+  })
+  await renderSection(<SidebarModulesSection config={initial} />)
+  expect(screen.queryByRole('switch', { name: 'Retired' })).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Extra' })).toBeNull()
+  expect(screen.getByRole('switch', { name: 'System Info' })).not.toBeChecked()
+  expect(screen.getByRole('switch', { name: 'Plugins' })).toBeChecked()
+  expect(
+    screen.getByRole('switch', { name: 'Request processing' })
+  ).toBeChecked()
+  const task = screen.getByRole('switch', { name: 'Task Logs' })
+  const drawing = screen.getByRole('switch', { name: 'Drawing Logs' })
+  const section = screen.getByRole('switch', { name: 'General and Activity' })
+  await userEvent.click(section)
+  expect(task).toHaveAttribute('aria-disabled', 'true')
+  expect(drawing).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(task)
+  expect(task).not.toBeChecked()
+  await userEvent.click(section)
+  expect(task).not.toBeChecked()
+  expect(drawing).toBeChecked()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Reset to default' })
+  )
+  expect(task).toBeChecked()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Save sidebar modules' })
+  )
+  await screen.findByText('Setting updated successfully')
+  const saved = JSON.parse(put.mock.calls[0][1].value)
+  expect(saved).toEqual({
+    ...initial,
+    console: { ...initial.console, task: true },
+    admin: { ...initial.admin, system_info: true },
+  })
+})
+
 test.each([true, false])(
   'a sidebar draft survives an unrelated refresh and a save (updated props: %s)',
   async (hasFreshConfig) => {

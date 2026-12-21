@@ -23,6 +23,8 @@ import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
 } from '@/features/usage-logs/section-registry'
+import { fetchSidebarModules } from '@/lib/nav-modules'
+import { getTaskLogNavigation, getTaskLogRedirect } from '@/lib/sidebar-modules'
 
 // The values of LOG_TYPE_FILTERS; any other type in the address means all.
 const logTypeValues = ['0', '1', '2', '4', '5', '6'] as const
@@ -53,18 +55,27 @@ const usageLogsSearchSchema = z.object({
 })
 
 export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
-  beforeLoad: ({ params, search }) => {
+  beforeLoad: async ({ params, search, context }) => {
     if (!isUsageLogsSectionId(params.section)) {
       throw redirect({
         to: '/usage-logs/$section',
         params: { section: USAGE_LOGS_DEFAULT_SECTION },
       })
     }
+    if (params.section === 'common') return
+
+    const config = await fetchSidebarModules(context.queryClient)
+    const destination = getTaskLogRedirect(
+      params.section,
+      getTaskLogNavigation(config)
+    )
+    if (destination) throw redirect(destination)
+
     // Only the common section uses type; remove it from the URL for other sections.
     const hasTypeSearch = Array.isArray(search?.type)
       ? search.type.length > 0
       : search?.type != null && search.type !== ''
-    if (params.section !== 'common' && hasTypeSearch) {
+    if (hasTypeSearch) {
       throw redirect({
         to: '/usage-logs/$section',
         params: { section: params.section },

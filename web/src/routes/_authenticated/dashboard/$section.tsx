@@ -21,9 +21,11 @@ import z from 'zod'
 import { Dashboard } from '@/features/dashboard'
 import { OVERVIEW_PERIODS } from '@/features/dashboard/lib/overview'
 import {
-  DASHBOARD_SECTION_IDS,
+  canViewDashboardSection,
   DASHBOARD_DEFAULT_SECTION,
 } from '@/features/dashboard/section-registry'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 const dashboardSearchSchema = z.object({
   // The overview's period, so a shared or reloaded link keeps it. The other
@@ -34,11 +36,15 @@ const dashboardSearchSchema = z.object({
 export const Route = createFileRoute('/_authenticated/dashboard/$section')({
   validateSearch: dashboardSearchSchema,
   beforeLoad: ({ params }) => {
-    const validSections = DASHBOARD_SECTION_IDS as unknown as string[]
-    if (!validSections.includes(params.section)) {
+    const role = useAuthStore.getState().auth.user?.role ?? ROLE.GUEST
+    if (!canViewDashboardSection(params.section, role >= ROLE.ADMIN)) {
       throw redirect({
         to: '/dashboard/$section',
-        params: { section: DASHBOARD_DEFAULT_SECTION },
+        params: {
+          section:
+            params.section === 'users' ? 'models' : DASHBOARD_DEFAULT_SECTION,
+        },
+        replace: true,
       })
     }
   },

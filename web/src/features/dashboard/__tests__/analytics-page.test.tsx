@@ -24,6 +24,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -37,6 +38,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { getPeriodRange } from '@/lib/time'
+import { Route as DashboardRoute } from '@/routes/_authenticated/dashboard/$section'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Dashboard } from '../index'
@@ -65,6 +67,9 @@ async function renderAnalytics(
     getParentRoute: () => auth,
     path: '/dashboard/$section',
     component: Dashboard,
+    beforeLoad: DashboardRoute.options.beforeLoad as (input: {
+      params: { section: string }
+    }) => void,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([dashboard])]),
@@ -79,6 +84,7 @@ async function renderAnalytics(
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return router
 }
 
 afterEach(async () => {
@@ -107,6 +113,19 @@ test('the analytics page is named like its sidebar entry and tabs its views', as
   )
 })
 
+test('a saved user analytics URL opens Models for non-admins without requesting admin data', async () => {
+  const router = await renderAnalytics('/dashboard/users', ROLE.USER)
+  expect(
+    await screen.findByRole('tab', { name: 'Models', selected: true })
+  ).toBeVisible()
+  expect(router.state.location.pathname).toBe('/dashboard/models')
+  expect(
+    vi
+      .mocked(api.get)
+      .mock.calls.some(([url]) => url.startsWith('/api/data/users'))
+  ).toBe(false)
+})
+
 test('an administrator also gets the users view', async () => {
   await renderAnalytics('/dashboard/models', ROLE.ADMIN)
 
@@ -116,6 +135,23 @@ test('an administrator also gets the users view', async () => {
       .getAllByRole('tab')
       .map((tab) => tab.textContent)
   ).toEqual(['Models', 'Flow', 'Users'])
+})
+
+test('losing the admin role while viewing user analytics returns to the visible Models tab', async () => {
+  const router = await renderAnalytics('/dashboard/users', ROLE.ADMIN)
+  expect(
+    await screen.findByRole('tab', { name: 'Users', selected: true })
+  ).toBeVisible()
+  act(() => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'alice', role: ROLE.USER })
+  })
+  expect(
+    await screen.findByRole('tab', { name: 'Models', selected: true })
+  ).toBeVisible()
+  expect(router.state.location.pathname).toBe('/dashboard/models')
+  expect(screen.queryByRole('tab', { name: 'Users' })).toBeNull()
 })
 
 test('saving chart preferences changes only explicitly selected analytics filters', async (ctx) => {

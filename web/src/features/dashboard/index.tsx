@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { EyeIcon, EyeSlashIcon } from '@phosphor-icons/react'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Navigate, useNavigate } from '@tanstack/react-router'
 import { useState, useCallback, useMemo, lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -49,6 +49,7 @@ import {
 import {
   type DashboardSectionId,
   DASHBOARD_DEFAULT_SECTION,
+  canViewDashboardSection,
   DASHBOARD_SECTION_IDS,
 } from './section-registry'
 import type {
@@ -276,7 +277,8 @@ export function Dashboard() {
   const visibleSections = useMemo(
     () =>
       DASHBOARD_SECTION_IDS.filter(
-        (section) => section !== 'overview' && (section !== 'users' || isAdmin)
+        (section) =>
+          section !== 'overview' && canViewDashboardSection(section, isAdmin)
       ),
     [isAdmin]
   )
@@ -346,6 +348,15 @@ export function Dashboard() {
     ) : null
   const sectionActions = modelActions ?? flowActions
 
+  if (!canViewDashboardSection(activeSection, isAdmin)) {
+    return (
+      <Navigate
+        to='/dashboard/$section'
+        params={{ section: 'models' }}
+        replace
+      />
+    )
+  }
   if (activeSection === 'overview') {
     return <OverviewDashboard />
   }

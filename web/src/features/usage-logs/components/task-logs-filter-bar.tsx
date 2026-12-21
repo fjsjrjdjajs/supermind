@@ -159,7 +159,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   )
 
   const filterValue = getFilterValue(filters, props.logCategory)
-  const placeholder =
+  const taskIdHint =
     props.logCategory === 'drawing'
       ? t('Filter by MjProxy task ID')
       : t('Filter by task ID')
@@ -180,7 +180,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     <LogsFilterField>
       <LogsFilterInput
         aria-label={t('Task ID')}
-        placeholder={placeholder}
+        placeholder={t('Task ID')}
+        title={taskIdHint}
         value={filterValue}
         onChange={(e) => handleFilterChange(e.target.value)}
         onKeyDown={handleKeyDown}
@@ -190,6 +191,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const channelFilter = isAdmin ? (
     <LogsFilterField>
       <LogsFilterInput
+        aria-label={t('Channel ID')}
         placeholder={t('Channel ID')}
         value={filters.channel || ''}
         onChange={(e) => handleChange('channel', e.target.value)}

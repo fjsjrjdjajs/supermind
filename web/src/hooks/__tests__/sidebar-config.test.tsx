@@ -238,8 +238,108 @@ describe('analytics sidebar entry', () => {
       .map((item) => item.title)
     expect(titles).not.toContain('Analytics')
     expect(titles).not.toContain('Overview')
+    expect(result.current.isVisible('/dashboard/flow')).toBe(false)
   })
 })
+
+describe('shared task log entry', () => {
+  it.each([
+    { task: true, midjourney: true, name: 'Task Logs', section: 'task' },
+    { task: true, midjourney: false, name: 'Task Logs', section: 'task' },
+    { task: false, midjourney: true, name: 'Drawing Logs', section: 'drawing' },
+  ])(
+    'links to $section and marks only enabled tabs (task=$task, drawing=$midjourney)',
+    ({ task, midjourney, name, section }) => {
+      const { result } = sidebarFor({ console: { task, midjourney } })
+      const groups = result.current.groups
+      const links = groups
+        .flatMap((group) => group.items)
+        .filter(
+          (item) => item.title === 'Task Logs' || item.title === 'Drawing Logs'
+        )
+      expect(links).toHaveLength(1)
+      expect(links[0]).toMatchObject({
+        title: name,
+        url: `/usage-logs/${section}`,
+      })
+      expect(getNavTrail(groups, `/usage-logs/${section}`)).toEqual([
+        'Activity',
+        name,
+      ])
+      expect(checkIsActive('/usage-logs/task', links[0])).toBe(task)
+      expect(checkIsActive('/usage-logs/drawing?filter=42', links[0])).toBe(
+        midjourney
+      )
+    }
+  )
+
+  it.each([{ task: false, midjourney: false }, { enabled: false }])(
+    'omits the shared link if neither log is visible (%j)',
+    (settings) => {
+      const { result } = sidebarFor({ console: settings })
+      const titles = result.current.groups.flatMap((group) =>
+        group.items.map((item) => item.title)
+      )
+      expect(titles).not.toContain('Task Logs')
+      expect(titles).not.toContain('Drawing Logs')
+    }
+  )
+})
+
+it('allows independent control of each root-only administration tool', () => {
+  const { result } = sidebarFor({
+    admin: {
+      system_info: false,
+      task_plugins: true,
+      request_processing: false,
+    },
+  })
+  expect(result.current.isVisible('/system-info')).toBe(false)
+  expect(result.current.isVisible('/task-plugins')).toBe(true)
+  expect(result.current.isVisible('/request-processing')).toBe(false)
+  expect(result.current.isVisible('/system-settings/site')).toBe(true)
+})
+
+it('omits empty administration groups after filtering out root-only links', async () => {
+  const client = new QueryClient()
+  client.setQueryData(['status'], {
+    SidebarModulesAdmin: {
+      admin: {
+        channel: false,
+        models: false,
+        redemption: false,
+        user: false,
+        subscription: false,
+      },
+    },
+  })
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 2, username: 'admin', role: ROLE.ADMIN })
+  const router = createRouter({
+    routeTree: createRootRoute({ component: SidebarGroups }),
+    history: createMemoryHistory({ initialEntries: ['/dashboard/overview'] }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('General')).toBeVisible()
+  expect(screen.queryByText('Admin')).toBeNull()
+})
+
+function SidebarGroups() {
+  const { navGroups } = useSidebarView()
+  return (
+    <ul>
+      {navGroups.map((group) => (
+        <li key={group.id}>{group.title}</li>
+      ))}
+    </ul>
+  )
+}
 
 describe('model pricing badge', () => {
   function issue(modelName: string, pluginKey: string): ModelPricingIssue {

@@ -255,6 +255,34 @@ describe('module guard status freshness', () => {
     expect(statusRequests).toHaveLength(1)
   })
 
+  test.each([
+    { chat: { enabled: true, playground: true }, expected: true },
+    { chat: { enabled: false, playground: true }, expected: false },
+    { chat: { enabled: true, playground: false }, expected: false },
+  ])(
+    'uses the refreshed chat switches instead of a stale browser snapshot ($chat)',
+    async ({ chat, expected }) => {
+      const queryClient = createQueryClient()
+      queryClient.setQueryData(
+        STATUS_QUERY_KEY,
+        {
+          SidebarModulesAdmin: { chat: { playground: !expected } },
+        },
+        { updatedAt: Date.now() - 600_000 }
+      )
+      apiClient.get = async () => ({
+        data: {
+          success: true,
+          data: { SidebarModulesAdmin: JSON.stringify({ chat }) },
+        },
+      })
+      expect(await getModuleAccessForGuard(queryClient, 'playground')).toEqual({
+        enabled: expected,
+        requireAuth: true,
+      })
+    }
+  )
+
   test.each(['cold', 'stale'] as const)(
     'fails closed when a %s cache request fails',
     async (cacheState) => {

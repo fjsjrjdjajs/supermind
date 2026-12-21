@@ -230,6 +230,15 @@ test('pages hidden in the sidebar settings stay out of search', async () => {
   expect(entries).toContain('Profile')
 })
 
+test('the only available drawing log is searchable under its own name', async () => {
+  const entries = await searchEntriesFor(
+    ROLE.USER,
+    JSON.stringify({ console: { task: false, midjourney: true } })
+  )
+  expect(entries).not.toContain('Task Logs')
+  expect(entries).toContain('Drawing Logs')
+})
+
 test('a settings page is found by its own name and reads "Section › Page"', async () => {
   await renderCommandMenu(
     ROLE.SUPER_ADMIN,

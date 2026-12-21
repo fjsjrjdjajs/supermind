@@ -52,7 +52,49 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     user: true,
     setting: true,
     subscription: true,
+    system_info: true,
+    task_plugins: true,
+    request_processing: true,
   },
+}
+
+const taskLogTabs = [
+  {
+    section: 'drawing',
+    module: 'midjourney',
+    titleKey: 'Drawing Logs',
+    url: '/usage-logs/drawing',
+  },
+  {
+    section: 'task',
+    module: 'task',
+    titleKey: 'Task Logs',
+    url: '/usage-logs/task',
+  },
+] as const
+
+export function getTaskLogNavigation(config: SidebarModulesAdminConfig) {
+  const tabs = taskLogTabs.filter(
+    (tab) => config.console.enabled && config.console[tab.module]
+  )
+  const entry = tabs.find((tab) => tab.section === 'task') ?? tabs.at(0)
+  return { tabs, entry }
+}
+
+export function getTaskLogRedirect(
+  section: string,
+  { tabs, entry }: ReturnType<typeof getTaskLogNavigation>
+) {
+  if (section === 'common' || tabs.some((tab) => tab.section === section)) {
+    return
+  }
+  if (!entry) return { to: '/dashboard', replace: true } as const
+  return {
+    to: '/usage-logs/$section',
+    params: { section: entry.section },
+    search: {},
+    replace: true,
+  } as const
 }
 
 const toBoolean = (value: unknown, fallback: boolean): boolean => {
