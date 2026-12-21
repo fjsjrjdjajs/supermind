@@ -61,6 +61,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 }
 
 @layer components {
+  body > .vchart-tooltip-container {
+    overflow-x: clip;
+  }
+
+  .dashboard-model-tooltip .vchart-tooltip-key-column {
+    max-width: min(44vw, 22rem);
+    overflow-wrap: anywhere;
+  }
+
   /* Only the menu participates in the height calculation. Search, branding,
      the workspace back link and the account take their natural height. */
   .sidebar-navigation {

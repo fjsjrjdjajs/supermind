@@ -3831,6 +3831,7 @@
     "Models that are being used but not configured in the system": "Models that are being used but not configured in the system",
     "Models that skip thinking suffix processing": "Models that skip thinking suffix processing",
     "Models updated successfully": "Models updated successfully",
+    "Models used": "Models used",
     "Models used on this site": "Models used on this site",
     "Models: {{models}}": "Models: {{models}}",
     "models.dev pricing preset": "models.dev pricing preset",

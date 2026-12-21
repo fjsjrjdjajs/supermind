@@ -15,7 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import { ConsumptionDistributionChart } from '../consumption-distribution-chart'
@@ -25,6 +26,43 @@ vi.mock('@/lib/vchart', () => ({
   VChart: () => <canvas />,
   ThemeManager: { registerTheme: vi.fn(), setCurrentTheme: vi.fn() },
 }))
+
+it('makes the full share list searchable by keyboard and keeps the total in view', async () => {
+  const user = userEvent.setup()
+  const data = Array.from({ length: 45 }, (_, i) => ({
+    created_at: 1700000000,
+    model_name: `model-${i + 1}-with-a-long-name`,
+    count: 45 - i,
+    quota: 1,
+  }))
+  render(<ModelCharts data={data} defaultChartTab='proportion' />)
+  const trigger = await screen.findByRole('button', { name: /Show all models/ })
+  expect(screen.getByText('model-1-with-a-long-name')).toBeVisible()
+  expect(screen.queryByText('model-45-with-a-long-name')).toBeNull()
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const dialog = within(await screen.findByRole('dialog'))
+  const search = dialog.getByRole('searchbox', { name: 'Search models' })
+  expect(dialog.getByText('model-45-with-a-long-name')).toBeInTheDocument()
+  await user.type(search, 'MODEL-45')
+  expect(dialog.queryByText('model-1-with-a-long-name')).toBeNull()
+  expect(dialog.getByText('model-45-with-a-long-name')).toBeVisible()
+  expect(dialog.getByText('0.1%')).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+})
+
+it('does not draw an empty share ring for rows with no calls', async () => {
+  render(
+    <ModelCharts
+      data={[
+        { created_at: 1700000000, model_name: 'idle', count: 0, quota: 0 },
+      ]}
+      defaultChartTab='proportion'
+    />
+  )
+  expect(await screen.findByText('No data available')).toBeVisible()
+})
 
 it.each([ModelCharts, ConsumptionDistributionChart])(
   'distinguishes a pending request from an empty series and hides pending totals',

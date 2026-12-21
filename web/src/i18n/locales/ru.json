@@ -3831,6 +3831,7 @@
     "Models that are being used but not configured in the system": "Модели, которые используются, но не настроены в системе",
     "Models that skip thinking suffix processing": "Модели, пропускающие обработку суффиксов thinking",
     "Models updated successfully": "Модели успешно обновлены",
+    "Models used": "Моделей",
     "Models used on this site": "Модели этого сайта",
     "Models: {{models}}": "Модели: {{models}}",
     "models.dev pricing preset": "Набор цен models.dev",

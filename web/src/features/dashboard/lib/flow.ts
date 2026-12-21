@@ -209,9 +209,10 @@ function nodeNameNode(
 
 function tokenNode(row: FlowQuotaDataItem, ctx: FlowPathContext): FlowPathNode {
   const tokenID = numberValue(row.token_id)
+  const name = row.token_name?.trim() ? row.token_name : undefined
   return {
-    id: flowNodeId('token', row.token_name, tokenID),
-    label: row.token_name || unnamedKeyLabel(tokenID, ctx),
+    id: flowNodeId('token', name, tokenID),
+    label: name || unnamedKeyLabel(tokenID, ctx),
     kind: 'token',
   }
 }
@@ -277,19 +278,49 @@ const ROLE_FLOW_STAGES: Record<FlowRole, FlowNodeKind[]> = {
 // never collapse the path below this many columns.
 const MIN_FLOW_STAGES = 2
 
-export function getFlowStages(role: FlowRole): FlowNodeKind[] {
-  return ROLE_FLOW_STAGES[role] ?? ROLE_FLOW_STAGES.user
+export function getFlowStages(
+  role: FlowRole,
+  rows?: FlowQuotaDataItem[],
+  options: {
+    selectedUsers?: string[]
+    selectedNodes?: readonly FlowNodeFilter[]
+    visibleStages?: FlowNodeKind[]
+  } = {}
+): FlowNodeKind[] {
+  const stages = ROLE_FLOW_STAGES[role] ?? ROLE_FLOW_STAGES.user
+  if (!rows || !stages.includes('token')) return stages
+  const filters = normalizeSelectedNodeFilters(
+    options.selectedNodes,
+    resolveVisibleStages(stages, options.visibleStages)
+  )
+  if (filters.has('token')) return stages
+  const hasKey = filterRows(rows, {
+    selectedUsers: options.selectedUsers,
+  }).some((row) => {
+    if (numberValue(row.token_id) <= 0 && !row.token_name?.trim()) return false
+    if (!filters.size) return true
+    return pathMatchesNodeFilters(flowPathForStages(row, stages), filters)
+  })
+  return hasKey ? stages : stages.filter((stage) => stage !== 'token')
 }
 
-function resolveVisibleStages(
-  role: FlowRole,
+export function resolveVisibleStages(
+  stages: FlowNodeKind[],
   visibleStages?: FlowNodeKind[]
 ): FlowNodeKind[] {
-  const stages = getFlowStages(role)
   if (!visibleStages) return stages
   const visible = new Set(visibleStages)
   const filtered = stages.filter((stage) => visible.has(stage))
-  return filtered.length >= MIN_FLOW_STAGES ? filtered : stages
+  if (filtered.length >= MIN_FLOW_STAGES) return filtered
+  if (visible.has('token') && !stages.includes('token')) {
+    const restored = new Set(filtered)
+    for (const stage of stages) {
+      restored.add(stage)
+      if (restored.size >= MIN_FLOW_STAGES) break
+    }
+    return stages.filter((stage) => restored.has(stage))
+  }
+  return stages
 }
 
 function flowPathForStages(
@@ -773,13 +804,11 @@ function applyFlowHighlights(
 function buildFlowGraph(
   rows: FlowQuotaDataItem[],
   metric: FlowMetric,
-  role: FlowRole,
+  stages: FlowNodeKind[],
   palette?: readonly string[],
-  visibleStages?: FlowNodeKind[],
   ctx: FlowPathContext = EMPTY_FLOW_PATH_CONTEXT,
   options: FlowGraphOptions = {}
 ): DashboardFlowGraph {
-  const stages = resolveVisibleStages(role, visibleStages)
   const topNodeSets = buildTopNodeSets(
     rows,
     metric,
@@ -915,13 +944,11 @@ function buildUserFilterOptions(
 function buildNodeFilterOptions(
   rows: FlowQuotaDataItem[],
   metric: FlowMetric,
-  role: FlowRole,
-  visibleStages: FlowNodeKind[] | undefined,
+  stages: FlowNodeKind[],
   palette: readonly string[] | undefined,
   ctx: FlowPathContext,
   selectedNodes?: readonly FlowNodeFilter[]
 ): FlowFilterOptions['nodes'] {
-  const stages = resolveVisibleStages(role, visibleStages)
   const stageOrder = new Map(stages.map((stage, index) => [stage, index]))
   const colorIds = new Set<string>()
   for (const row of rows) {
@@ -995,8 +1022,10 @@ export function buildFlowFilterOptions(
     nodes: buildNodeFilterOptions(
       rows,
       metric,
-      role,
-      visibleStages,
+      resolveVisibleStages(
+        getFlowStages(role, rows, { selectedNodes, visibleStages }),
+        visibleStages
+      ),
       palette,
       EMPTY_FLOW_PATH_CONTEXT,
       selectedNodes
@@ -1012,8 +1041,14 @@ export function buildDashboardFlowData(
   const role = options.role ?? DEFAULT_FLOW_ROLE
   const palette = options.colorPalette
   const ctx: FlowPathContext = options
-  const stages = resolveVisibleStages(role, options.visibleStages)
   const userFilteredRows = filterRows(rows, options)
+  const stages = resolveVisibleStages(
+    getFlowStages(role, userFilteredRows, {
+      selectedNodes: options.selectedNodes,
+      visibleStages: options.visibleStages,
+    }),
+    options.visibleStages
+  )
   const filteredRows = filterRowsByNodes(
     userFilteredRows,
     options.selectedNodes,
@@ -1023,29 +1058,20 @@ export function buildDashboardFlowData(
 
   return {
     summary: buildSummary(filteredRows),
-    flow: buildFlowGraph(
-      filteredRows,
-      metric,
-      role,
-      palette,
-      options.visibleStages,
-      ctx,
-      {
-        topNodeLimit: options.topNodeLimit,
-        overflowMode: options.overflowMode,
-        otherNodeLabel: options.otherNodeLabel,
-        activeNode: options.activeNode,
-        activeLink: options.activeLink,
-        maskSensitive: options.maskSensitive,
-      }
-    ),
+    flow: buildFlowGraph(filteredRows, metric, stages, palette, ctx, {
+      topNodeLimit: options.topNodeLimit,
+      overflowMode: options.overflowMode,
+      otherNodeLabel: options.otherNodeLabel,
+      activeNode: options.activeNode,
+      activeLink: options.activeLink,
+      maskSensitive: options.maskSensitive,
+    }),
     filterOptions: {
       users: buildUserFilterOptions(rows, metric, palette),
       nodes: buildNodeFilterOptions(
         userFilteredRows,
         metric,
-        role,
-        options.visibleStages,
+        stages,
         palette,
         ctx,
         options.selectedNodes
@@ -1148,6 +1174,35 @@ function tooltipMetricLines(
   ]
 }
 
+const FLOW_NODE_WIDTH = 16
+const FLOW_LABEL_WIDTH = 148
+const FLOW_COLUMN_WIDTH = FLOW_NODE_WIDTH + FLOW_LABEL_WIDTH + 12
+const FLOW_NODE_GAP = 14
+const FLOW_MIN_NODE_HEIGHT = 8
+const FLOW_PADDING = {
+  left: 8,
+  right: FLOW_COLUMN_WIDTH - FLOW_NODE_WIDTH,
+  top: 16,
+  bottom: 16,
+}
+
+export function getFlowChartSize(nodes: DashboardFlowNode[]) {
+  const counts = new Map<FlowNodeKind, number>()
+  for (const node of nodes) {
+    counts.set(node.kind, (counts.get(node.kind) ?? 0) + 1)
+  }
+  const rows = Math.max(0, ...counts.values())
+  return {
+    minWidth: FLOW_PADDING.left + counts.size * FLOW_COLUMN_WIDTH,
+    height: Math.max(
+      240,
+      rows * (FLOW_NODE_GAP + FLOW_MIN_NODE_HEIGHT) +
+        FLOW_PADDING.top +
+        FLOW_PADDING.bottom
+    ),
+  }
+}
+
 export function buildFlowSankeySpec(
   flow: DashboardFlowGraph,
   title: string,
@@ -1164,6 +1219,7 @@ export function buildFlowSankeySpec(
   const nodeStroke = outlineColor ?? DEFAULT_FLOW_NODE_STROKE
   return {
     type: 'sankey',
+    padding: { ...FLOW_PADDING },
     data: [
       {
         id: 'flow',
@@ -1236,10 +1292,10 @@ export function buildFlowSankeySpec(
         `${b.source ?? ''}\u0000${b.target ?? ''}`
       ) ||
       numberValue(a.index) - numberValue(b.index),
-    nodeGap: 14,
-    nodeWidth: 16,
+    nodeGap: FLOW_NODE_GAP,
+    nodeWidth: FLOW_NODE_WIDTH,
     minLinkHeight: 2,
-    minNodeHeight: 8,
+    minNodeHeight: FLOW_MIN_NODE_HEIGHT,
     title: {
       visible: false,
       text: title,
@@ -1247,8 +1303,9 @@ export function buildFlowSankeySpec(
     legends: { visible: false },
     label: {
       visible: true,
-      position: 'outside',
-      limit: 220,
+      position: 'right',
+      overlap: false,
+      limit: FLOW_LABEL_WIDTH,
       interactive: false,
       style: {
         fill: labelColor,
