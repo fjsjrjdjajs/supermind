@@ -111,3 +111,58 @@ it('keeps the edit draft when the history changes while editing', () => {
     screen.getByRole('button', { name: 'Show earlier messages (2)' })
   ).toBeInTheDocument()
 })
+
+it('opens a saved summary again and hides the control for a blank summary', async () => {
+  const user = userEvent.setup()
+  const message: Message = {
+    key: 'summary',
+    from: 'assistant',
+    versions: [{ id: 'v1', content: 'Answer' }],
+    status: 'complete',
+    reasoning: { content: 'Public summary', duration: 1 },
+  }
+  const { rerender } = render(<PlaygroundChat messages={[message]} />)
+  const trigger = screen.getByRole('button', { name: /Thought for/ })
+  await user.click(trigger)
+  expect(screen.getByText('Public summary')).toBeVisible()
+  await user.click(trigger)
+  await user.click(trigger)
+  expect(screen.getByText('Public summary')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Show source' }))
+  expect(screen.getByText('Public summary')).toBeVisible()
+  expect(screen.getByText('Raw response')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Show preview' }))
+
+  rerender(
+    <PlaygroundChat
+      messages={[
+        {
+          ...message,
+          reasoning: { content: ' \n ', duration: 1 },
+        },
+      ]}
+    />
+  )
+  expect(screen.queryByRole('button', { name: /Thought for/ })).toBeNull()
+  expect(screen.getByText('Answer')).toBeVisible()
+})
+
+it('keeps the raw view available for a legacy answer containing only a tagged summary', async () => {
+  const user = userEvent.setup()
+  const content = '<think>Public tag only</think>'
+  render(
+    <PlaygroundChat
+      messages={[
+        {
+          key: 'legacy',
+          from: 'assistant',
+          versions: [{ id: 'v1', content }],
+          status: 'complete',
+        },
+      ]}
+    />
+  )
+  await user.click(screen.getByRole('button', { name: 'Show source' }))
+  expect(screen.getByText('Raw response')).toBeVisible()
+})

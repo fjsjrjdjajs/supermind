@@ -43,7 +43,7 @@ type ReasoningContextValue = {
   isStreaming: boolean
   isOpen: boolean
   setIsOpen: (open: boolean) => void
-  duration: number
+  duration?: number
 }
 
 const ReasoningContext = createContext<ReasoningContextValue | null>(null)
@@ -86,7 +86,6 @@ export const Reasoning = memo(
     })
     const [duration, setDuration] = useControllableState({
       prop: durationProp,
-      defaultProp: 0,
     })
 
     const [hasAutoClosed, setHasAutoClosed] = useState(!isStreaming)
@@ -145,9 +144,10 @@ export const ReasoningTrigger = memo(
   ({ className, children, ...props }: ReasoningTriggerProps) => {
     const { isStreaming, isOpen, duration } = useReasoning()
     const { t } = useTranslation()
-    const thinkingText = t('Thought for {{duration}} seconds', {
-      duration: duration ?? 0,
-    })
+    const thinkingText =
+      duration !== undefined && Number.isFinite(duration) && duration >= 0
+        ? t('Thought for {{duration}} seconds', { duration })
+        : t('Reasoning')
 
     return (
       <CollapsibleTrigger
