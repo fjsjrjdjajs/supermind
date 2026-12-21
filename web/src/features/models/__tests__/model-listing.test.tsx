@@ -546,7 +546,8 @@ it('keeps prices and channel explanations readable in the mobile card and detail
         configured: {},
         effective: {
           'billing_setting.billing_mode': 'tiered_expr',
-          'billing_setting.billing_expr': 'tier("base", p * 1.25 + c * 10)',
+          'billing_setting.billing_expr':
+            'tier("base", p * 1500.72102 + c * 36542.92288)',
         },
       },
     ],
@@ -556,9 +557,13 @@ it('keeps prices and channel explanations readable in the mobile card and detail
   })
   // The name starts with the model and keeps the visible price (WCAG 2.5.3).
   expect(price).toHaveAccessibleName(
-    /^View pricing for catalog-only,.*1\.25.*USD \/ 1M tokens/
+    /^View pricing for catalog-only,.*1,500\.721.*36,542\.9229.*USD \/ 1M tokens/
   )
-  expect(within(price).getByText('1.25')).toHaveClass('whitespace-normal')
+  const output = within(price).getByText('36,542.9229')
+  expect(output).toHaveClass('whitespace-normal')
+  expect(output.closest('.grid')).toHaveClass(
+    'grid-cols-[repeat(auto-fit,minmax(min(7rem,100%),1fr))]'
+  )
   expect(within(price).getByText('USD / 1M tokens')).toHaveClass(
     'whitespace-normal'
   )
@@ -812,6 +817,71 @@ it.each([
     )
   }
 )
+
+it('centers table prices on consistent axes across amounts and tier captions', async () => {
+  const cases = [
+    { name: 'short', expr: 'tier("base", p * 2 + c * 10)', count: 2 },
+    {
+      name: 'long',
+      expr: 'len <= 1000 ? tier("base", p * 0.426026 + c * 2.1301) : tier("long", p * 4.2603 + c * 21.301)',
+      count: 2,
+    },
+    { name: 'request', expr: 'tier("base", fixed(2))', count: 1 },
+    {
+      name: 'mixed',
+      expr: 'len < 1000 ? tier("base", fixed(0)) : tier("tokens", p * 2 + c * 8)',
+      count: 3,
+    },
+  ]
+  await renderList(
+    [...cases.map(({ name }) => ({ ...channel, model_name: name })), metadata],
+    {
+      pricing: cases.map(({ name, expr }) => ({
+        model_name: name,
+        version: 'v1',
+        configured: {},
+        effective: {
+          'billing_setting.billing_mode': 'tiered_expr',
+          'billing_setting.billing_expr': expr,
+        },
+      })),
+    }
+  )
+  for (const { name, count } of cases) {
+    const price = within(
+      screen.getByRole('button', { name: pricingButtonName(name) })
+    )
+    const caption = price.getByText(/^USD/)
+    expect(caption).toHaveClass('in-data-[slot=table-cell]:text-center')
+    const grid = caption.previousElementSibling
+    expect(grid?.children).toHaveLength(count)
+    for (const pair of grid?.children ?? []) {
+      expect(pair).toHaveClass('in-data-[slot=table-cell]:text-center')
+    }
+    if (count === 2) {
+      expect(grid).toHaveClass(
+        'in-data-column-id:grid-cols-2',
+        'in-data-[slot=table-cell]:w-48',
+        'max-w-full'
+      )
+    }
+    if (count === 3) {
+      expect(grid).toHaveClass('in-data-column-id:grid-cols-3')
+    }
+    if (name === 'long') {
+      expect(price.getByText('0.426026')).toBeVisible()
+      expect(price.getByText('2.1301')).toBeVisible()
+      expect(caption).toHaveTextContent('2 tiers')
+    }
+  }
+  expect(
+    within(
+      screen.getByRole('button', {
+        name: pricingButtonName(metadata.model_name),
+      })
+    ).getByText('Unset price')
+  ).toBeVisible()
+})
 
 it('shows task tier ranges in the schema unit and converts site currency only once', async () => {
   useSystemConfigStore.getState().setConfig({
