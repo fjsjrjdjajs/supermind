@@ -53,11 +53,11 @@
           {
             "name": "@visactor/vchart",
             "allowTypeImports": true,
-            "message": "Import VChart from @/lib/vchart, which registers only the chart types the console draws; this entry loads them all."
+            "message": "Импортируйте VChart из @/lib/vchart. Этот модуль подключает только используемые типы диаграмм."
           },
           {
             "name": "@visactor/react-vchart",
-            "message": "Import VChart from @/lib/vchart, which registers only the chart types the console draws; this entry loads them all."
+            "message": "Импортируйте VChart из @/lib/vchart. Этот модуль подключает только используемые типы диаграмм."
           }
         ],
         "patterns": [
@@ -68,7 +68,7 @@
               "@visactor/react-vchart/**"
             ],
             "allowTypeImports": true,
-            "message": "Import VChart from @/lib/vchart, which registers only the chart types the console draws; a deep import goes around it, and some of these paths load every chart type."
+            "message": "Импортируйте VChart из @/lib/vchart. Прямой импорт внутренних модулей может загрузить все типы диаграмм."
           }
         ]
       }

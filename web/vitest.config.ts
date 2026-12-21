@@ -34,17 +34,12 @@ export default defineConfig({
       deps: { inline: [/@lobehub\//, /antd-style/] },
     },
     setupFiles: ['./src/test-setup.ts'],
-    // Several heavy jsdom suites (channel-configuration, visual-billing-editor)
-    // legitimately take >5s per test on contended CI runners; the vitest
-    // default of 5000ms fails whichever of them crosses the line first. The
-    // heaviest test measures ~3.2s uncontended, so 20s keeps headroom for the
-    // ~4x slowdown observed on shared runners.
+    // На загруженных машинах CI тяжёлым тестам jsdom иногда мало стандартных 5 с.
     testTimeout: 20000,
     clearMocks: true,
     restoreMocks: true,
-    // Several suites mutate process-local Zustand, i18next, and jsdom state.
-    // Serial files prevent fixture leakage between workers; the full suite was
-    // 2814/2814 green with this setting.
+    // Файлы выполняются последовательно внутри каждой части набора.
+    // Тесты меняют общее состояние Zustand, i18next и jsdom.
     fileParallelism: false,
     include: [
       'src/**/*.{test,spec}.{ts,tsx}',
