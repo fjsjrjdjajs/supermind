@@ -34,8 +34,8 @@ import {
   ENDPOINT_TYPES,
   FILTER_ALL,
   QUOTA_TYPES,
-  getEndpointTypeLabels,
-  getQuotaTypeLabels,
+  getEndpointTypeLabel,
+  QUOTA_TYPE_LABELS,
 } from '../constants'
 import { getModelQuotaType, parseTags } from '../lib/filters'
 import type { PricingModel, PricingVendor } from '../types'
@@ -50,6 +50,7 @@ type FilterOption = {
 
 type FilterSectionProps = {
   title: string
+  description?: string
   value: string | readonly string[]
   options: FilterOption[]
   onChange: (value: string) => void
@@ -74,6 +75,7 @@ export interface PricingSidebarProps {
   hasActiveFilters: boolean
   onClearFilters: () => void
   className?: string
+  embedded?: boolean
 }
 
 function formatGroupRatio(ratio: number | undefined): string | undefined {
@@ -96,7 +98,11 @@ function FilterChip(props: {
       size='sm'
       onClick={props.onClick}
       aria-pressed={props.active}
-      className='h-auto max-w-full gap-1.5 px-2 py-1 text-xs'
+      className={cn(
+        'h-auto max-w-full gap-1.5 px-2 py-1 text-xs',
+        props.option.value !== FILTER_ALL &&
+          'aria-pressed:border-brand-border aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+      )}
       title={props.option.label}
     >
       {props.option.icon && (
@@ -142,13 +148,24 @@ function FilterSection(props: FilterSectionProps) {
         <CaretDownIcon className='text-muted-foreground size-4 transition-transform group-data-[panel-open]:rotate-180' />
       </CollapsibleTrigger>
       <CollapsibleContent>
+        {props.description && (
+          <p className='text-muted-foreground mb-2 text-xs'>
+            {props.description}
+          </p>
+        )}
         <div className='flex flex-wrap gap-1.5'>
           {options.map((option) => (
             <FilterChip
               key={option.value}
               option={option}
               active={selected.includes(option.value)}
-              onClick={() => props.onChange(option.value)}
+              onClick={() =>
+                props.onChange(
+                  selected.length === 1 && selected[0] === option.value
+                    ? FILTER_ALL
+                    : option.value
+                )
+              }
             />
           ))}
         </div>
@@ -170,7 +187,7 @@ export const PricingSidebar = memo(function PricingSidebar(
     const groups = new Map<string, number>()
     const tags = new Map<string, number>()
     const endpoints = new Map<string, number>()
-    const quotas = { token: 0, request: 0, task: 0 }
+    const quotas = new Map<string, number>()
     for (const model of props.models) {
       if (model.vendor_id) {
         vendors.set(model.vendor_id, (vendors.get(model.vendor_id) ?? 0) + 1)
@@ -187,12 +204,10 @@ export const PricingSidebar = memo(function PricingSidebar(
         endpoints.set(endpoint, (endpoints.get(endpoint) ?? 0) + 1)
       }
       const quotaType = getModelQuotaType(model)
-      if (quotaType) quotas[quotaType]++
+      quotas.set(quotaType, (quotas.get(quotaType) ?? 0) + 1)
     }
     return { vendors, vendorNames, groups, tags, endpoints, quotas }
   }, [props.models, props.vendors])
-  const quotaTypeLabels = getQuotaTypeLabels(t)
-  const endpointTypeLabels = getEndpointTypeLabels(t)
 
   const vendorOptions: FilterOption[] = [
     {
@@ -230,28 +245,16 @@ export const PricingSidebar = memo(function PricingSidebar(
       })),
   ]
 
-  const quotaOptions: FilterOption[] = [
-    {
-      value: QUOTA_TYPES.ALL,
-      label: quotaTypeLabels[QUOTA_TYPES.ALL],
-      count: props.models.length,
-    },
-    {
-      value: QUOTA_TYPES.TOKEN,
-      label: quotaTypeLabels[QUOTA_TYPES.TOKEN],
-      count: counts.quotas.token,
-    },
-    {
-      value: QUOTA_TYPES.REQUEST,
-      label: quotaTypeLabels[QUOTA_TYPES.REQUEST],
-      count: counts.quotas.request,
-    },
-    {
-      value: QUOTA_TYPES.TASK,
-      label: quotaTypeLabels[QUOTA_TYPES.TASK],
-      count: counts.quotas.task,
-    },
-  ]
+  const quotaOptions = Object.entries(QUOTA_TYPE_LABELS).map(
+    ([value, label]) => ({
+      value,
+      label: t(label),
+      count:
+        value === QUOTA_TYPES.ALL
+          ? props.models.length
+          : (counts.quotas.get(value) ?? 0),
+    })
+  )
 
   const tagOptions: FilterOption[] = [
     {
@@ -266,36 +269,35 @@ export const PricingSidebar = memo(function PricingSidebar(
     })),
   ]
 
-  const endpointOptions: FilterOption[] = [
-    {
-      value: ENDPOINT_TYPES.ALL,
-      label: endpointTypeLabels[ENDPOINT_TYPES.ALL],
-      count: props.models.length,
-    },
-    ...Object.entries(endpointTypeLabels)
-      .filter(([value]) => value !== ENDPOINT_TYPES.ALL)
-      .map(([value, label]) => ({
-        value,
-        label,
-        count: counts.endpoints.get(value) ?? 0,
-      })),
-  ]
+  const availableEndpoints = new Set([
+    ENDPOINT_TYPES.ALL,
+    ...counts.endpoints.keys(),
+    props.endpointTypeFilter,
+  ])
+  const endpointOptions: FilterOption[] = [...availableEndpoints].map(
+    (value) => ({
+      value,
+      label: getEndpointTypeLabel(value, t),
+      count:
+        value === ENDPOINT_TYPES.ALL
+          ? props.models.length
+          : (counts.endpoints.get(value) ?? 0),
+    })
+  )
 
   return (
     <aside className={cn('min-w-0', props.className)}>
       <div className='mb-2.5 flex items-center justify-between gap-2'>
-        <div>
+        {!props.embedded && (
           <h2 className='text-foreground text-ui font-semibold'>
             {t('Filter')}
           </h2>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t('Refine models by provider, group, type, and tags.')}
-          </p>
-        </div>
+        )}
         <Button
           type='button'
           variant='ghost'
           size='sm'
+          className='ml-auto'
           onClick={props.onClearFilters}
           disabled={!props.hasActiveFilters}
         >
@@ -338,7 +340,8 @@ export const PricingSidebar = memo(function PricingSidebar(
           onChange={props.onQuotaTypeChange}
         />
         <FilterSection
-          title={t('Endpoint Type')}
+          title={t('API formats')}
+          description={t('A model can accept requests in several API formats.')}
           value={props.endpointTypeFilter}
           options={endpointOptions}
           onChange={props.onEndpointTypeChange}

@@ -316,13 +316,19 @@ function mapTokenTier(
   }
 }
 
-export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
+export function readTokenPricingTiers(exprStr: string): TokenTier[] {
   if (!exprStr) return []
   const compiled = compileBillingExpression(exprStr)
   if (compiled.status !== 'ready') return []
-  const canonical = readTokenTierChain(compiled.ast)
-  if (canonical) return canonical.map(mapTokenTier)
-  return readTimeTokenPricing(exprStr)?.tiers.map(mapTokenTier) ?? []
+  return (
+    readTokenTierChain(compiled.ast) ??
+    readTimeTokenPricing(exprStr)?.tiers ??
+    []
+  )
+}
+
+export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
+  return readTokenPricingTiers(exprStr).map(mapTokenTier)
 }
 
 /** Current-time selection is exclusively for summaries; detail and log callers retain all rows. */

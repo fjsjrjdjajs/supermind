@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -244,7 +244,7 @@ test('a catalog without a vendor named all keeps its models and filters on legac
   expect(
     await screen.findByRole('textbox', { name: 'Search models' })
   ).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Endpoint Type' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'API formats' })).toBeVisible()
   expect(screen.getByText('chat-model')).toBeVisible()
   expect(screen.queryByText('Filters active')).toBeNull()
   expect(screen.queryByText('No models available')).toBeNull()
@@ -319,4 +319,89 @@ test('legacy vendor links match both namesakes while individual buttons count an
   expect(screen.queryByText('first')).toBeNull()
   expect(screen.getByText('second')).toBeVisible()
   expect(screen.getByText('third')).toBeVisible()
+})
+
+test('pricing filters account for the whole catalog across cards, table and reset', async () => {
+  const user = userEvent.setup()
+  const tokenModels = Array.from({ length: 45 }, (_, id) => ({
+    id: id + 1,
+    model_name: `token-${id}`,
+    billing_mode: 'tiered_expr',
+    billing_expr: 'tier("base", p * 1)',
+  }))
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        ...tokenModels,
+        { id: 46, model_name: 'no-price' },
+        {
+          id: 47,
+          model_name: 'zero-price',
+          billing_mode: 'tiered_expr',
+          billing_expr: 'tier("free", fixed(0))',
+        },
+      ],
+      vendors: [],
+    },
+  })
+  expect(
+    await screen.findByRole('button', { name: /^All Models\s*47$/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: /^Token-based\s*45$/ })
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: /^Unset price\s*1$/ }))
+  expect(screen.getByText('no-price')).toBeVisible()
+  expect(screen.queryByText('zero-price')).toBeNull()
+  const selected = screen.getByRole('button', {
+    name: /^Unset price\s*1$/,
+    pressed: true,
+  })
+  expect(selected).toHaveClass('aria-pressed:text-signal')
+  await user.click(selected)
+  expect(
+    screen.getByRole('button', { name: /^All Models\s*47$/ })
+  ).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByText('Filters active')).toBeNull()
+  await user.click(selected)
+  await user.click(screen.getByRole('button', { name: 'Table view' }))
+  await user.click(screen.getByRole('button', { name: /^Free of charge\s*1$/ }))
+  expect(screen.getByText('zero-price')).toBeVisible()
+  expect(screen.queryByText('no-price')).toBeNull()
+  expect(screen.getByText('Filters active')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(
+    screen.getByRole('button', { name: /^All Models\s*47$/ })
+  ).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByText('Filters active')).toBeNull()
+})
+
+test('model search matches an API format by name or by its wire ID', async () => {
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: 'first',
+          supported_endpoint_types: ['openai-response'],
+        },
+        {
+          id: 2,
+          model_name: 'second',
+          supported_endpoint_types: ['anthropic'],
+        },
+      ],
+      vendors: [],
+    },
+  })
+  const field = await screen.findByRole('textbox', { name: 'Search models' })
+  for (const query of ['OPENAI RESPONSES', 'openai-response']) {
+    await user.clear(field)
+    await user.type(field, query)
+    await waitFor(() => expect(screen.queryByText('second')).toBeNull())
+    expect(screen.getByText('first')).toBeVisible()
+  }
 })

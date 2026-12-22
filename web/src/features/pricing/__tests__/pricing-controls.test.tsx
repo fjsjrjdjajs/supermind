@@ -67,6 +67,26 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
+  it('keeps the full search criteria accessible when the phone hint is shortened', () => {
+    const media = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...media(query),
+      matches: query === '(max-width: 640px)',
+    }))
+    const hint = 'Search by model name, provider, API format, or tag'
+    render(
+      <SearchBar
+        value=''
+        onChange={vi.fn()}
+        onClear={vi.fn()}
+        placeholder={hint}
+      />
+    )
+    const field = screen.getByRole('textbox', { name: 'Search models' })
+    expect(field).toHaveAttribute('placeholder', 'Search models')
+    expect(field).toHaveAccessibleDescription(hint)
+  })
+
   it('uses the shared field for model search and a plain rail for filters', () => {
     render(
       <>
@@ -98,7 +118,80 @@ describe('pricing controls', () => {
     pricing: Partial<PricingModel>
     matches: string[]
   }>([
-    { name: 'a model without an expression', pricing: {}, matches: [] },
+    {
+      name: 'a future billing mode',
+      pricing: { billing_mode: 'new-mode' },
+      matches: ['unknown'],
+    },
+    {
+      name: 'image-count pricing',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("image", fixed(0.01)) * image_count',
+      },
+      matches: ['image'],
+    },
+    {
+      name: 'per-image pricing with a request multiplier',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'tier("image", fixed(0.04)) * image_count * (header("x-fast") == "yes" ? 2 : 1)',
+      },
+      matches: ['image'],
+    },
+    {
+      name: 'time-based per-image pricing',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'hour("UTC") < 12 ? tier("day", fixed(0.01)) * image_count : tier("night", fixed(0.02)) * image_count',
+      },
+      matches: ['image'],
+    },
+    {
+      name: 'multiple time-based zero prices',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'hour("UTC") < 12 ? tier("day", fixed(0)) : tier("night", p * 0)',
+      },
+      matches: ['free'],
+    },
+    {
+      name: 'explicitly zero token rates',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("base", p * 0 + c * 0)',
+      },
+      matches: ['free'],
+    },
+    {
+      name: 'free input and paid output',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("base", p * 0 + c * 2)',
+      },
+      matches: ['token'],
+    },
+    {
+      name: 'different token prices at different context lengths',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr: 'len < 1000 ? tier("short", p * 1) : tier("long", p * 2)',
+      },
+      matches: ['token'],
+    },
+    {
+      name: 'a paid request price discounted to zero for some requests',
+      pricing: {
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'tier("base", fixed(0.1)) * (header("x-promo") == "yes" ? 0 : 1)',
+      },
+      matches: ['request'],
+    },
+    { name: 'a model without an expression', pricing: {}, matches: ['unset'] },
     {
       name: 'dynamic fixed pricing',
       pricing: {
@@ -113,7 +206,7 @@ describe('pricing controls', () => {
         billing_mode: 'tiered_expr',
         billing_expr: 'v1:tier("free", fixed(0))',
       },
-      matches: ['request'],
+      matches: ['free'],
     },
     {
       name: 'request-dependent fixed tiers with an extra multiplier',
@@ -125,13 +218,13 @@ describe('pricing controls', () => {
       matches: ['request'],
     },
     {
-      name: 'mixed pricing across nested time tiers classified only as token-based',
+      name: 'mixed pricing across nested time tiers classified as mixed',
       pricing: {
         billing_mode: 'tiered_expr',
         billing_expr:
           'hour("UTC") < 12 ? (len < 1000 ? tier("short", fixed(0.01)) : tier("long", p * 2 + c * 8)) : tier("night", fixed(0.02))',
       },
-      matches: ['token'],
+      matches: ['mixed'],
     },
     {
       name: 'token pricing with fixed syntax only in its tier label',
@@ -171,7 +264,7 @@ describe('pricing controls', () => {
       matches: ['token'],
     },
     {
-      name: 'a plugin model without ordinary requests retaining the task category',
+      name: 'a plugin model without ordinary requests with missing plugin prices',
       pricing: {
         billing_usage_schema: { seconds: { type: 'number', unit: 'second' } },
         billing_plugin_variants: [
@@ -188,12 +281,31 @@ describe('pricing controls', () => {
       matches: ['task'],
     },
     {
+      name: 'ordinary requests with a zero base price and a paid task variant',
+      pricing: {
+        ordinary_pricing: true,
+        billing_mode: 'tiered_expr',
+        billing_expr: 'tier("free", fixed(0))',
+        billing_plugin_variants: [
+          {
+            plugin_key: 'paid',
+            plugin_name: 'Paid',
+            billing_expr: 'u("seconds") * 0.2',
+            billing_usage_schema: {
+              seconds: { type: 'number', unit: 'second' },
+            },
+          },
+        ],
+      },
+      matches: ['request'],
+    },
+    {
       name: 'unparseable dynamic pricing',
       pricing: {
         billing_mode: 'tiered_expr',
         billing_expr: 'tier("request", fixed(',
       },
-      matches: [],
+      matches: ['unknown'],
     },
   ])(
     'keeps filter results and sidebar counts consistent for $name',
@@ -211,6 +323,11 @@ describe('pricing controls', () => {
         ['token', 'Token-based'],
         ['request', 'Per Request'],
         ['task', 'Task billing'],
+        ['unset', 'Unset price'],
+        ['unknown', 'Unknown pricing'],
+        ['free', 'Free of charge'],
+        ['image', 'Per image'],
+        ['mixed', 'Token or per-call pricing'],
       ]) {
         const included = matches.includes(quotaType)
         expect(filterByQuotaType(models, quotaType)).toEqual(
@@ -251,7 +368,7 @@ describe('pricing controls', () => {
       billing_expr: 'tier("base", p * 1 + c * 1)',
       enable_groups: ['default'],
       tags: 'Chat,chat',
-      supported_endpoint_types: ['openai', 'openai'],
+      supported_endpoint_types: ['openai', 'openai', 'custom-api', 'anthropic'],
     }
     const models: PricingModel[] = [
       base,
@@ -286,6 +403,12 @@ describe('pricing controls', () => {
       <PricingSidebar {...sidebarProps} models={models} />
     )
 
+    expect(
+      screen.getByRole('button', { name: /^custom-api\s*1$/ })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^Anthropic Messages\s*1$/ })
+    ).toBeVisible()
     // The section is named once; only its first chip says "All Vendors".
     expect(screen.getByRole('button', { name: 'Model vendors' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'All Vendors' })).toBeNull()
@@ -295,7 +418,9 @@ describe('pricing controls', () => {
     expect(screen.getByRole('button', { name: /^Vendor A\s*2$/ })).toBeVisible()
     expect(screen.getByRole('button', { name: /^Vendor B\s*1$/ })).toBeVisible()
     expect(screen.getByRole('button', { name: /^Chat\s*2$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Chat\s*1$/ })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^OpenAI Chat Completions\s*1$/ })
+    ).toBeVisible()
     expect(
       screen.getByRole('button', { name: /^Token-based\s*1$/ })
     ).toBeVisible()
@@ -340,14 +465,14 @@ describe('pricing controls', () => {
     )
 
     const endpointSection = screen
-      .getByRole('button', { name: 'Endpoint Type' })
+      .getByRole('button', { name: 'API formats' })
       .closest('[data-slot="collapsible"]') as HTMLElement
     expect(
       within(endpointSection)
         .getAllByRole('button')
         .filter((button) => button.hasAttribute('aria-pressed'))
         .map((button) => button.textContent)
-    ).toEqual(['All Types1', 'Chat1'])
+    ).toEqual(['All formats1', 'OpenAI Chat Completions1'])
     expect(
       screen.getByRole('button', { name: /^Main group\s*x1$/ })
     ).toBeVisible()
@@ -391,7 +516,7 @@ describe('pricing controls', () => {
     expect(screen.queryByRole('button', { name: /^Rerank/ })).toBeNull()
 
     await userEvent.click(
-      screen.getByRole('button', { name: /^All Types\s*1$/ })
+      screen.getByRole('button', { name: /^All formats\s*1$/ })
     )
     expect(props.onEndpointTypeChange).toHaveBeenCalledWith('all')
   })
@@ -491,7 +616,15 @@ describe('pricing controls', () => {
     await user.click(screen.getByRole('button', { name: 'Filter' }))
     const dialog = await screen.findByRole('dialog', { name: 'Filter' })
     expect(dialog).toHaveAttribute('data-side', 'left')
+    expect(
+      within(dialog).getAllByRole('heading', { name: 'Filter' })
+    ).toHaveLength(1)
+    expect(within(dialog).queryByText(/provider, group, type/)).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Reset' })).toBeDisabled()
+    await user.click(
+      within(dialog).getByRole('button', { name: /^Unset price\s*1$/ })
+    )
+    expect(props.onQuotaTypeChange).toHaveBeenCalledWith('unset')
     await user.click(within(dialog).getByRole('button', { name: /premium/ }))
     expect(props.onGroupChange).toHaveBeenCalledWith('premium')
     rerender(

@@ -27,7 +27,7 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_TOKEN_UNIT, getEndpointTypeLabel } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import { getBillingModeLabelKey } from '../lib/billing-mode'
 import {
@@ -78,7 +78,9 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const groups = (props.model.enable_groups ?? []).map((group) =>
     getGroupLabel(group, t)
   )
-  const endpoints = props.model.supported_endpoint_types || []
+  const endpoints = (props.model.supported_endpoint_types || []).map((ep) =>
+    getEndpointTypeLabel(ep, t)
+  )
   const modelIconKey = props.model.icon || props.model.vendor_icon
   const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 28) : null
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
@@ -120,7 +122,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     [model, dynamicPriceOptions, currency]
   )
   let priceSummary: ReactNode
-  if (dynamicSummary) {
+  if (
+    billingModeLabel === 'Unknown pricing' ||
+    billingModeLabel === 'Free of charge'
+  ) {
+    priceSummary = <span className='col-span-full'>{t(billingModeLabel)}</span>
+  } else if (dynamicSummary) {
     const cacheReadEntries = dynamicSummary.secondaryEntries.filter(
       (entry) => entry.field === 'cacheReadPrice' && entry.unit === 'token'
     )
@@ -358,20 +365,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             {endpoints.length > 0 && (
               <div className='flex min-w-0 items-baseline gap-1.5'>
                 <dt className='text-muted-foreground shrink-0'>
-                  {t('Endpoints')}
+                  {t('API formats')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
-                  <span className='truncate' title={endpoints.join(', ')}>
-                    {endpoints.slice(0, 2).join(', ')}
-                  </span>
-                  {endpoints.length > 2 && (
-                    <span
-                      className='text-muted-foreground shrink-0'
-                      title={endpoints.slice(2).join(', ')}
-                    >
-                      +{endpoints.length - 2}
-                    </span>
-                  )}
+                <dd className='min-w-0 wrap-anywhere'>
+                  {endpoints.join(', ')}
                 </dd>
               </div>
             )}

@@ -31,7 +31,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 import { resolveApiAddress } from '@/lib/api-address'
 
-import { getEndpointTypeLabels } from '../constants'
+import { getEndpointTypeLabel } from '../constants'
 import { buildApiSample, type SampleLanguage } from '../lib/api-samples'
 import { getParameterExamples } from '../lib/mock-stats'
 import { replaceModelInPath } from '../lib/model-helpers'
@@ -57,15 +57,6 @@ export function ModelDetailsApi(props: {
   const { status } = useStatus()
   const [selected, setSelected] = useState('')
   const [language, setLanguage] = useState<SampleLanguage>('curl')
-  const labels: Record<string, string> = {
-    ...getEndpointTypeLabels(t),
-    openai: 'OpenAI',
-    'openai-response': 'OpenAI Responses',
-    'openai-response-compact': 'OpenAI Responses Compact',
-    'openai-alpha-search': 'OpenAI Alpha Search',
-    'deepseek-tools-search': 'DeepSeek Search',
-    'deepseek-tools-fetch': 'DeepSeek Fetch',
-  }
   const endpoints = [...new Set(props.model.supported_endpoint_types)].flatMap(
     (type) => {
       const info = props.endpointMap[type]
@@ -73,7 +64,7 @@ export function ModelDetailsApi(props: {
       return [
         {
           type,
-          label: Object.hasOwn(labels, type) ? labels[type] : type,
+          label: getEndpointTypeLabel(type, t),
           path: info.path,
           method: info.method?.toUpperCase() || 'POST',
         },

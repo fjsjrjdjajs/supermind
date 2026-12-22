@@ -56,22 +56,27 @@ export const QUOTA_TYPES = {
   ALL: 'all',
   TOKEN: 'token',
   REQUEST: 'request',
+  IMAGE: 'image',
   TASK: 'task',
+  MIXED: 'mixed',
+  UNSET: 'unset',
+  UNKNOWN: 'unknown',
+  FREE: 'free',
 } as const
 
 export type QuotaTypeOption = (typeof QUOTA_TYPES)[keyof typeof QUOTA_TYPES]
 
-/** Quota type labels */
-export function getQuotaTypeLabels(
-  t: TFunction
-): Record<QuotaTypeOption, string> {
-  return {
-    [QUOTA_TYPES.ALL]: t('All Models'),
-    [QUOTA_TYPES.TOKEN]: t('Token-based'),
-    [QUOTA_TYPES.REQUEST]: t('Per Request'),
-    [QUOTA_TYPES.TASK]: t('Task billing'),
-  }
-}
+export const QUOTA_TYPE_LABELS = {
+  all: 'All Models',
+  token: 'Token-based',
+  request: 'Per Request',
+  image: 'Per image',
+  task: 'Task billing',
+  mixed: 'Token or per-call pricing',
+  unset: 'Unset price',
+  unknown: 'Unknown pricing',
+  free: 'Free of charge',
+} as const satisfies Record<QuotaTypeOption, string>
 
 /** Endpoint type options */
 export const ENDPOINT_TYPES = {
@@ -90,19 +95,30 @@ export type EndpointTypeOption =
   (typeof ENDPOINT_TYPES)[keyof typeof ENDPOINT_TYPES]
 
 /** Endpoint type labels */
-export function getEndpointTypeLabels(
-  t: TFunction
-): Record<EndpointTypeOption, string> {
-  return {
-    [ENDPOINT_TYPES.ALL]: t('All Types'),
-    [ENDPOINT_TYPES.OPENAI]: 'Chat',
-    [ENDPOINT_TYPES.OPENAI_RESPONSE]: 'Response',
-    [ENDPOINT_TYPES.ANTHROPIC]: 'Anthropic',
-    [ENDPOINT_TYPES.GEMINI]: 'Gemini',
-    [ENDPOINT_TYPES.JINA_RERANK]: 'Rerank',
-    [ENDPOINT_TYPES.IMAGE_GENERATION]: t('Image'),
-    [ENDPOINT_TYPES.EMBEDDINGS]: t('Embeddings'),
-    [ENDPOINT_TYPES.OPENAI_VIDEO]: t('Video'),
+const API_FORMAT_NAMES = new Map([
+  [ENDPOINT_TYPES.OPENAI, 'OpenAI Chat Completions'],
+  [ENDPOINT_TYPES.OPENAI_RESPONSE, 'OpenAI Responses'],
+  [ENDPOINT_TYPES.ANTHROPIC, 'Anthropic Messages'],
+  [ENDPOINT_TYPES.GEMINI, 'Gemini'],
+  [ENDPOINT_TYPES.JINA_RERANK, 'Rerank'],
+  ['openai-response-compact', 'OpenAI Responses Compact'],
+  ['openai-alpha-search', 'OpenAI Alpha Search'],
+  ['deepseek-tools-search', 'DeepSeek Search'],
+  ['deepseek-tools-fetch', 'DeepSeek Fetch'],
+])
+
+export function getEndpointTypeLabel(type: string, t: TFunction): string {
+  switch (type) {
+    case ENDPOINT_TYPES.ALL:
+      return t('All formats')
+    case ENDPOINT_TYPES.IMAGE_GENERATION:
+      return t('Image')
+    case ENDPOINT_TYPES.EMBEDDINGS:
+      return t('Embeddings')
+    case ENDPOINT_TYPES.OPENAI_VIDEO:
+      return t('Video')
+    default:
+      return API_FORMAT_NAMES.get(type) ?? type
   }
 }
 

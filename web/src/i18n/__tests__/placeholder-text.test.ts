@@ -86,7 +86,7 @@ test('the scan finds the placeholders of the console', () => {
   const keys = placeholders.map((placeholder) => placeholder.key)
   expect(keys).toContain('Search by API key')
   expect(keys).toContain('Model Name')
-  expect(keys).toContain('Search by model name, provider, endpoint, or tag')
+  expect(keys).toContain('Search by model name, provider, API format, or tag')
 })
 
 test.each(['en', 'ru'] as const)(

@@ -373,7 +373,7 @@ describe('model cards', () => {
     )
 
     const groupField = screen.getByText('Groups').parentElement
-    const endpointField = screen.getByText('Endpoints').parentElement
+    const endpointField = screen.getByText('API formats').parentElement
     if (!groupField || !endpointField) {
       throw new Error('Expected labeled group and endpoint fields')
     }
@@ -388,9 +388,10 @@ describe('model cards', () => {
       groups.slice(1).join(', ')
     )
     expect(
-      within(endpointField).getByText('openai-response, openai')
-    ).toHaveAttribute('title', endpoints.join(', '))
-    expect(within(endpointField).getByText('+3')).toBeVisible()
+      within(endpointField).getByText(
+        'OpenAI Responses, OpenAI Chat Completions, claude, Gemini, jina'
+      )
+    ).toBeVisible()
     expect(
       within(tagField).getByText('video-generation, high-resolution')
     ).toHaveAttribute('title', tags.join(', '))
@@ -450,7 +451,7 @@ describe('model cards', () => {
       />
     )
     expect(screen.queryByText('Groups')).not.toBeInTheDocument()
-    expect(screen.queryByText('Endpoints')).not.toBeInTheDocument()
+    expect(screen.queryByText('API formats')).not.toBeInTheDocument()
     expect(
       screen.queryByRole('group', { name: 'Tags' })
     ).not.toBeInTheDocument()

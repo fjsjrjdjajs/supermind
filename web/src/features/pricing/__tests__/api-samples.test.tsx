@@ -128,7 +128,9 @@ it('copies the displayed Gemini sample with the gateway URL and a key header in 
   renderApiTab(pricingModel('gemini-2.5-flash', ['openai', 'gemini']))
   const format = screen.getByRole('tablist', { name: 'API format' })
   expect(format).toHaveClass('flex-wrap')
-  await user.click(within(format).getByRole('tab', { name: 'OpenAI' }))
+  await user.click(
+    within(format).getByRole('tab', { name: 'OpenAI Chat Completions' })
+  )
   await user.keyboard('{ArrowRight}{Enter}')
   expect(
     within(format).getByRole('tab', { name: 'Gemini', selected: true })
@@ -179,8 +181,13 @@ it('keeps the language when changing formats and uses the selected request body 
   )
   await user.click(screen.getByRole('tab', { name: 'Python' }))
   for (const [label, path, header, field] of [
-    ['OpenAI', '/v1/chat/completions', 'Authorization', 'messages'],
-    ['Anthropic', '/v1/messages', 'x-api-key', 'max_tokens'],
+    [
+      'OpenAI Chat Completions',
+      '/v1/chat/completions',
+      'Authorization',
+      'messages',
+    ],
+    ['Anthropic Messages', '/v1/messages', 'x-api-key', 'max_tokens'],
     ['OpenAI Responses', '/v1/responses', 'Authorization', 'input'],
     ['Image', '/v1/images/generations', 'Authorization', 'prompt'],
   ]) {
