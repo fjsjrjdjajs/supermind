@@ -6448,6 +6448,7 @@
     "This list does not include the current website. Add {{origin}} if users sign in here.": "Текущего сайта нет в списке. Добавьте {{origin}}, если пользователи входят здесь.",
     "This login step does not accept this input": "Этот шаг входа не принимает такие данные",
     "This may take a few moments while we validate the request and update your session.": "Это может занять несколько мгновений, пока мы проверяем запрос и обновляем вашу сессию.",
+    "This metric is zero for the current selection. Choose another metric to see the flow.": "При выбранных фильтрах этот показатель равен нулю. Выберите другой показатель, чтобы увидеть потоки.",
     "This model has both fixed price and ratio billing conflicts": "Эта модель имеет конфликты как фиксированной цены, так и пропорциональной тарификации",
     "This model has both fixed-price and ratio settings. Saving the current mode will rewrite the conflicting fields.": "У этой модели одновременно заданы фиксированная цена и коэффициенты. Сохранение текущего режима перезапишет конфликтующие поля.",
     "This model is already set": "Эта модель уже задана",

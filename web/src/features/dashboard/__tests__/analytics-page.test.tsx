@@ -234,6 +234,31 @@ test('saving chart preferences changes only explicitly selected analytics filter
   })
 })
 
+test('an all-free flow explains how to view recorded requests instead of drawing a blank chart', async () => {
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/flow', ROLE.USER, [
+    {
+      model_name: 'demo-free',
+      use_group: 'default',
+      username: 'alice',
+      token_id: 1,
+      count: 9,
+      quota: 0,
+      token_used: 200,
+    },
+  ])
+  expect(await screen.findByText('No flow data available')).toBeVisible()
+  expect(
+    screen.getByText(
+      'This metric is zero for the current selection. Choose another metric to see the flow.'
+    )
+  ).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'By requests' }))
+  const chart = screen.getByRole('group', { name: 'Flow' })
+  expect(chart.querySelector('canvas')).toBeInTheDocument()
+  expect(screen.queryByText('No flow data available')).toBeNull()
+})
+
 test('hiding flow details conceals selected key names while keeping the model filter and selection', async () => {
   const user = userEvent.setup()
   await renderAnalytics('/dashboard/flow', ROLE.USER, [

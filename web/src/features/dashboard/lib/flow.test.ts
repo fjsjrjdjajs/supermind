@@ -906,6 +906,82 @@ describe('dashboard flow data', () => {
     ).toBe(true)
   })
 
+  test('omits isolated zero-width nodes without dropping other metrics on a shared path', () => {
+    const free = {
+      ...rows[0],
+      model_name: 'demo-free',
+      quota: 0,
+      token_used: 200,
+      count: 9,
+    }
+    const paid = { ...rows[0], quota: 1 }
+    const input = [paid, free]
+    const result = buildDashboardFlowData(input, 'quota', {
+      role: 'root',
+      activeNode: { kind: 'model', id: 'model:demo-free' },
+    })
+    expect(result.summary).toEqual({ quota: 1, tokens: 240, requests: 11 })
+    expect(
+      result.flow.nodes.find((node) => node.kind === 'channel')
+    ).toMatchObject({ value: 1, tokens: 240, requests: 11 })
+    expect(
+      result.flow.nodes
+        .filter((node) => node.kind === 'model')
+        .map((node) => node.label)
+    ).toEqual(['gpt-4.1'])
+    expect(
+      result.flow.links.every(
+        (link) => link.value > 0 && !link.dimmed && !link.highlighted
+      )
+    ).toBe(true)
+    expect(
+      result.flow.nodes.every((node) =>
+        result.flow.links.some(
+          (link) => link.source === node.id || link.target === node.id
+        )
+      )
+    ).toBe(true)
+    expect(
+      buildDashboardFlowData([free], 'quota', { role: 'root' }).flow
+    ).toEqual({ nodes: [], links: [] })
+    for (const [metric, value] of [
+      ['tokens', 200],
+      ['requests', 9],
+    ] as const) {
+      const { flow } = buildDashboardFlowData(input, metric, { role: 'root' })
+      expect(
+        flow.links.find((link) => link.source === 'model:demo-free')
+      ).toMatchObject({ target: 'channel:101', value })
+    }
+  })
+
+  test('keeps label edges legible over links and preserves model suffixes and full tooltip text', () => {
+    const model = 'vendor/reasoning-experimental-long-context-v2-1234567'
+    const result = buildDashboardFlowData(
+      [{ ...rows[0], model_name: model }],
+      'requests',
+      { role: 'root', maskSensitive: true }
+    )
+    const spec = buildFlowSankeySpec(
+      result.flow,
+      'Flow',
+      undefined,
+      undefined,
+      'white',
+      'gray',
+      'black'
+    )
+    const labels = spec.data[0].values[0].nodes
+    const node = labels.find((item: { kind: string }) => item.kind === 'model')
+    expect(spec.label.style.suffixPosition).toBe('middle')
+    expect(spec.label.style.stroke).toBe('black')
+    expect(spec.label.offset).toBeGreaterThan(0)
+    expect(spec.tooltip.mark.title.value(node)).toBe(model)
+    expect(
+      labels.find((item: { kind: string }) => item.kind === 'user').name
+    ).not.toContain('alice')
+  })
+
   test('builds Sankey spec with quota token request tooltips', () => {
     const result = buildDashboardFlowData(rows.slice(0, 1), 'quota', {
       role: 'root',
