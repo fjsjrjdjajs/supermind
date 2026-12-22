@@ -20,12 +20,13 @@ import { useAuthStore } from '@/stores/auth-store'
 import { MESSAGE_STATUS, STORAGE_KEYS } from '../../constants'
 import type { PlaygroundConfig, ParameterEnabled, Message } from '../../types'
 import {
-  finalizeMessage,
-  isAssistantMessagePending,
-  sanitizeMessagesOnLoad,
+  interruptAssistantMessage,
+  isPendingAssistantMessage,
 } from '../message/message-streaming-utils'
-import { completeAssistantTiming } from '../message/message-timing-utils'
-import { hasMessageContent } from '../message/message-utils'
+import {
+  getMessageContent,
+  updateCurrentVersionContent,
+} from '../message/message-utils'
 import {
   MAX_LOADED_MESSAGE_CHARS,
   MAX_LOADED_MESSAGES_CHARS,
@@ -228,32 +229,42 @@ function normalizeStoredMessageForLoad(message: Message): Message {
 
   const normalized = changed ? { ...message, versions, reasoning } : message
 
-  if (!isAssistantMessagePending(normalized)) {
-    return normalized
+  // Earlier versions stored these translated placeholders in the response
+  // body. Real request failures carry errorCode, even when it is null.
+  if (
+    normalized.from === 'assistant' &&
+    normalized.status === MESSAGE_STATUS.ERROR &&
+    normalized.startedAt !== undefined &&
+    normalized.isReasoningStreaming === false &&
+    normalized.errorCode === undefined &&
+    !normalized.errorMessage &&
+    normalized.versions.length === 1
+  ) {
+    const text = getMessageContent(normalized)
+    if (
+      text === 'Request error occurred: Generation was interrupted' ||
+      text === 'Произошла ошибка запроса: Генерация была прервана'
+    ) {
+      return {
+        ...updateCurrentVersionContent(normalized, ''),
+        status: MESSAGE_STATUS.COMPLETE,
+        interrupted: true,
+      }
+    }
   }
 
-  const hasContent = hasMessageContent(normalized)
-  const hasReasoning = normalized.reasoning?.content.trim()
+  if (!isPendingAssistantMessage(normalized)) return normalized
 
-  if (!hasContent && !hasReasoning) {
-    return normalized
-  }
-
-  const completedAt =
+  // An old, in-flight message has no trustworthy end time on reload.
+  const interrupted = interruptAssistantMessage(
+    normalized,
     normalized.completedAt ??
-    normalized.reasoning?.completedAt ??
-    normalized.startedAt ??
-    normalized.createdAt ??
-    Date.now()
-
-  return completeAssistantTiming(
-    {
-      ...finalizeMessage(normalized),
-      status: MESSAGE_STATUS.COMPLETE,
-      isReasoningStreaming: false,
-    },
-    completedAt
+      normalized.reasoning?.completedAt ??
+      normalized.startedAt ??
+      normalized.createdAt
   )
+  if (normalized.completedAt !== undefined) return interrupted
+  return { ...interrupted, completedAt: undefined, durationMs: undefined }
 }
 
 function trimMessagesByContentSize(messages: Message[]): Message[] {
@@ -357,9 +368,7 @@ export function saveParameterEnabled(
 export function normalizeStoredMessages(value: unknown): Message[] {
   const parsed = messagesSchema.parse(value) as Message[]
   const normalized = parsed.map(normalizeStoredMessageForLoad)
-  return sanitizeMessagesOnLoad(
-    trimMessagesByContentSize(trimMessages(normalized))
-  )
+  return trimMessagesByContentSize(trimMessages(normalized))
 }
 
 /**

@@ -608,7 +608,6 @@ export const STATIC_I18N_KEYS = [
   'Error parsing response data',
   'Error establishing connection',
   'Connection closed',
-  'Generation was interrupted',
   'Note',
   'Tip',
   'Important',

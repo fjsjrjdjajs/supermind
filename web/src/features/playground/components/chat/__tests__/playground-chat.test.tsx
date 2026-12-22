@@ -72,6 +72,30 @@ it.each(['', 'Partial answer'])(
   }
 )
 
+it.each(['', 'Partial answer'])(
+  'can retry an interrupted response after reload %j',
+  async (content) => {
+    const retry = vi.fn()
+    const reply: Message = {
+      key: 'reply',
+      from: 'assistant',
+      status: 'complete',
+      interrupted: true,
+      versions: [{ id: 'v', content }],
+    }
+    render(<PlaygroundChat messages={[reply]} onRegenerateMessage={retry} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Response incomplete')).toBeVisible()
+    expect(screen.queryByText('Generation stopped')).toBeNull()
+    if (content) expect(screen.getByText(content)).toBeVisible()
+    expect(retry).not.toHaveBeenCalled()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Regenerate' }))
+    expect(retry).toHaveBeenCalledWith(reply)
+  }
+)
+
 it('shows both the partial answer and a genuine failure without duplicating text', () => {
   render(
     <PlaygroundChat

@@ -129,7 +129,7 @@ export function MessageActions({
   }
 
   const canRegenerate =
-    (isAssistant && message.stoppedByUser) ||
+    (isAssistant && (message.stoppedByUser || message.interrupted)) ||
     ((isAssistant || isUser) && hasContent)
   if (canRegenerate && !isLoading && onRegenerate) {
     actions.push({

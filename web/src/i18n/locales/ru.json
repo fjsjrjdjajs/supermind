@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Response incomplete": "Ответ не завершён",
     "All formats": "Все форматы",
     "Search by model name, provider, API format, or tag": "Поиск по названию модели, поставщику, формату API или тегу",
     "Unknown pricing": "Неизвестный тип цены",
@@ -2951,7 +2952,6 @@
     "Generating new codes will invalidate all existing backup codes.": "Генерация новых кодов аннулирует все существующие резервные коды.",
     "Generating...": "Создание...",
     "Generation quality preset": "Пресет качества генерации",
-    "Generation was interrupted": "Генерация была прервана",
     "Generic / Gemini": "Общий / Gemini",
     "Generic cache": "Общий кэш",
     "Get advice": "Получить совет",

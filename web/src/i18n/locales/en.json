@@ -1,5 +1,6 @@
 {
   "translation": {
+    "Response incomplete": "Response incomplete",
     "All formats": "All formats",
     "Search by model name, provider, API format, or tag": "Search by model name, provider, API format, or tag",
     "Unknown pricing": "Unknown pricing",
@@ -2951,7 +2952,6 @@
     "Generating new codes will invalidate all existing backup codes.": "Generating new codes will invalidate all existing backup codes.",
     "Generating...": "Generating...",
     "Generation quality preset": "Generation quality preset",
-    "Generation was interrupted": "Generation was interrupted",
     "Generic / Gemini": "Generic / Gemini",
     "Generic cache": "Generic cache",
     "Get advice": "Get advice",
