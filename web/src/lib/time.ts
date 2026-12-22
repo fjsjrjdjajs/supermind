@@ -198,7 +198,7 @@ export function formatChartTime(
   let result = d.format('MM-DD')
 
   if (granularity === 'hour') {
-    result += ` ${d.format('HH')}:00`
+    result += ` ${d.format('HH:mm')}`
   } else if (granularity === 'week') {
     const weekEnd = d.add(6, 'day')
     result += ` - ${weekEnd.format('MM-DD')}`

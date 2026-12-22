@@ -105,7 +105,8 @@ export function rankingPeriodChart(options: {
         },
         'tokens',
         formatTokens,
-        t('Remaining series')
+        t('Remaining series'),
+        Infinity
       ),
       dimension: {
         title: {

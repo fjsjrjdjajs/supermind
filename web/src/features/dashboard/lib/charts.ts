@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { IGraphicContext, ITooltipSpec } from '@visactor/vchart'
+import type { ITooltipSpec } from '@visactor/vchart'
 import dayjs from 'dayjs'
 
 import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
@@ -25,7 +25,7 @@ import type {
   ProcessedUserChartData,
 } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
-import { formatNumber, formatPercent } from '@/lib/format'
+import { formatLogQuota, formatNumber, formatPercent } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 import {
   accentSeriesColors,
@@ -139,54 +139,40 @@ export function dashboardChartLook(colors: DashboardChartColors) {
   }
 }
 
-// Separate marks let the stroke of any series take priority over the fill.
+function chartPeriodTitle(openPeriod: string | undefined, t: TFunction) {
+  return {
+    value: (datum: Record<string, unknown>) => {
+      const label = String(datum?.Time ?? '')
+      return openPeriod === label ? `${label} · ${t('still counting')}` : label
+    },
+  }
+}
+
 function trendSeries(
   seriesField: 'Model' | 'User',
-  yField: 'Usage' | 'Count' | 'rawQuota',
+  yField: 'Count' | 'rawQuota',
   leader: string | undefined,
   openPeriod: string | undefined,
-  look: ReturnType<typeof dashboardChartLook>
+  look: ReturnType<typeof dashboardChartLook>,
+  singlePeriod: boolean
 ) {
-  const fields = {
-    xField: 'Time',
-    yField,
-    seriesField,
-    stack: false,
-    point: { visible: false },
-  }
-  const highlightedArea = {
-    ...look.focusStates('fill').selected,
-    visible: true,
-  }
-  const hiddenArea = { visible: false }
   return [
     {
-      ...fields,
-      type: 'area',
-      line: { visible: false, interactive: false },
-      area: {
-        interactive: true,
-        style: {
-          curveType: 'monotone',
-          fillOpacity: seriesField === 'Model' ? 0.08 : 0.15,
-          visible: (datum: Record<string, unknown>) =>
-            datum.seriesOnly === true || datum[seriesField] === leader,
-        },
-        state: {
-          selected: highlightedArea,
-          selected_reverse: hiddenArea,
-        },
-      },
-    },
-    {
-      ...fields,
       type: 'line',
-      // Both layers receive pointer events. Only the area supplies rows.
-      tooltip: { dimension: { content: [] } },
+      xField: 'Time',
+      yField,
+      seriesField,
+      stack: false,
+      point: {
+        visible: singlePeriod,
+        style: { size: 8 },
+        state: look.focusStates('fill'),
+      },
       line: {
         style: {
-          curveType: 'monotone',
-          lineWidth: 2,
+          curveType: 'linear',
+          lineWidth: (datum: Record<string, unknown>) =>
+            datum.seriesOnly || datum[seriesField] === leader ? 2.5 : 1.75,
           lineDash: (datum: Record<string, unknown>) =>
             openPeriod !== undefined && datum.Time === openPeriod
               ? [4, 4]
@@ -198,39 +184,73 @@ function trendSeries(
   ]
 }
 
-const neighboringPixels = [
-  [-1, 0],
-  [1, 0],
-  [0, -1],
-  [0, 1],
-] as const
-
 type TooltipUpdate = NonNullable<ITooltipSpec['updateElement']>
 type TooltipParams = Parameters<TooltipUpdate>[2]
 
 function hoveredTrendSeries(
   params: TooltipParams,
-  field: 'Model' | 'User'
+  field: 'Model' | 'User',
+  content: NonNullable<Parameters<TooltipUpdate>[1]['content']>
 ): string | undefined {
   const datum = Array.isArray(params.datum) ? params.datum[0] : params.datum
-  if (params.mark?.name === 'line') return datum?.[field]
-  const fill = params.mark?.name === 'area' ? datum?.[field] : undefined
-  // Segmented strokes can paint a pixel next to the one VChart picks.
-  // Keep direct hits authoritative and leave ties between neighbors unfocused.
-  const stage = params.chart?.getCompiler().getStage()
-  if (!stage || !params.event) return fill
-  const { viewX, viewY } = params.event
-  let active: string | undefined
-  for (const [dx, dy] of neighboringPixels) {
-    const hit = stage.pick(viewX + dx, viewY + dy)
-    if (!hit || hit.graphic?.type !== 'line') continue
-    const context: Partial<IGraphicContext> | undefined = hit.graphic.context
-    const name = context?.data?.[0]?.[field]
-    if (context?.markType !== 'line' || typeof name !== 'string') continue
-    if (active !== undefined && active !== name) return
-    active = name
+  const markName = params.mark?.name
+  if (markName === 'point') {
+    const value = field === 'User' ? 'rawQuota' : 'Count'
+    const tied = content.some(
+      (row) =>
+        row.key !== datum?.[field] && row.datum?.[value] === datum?.[value]
+    )
+    return tied ? undefined : datum?.[field]
   }
-  return active ?? fill
+  const direct =
+    markName === 'area' || markName === 'line' ? datum?.[field] : undefined
+  const series = params.chart?.getAllSeries()[0]
+  if (!params.event || (series?.type !== 'line' && series?.type !== 'area')) {
+    return direct
+  }
+
+  const marks = series.getMarkInName(series.type)?.getGraphics()
+  const points = marks?.[0]?.context?.data
+  if (!marks || !points || points.length < 2) return direct
+  const offset = series.getRegion().getLayoutStartPoint()
+  const x = params.event.viewX - offset.x
+  const y = params.event.viewY - offset.y
+  const start = series.dataToPositionX(points[0])
+  const end = series.dataToPositionX(points.at(-1) ?? points[0])
+  if (start == null || end == null || end <= start) return
+  if (x < start - 1 || x > end + 1) return
+  const cursor =
+    ((Math.min(end, Math.max(x, start)) - start) * (points.length - 1)) /
+    (end - start)
+  const left = Math.min(points.length - 2, Math.floor(cursor))
+  const fraction = cursor - left
+  let nearest = Infinity
+  let focused: string | undefined
+  for (const mark of marks) {
+    const a = mark.context?.data?.[left]
+    const b = mark.context?.data?.[left + 1]
+    if (!a || !b) continue
+    if (
+      series.type === 'area' &&
+      (1 - fraction) * a.rawQuota + fraction * b.rawQuota <= 0
+    ) {
+      continue
+    }
+    const first = series.dataToPositionY(a)
+    const last = series.dataToPositionY(b)
+    if (first == null || last == null) continue
+    const delta = y - (first + (last - first) * fraction)
+    if (delta < (series.type === 'area' ? 0 : -1.5)) continue
+    const distance = Math.abs(delta)
+    if (distance < nearest - 0.001) {
+      nearest = distance
+      focused = a[field]
+    } else if (Math.abs(distance - nearest) <= 0.001) {
+      nearest = Math.min(nearest, distance)
+      focused = undefined
+    }
+  }
+  return focused
 }
 
 // VChart caches the original rows while the pointer stays in one period.
@@ -243,34 +263,51 @@ export function periodTooltip(
     | undefined,
   measure: 'rawQuota' | 'Count' | 'tokens' | 'share',
   format: (value: number) => string,
-  remainder: string
+  remainder: string,
+  maxRows = 6
 ): TooltipUpdate {
   let previous: string | undefined
-  let limit = Infinity
+  let limit = maxRows
   return (element, spec, params) => {
     if (!spec.content?.length || !spec.data || !params.tooltipSpec) return
     const active =
       typeof focus === 'function'
         ? focus(params)
-        : focus && hoveredTrendSeries(params, focus)
+        : focus && hoveredTrendSeries(params, focus, spec.content)
     if (previous === active && params.changePositionOnly) return
-    if (!params.changePositionOnly) limit = Infinity
+    if (!params.changePositionOnly) limit = maxRows
     const clipped = () =>
       element?.clientHeight > 0 &&
       element.scrollHeight > element.clientHeight + 1
-    if (previous === undefined && active === undefined && !clipped()) return
+    if (
+      previous === undefined &&
+      active === undefined &&
+      spec.content.length <= limit + 1 &&
+      !clipped()
+    ) {
+      return
+    }
     previous = active
 
-    const [total, ...rows] = spec.content
+    const [total, ...entries] = spec.content
+    const rows =
+      entries.length > limit
+        ? entries.filter(
+            (row) => row.key === active || Number(row.datum?.[measure]) !== 0
+          )
+        : entries
     if (active !== undefined) {
       rows.sort((a, b) => Number(b.key === active) - Number(a.key === active))
     }
     if (clipped()) {
       limit = Math.max(
         1,
-        Math.floor(
-          (rows.length * element.clientHeight) / element.scrollHeight
-        ) - 2
+        Math.min(
+          limit,
+          Math.floor(
+            (rows.length * element.clientHeight) / element.scrollHeight
+          ) - 2
+        )
       )
     }
     const styled = rows.map((row) => {
@@ -316,13 +353,16 @@ export function periodTooltip(
   }
 }
 
+export type ChartWindow = { start: number; end: number }
+
 // Keep period identity separate from the display label. A local hour can
 // occur twice, and MM-DD repeats when a report spans multiple years.
 function chartTimeline(
   data: QuotaDataItem[],
   granularity: TimeGranularity,
   minimumPoints: number,
-  window?: { start: number; end: number }
+  window?: ChartWindow,
+  seriesCount = 1
 ) {
   const first =
     window?.start ??
@@ -339,15 +379,55 @@ function chartTimeline(
     return anchor.add(day.diff(anchor, 'week'), 'week').unix()
   }
 
-  const rowStarts = data.map((row) => bucketStart(Number(row.created_at)))
-  const starts = new Set(rowStarts)
-  if (window) {
-    for (
-      let bucket = dayjs.unix(bucketStart(window.start));
-      bucket.unix() <= window.end;
-      bucket = bucket.add(1, granularity)
+  const now = Date.now() / 1000
+  const visibleEnd = window ? Math.min(window.end, now) : undefined
+  const futureWeekEnds = new Map<number, number>()
+  const rowStarts = data.map((row) => {
+    const time = Number(row.created_at)
+    const start = bucketStart(time)
+    if (
+      granularity === 'week' &&
+      visibleEnd !== undefined &&
+      time > visibleEnd
     ) {
-      starts.add(bucket.unix())
+      futureWeekEnds.set(
+        start,
+        Math.max(time, futureWeekEnds.get(start) ?? time)
+      )
+    }
+    return start
+  })
+  const starts = new Set(rowStarts)
+  let sparse = false
+  if (window && visibleEnd !== undefined && window.start <= visibleEnd) {
+    const start = dayjs.unix(bucketStart(window.start))
+    const end = dayjs.unix(bucketStart(visibleEnd))
+    const buckets = end.diff(start, granularity) + 1
+    const maxFilledBuckets = Math.floor(10_000 / Math.max(1, seriesCount))
+    if (buckets <= maxFilledBuckets) {
+      for (
+        let bucket = start;
+        bucket.unix() <= end.unix();
+        bucket = bucket.add(1, granularity)
+      ) {
+        starts.add(bucket.unix())
+      }
+    } else {
+      sparse = true
+      const observedStarts = [...starts].sort((a, b) => a - b)
+      starts.add(start.unix())
+      starts.add(end.unix())
+      for (const observed of observedStarts) {
+        if (starts.size >= maxFilledBuckets) break
+        if (observed > end.unix()) break
+        const bucket = dayjs.unix(observed)
+        const before = bucket.subtract(1, granularity).unix()
+        const after = bucket.add(1, granularity).unix()
+        if (before >= start.unix()) starts.add(before)
+        if (starts.size < maxFilledBuckets && after <= end.unix()) {
+          starts.add(after)
+        }
+      }
     }
   }
 
@@ -368,30 +448,45 @@ function chartTimeline(
   const seen = new Set<string>()
   const repeated = new Set<string>()
   for (const start of ordered) {
-    const label = formatChartTime(start, granularity)
+    const date = dayjs.unix(start)
+    const weekEnd = futureWeekEnds.get(start) ?? visibleEnd
+    const label =
+      granularity === 'week' &&
+      weekEnd !== undefined &&
+      date.add(6, 'day').unix() > weekEnd
+        ? `${date.format('MM-DD')} - ${dayjs.unix(weekEnd).format('MM-DD')}`
+        : formatChartTime(start, granularity)
     if (seen.has(label)) repeated.add(label)
     seen.add(label)
     labels.set(start, label)
   }
+  let previous: number | undefined
   for (const [start, label] of labels) {
-    if (!repeated.has(label)) continue
+    if (!repeated.has(label) && !sparse) continue
     const date = dayjs.unix(start)
-    labels.set(
-      start,
-      granularity === 'hour'
+    const fullLabel =
+      granularity === 'hour' && repeated.has(label)
         ? date.format('YYYY-MM-DD HH:mm Z')
-        : date.format('YYYY-') + label
-    )
+        : `${date.format('YYYY')}-${label}`
+    const afterGap =
+      sparse &&
+      previous !== undefined &&
+      start > dayjs.unix(previous).add(1, granularity).unix()
+    labels.set(start, afterGap ? `… ${fullLabel}` : fullLabel)
+    previous = start
   }
-  const now = Date.now() / 1000
+  const currentBucket = bucketStart(now)
   return {
     times: [...labels.values()],
     rowLabels: rowStarts.map(
       (start) => labels.get(start) ?? formatChartTime(start, granularity)
     ),
     openPeriod:
-      now >= last && now < dayjs.unix(last).add(1, granularity).unix()
-        ? labels.get(last)
+      now >= currentBucket &&
+      (!window ||
+        (now >= window.start &&
+          dayjs.unix(now).startOf('day').unix() <= window.end))
+        ? labels.get(currentBucket)
         : undefined,
   }
 }
@@ -407,6 +502,15 @@ export function moneyTickDecimals(maxUsd: number): number {
   return Math.min(6, Math.max(2, Math.ceil(-Math.log10(maxUsd)) + 1))
 }
 
+function periodAxis() {
+  return {
+    orient: 'bottom',
+    type: 'band',
+    sampling: true,
+    label: { lastVisible: true, flush: true },
+  }
+}
+
 /**
  * The axes of a spend chart over time, ticked in the display currency.
  * `quotaPerValue` turns an axis value into raw quota: the quota per unit
@@ -415,7 +519,7 @@ export function moneyTickDecimals(maxUsd: number): number {
 export function moneyAxes(maxUsd: number, quotaPerValue: number) {
   const decimals = moneyTickDecimals(maxUsd)
   return [
-    { orient: 'bottom', type: 'band' },
+    periodAxis(),
     {
       orient: 'left',
       type: 'linear',
@@ -433,7 +537,7 @@ export function moneyAxes(maxUsd: number, quotaPerValue: number) {
  */
 function countChartAxes(formatInt: (value: number) => string) {
   return [
-    { orient: 'bottom', type: 'band' },
+    periodAxis(),
     {
       orient: 'left',
       type: 'linear',
@@ -489,10 +593,8 @@ export function processChartData(
   const tt: TFunction = t ?? ((x) => x)
   const look = dashboardChartLook(colors)
 
-  const formatInt = (value: number) =>
-    Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value)
+  const formatInt = (value: number) => formatNumber(value, locale)
   const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
-  const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
 
   const formatBreakdown = (items: TooltipLineItem[], active?: string) => {
     const total =
@@ -570,7 +672,7 @@ export function processChartData(
         legends: { visible: false },
       },
       modelCalls: { total: 0, shares: [], ranking: [] },
-      totalQuotaDisplay: formatQuotaTotal(0),
+      totalQuotaDisplay: formatLogQuota(0),
     }
   }
 
@@ -590,7 +692,13 @@ export function processChartData(
     times: chartTimes,
     rowLabels,
     openPeriod,
-  } = chartTimeline(data, timeGranularity, MAX_CHART_TREND_POINTS, window)
+  } = chartTimeline(
+    data,
+    timeGranularity,
+    MAX_CHART_TREND_POINTS,
+    window,
+    window ? new Set(data.map((row) => row.model_name || 'Unknown')).size : 1
+  )
 
   data.forEach((item, index) => {
     const timeKey = rowLabels[index]
@@ -625,25 +733,24 @@ export function processChartData(
     })
   })
 
-  // The model that spent the most leads in the accent; the rest step down
-  // through the neutral in rank order.
-  const modelColorDomain = [...modelTotalsMap.entries()]
-    .sort(
+  const rankModels = (metric: 'quota' | 'count') => {
+    const ranked = [...modelTotalsMap.entries()].sort(
       ([nameA, a], [nameB, b]) =>
-        b.quota - a.quota || nameA.localeCompare(nameB)
+        b[metric] - a[metric] || nameA.localeCompare(nameB)
     )
-    .map(([model]) => model)
+    const color = look.colorFor(ranked.map(([model]) => model))
+    const first = ranked[0]
+    const leader = first && first[1][metric] > 0 ? first[0] : undefined
+    if (leader === undefined) color.range?.fill(colors.neutral)
+    return { ranked, color, leader }
+  }
+  const { color: modelColor, leader: spendLeader } = rankModels('quota')
+  const modelColorDomain = modelColor.domain
   const modelRank = new Map(modelColorDomain.map((model, i) => [model, i]))
-  const modelColor = look.colorFor(modelColorDomain)
 
   const isInProgress = (datum: Record<string, unknown>) =>
     openPeriod !== undefined && datum?.Time === openPeriod
-  const periodTitle = {
-    value: (datum: Record<string, unknown>) =>
-      isInProgress(datum)
-        ? `${String(datum.Time)} · ${tt('still counting')}`
-        : String(datum?.Time ?? ''),
-  }
+  const periodTitle = chartPeriodTitle(openPeriod, tt)
 
   const totalTimes = [...modelTotalsMap.values()].reduce(
     (sum, x) => sum + (Number(x.count) || 0),
@@ -654,13 +761,12 @@ export function processChartData(
     0
   )
 
-  const rankedCalls = [...modelTotalsMap.entries()]
-    .map(([Model, stats]) => ({
-      Model,
-      Count: stats.count,
-      color: modelColor.range?.[modelRank.get(Model) ?? 0],
-    }))
-    .sort((a, b) => b.Count - a.Count || a.Model.localeCompare(b.Model))
+  const { ranked, color: callColor, leader: callLeader } = rankModels('count')
+  const rankedCalls = ranked.map(([Model, stats], rank) => ({
+    Model,
+    Count: stats.count,
+    color: callColor.range?.[rank],
+  }))
   const calls = rankedCalls.filter((item) => item.Count > 0)
 
   const lineValues = chartTimes.flatMap((Time) => {
@@ -721,11 +827,49 @@ export function processChartData(
     maxOf(lineValues.map((row) => row.TimeSum)) / quotaPerUnit,
     quotaPerUnit
   )
-  const areaAxes = moneyAxes(
-    maxOf(lineValues.map((row) => row.rawQuota)) / quotaPerUnit,
-    quotaPerUnit
-  )
   const countAxes = countChartAxes(formatInt)
+  const spendBars = {
+    type: 'bar',
+    data: [{ id: 'barData', values: lineValues }],
+    xField: 'Time',
+    yField: 'Usage',
+    seriesField: 'Model',
+    stack: true,
+    legends: { visible: false },
+    color: modelColor,
+    axes: stackedAxes,
+    ...look.bandCrosshair,
+    bar: {
+      style: {
+        ...look.separator,
+        texture: (datum: Record<string, unknown>) =>
+          isInProgress(datum) ? 'bias-rl' : undefined,
+        textureColor: colors.surface || undefined,
+        textureSize: 6,
+        texturePadding: 0,
+      },
+      state: {
+        hover: { stroke: colors.text, lineWidth: 1 },
+        ...look.focusStates('fill'),
+      },
+    },
+    tooltip: {
+      ...modelTooltip,
+      updateElement: periodTooltip(
+        undefined,
+        'rawQuota',
+        formatQuotaValue,
+        tt('Remaining series')
+      ),
+      mark: { ...periodBreakdown, updateContent: segmentBreakdown },
+      dimension: {
+        ...periodBreakdown,
+        updateContent: (items: TooltipLineItem[]) => formatBreakdown(items),
+      },
+    },
+    background: { fill: 'transparent' },
+    animation: true,
+  }
 
   return {
     modelCalls: { total: totalTimes, shares: calls, ranking: rankedCalls },
@@ -758,7 +902,7 @@ export function processChartData(
       },
       legends: { visible: false },
       label: { visible: false },
-      color: modelColor,
+      color: callColor,
       tooltip: {
         ...modelTooltip,
         mark: {
@@ -777,91 +921,89 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
-    spec_line: {
-      type: 'bar',
-      data: [{ id: 'barData', values: lineValues }],
-      xField: 'Time',
-      yField: 'Usage',
-      seriesField: 'Model',
-      stack: true,
-      legends: { visible: false },
-      color: modelColor,
-      axes: stackedAxes,
-      ...look.bandCrosshair,
-      bar: {
-        style: {
-          ...look.separator,
-          texture: (datum: Record<string, unknown>) =>
-            isInProgress(datum) ? 'bias-rl' : undefined,
-          textureColor: colors.surface || undefined,
-          textureSize: 6,
-          texturePadding: 0,
-        },
-        state: {
-          hover: { stroke: colors.text, lineWidth: 1 },
-          ...look.focusStates('fill'),
-        },
-      },
-      tooltip: {
-        ...modelTooltip,
-        updateElement: periodTooltip(
-          undefined,
-          'rawQuota',
-          formatQuotaValue,
-          tt('Remaining series')
-        ),
-        mark: { ...periodBreakdown, updateContent: segmentBreakdown },
-        dimension: {
-          ...periodBreakdown,
-          updateContent: (items: TooltipLineItem[]) => formatBreakdown(items),
-        },
-      },
-      background: { fill: 'transparent' },
-      animation: true,
-    },
-    spec_area: {
-      type: 'common',
-      data: [{ id: 'areaData', values: lineValues }],
-      series: trendSeries(
-        'Model',
-        'Usage',
-        modelColorDomain[0],
-        openPeriod,
-        look
-      ),
-      legends: { visible: false },
-      color: modelColor,
-      axes: areaAxes,
-      ...look.lineCrosshair,
-      tooltip: {
-        updateElement: periodTooltip(
-          'Model',
-          'rawQuota',
-          formatQuotaValue,
-          tt('Remaining series')
-        ),
-        ...modelTooltip,
-        mark: { visible: false },
-        dimension: {
-          ...periodBreakdown,
-          updateContent: (items: TooltipLineItem[]) => formatBreakdown(items),
-        },
-      },
-      background: { fill: 'transparent' },
-      animation: true,
-    },
+    spec_line: spendBars,
+    spec_area:
+      chartTimes.length === 1
+        ? spendBars
+        : {
+            type: 'area',
+            data: [{ id: 'areaData', values: lineValues }],
+            xField: 'Time',
+            yField: 'Usage',
+            seriesField: 'Model',
+            stack: true,
+            point: { visible: false },
+            area: {
+              style: {
+                curveType: 'linear',
+                fillOpacity: (datum: Record<string, unknown>) =>
+                  datum.seriesOnly || datum.Model === spendLeader ? 0.55 : 0.85,
+              },
+              state: look.focusStates('fill'),
+            },
+            line: {
+              style: {
+                curveType: 'linear',
+                lineWidth: (datum: Record<string, unknown>) => {
+                  if (
+                    datum.seriesOnly ||
+                    datum.Model === modelColorDomain.at(-1)
+                  ) {
+                    return 1.5
+                  }
+                  return datum.Model === spendLeader ? 1.25 : 0.45
+                },
+                stroke: (datum: Record<string, unknown>) => {
+                  if (datum.seriesOnly || datum.Model === spendLeader) {
+                    return colors.series[0]
+                  }
+                  return datum.Model === modelColorDomain.at(-1)
+                    ? colors.neutral
+                    : colors.surface
+                },
+                lineDash: (datum: Record<string, unknown>) =>
+                  isInProgress(datum) &&
+                  (datum.seriesOnly || datum.Model === modelColorDomain.at(-1))
+                    ? [4, 4]
+                    : [0],
+              },
+              state: look.focusStates('stroke'),
+            },
+            legends: { visible: false },
+            color: modelColor,
+            axes: stackedAxes,
+            ...look.lineCrosshair,
+            tooltip: {
+              updateElement: periodTooltip(
+                'Model',
+                'rawQuota',
+                formatQuotaValue,
+                tt('Remaining series')
+              ),
+              ...modelTooltip,
+              mark: { visible: false },
+              dimension: {
+                ...periodBreakdown,
+                updateContent: (items: TooltipLineItem[]) =>
+                  formatBreakdown(items),
+              },
+            },
+            background: { fill: 'transparent' },
+            animation: true,
+          },
     spec_model_line: {
       type: 'common',
       data: [{ id: 'lineData', values: modelLineValues }],
       series: trendSeries(
         'Model',
         'Count',
-        modelColorDomain[0],
+        callLeader,
         openPeriod,
-        look
+        look,
+        chartTimes.length === 1
       ),
       legends: { visible: false },
-      color: modelColor,
+      color: callColor,
       axes: countAxes,
       ...look.lineCrosshair,
       tooltip: {
@@ -908,7 +1050,7 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
-    totalQuotaDisplay: formatQuotaTotal(totalQuotaRaw),
+    totalQuotaDisplay: formatLogQuota(totalQuotaRaw),
   }
 }
 
@@ -917,14 +1059,15 @@ export function processUserChartData(
   timeGranularity: TimeGranularity = 'day',
   t?: TFunction,
   limit = 10,
-  colors: DashboardChartColors = UNTHEMED_CHART_COLORS
+  colors: DashboardChartColors = UNTHEMED_CHART_COLORS,
+  window?: ChartWindow
 ): ProcessedUserChartData {
   const tt: TFunction = t ?? ((x) => x)
   const { config } = getCurrencyDisplay()
   const quotaPerUnit = config.quotaPerUnit
   const look = dashboardChartLook(colors)
 
-  const formatVal = (raw: number) => renderQuotaCompat(raw, 2)
+  const formatVal = formatLogQuota
 
   const emptyResult: ProcessedUserChartData = {
     rankedUserCount: 0,
@@ -960,7 +1103,9 @@ export function processUserChartData(
     userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
   })
 
-  const sorted = [...userQuotaTotal.entries()].sort((a, b) => b[1] - a[1])
+  const sorted = [...userQuotaTotal.entries()].sort(
+    ([a, x], [b, y]) => y - x || a.localeCompare(b)
+  )
   const topUsers = sorted.slice(0, limit).map(([u]) => u)
   const topUserSet = new Set(topUsers)
   const totalQuota = sorted.slice(0, limit).reduce((s, [, q]) => s + q, 0)
@@ -986,6 +1131,7 @@ export function processUserChartData(
     colors.neutral,
     topUsers.length
   )
+  if (totalQuota === 0) userColors.fill(colors.neutral)
   const userColor =
     userColors.length > 0
       ? {
@@ -1002,7 +1148,7 @@ export function processUserChartData(
     times: sortedTimePoints,
     rowLabels,
     openPeriod,
-  } = chartTimeline(data, timeGranularity, 0)
+  } = chartTimeline(data, timeGranularity, 0, window, topUsers.length)
 
   data.forEach((item, index) => {
     const timeKey = rowLabels[index]
@@ -1101,7 +1247,14 @@ export function processUserChartData(
     spec_user_trend: {
       type: 'common',
       data: [{ id: 'userTrendData', values: trendValues }],
-      series: trendSeries('User', 'rawQuota', topUsers[0], openPeriod, look),
+      series: trendSeries(
+        'User',
+        'rawQuota',
+        totalQuota > 0 ? topUsers[0] : undefined,
+        openPeriod,
+        look,
+        sortedTimePoints.length === 1
+      ),
       legends: { visible: false },
       axes: moneyAxes(
         trendValues.reduce((max, row) => Math.max(max, row.rawQuota), 0) /
@@ -1120,6 +1273,7 @@ export function processUserChartData(
         // The breakdown of the period under the pointer, not one segment.
         mark: { visible: false },
         dimension: {
+          title: chartPeriodTitle(openPeriod, tt),
           content: [
             {
               key: (datum: Record<string, unknown>) => datum?.User,

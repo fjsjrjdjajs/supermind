@@ -200,6 +200,70 @@ it.each(['bar', 'area'] as const)(
   }
 )
 
+it('shows a metric-specific leader and the amount for a selected model', async () => {
+  const user = userEvent.setup()
+  const data = [
+    { created_at: 1700000000, model_name: 'frequent', count: 10, quota: 1650 },
+    { created_at: 1700000000, model_name: 'costly', count: 7, quota: 10500 },
+  ]
+  const { unmount } = render(<ConsumptionDistributionChart data={data} />)
+  const spend = (await screen.findByText('Highest spend')).parentElement
+  expect(spend).toHaveTextContent('costly')
+  expect(spend).toHaveTextContent('$0.021')
+  await user.click(screen.getByRole('button', { name: 'frequent' }))
+  expect(screen.getByRole('status')).toHaveTextContent('frequent')
+  expect(screen.getByRole('status')).toHaveTextContent('$0.0033')
+  for (const name of ['Area Chart', 'Bar Chart']) {
+    await user.click(screen.getByRole('tab', { name }))
+    expect(screen.getByRole('status')).toHaveTextContent('frequent')
+    expect(
+      screen.getByLabelText('frequent', { selector: 'canvas' })
+    ).toBeInTheDocument()
+  }
+  await user.click(screen.getByRole('button', { name: 'All models' }))
+  expect(screen.getByText('Highest spend').parentElement).toHaveTextContent(
+    'costly'
+  )
+  unmount()
+
+  render(<ModelCharts data={data} />)
+  const calls = (await screen.findByText('Most calls')).parentElement
+  expect(calls).toHaveTextContent('frequent')
+  expect(calls).toHaveTextContent('10')
+  await user.click(screen.getByRole('button', { name: 'costly' }))
+  expect(screen.getByRole('status')).toHaveTextContent('costly')
+  expect(screen.getByRole('status')).toHaveTextContent('7')
+})
+
+it('finds a thin band by name and clears a keyboard selection', async () => {
+  const user = userEvent.setup()
+  const data = Array.from({ length: 42 }, (_, i) => ({
+    created_at: 1700000000,
+    model_name: `model-${i}`,
+    count: 2,
+    quota: 1000 - i,
+  }))
+  render(<ConsumptionDistributionChart defaultChartType='area' data={data} />)
+  const trigger = await screen.findByRole('button', { name: 'Search models' })
+  await user.click(trigger)
+  const input = await screen.findByRole('combobox')
+  await user.type(input, 'model-41')
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('status')).toHaveTextContent('model-41')
+  expect(
+    screen.getByLabelText('model-41', { selector: 'canvas' })
+  ).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'All models' }))
+  expect(screen.getByRole('button', { name: 'All models' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await user.click(trigger)
+  expect(await screen.findByRole('combobox')).toHaveValue('')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
 it('keeps the active series visible outside the scrolling legend and preserves it when new data arrives', async () => {
   const data = ['alpha', 'beta'].map((model_name) => ({
     created_at: 1700000000,

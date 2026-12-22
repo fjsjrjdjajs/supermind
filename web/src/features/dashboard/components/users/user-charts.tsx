@@ -115,26 +115,34 @@ export function UserCharts(props: UserChartsProps) {
     isPending,
     isError,
   } = useQuery({
-    queryKey: ['dashboard', 'user-quota', timeRange],
+    queryKey: ['dashboard', 'user-quota', timeRange, timeGranularity],
     // The previous answer stays on screen until the next one arrives, so
     // switching the time range does not flash the loading state.
     placeholderData: (previousData) => previousData,
-    queryFn: async () =>
-      requireServerSuccess(await getUserQuotaDataByUsers(timeRange)),
-    select: (res) => (res.success ? res.data : []),
+    queryFn: async () => ({
+      rows:
+        requireServerSuccess(await getUserQuotaDataByUsers(timeRange)).data ??
+        [],
+      window: {
+        start: timeRange.start_timestamp,
+        end: timeRange.end_timestamp,
+      },
+      timeGranularity,
+    }),
     staleTime: 60_000,
   })
 
   const chartData = useMemo(
     () =>
       processUserChartData(
-        userData ?? [],
-        timeGranularity,
+        userData?.rows ?? [],
+        userData?.timeGranularity,
         t,
         topUserLimit,
-        colors
+        colors,
+        userData?.window
       ),
-    [userData, timeGranularity, t, topUserLimit, colors]
+    [userData, t, topUserLimit, colors]
   )
 
   return (
@@ -236,7 +244,7 @@ export function UserCharts(props: UserChartsProps) {
                   chart.value === 'rank' ? 'overflow-y-auto' : 'h-80 sm:h-96'
                 }
                 loading={isPending || !themeReady}
-                empty={!userData?.length}
+                empty={!userData?.rows.length}
                 error={isError}
               >
                 {themeReady && spec && chart.value === 'trend' && (
