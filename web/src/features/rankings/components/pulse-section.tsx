@@ -15,126 +15,126 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import {
-  ArrowDownRightIcon,
-  ArrowUpRightIcon,
-  TrendDownIcon,
-  TrendUpIcon,
-} from '@phosphor-icons/react'
+import { TrendDownIcon, TrendUpIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
+import { Empty, EmptyDescription } from '@/components/ui/empty'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import type { RankingMover } from '../types'
+import type { ModelRanking, RankingMover } from '../types'
 import { ModelLink, VendorLink } from './entity-links'
 
 type PulseSectionProps = {
+  periodLabel: string
+  models: ModelRanking[]
   movers: RankingMover[]
   droppers: RankingMover[]
 }
 
-/**
- * Rank movement panel: gainers and losers calculated from the previous period.
- */
 export function PulseSection(props: PulseSectionProps) {
   const { t } = useTranslation()
+  let emptyReason: string | undefined
+  if (props.models.length === 0) {
+    emptyReason = t('No token usage was recorded for this period.')
+  } else if (
+    !props.movers.length &&
+    !props.droppers.length &&
+    props.models.every((model) => model.previous_rank === undefined)
+  ) {
+    emptyReason = t(
+      'The models shown in the leaderboard had no rank in the previous period.'
+    )
+  }
 
   return (
-    <section className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
-      <PulseCard
-        title={t('Trending up')}
-        description={t('Models climbing the leaderboard')}
-        icon={<TrendUpIcon className='text-success size-4' />}
-      >
-        {props.movers.length === 0 ? (
-          <PulseEmpty label={t('No notable climbers right now')} />
-        ) : (
-          <ul>
-            {props.movers.map((row) => (
-              <MoverRow key={row.model_name} row={row} intent='up' />
-            ))}
-          </ul>
-        )}
-      </PulseCard>
-
-      <PulseCard
-        title={t('Trending down')}
-        description={t('Models losing positions')}
-        icon={<TrendDownIcon className='text-destructive size-4' />}
-      >
-        {props.droppers.length === 0 ? (
-          <PulseEmpty label={t('No notable drops right now')} />
-        ) : (
-          <ul>
-            {props.droppers.map((row) => (
-              <MoverRow key={row.model_name} row={row} intent='down' />
-            ))}
-          </ul>
-        )}
-      </PulseCard>
+    <section className='space-y-3'>
+      <header>
+        <h2 className='text-ui font-semibold'>{t('Changes in model rank')}</h2>
+        <p className='text-muted-foreground mt-1 text-sm'>
+          {t(
+            'Models are ranked by token usage in each period ({{period}}). Only models ranked in both the latest and previous periods can move.',
+            { period: props.periodLabel }
+          )}
+        </p>
+        {emptyReason && <p className='mt-1 text-sm'>{emptyReason}</p>}
+      </header>
+      <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
+        <PulseCard direction='up' rows={props.movers} />
+        <PulseCard direction='down' rows={props.droppers} />
+      </div>
     </section>
   )
 }
 
-function PulseCard(props: {
-  title: string
-  description: string
-  icon: React.ReactNode
-  children: React.ReactNode
-}) {
+function PulseCard(props: { direction: 'up' | 'down'; rows: RankingMover[] }) {
+  const { t, i18n } = useTranslation()
+  const up = props.direction === 'up'
+  const Icon = up ? TrendUpIcon : TrendDownIcon
+  const tone = up ? 'text-success' : 'text-destructive'
+  const locale = toIntlLocale(i18n.language)
   return (
     <div className='bg-card overflow-hidden rounded-lg border'>
       <header className='border-b px-4 py-3'>
         <h3 className='text-foreground text-ui inline-flex items-center gap-2 font-semibold'>
-          {props.icon}
-          {props.title}
+          <Icon aria-hidden='true' className={cn('size-4', tone)} />
+          {up ? t('Trending up') : t('Trending down')}
         </h3>
-        <p className='text-muted-foreground mt-0.5 text-xs'>
-          {props.description}
-        </p>
       </header>
-      <div className='py-1'>{props.children}</div>
+      {props.rows.length === 0 ? (
+        <Empty className='py-6'>
+          <EmptyDescription>
+            {up ? t('No models moved up') : t('No models moved down')}
+          </EmptyDescription>
+        </Empty>
+      ) : (
+        <ul className='divide-border/70 divide-y py-1'>
+          {props.rows.map((row) => {
+            const previous = formatNumber(
+              row.current_rank + row.rank_delta,
+              locale
+            )
+            const current = formatNumber(row.current_rank, locale)
+            return (
+              <li
+                key={row.model_name}
+                className='flex items-center gap-3 px-4 py-2'
+              >
+                <span className='shrink-0'>
+                  {getLobeIcon(row.vendor_icon, 20)}
+                </span>
+                <div className='min-w-0 flex-1'>
+                  <ModelLink
+                    modelName={row.model_name}
+                    className='text-foreground block truncate font-mono text-xs font-medium'
+                  />
+                  <p className='text-muted-foreground text-2xs truncate'>
+                    <VendorLink vendor={row.vendor} />
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    'shrink-0 font-mono text-xs font-semibold tabular-nums',
+                    tone
+                  )}
+                >
+                  <span aria-hidden='true'>
+                    #{previous} → #{current}
+                  </span>
+                  <span className='sr-only'>
+                    {t('Rank changed from {{previous}} to {{current}}', {
+                      previous,
+                      current,
+                    })}
+                  </span>
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </div>
-  )
-}
-
-function PulseEmpty(props: { label: string }) {
-  return (
-    <div className='text-muted-foreground px-4 py-6 text-center text-xs'>
-      {props.label}
-    </div>
-  )
-}
-
-function MoverRow(props: { row: RankingMover; intent: 'up' | 'down' }) {
-  return (
-    <li className='flex items-center gap-3 px-4 py-2'>
-      <span className='shrink-0'>{getLobeIcon(props.row.vendor_icon, 20)}</span>
-      <div className='min-w-0 flex-1'>
-        <ModelLink
-          modelName={props.row.model_name}
-          className='text-foreground block truncate font-mono text-xs font-medium'
-        >
-          {props.row.model_name}
-        </ModelLink>
-        <p className='text-muted-foreground text-2xs truncate'>
-          #{props.row.current_rank} · <VendorLink vendor={props.row.vendor} />
-        </p>
-      </div>
-      <span
-        className={cn(
-          'inline-flex shrink-0 items-center gap-0.5 font-mono text-xs font-semibold tabular-nums',
-          props.intent === 'up' ? 'text-success' : 'text-destructive'
-        )}
-      >
-        {props.intent === 'up' ? (
-          <ArrowUpRightIcon className='size-3' />
-        ) : (
-          <ArrowDownRightIcon className='size-3' />
-        )}
-        {Math.abs(props.row.rank_delta)}
-      </span>
-    </li>
   )
 }

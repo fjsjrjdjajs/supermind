@@ -29,6 +29,7 @@ import {
   RankingsHero,
 } from './components'
 import { useRankings } from './hooks/use-rankings'
+import { RANKING_PERIOD_LABEL_KEYS } from './lib/format'
 import type { RankingPeriod } from './types'
 
 const VALID_PERIODS = new Set<RankingPeriod>(['today', 'week', 'month', 'year'])
@@ -46,6 +47,8 @@ export function Rankings() {
 
   const rankingsQuery = useRankings(period)
   const snapshot = rankingsQuery.data?.data
+  const displayedPeriod = rankingsQuery.data?.period ?? period
+  const displayedLabel = t(RANKING_PERIOD_LABEL_KEYS[displayedPeriod])
 
   const handlePeriodChange = (next: RankingPeriod) => {
     navigate({
@@ -61,6 +64,16 @@ export function Rankings() {
         <div className='flex flex-col gap-6'>
           <RankingsHero period={period} onPeriodChange={handlePeriodChange} />
 
+          {rankingsQuery.isPlaceholderData && (
+            <LoadingState
+              inline
+              size='sm'
+              message={t(
+                'Showing rankings for {{period}} while the selected period loads.',
+                { period: displayedLabel }
+              )}
+            />
+          )}
           {rankingsQuery.isLoading && (
             <div role='status' className='bg-card rounded-lg border'>
               <LoadingState />
@@ -80,24 +93,29 @@ export function Rankings() {
             </div>
           )}
           {!rankingsQuery.isLoading && snapshot && (
-            <>
+            <div
+              className='flex flex-col gap-6'
+              aria-busy={rankingsQuery.isPlaceholderData}
+            >
               <ModelsSection
                 history={snapshot.models_history}
                 rows={snapshot.models}
-                period={period}
+                period={displayedPeriod}
               />
 
               <MarketShareSection
                 history={snapshot.vendor_share_history}
                 rows={snapshot.vendors}
-                period={period}
+                period={displayedPeriod}
               />
 
               <PulseSection
+                periodLabel={displayedLabel}
+                models={snapshot.models}
                 movers={snapshot.top_movers}
                 droppers={snapshot.top_droppers}
               />
-            </>
+            </div>
           )}
         </div>
       </SectionPageLayout.Content>

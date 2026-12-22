@@ -18,18 +18,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { useTranslation } from 'react-i18next'
 
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { PERIOD_LABEL_KEYS } from '@/lib/time'
 
+import { RANKING_PERIOD_LABEL_KEYS } from '../lib/format'
 import type { RankingPeriod } from '../types'
 
 // The server counts each period back from now (service/rankings.go), so the
 // tabs name its length rather than a calendar day, week or month.
-const PERIODS: { id: RankingPeriod; labelKey: string }[] = [
-  { id: 'today', labelKey: PERIOD_LABEL_KEYS[1] },
-  { id: 'week', labelKey: PERIOD_LABEL_KEYS[7] },
-  { id: 'month', labelKey: PERIOD_LABEL_KEYS[30] },
-  { id: 'year', labelKey: PERIOD_LABEL_KEYS[365] },
-]
+const PERIODS = Object.keys(RANKING_PERIOD_LABEL_KEYS) as RankingPeriod[]
 
 type RankingsHeroProps = {
   period: RankingPeriod
@@ -62,11 +57,11 @@ export function RankingsHero(props: RankingsHeroProps) {
       >
         {PERIODS.map((p) => (
           <ToggleGroupItem
-            key={p.id}
-            value={p.id}
+            key={p}
+            value={p}
             className='text-muted-foreground aria-pressed:text-foreground rounded-md text-xs'
           >
-            {t(p.labelKey)}
+            {t(RANKING_PERIOD_LABEL_KEYS[p])}
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
