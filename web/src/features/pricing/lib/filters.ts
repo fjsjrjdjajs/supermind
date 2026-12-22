@@ -15,7 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import type { TFunction } from 'i18next'
+
 import {
+  getEndpointTypeLabel,
   SORT_OPTIONS,
   FILTER_ALL,
   QUOTA_TYPES,
@@ -24,6 +27,10 @@ import {
   type SortOption,
 } from '../constants'
 import type { PricingModel } from '../types'
+import {
+  readTokenPricingTiers,
+  splitBillingExprAndRequestRules,
+} from './billing-expr'
 import { compileBillingExpression } from './billing-expression/parser'
 import { visitExpression } from './billing-expression/types'
 import {
@@ -42,7 +49,8 @@ import { withBasePricing } from './plugin-pricing'
  */
 export function filterBySearch(
   models: PricingModel[],
-  query: string
+  query: string,
+  t: TFunction
 ): PricingModel[] {
   if (!query) return models
 
@@ -52,7 +60,12 @@ export function filterBySearch(
       m.model_name?.toLowerCase().includes(lowerQuery) ||
       m.description?.toLowerCase().includes(lowerQuery) ||
       m.tags?.toLowerCase().includes(lowerQuery) ||
-      m.vendor_name?.toLowerCase().includes(lowerQuery)
+      m.vendor_name?.toLowerCase().includes(lowerQuery) ||
+      m.supported_endpoint_types?.some(
+        (type) =>
+          type.toLowerCase().includes(lowerQuery) ||
+          getEndpointTypeLabel(type, t).toLowerCase().includes(lowerQuery)
+      )
   )
 }
 
@@ -83,29 +96,60 @@ export function filterByGroup(
 /** Pricing category of the active configuration, shared by filters and counts. */
 export function getModelQuotaType(
   listedModel: PricingModel
-): Exclude<QuotaTypeOption, 'all'> | undefined {
+): Exclude<QuotaTypeOption, 'all'> {
   const model = withBasePricing(listedModel)
-  // Task-usage models retain their own category.
-  if (hasTaskUsageSchema(model)) return QUOTA_TYPES.TASK
-
-  if (model.billing_mode === 'tiered_expr' && model.billing_expr) {
-    const compiled = compileBillingExpression(model.billing_expr)
-    if (compiled.status === 'ready') {
-      if (!compiled.functions.has('fixed')) return QUOTA_TYPES.TOKEN
-
-      // Only models whose pricing leaves are all fixed count as per-request.
-      let hasTokenPricing = false
-      visitExpression(compiled.ast, (node) => {
-        if (node.kind !== 'call' || node.name !== 'tier') return
-        const price = node.args[1]
-        if (price.kind !== 'call' || price.name !== 'fixed') {
-          hasTokenPricing = true
-        }
-      })
-      return hasTokenPricing ? QUOTA_TYPES.TOKEN : QUOTA_TYPES.REQUEST
-    }
+  if (hasTaskUsageSchema(model) || model.billing_plugin_variants?.length) {
+    return QUOTA_TYPES.TASK
   }
-  return undefined
+  if (model.billing_mode && model.billing_mode !== 'tiered_expr') {
+    return QUOTA_TYPES.UNKNOWN
+  }
+  if (!model.billing_expr?.trim()) return QUOTA_TYPES.UNSET
+  if (!model.billing_mode) return QUOTA_TYPES.UNKNOWN
+  const compiled = compileBillingExpression(model.billing_expr)
+  if (compiled.status !== 'ready') return QUOTA_TYPES.UNKNOWN
+
+  // Only base rates establish a free price. A selected group or a request
+  // rule can discount an otherwise paid model to zero.
+  const { billingExpr } = splitBillingExprAndRequestRules(model.billing_expr)
+  const tiers = readTokenPricingTiers(billingExpr)
+  const allPluginRequestsFree =
+    !listedModel.billing_plugin_variants?.length ||
+    listedModel.billing_plugin_variants.every((variant) => {
+      const price = compileBillingExpression(variant.billing_expr)
+      return (
+        price.status === 'ready' &&
+        price.ast.kind === 'literal' &&
+        price.ast.value === 0
+      )
+    })
+  if (
+    allPluginRequestsFree &&
+    ((compiled.ast.kind === 'literal' && compiled.ast.value === 0) ||
+      (tiers.length > 0 &&
+        tiers.every((tier) => {
+          if (tier.billingUnit === 'request') return tier.fixedPrice === 0
+          const rates = Object.values(tier.prices)
+          return rates.length > 0 && rates.every((rate) => rate === 0)
+        })))
+  ) {
+    return QUOTA_TYPES.FREE
+  }
+  if (!compiled.functions.has('fixed')) return QUOTA_TYPES.TOKEN
+  if (
+    tiers.length > 0 &&
+    tiers.every((tier) => tier.billingUnit === 'request' && tier.imageCount)
+  ) {
+    return QUOTA_TYPES.IMAGE
+  }
+
+  let mixed = false
+  visitExpression(compiled.ast, (node) => {
+    if (node.kind !== 'call' || node.name !== 'tier') return
+    const price = node.args[1]
+    if (price.kind !== 'call' || price.name !== 'fixed') mixed = true
+  })
+  return mixed ? QUOTA_TYPES.MIXED : QUOTA_TYPES.REQUEST
 }
 
 /**
@@ -221,9 +265,10 @@ export function filterAndSortModels(
     endpointType: string
     tag: string
     sortBy: string
-  }
+  },
+  t: TFunction
 ): PricingModel[] {
-  let result = filterBySearch(models, filters.search)
+  let result = filterBySearch(models, filters.search, t)
   result = filterByVendor(result, filters.vendor)
   result = filterByGroup(result, filters.group)
   result = filterByQuotaType(result, filters.quotaType)

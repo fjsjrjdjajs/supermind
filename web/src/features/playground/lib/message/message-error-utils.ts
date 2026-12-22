@@ -52,7 +52,8 @@ export function getMessageErrorState(
     return null
   }
 
-  const content = getMessageContent(message) || FALLBACK_ERROR_CONTENT
+  const content =
+    message.errorMessage || getMessageContent(message) || FALLBACK_ERROR_CONTENT
   let kind: MessageErrorKind = 'generic'
   if (message.errorCode === MODEL_PRICE_ERROR_CODE) {
     kind = 'model-price'

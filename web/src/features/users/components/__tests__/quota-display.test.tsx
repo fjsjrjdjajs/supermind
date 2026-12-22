@@ -364,9 +364,9 @@ it('shows balance above usage on mobile cards in Russian', async () => {
   }
 })
 
-it('combines creation and last login into one column with full dates visible directly', async () => {
+it('keeps full dates, compact relative times and sorting in the same time column', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 8, 8, 12))
-  await renderUsersList(true)
+  const get = await renderUsersList(true)
   expect(screen.getByRole('columnheader', { name: /Time/ })).toBeInTheDocument()
   expect(
     screen.queryByRole('columnheader', { name: /Last Login/ })
@@ -383,7 +383,28 @@ it('combines creation and last login into one column with full dates visible dir
   expect(times[1]).toHaveTextContent(
     formatTimestampToDate(Math.floor(Date.now() / 1000) - 20)
   )
-  expect(within(row).queryByText('Just now')).not.toBeInTheDocument()
+  expect(times[1]).toHaveTextContent('Just now')
+  act(() => within(row).getByText('Last Login').parentElement?.focus())
+  await userEvent.tab()
+  expect(times[1].querySelector('[tabindex]')).toHaveFocus()
+  await waitFor(() =>
+    expect(
+      document.querySelector('[data-slot="tooltip-content"]')
+    ).toHaveTextContent(
+      formatTimestampToDate(Math.floor(Date.now() / 1000) - 20)
+    )
+  )
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(screen.getByRole('button', { name: 'Time' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Desc' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith('/api/user/', {
+      params: expect.objectContaining({
+        sort_by: 'created_at',
+        sort_order: 'desc',
+      }),
+    })
+  )
   expect(within(row).getByText('Created')).toBeInTheDocument()
   expect(within(row).getByText('Last Login')).toBeInTheDocument()
   expect(screen.queryByText('No Inviter')).not.toBeInTheDocument()

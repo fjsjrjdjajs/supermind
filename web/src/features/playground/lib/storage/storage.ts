@@ -104,7 +104,7 @@ function getMessageSize(message: Message): number {
   )
   const reasoningSize = message.reasoning?.content.length ?? 0
 
-  return versionsSize + reasoningSize
+  return versionsSize + reasoningSize + (message.errorMessage?.length ?? 0)
 }
 
 function truncateText(text: string, maxLength: number): string {
@@ -261,7 +261,19 @@ function trimMessagesByContentSize(messages: Message[]): Message[] {
   const result: Message[] = []
 
   for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
+    let message = messages[index]
+    if (
+      message.errorMessage &&
+      message.errorMessage.length > MAX_LOADED_MESSAGE_CHARS
+    ) {
+      message = {
+        ...message,
+        errorMessage: truncateText(
+          message.errorMessage,
+          MAX_LOADED_MESSAGE_CHARS
+        ),
+      }
+    }
     const messageSize = getMessageSize(message)
 
     if (

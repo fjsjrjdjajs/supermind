@@ -204,6 +204,37 @@ describe('latest-wins stream request coordination', () => {
 })
 
 describe('stream termination', () => {
+  test('a failed source constructor releases the pending answer and allows a retry', async () => {
+    const source = new FakeStreamSource()
+    const events: string[] = []
+    let first = true
+    const controller = createStreamRequestController({
+      getHeaders: async () => ({}),
+      createSource: () => {
+        if (first) {
+          first = false
+          throw new Error('Unable to open stream')
+        }
+        return source
+      },
+      setStreaming: () => undefined,
+    })
+    const callbacks = {
+      ...noopCallbacks,
+      onError: (message: string) => events.push(message),
+      onComplete: () => events.push('complete'),
+    }
+
+    await controller.send(payload, callbacks)
+    await controller.send(payload, callbacks)
+    source.emit(
+      'message',
+      JSON.stringify({ choices: [{ delta: { content: 'ok' } }] })
+    )
+    source.emit('message', '[DONE]')
+    expect(events).toEqual(['Error establishing connection', 'complete'])
+  })
+
   async function startStream() {
     const source = new FakeStreamSource()
     const events: string[] = []
@@ -220,6 +251,39 @@ describe('stream termination', () => {
     })
     return { source, events, streamingStates }
   }
+
+  test('reports a transport failure once even when the stream is already closed', async () => {
+    const { source, events, streamingStates } = await startStream()
+    source.readyState = 2
+    source.emit('error')
+    source.emit('readystatechange')
+    expect(events).toEqual([
+      'error:Network connection failed or server not responding:undefined',
+    ])
+    expect(streamingStates.at(-1)).toBe(false)
+  })
+
+  test('never displays the partial wire data as an error message on disconnect', async () => {
+    const { source, events } = await startStream()
+    source.emit(
+      'error',
+      'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
+    )
+    expect(events).toEqual(['error:Connection closed:undefined'])
+  })
+
+  test('preserves a named SSE error and its code after a text delta', async () => {
+    const { source, events } = await startStream()
+    source.emit(
+      'message',
+      JSON.stringify({ choices: [{ delta: { content: 'First' } }] })
+    )
+    source.emit(
+      'error',
+      JSON.stringify({ error: { message: 'Service unavailable', code: 503 } })
+    )
+    expect(events).toEqual(['content:First', 'error:Service unavailable:503'])
+  })
 
   test('surfaces an in-band error chunk instead of completing', async () => {
     const { source, events, streamingStates } = await startStream()

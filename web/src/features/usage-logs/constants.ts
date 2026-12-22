@@ -18,9 +18,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 /**
  * Shared constants for usage logs feature
  */
+import { ChatCircleDotsIcon, GaugeIcon, KeyIcon } from '@phosphor-icons/react'
+
 import type { StatusBadgeProps } from '@/components/status-badge'
 
 import type { LogStatistics, LogCategory } from './types'
+
+export const SOURCE_ICONS = {
+  chat: ChatCircleDotsIcon,
+  test: GaugeIcon,
+  key: KeyIcon,
+}
 
 // ============================================================================
 // Default Values

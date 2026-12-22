@@ -74,7 +74,8 @@ import {
   getFirstResponseTimeColor,
   getResponseTimeColor,
   getReasoningEffortVariant,
-  logTokenName,
+  getLogSource,
+  isClientDisconnect,
   renderAuditContent,
   renderLogContent,
 } from '../../lib/format'
@@ -424,6 +425,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
+  const source = getLogSource(props.log, t, other)
+  const disconnected = isClientDisconnect(other?.stream_status)
   const typeConfig = getLogTypeConfig(props.log.type)
 
   const isViolation = isViolationFeeLog(other)
@@ -635,9 +638,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
 
           {props.log.token_name && (
             <DetailRow
-              label={t('API key')}
-              value={logTokenName(props.log, t)}
-              mono
+              label={source.kind === 'key' ? t('API key') : t('Source')}
+              value={source.name}
+              mono={source.kind === 'key'}
             />
           )}
 
@@ -1184,14 +1187,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
               label={t('Status')}
               value={
                 <StatusBadge
-                  label={other.stream_status.status || t('Error')}
-                  variant='red'
+                  label={disconnected ? t('Client disconnected') : t('Error')}
+                  variant={disconnected ? 'neutral' : 'red'}
                   size='sm'
                   copyable={false}
                 />
               }
             />
-            {other.stream_status.end_reason && (
+            {!disconnected && other.stream_status.end_reason && (
               <DetailRow
                 label={t('End Reason')}
                 value={other.stream_status.end_reason}
@@ -1203,7 +1206,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 value={String(other.stream_status.error_count)}
               />
             )}
-            {other.stream_status.end_error && (
+            {!disconnected && other.stream_status.end_error && (
               <DetailRow
                 label={t('End Error')}
                 value={other.stream_status.end_error}

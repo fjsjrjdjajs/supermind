@@ -30,6 +30,7 @@ import {
   getDynamicPricingSummary,
   isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
+import { getModelQuotaType } from '../lib/filters'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
@@ -83,6 +84,13 @@ export function ModelPriceCell(props: {
       currency,
     ]
   )
+  const quotaType = getModelQuotaType(props.model)
+  if (quotaType === 'unknown') {
+    return <span className='text-sm'>{t('Unknown pricing')}</span>
+  }
+  if (quotaType === 'free' && !dynamic?.primaryEntries.length) {
+    return <span className='text-sm'>{t('Free of charge')}</span>
+  }
   if (!dynamic) {
     return (
       <span className='text-muted-foreground text-sm'>
@@ -159,6 +167,7 @@ export function ModelPriceCell(props: {
     )
   }
   if (dynamic.isTaskUsage || hasRequestPrice) caption = currencyLabel
+  if (quotaType === 'free') caption += ` · ${t('Free of charge')}`
   if (dynamic.isTimePricing) caption += ` · ${t('Current period price')}`
   if (dynamic.isMixedBilling) {
     caption += ` · ${t('Token or per-call pricing')}`

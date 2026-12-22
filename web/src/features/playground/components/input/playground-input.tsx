@@ -131,7 +131,7 @@ export function PlaygroundInput({
         accept='image/*'
         className='relative'
         dropDisabled={composerDisabled}
-        groupClassName='bg-card overflow-hidden rounded-lg'
+        groupClassName='bg-card overflow-hidden rounded-lg has-[[data-slot=input-group-control]:disabled]:opacity-100'
         maxFileSize={MAX_IMAGE_BYTES}
         maxFiles={MAX_IMAGES}
         onAttachmentsChange={setHasAttachments}
@@ -161,7 +161,7 @@ export function PlaygroundInput({
             autoCorrect='off'
             autoCapitalize='off'
             spellCheck={false}
-            className='max-h-[min(12rem,27dvh)] min-h-[min(5rem,15dvh)] ps-2.5 pe-4 pt-3.5 pb-3 leading-6 md:min-h-[min(6rem,15dvh)] md:text-base md:leading-6 [@media(max-height:28rem)]:max-h-14'
+            className='max-h-[min(12rem,27dvh)] min-h-[min(5rem,15dvh)] ps-2.5 pe-4 pt-3.5 pb-3 leading-6 disabled:opacity-50 md:min-h-[min(6rem,15dvh)] md:text-base md:leading-6 [@media(max-height:28rem)]:max-h-14'
             disabled={composerDisabled}
             onChange={(event) => setText(event.target.value)}
             placeholder={t('Ask anything')}

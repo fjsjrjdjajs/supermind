@@ -60,10 +60,10 @@ export function getMessageContentState(
     message.status === MESSAGE_STATUS.STREAMING
   const receivingReasoning =
     pending && message.isReasoningStreaming && Boolean(reasoningContent)
-  const showLoader =
-    isAssistant && pending && !displayContent && !receivingReasoning
+  const hasText = Boolean(displayContent.trim())
+  const showLoader = isAssistant && pending && !hasText && !receivingReasoning
   const showMessageContent =
-    !receivingReasoning && (pending ? displayContent : text).length > 0
+    !receivingReasoning && (pending ? hasText : Boolean(text.trim()))
 
   const baseState: MessageContentStateBase = {
     displayContent,

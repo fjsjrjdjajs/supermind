@@ -170,6 +170,60 @@ it('shows model mismatch evidence when tapping the mobile model badge', async ()
   expect(within(dialog).getByText('unexpected-model')).toBeVisible()
 })
 
+it('distinguishes a disconnect from a real stream failure on mobile', () => {
+  const stream = {
+    status: 'error',
+    end_reason: 'client_gone',
+    end_error: 'context canceled',
+  }
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        is_stream: true,
+        other: JSON.stringify({ stream_status: stream }),
+      },
+      {
+        ...log,
+        id: 2,
+        is_stream: true,
+        other: JSON.stringify({
+          stream_status: { ...stream, response_status: 'failed' },
+        }),
+      },
+    ],
+  })
+  expect(
+    screen.getByRole('button', { name: 'Client disconnected' })
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Error' })).toBeVisible()
+})
+
+it('labels chat requests and copies their exact name for the log filter', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        token_id: 0,
+        token_name: 'playground-default',
+        group: 'default',
+      },
+    ],
+  })
+  expect(screen.getByText('Main group')).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: 'Source: Built-in chat' })
+  )
+  expect(
+    await screen.findByRole('dialog', { name: 'Source' })
+  ).toHaveTextContent('Built-in chat')
+  expect(screen.queryByText(/playground-default/)).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Copy for filtering' }))
+  expect(copy).toHaveBeenCalledWith('playground-default')
+})
+
 it('names the main group consistently and copies its actual identifier', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -252,8 +306,11 @@ it.each([false, true])(
 it('hides sensitive names and disables full-text inspection when privacy is enabled', async () => {
   const user = userEvent.setup()
   renderLogs()
+  expect(screen.getByTitle('Click to view full details')).toBeEnabled()
   await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
   expect(screen.queryByText('production-admin')).not.toBeInTheDocument()
+  expect(screen.queryByTitle('Click to view full details')).toBeNull()
+  expect(screen.queryByText('backend-production-token')).toBeNull()
   expect(
     screen.queryByRole('button', { name: /Group:/ })
   ).not.toBeInTheDocument()

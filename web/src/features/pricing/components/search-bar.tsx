@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { cn } from '@/lib/utils'
 
 export interface SearchBarProps {
@@ -32,6 +33,7 @@ export interface SearchBarProps {
 
 export function SearchBar(props: SearchBarProps) {
   const { t } = useTranslation()
+  const compact = useMediaQuery('(max-width: 640px)')
 
   return (
     <div className={cn('relative', props.className)}>
@@ -41,7 +43,10 @@ export function SearchBar(props: SearchBarProps) {
           if (event.key === 'Escape') event.currentTarget.blur()
         }}
         type='text'
-        placeholder={props.placeholder || t('Search models')}
+        placeholder={
+          compact || !props.placeholder ? t('Search models') : props.placeholder
+        }
+        aria-description={props.placeholder}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         className='pr-9 pl-8'

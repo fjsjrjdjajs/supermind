@@ -128,7 +128,10 @@ export function MessageActions({
     })
   }
 
-  if ((isAssistant || isUser) && hasContent && !isLoading && onRegenerate) {
+  const canRegenerate =
+    (isAssistant && message.stoppedByUser) ||
+    ((isAssistant || isUser) && hasContent)
+  if (canRegenerate && !isLoading && onRegenerate) {
     actions.push({
       disabled: isGenerating,
       icon: ArrowsClockwiseIcon,

@@ -64,6 +64,8 @@ async function russianTranslator() {
           Time: 'Время',
           User: 'Пользователь',
           Channel: 'Канал',
+          Source: 'Источник',
+          'Built-in chat': 'Встроенный чат',
           Consume: 'Расход',
           'Top-up': 'Пополнение',
           Yes: 'Да',
@@ -76,6 +78,20 @@ async function russianTranslator() {
 }
 
 describe('usage log CSV export', () => {
+  test('names the chat source in both exports without changing the actual key with the same name', async () => {
+    const t = await russianTranslator()
+    const item = { ...consumeLog, token_name: 'playground-default' }
+    for (const admin of [false, true]) {
+      const sourceIndex = getLogCsvHeader(admin, t).indexOf('Источник')
+      expect(
+        getLogCsvRow({ ...item, token_id: 0 }, admin, t)[sourceIndex]
+      ).toBe('Встроенный чат')
+      expect(getLogCsvRow(item, admin, t)[sourceIndex]).toBe(
+        'playground-default'
+      )
+    }
+  })
+
   test('header in the user view has no user or channel column', async () => {
     const t = await russianTranslator()
 

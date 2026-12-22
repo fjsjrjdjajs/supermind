@@ -157,18 +157,32 @@ export function finalizeMessage(
   return completeReasoningTiming(finalized)
 }
 
-export function completeAssistantMessage(message: Message): Message {
+export function completeAssistantMessage(
+  message: Message,
+  apiReasoningContent?: string
+): Message {
+  const finalized = finalizeMessage(message, apiReasoningContent)
+  if (!hasMessageContent(finalized) && !finalized.reasoning?.content) {
+    return completeAssistantTiming({
+      ...updateCurrentVersionContent(
+        finalized,
+        t('The model returned an empty response.')
+      ),
+      status: MESSAGE_STATUS.ERROR,
+    })
+  }
   return completeAssistantTiming({
-    ...finalizeMessage(message),
+    ...finalized,
     status: MESSAGE_STATUS.COMPLETE,
   })
 }
 
-export function isAssistantMessageFinal(message: Message): boolean {
-  return (
-    message.status === MESSAGE_STATUS.COMPLETE ||
-    message.status === MESSAGE_STATUS.ERROR
-  )
+export function stopAssistantMessage(message: Message): Message {
+  return completeAssistantTiming({
+    ...finalizeMessage(message),
+    status: MESSAGE_STATUS.COMPLETE,
+    stoppedByUser: true,
+  })
 }
 
 export function isAssistantMessagePending(message: Message): boolean {
@@ -185,49 +199,27 @@ export function isPendingAssistantMessage(message?: Message): boolean {
   )
 }
 
-type ChatCompletionChoice = ChatCompletionResponse['choices'][number]
-
-export function hasChatCompletionChoice(
-  response: ChatCompletionResponse
-): boolean {
-  return Boolean(response.choices?.[0])
-}
-
-export function applyChatCompletionChoice(
-  message: Message,
-  choice: ChatCompletionChoice
-): Message {
-  return completeAssistantTiming({
-    ...finalizeMessage(
-      addMessageSources(
-        updateCurrentVersionContent(
-          message,
-          typeof choice.message?.content === 'string'
-            ? choice.message.content
-            : ''
-        ),
-        parseAnnotationSources(choice.message?.annotations)
-      ),
-      getPublicReasoningText(
-        choice.message?.reasoning_content,
-        choice.message?.reasoning
-      )
-    ),
-    status: MESSAGE_STATUS.COMPLETE,
-  })
-}
-
 export function applyChatCompletionResponse(
   message: Message,
   response: ChatCompletionResponse
 ): Message | null {
-  const choice = response.choices?.[0]
-
-  if (!choice) {
-    return null
-  }
-
-  return applyChatCompletionChoice(message, choice)
+  const choice = response?.choices?.[0]
+  if (!choice) return null
+  return completeAssistantMessage(
+    addMessageSources(
+      updateCurrentVersionContent(
+        message,
+        typeof choice.message?.content === 'string'
+          ? choice.message.content
+          : ''
+      ),
+      parseAnnotationSources(choice.message?.annotations)
+    ),
+    getPublicReasoningText(
+      choice.message?.reasoning_content,
+      choice.message?.reasoning
+    )
+  )
 }
 
 /**

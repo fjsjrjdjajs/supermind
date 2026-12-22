@@ -18,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { logTokenName, parseLogOther, renderLogContent } from './format'
+import { getLogSource, parseLogOther, renderLogContent } from './format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -36,7 +36,7 @@ export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
     t('Time'),
     t('Type'),
     ...(isAdmin ? [t('User')] : []),
-    t('API key'),
+    t('Source'),
     t('Group'),
     t('Model'),
     ...(isAdmin ? [t('Channel')] : []),
@@ -76,7 +76,7 @@ export function getLogCsvRow(
     formatTimestampToDate(log.created_at),
     t(getLogTypeConfig(log.type).label),
     ...(isAdmin ? [log.username ?? ''] : []),
-    logTokenName(log, t),
+    getLogSource(log, t, other).name,
     log.group ?? '',
     log.model_name ?? '',
     ...(isAdmin ? [channel] : []),

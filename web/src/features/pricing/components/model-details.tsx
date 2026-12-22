@@ -63,7 +63,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_TOKEN_UNIT, getEndpointTypeLabel } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import { usePricingData } from '../hooks/use-pricing-data'
 import type { ParsedTaskTier, ParsedTier } from '../lib/billing-expr'
@@ -532,7 +532,9 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
   const { t } = useTranslation()
   const model = props.model
   const groups = normalizeCatalogItems(model.enable_groups)
-  const endpoints = normalizeCatalogItems(model.supported_endpoint_types)
+  const endpoints = normalizeCatalogItems(model.supported_endpoint_types).map(
+    (ep) => getEndpointTypeLabel(ep, t)
+  )
   const tags = parseTags(model.tags)
   const cells: React.ReactNode[] = []
 
@@ -563,7 +565,7 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
 
   if (endpoints.length > 0) {
     cells.push(
-      <CatalogInfoCell key='endpoints' label={t('Endpoints')}>
+      <CatalogInfoCell key='endpoints' label={t('API formats')}>
         <CatalogPillList items={endpoints} />
       </CatalogInfoCell>
     )
@@ -692,7 +694,8 @@ function PriceSection(props: {
     ]
   )
 
-  if (dynamicSummary) {
+  const priceLabel = getBillingModeLabelKey(props.model)
+  if (dynamicSummary && priceLabel !== 'Free of charge') {
     if (dynamicSummary.isSpecialExpression) {
       return (
         <section>
@@ -822,7 +825,7 @@ function PriceSection(props: {
   return (
     <section>
       <SectionTitle>{t('Base Price')}</SectionTitle>
-      <p className='text-muted-foreground text-sm'>{t('Unset price')}</p>
+      <p className='text-muted-foreground text-sm'>{t(priceLabel)}</p>
     </section>
   )
 }
@@ -1025,7 +1028,8 @@ function ProviderGroupPricingSection(
     !props.model.billing_usage_schema && 'tracking-wider uppercase'
   )
 
-  if (isDynamicPricingModel(props.model)) {
+  const priceLabel = getBillingModeLabelKey(props.model)
+  if (isDynamicPricingModel(props.model) && priceLabel !== 'Free of charge') {
     const dynamicTiers = props.model.billing_usage_schema
       ? getTaskPricingDisplayTiers(
           props.model.billing_expr,
@@ -1274,7 +1278,7 @@ function ProviderGroupPricingSection(
     <section>
       {!props.hideTitle && <SectionTitle>{t('Pricing by Group')}</SectionTitle>}
       <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
-      <p className='text-muted-foreground text-sm'>{t('Unset price')}</p>
+      <p className='text-muted-foreground text-sm'>{t(priceLabel)}</p>
     </section>
   )
 }

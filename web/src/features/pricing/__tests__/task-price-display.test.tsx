@@ -848,6 +848,29 @@ it('lists a fixed token price once in the details, without a table of prices tha
   expect(screen.queryByText('Tiered price table')).not.toBeInTheDocument()
 })
 
+it.each([
+  'tier("image", fixed(0.04)) * image_count',
+  'tier("free", fixed(0))',
+  'len > 1000 ? tier("long", p * 0 + c * 0) : tier("base", p * 0)',
+])('does not describe a constant price as variable for %s', (expr) => {
+  renderTokenModelDetails(expr)
+  expect(
+    screen.queryByText('Prices vary by usage tier and request conditions')
+  ).toBeNull()
+  expect(screen.getByText('Base Price')).toBeVisible()
+})
+
+it('shows a literal zero price consistently in the overview and group section', () => {
+  renderTokenModelDetails('0')
+  expect(screen.queryAllByText('Special billing expression')).toHaveLength(0)
+  expect(screen.getByText('Base Price').closest('section')).toHaveTextContent(
+    'Free of charge'
+  )
+  expect(
+    screen.getByText('Pricing by Group').closest('section')
+  ).toHaveTextContent('Free of charge')
+})
+
 it('keeps the tier table in the details of a price that changes with the context length', () => {
   renderTokenModelDetails(
     'len <= 200000 ? tier("standard", p * 3 + c * 15) : tier("long_context", p * 6 + c * 22.5)'

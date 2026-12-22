@@ -18,10 +18,77 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { EditorView } from '@codemirror/view'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
+import { createLoadingAssistantMessage } from '../../../lib'
 import type { Message } from '../../../types'
 import { PlaygroundChat } from '../playground-chat'
+
+it('shows a live wait time until text arrives, without timing out a slow answer', () => {
+  vi.useFakeTimers()
+  try {
+    const waiting = createLoadingAssistantMessage()
+    const { rerender } = render(<PlaygroundChat messages={[waiting]} />)
+    expect(screen.getByText('Waiting for a response…')).toBeVisible()
+    act(() => vi.advanceTimersByTime(75_000))
+    expect(screen.getByText('Still waiting for a response…')).toBeVisible()
+    expect(screen.getByRole('timer')).toHaveTextContent('1m 15s')
+    rerender(
+      <PlaygroundChat
+        messages={[
+          {
+            ...waiting,
+            status: 'streaming',
+            versions: [{ id: 'reply', content: 'Received' }],
+          },
+        ]}
+      />
+    )
+    expect(screen.queryByRole('timer')).toBeNull()
+    expect(screen.getByText('Received')).toBeVisible()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['', 'Partial answer'])(
+  'shows a neutral stop with a retry action for %j',
+  async (content) => {
+    const user = userEvent.setup()
+    const retry = vi.fn()
+    const reply: Message = {
+      key: 'reply',
+      from: 'assistant',
+      status: 'complete',
+      stoppedByUser: true,
+      versions: [{ id: 'v', content }],
+    }
+    render(<PlaygroundChat messages={[reply]} onRegenerateMessage={retry} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Generation stopped')).toBeVisible()
+    if (content) expect(screen.getByText(content)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Regenerate' }))
+    expect(retry).toHaveBeenCalledWith(reply)
+  }
+)
+
+it('shows both the partial answer and a genuine failure without duplicating text', () => {
+  render(
+    <PlaygroundChat
+      messages={[
+        {
+          key: 'reply',
+          from: 'assistant',
+          status: 'error',
+          versions: [{ id: 'v', content: 'First line' }],
+          errorMessage: 'Stream disconnected',
+        },
+      ]}
+    />
+  )
+  expect(screen.getByText('First line')).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('Stream disconnected')
+})
 
 it('reveals hidden older messages on demand', async () => {
   const user = userEvent.setup()

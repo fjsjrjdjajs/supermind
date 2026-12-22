@@ -25,6 +25,44 @@ import { DEFAULT_CONFIG, DEFAULT_PARAMETER_ENABLED } from '../../../constants'
 import { PlaygroundInput } from '../playground-input'
 import { PlaygroundInputControls } from '../playground-input-controls'
 
+it('keeps Stop prominent and usable while the composer is disabled', async () => {
+  const user = userEvent.setup()
+  const stop = vi.fn()
+  const submit = vi.fn()
+  render(
+    <PlaygroundInput
+      config={DEFAULT_CONFIG}
+      groups={[]}
+      groupValue='default'
+      modelValue='gpt-4o'
+      models={[{ label: 'gpt-4o', value: 'gpt-4o' }]}
+      onConfigChange={vi.fn()}
+      onGroupChange={vi.fn()}
+      onModelChange={vi.fn()}
+      onParameterEnabledChange={vi.fn()}
+      onSubmit={submit}
+      onStop={stop}
+      isGenerating
+      disabled
+      parameterEnabled={DEFAULT_PARAMETER_ENABLED}
+    />
+  )
+
+  const input = screen.getByRole('textbox')
+  expect(input).toBeDisabled()
+  expect(input.closest('[data-slot=input-group]')).not.toHaveClass(
+    'has-[[data-slot=input-group-control]:disabled]:opacity-50'
+  )
+  const buttons = screen.getAllByRole('button', { name: 'Stop' })
+  for (const button of buttons) {
+    expect(button).toBeEnabled()
+    expect(button).toHaveClass('bg-primary')
+    await user.click(button)
+  }
+  expect(stop).toHaveBeenCalledTimes(buttons.length)
+  expect(submit).not.toHaveBeenCalled()
+})
+
 it('keeps attached images when submitted without text', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('data:image/png;base64,AA==')
   const user = userEvent.setup()

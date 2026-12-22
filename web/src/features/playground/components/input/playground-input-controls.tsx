@@ -87,16 +87,26 @@ export function PlaygroundInputControls({
 
   const renderSubmitButton = () =>
     shouldShowStop ? (
-      <PromptInputButton onClick={onStop} variant='destructive'>
+      <PromptInputButton
+        onClick={onStop}
+        aria-label={t('Stop')}
+        variant='default'
+        type='button'
+        className='max-sm:size-10 max-sm:p-0'
+      >
         <SquareIcon weight='fill' size={16} />
         <span className='hidden sm:inline'>{t('Stop')}</span>
-        <span className='sr-only sm:hidden'>{t('Stop')}</span>
       </PromptInputButton>
     ) : (
-      <PromptInputButton disabled={!canSubmit} type='submit' variant='default'>
+      <PromptInputButton
+        aria-label={t('Send')}
+        disabled={!canSubmit}
+        type='submit'
+        variant='default'
+        className='max-sm:size-10 max-sm:p-0'
+      >
         <PaperPlaneTiltIcon size={16} />
         <span className='hidden sm:inline'>{t('Send')}</span>
-        <span className='sr-only sm:hidden'>{t('Send')}</span>
       </PromptInputButton>
     )
 

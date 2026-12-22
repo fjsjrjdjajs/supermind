@@ -35,7 +35,7 @@ import {
   sanitizeMessagesOnLoad,
   settleArrivingMessages,
 } from '../message-streaming-utils'
-import { updateAssistantMessageWithError } from '../message-update-utils'
+import { failAssistantMessage } from '../message-update-utils'
 import {
   createLoadingAssistantMessage,
   createUserMessage,
@@ -100,6 +100,20 @@ const reasoningCases = [
 ]
 
 describe('chat completion reasoning', () => {
+  test('keeps waiting through whitespace-only content before the first visible token', () => {
+    const pending = applyStreamingChunk(
+      createLoadingAssistantMessage(),
+      'content',
+      '  \n'
+    )
+    expect(
+      getMessageContentState(pending, pending.versions[0].content)
+    ).toMatchObject({
+      showLoader: true,
+      showMessageContent: false,
+    })
+  })
+
   test('shows progress for blank streaming chunks and hides blank history', () => {
     const pending = applyStreamingChunk(
       createLoadingAssistantMessage(0),
@@ -450,10 +464,10 @@ describe('buildChatCompletionPayload', () => {
   })
 
   test('leaves failed assistant turns out of the history', () => {
-    const failed = updateAssistantMessageWithError(
-      [createUserMessage('Hi'), createLoadingAssistantMessage()],
-      'quota exceeded'
-    )
+    const failed = [
+      createUserMessage('Hi'),
+      failAssistantMessage(createLoadingAssistantMessage(), 'quota exceeded'),
+    ]
     const payload = buildChatCompletionPayload(
       [...failed, createUserMessage('Again')],
       DEFAULT_CONFIG,
