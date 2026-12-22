@@ -72,7 +72,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
               flex layout does not render them. */}
           <span
             data-table-text='secondary'
-            className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal in-data-[slot=table-cell]:justify-center-safe'
+            className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal in-data-[slot=table-cell]:flex-wrap in-data-[slot=table-cell]:justify-center-safe'
           >
             <span>{t('Used amount')}</span> <span>{formattedUsed}</span>
           </span>

@@ -271,8 +271,8 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 render={<span tabIndex={0} />}
                 className='inline-flex min-h-6 items-center'
               >
-                <Icon className='text-muted-foreground hidden size-4 @max-[70rem]/table:in-data-[column-id=role]:block' />
-                <span className='wrap-anywhere @max-[70rem]/table:in-data-[column-id=role]:sr-only'>
+                <Icon className='text-muted-foreground hidden size-4 @max-[78rem]/table:in-data-[column-id=role]:block' />
+                <span className='wrap-anywhere in-data-[column-id=role]:wrap-normal @max-[78rem]/table:in-data-[column-id=role]:sr-only'>
                   {label}
                 </span>
               </TooltipTrigger>
@@ -334,7 +334,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
             createdAt={row.original.created_at ?? 0}
             lastAt={row.original.last_login_at ?? 0}
             lastLabel={t('Last Login')}
-            format='absolute'
+            format='responsive'
           />
         ),
         size: 260,

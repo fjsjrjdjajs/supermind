@@ -37,7 +37,7 @@ import { cn } from '@/lib/utils'
 interface TimestampCellProps {
   timestamp: number
   now?: number
-  format?: 'relative' | 'absolute'
+  format?: 'relative' | 'absolute' | 'responsive'
   locale?: string
   short?: boolean
   justNowLabel: string
@@ -51,11 +51,12 @@ export function TimestampCell(props: TimestampCellProps) {
 
   const timestampMs = props.timestamp * 1000
   const absoluteTime = formatTimestampToDate(props.timestamp)
+  const [date, time] = absoluteTime.split(' ')
+  const isoTime = new Date(timestampMs).toISOString()
   if (props.format === 'absolute') {
-    const [date, time] = absoluteTime.split(' ')
     return (
       <time
-        dateTime={new Date(timestampMs).toISOString()}
+        dateTime={isoTime}
         className={cn(
           'block whitespace-nowrap tabular-nums @max-[54rem]/table:flex @max-[54rem]/table:flex-col',
           props.className
@@ -80,15 +81,23 @@ export function TimestampCell(props: TimestampCellProps) {
     /(\p{Number}+(?:[.,\u00a0\u202f]\p{Number}+)*)/u
   )
 
-  return (
+  const responsive = props.format === 'responsive'
+  const relative = (
     <Tooltip>
       <TooltipTrigger
         render={
-          <time
-            dateTime={new Date(timestampMs).toISOString()}
-            tabIndex={0}
-            className={cn('block truncate', props.className)}
-          />
+          responsive ? (
+            <span
+              tabIndex={0}
+              className='focus-ring hidden @max-[40rem]/table:block'
+            />
+          ) : (
+            <time
+              dateTime={isoTime}
+              tabIndex={0}
+              className={cn('block truncate', props.className)}
+            />
+          )
         }
       >
         {relativePrefix}
@@ -103,6 +112,17 @@ export function TimestampCell(props: TimestampCellProps) {
         <span className='tabular-nums'>{absoluteTime}</span>
       </TooltipContent>
     </Tooltip>
+  )
+
+  if (!responsive) return relative
+
+  return (
+    <time dateTime={isoTime} className={cn('block', props.className)}>
+      <span className='block tabular-nums @max-[54rem]/table:flex @max-[54rem]/table:flex-col @max-[40rem]/table:hidden'>
+        <span>{date}</span> <span>{time}</span>
+      </span>
+      {relative}
+    </time>
   )
 }
 
@@ -120,10 +140,15 @@ function ActivityLabel({
     <Tooltip>
       <TooltipTrigger
         render={<span tabIndex={0} />}
-        className='text-muted-foreground flex min-h-6 items-center rounded-md @max-[86rem]/table:justify-center'
+        className='text-muted-foreground inline-flex max-w-full items-center rounded-md'
       >
-        <span className='@max-[86rem]/table:sr-only'>{label}</span>
-        <Icon className='hidden size-3.5 @max-[86rem]/table:block' />
+        <span className='wrap-anywhere @max-[86rem]/table:in-data-[column-id]:sr-only'>
+          {label}
+        </span>
+        <Icon
+          aria-hidden='true'
+          className='hidden size-3.5 @max-[86rem]/table:in-data-[column-id]:block'
+        />
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
@@ -136,7 +161,7 @@ export function ActivityTimeCell(props: {
   lastLabel: string
   lastClassName?: string
   now?: number
-  format?: 'relative' | 'absolute'
+  format?: 'relative' | 'absolute' | 'responsive'
   layout?: 'rows' | 'columns'
 }) {
   const { t, i18n } = useTranslation()
@@ -146,41 +171,48 @@ export function ActivityTimeCell(props: {
   const now = props.now ?? Date.now()
 
   return (
-    <div
+    <dl
       data-table-text='secondary'
       className={cn(
-        'grid min-w-0 gap-y-1 text-xs font-normal',
+        'grid min-w-0 text-start text-xs font-normal',
         props.layout === 'columns'
-          ? 'grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3'
-          : 'grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0 in-data-[slot=table-cell]:grid-cols-[max-content_max-content]'
+          ? 'grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3 gap-y-1'
+          : 'grid-cols-1 items-center gap-y-1 in-data-[column-id]:grid-cols-[max-content_max-content] in-data-[column-id]:gap-x-3 in-data-[column-id]:[&>dd]:border-s in-data-[column-id]:[&>dd]:ps-3',
+        props.format === 'responsive' &&
+          '@max-[40rem]/table:in-data-[column-id]:grid-cols-[auto_5ch] @max-[40rem]/table:in-data-[column-id]:gap-x-1 @max-[40rem]/table:in-data-[column-id]:[&>dd]:border-0 @max-[40rem]/table:in-data-[column-id]:[&>dd]:ps-0'
       )}
     >
-      <ActivityLabel created label={t('Created')} />
-      <TimestampCell
-        timestamp={props.createdAt}
-        now={Math.max(now, props.createdAt * 1000)}
-        format={props.format}
-        short={props.layout !== 'columns'}
-        locale={locale}
-        justNowLabel={t('Just now')}
-        className={cn(
-          'text-muted-foreground',
-          props.layout === 'columns' && 'whitespace-normal'
-        )}
-      />
-      <ActivityLabel label={props.lastLabel} />
-      <TimestampCell
-        timestamp={props.lastAt}
-        now={Math.max(now, props.lastAt * 1000)}
-        format={props.format}
-        short={props.layout !== 'columns'}
-        locale={locale}
-        justNowLabel={t('Just now')}
-        className={cn(
-          props.lastClassName ?? 'text-muted-foreground',
-          props.layout === 'columns' && 'whitespace-normal'
-        )}
-      />
-    </div>
+      <dt>
+        <ActivityLabel created label={t('Created')} />
+      </dt>
+      <dd className='min-w-0'>
+        <TimestampCell
+          timestamp={props.createdAt}
+          now={Math.max(now, props.createdAt * 1000)}
+          format={props.format}
+          short={props.layout !== 'columns'}
+          locale={locale}
+          justNowLabel={t('Just now')}
+          className='text-foreground wrap-anywhere whitespace-normal'
+        />
+      </dd>
+      <dt className='in-[dd]:mt-1'>
+        <ActivityLabel label={props.lastLabel} />
+      </dt>
+      <dd className='min-w-0'>
+        <TimestampCell
+          timestamp={props.lastAt}
+          now={Math.max(now, props.lastAt * 1000)}
+          format={props.format}
+          short={props.layout !== 'columns'}
+          locale={locale}
+          justNowLabel={t('Just now')}
+          className={cn(
+            'text-foreground wrap-anywhere whitespace-normal',
+            props.lastClassName
+          )}
+        />
+      </dd>
+    </dl>
   )
 }

@@ -68,3 +68,28 @@ test('activity since the last clock tick reads as just now while expiry can stil
   expect(usage).toHaveTextContent(formatTimestampToDate(lastUsed))
   expect(expiry).toHaveTextContent('in 25 seconds')
 })
+
+test.each(['rows', 'columns'] as const)(
+  'pairs each activity label with its value in the %s layout, including a missing login',
+  (layout) => {
+    const created = Date.UTC(2026, 11, 10, 12) / 1000
+    render(
+      <ActivityTimeCell
+        createdAt={created}
+        lastAt={0}
+        lastLabel='Last Login'
+        format='absolute'
+        layout={layout}
+      />
+    )
+
+    const [createdLabel, loginLabel] = screen.getAllByRole('term')
+    const [creation, login] = screen.getAllByRole('definition')
+    expect(createdLabel).toHaveTextContent('Created')
+    expect(createdLabel.nextElementSibling).toBe(creation)
+    expect(creation).toHaveTextContent(formatTimestampToDate(created))
+    expect(loginLabel).toHaveTextContent('Last Login')
+    expect(loginLabel.nextElementSibling).toBe(login)
+    expect(login).toHaveTextContent('-')
+  }
+)
