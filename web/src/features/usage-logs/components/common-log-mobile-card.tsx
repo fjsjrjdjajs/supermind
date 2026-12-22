@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CaretRightIcon, KeyIcon } from '@phosphor-icons/react'
+import { CaretRightIcon } from '@phosphor-icons/react'
 import { flexRender, type Cell } from '@tanstack/react-table'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -36,8 +36,9 @@ import {
 } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 
+import { SOURCE_ICONS } from '../constants'
 import type { UsageLog } from '../data/schema'
-import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
+import { formatModelName, getLogSource, parseLogOther } from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -58,6 +59,7 @@ type FieldName =
 type LogField = {
   label: string
   value: string
+  copyValue?: string
   visible: boolean
   sensitive?: boolean
 }
@@ -73,6 +75,7 @@ export function CommonLogMobileCard<TData>(props: {
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
   const log = props.log
   const other = parseLogOther(log.other)
+  const source = getLogSource(log, t, other)
   const displayable = isDisplayableLogType(log.type)
   const timing = isTimingLogType(log.type)
   const model = formatModelName(log)
@@ -113,19 +116,25 @@ export function CommonLogMobileCard<TData>(props: {
       sensitive: true,
     },
     token: {
-      label: t('API key'),
-      value: logTokenName(log, t),
+      label:
+        source.kind === 'key' || !context.sensitiveVisible
+          ? t('API key')
+          : t('Source'),
+      value: source.name,
+      copyValue: log.token_name,
       visible: displayable && hasKeyColumn && !!log.token_name,
       sensitive: true,
     },
     group: {
       label: t('Group'),
       value: getGroupLabel(group, t),
+      copyValue: group,
       visible: displayable && hasKeyColumn && !!group,
       sensitive: true,
     },
   }
   const selected = selectedField ? fields[selectedField] : undefined
+  const copyForFilter = selectedField === 'token' && source.kind !== 'key'
   const activeField =
     selected?.visible && (!selected.sensitive || context.sensitiveVisible)
       ? selected
@@ -238,8 +247,12 @@ export function CommonLogMobileCard<TData>(props: {
                 <StatusBadge
                   label={field.value}
                   copyable={false}
-                  icon={KeyIcon}
-                  className='text-foreground max-w-full font-mono text-xs'
+                  icon={SOURCE_ICONS[source.kind]}
+                  className={
+                    source.kind === 'key'
+                      ? 'text-foreground max-w-full font-mono text-xs'
+                      : 'text-foreground max-w-full text-xs'
+                  }
                 />
               )
             }
@@ -320,7 +333,7 @@ export function CommonLogMobileCard<TData>(props: {
           )}
         </div>
       )}
-      {contentCell && (
+      {contentCell && context.sensitiveVisible && (
         <div className='[&_button]:text-ui relative flex min-w-0 items-center border-t pt-1.5 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
           {flexRender(
             contentCell.column.columnDef.cell,
@@ -342,12 +355,13 @@ export function CommonLogMobileCard<TData>(props: {
         footer={
           activeField && (
             <CopyButton
-              value={selectedField === 'group' ? group : activeField.value}
+              value={activeField.copyValue ?? activeField.value}
+              aria-label={copyForFilter ? t('Copy for filtering') : undefined}
               variant='default'
               size='default'
               className='min-h-11 w-full'
             >
-              {t('Copy')}
+              {copyForFilter ? t('Copy for filtering') : t('Copy')}
             </CopyButton>
           )
         }

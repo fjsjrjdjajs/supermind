@@ -445,8 +445,9 @@ export function useCommonLogsColumns(
             if (!isDisplayableLogType(log.type)) return null
 
             const other = parseLogOther(log.other)
-            const affinity = other?.admin_info?.channel_affinity
-            const rawUseChannel = other?.admin_info?.use_channel ?? []
+            const adminInfo = sensitiveVisible ? other?.admin_info : undefined
+            const affinity = adminInfo?.channel_affinity
+            const rawUseChannel = adminInfo?.use_channel ?? []
             const useChannel = Array.isArray(rawUseChannel)
               ? rawUseChannel.map(String).filter(Boolean)
               : []
@@ -459,9 +460,9 @@ export function useCommonLogsColumns(
               : `#${log.channel}`
             const channelIdDisplay = `#${log.channel}`
             const channelName = sensitiveVisible ? log.channel_name : '••••'
-            const multiKeyIndex = other?.admin_info?.multi_key_index
+            const multiKeyIndex = adminInfo?.multi_key_index
             const showMultiKeyIndex =
-              other?.admin_info?.is_multi_key === true &&
+              adminInfo?.is_multi_key === true &&
               typeof multiKeyIndex === 'number' &&
               Number.isFinite(multiKeyIndex)
 
@@ -576,14 +577,12 @@ export function useCommonLogsColumns(
                           </p>
                           <p>
                             {t('Group')}:{' '}
-                            {sensitiveVisible
-                              ? getGroupLabel(
-                                  affinity.using_group ||
-                                    affinity.selected_group ||
-                                    '-',
-                                  t
-                                )
-                              : '••••'}
+                            {getGroupLabel(
+                              affinity.using_group ||
+                                affinity.selected_group ||
+                                '-',
+                              t
+                            )}
                           </p>
                         </div>
                       )}
@@ -615,6 +614,7 @@ export function useCommonLogsColumns(
                 {log.username && (
                   <button
                     type='button'
+                    disabled={!sensitiveVisible}
                     className='focus-ring flex items-center gap-1.5 rounded-sm'
                     onClick={(e) => {
                       e.stopPropagation()
@@ -661,7 +661,7 @@ export function useCommonLogsColumns(
               </div>
             )
           },
-          meta: { label: `${t('User')} · ${t('API key')}`, detailsBelow: 752 },
+          meta: { label: `${t('User')} · ${t('Source')}`, detailsBelow: 752 },
         }
       )
     }
@@ -669,7 +669,7 @@ export function useCommonLogsColumns(
     if (!isAdmin) {
       columns.push({
         accessorKey: 'token_name',
-        header: t('API key'),
+        header: t('Source'),
         cell: ({ row }) =>
           isDisplayableLogType(row.original.type) ? (
             <LogApiKeySummary log={row.original} />
@@ -682,15 +682,22 @@ export function useCommonLogsColumns(
       header: t('Details'),
       cell: function DetailsCell({ row }) {
         const { t, i18n } = useTranslation()
+        const { sensitiveVisible } = useUsageLogsContext()
         const [dialogOpen, setDialogOpen] = useState(false)
         const log = row.original
         const other = parseLogOther(log.other)
 
         const pricingData = usePricingData(
-          log.type === 2 &&
+          sensitiveVisible &&
+            log.type === 2 &&
             other?.is_task === true &&
             other.billing_mode === 'tiered_expr'
         )
+        if (!sensitiveVisible) {
+          return (
+            <span title={t('Show sensitive data to view details')}>••••</span>
+          )
+        }
         const usageSchema = pluginUsageSchema(
           pricingData.models.find(
             (model) => model.model_name === log.model_name

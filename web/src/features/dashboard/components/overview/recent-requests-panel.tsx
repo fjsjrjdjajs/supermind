@@ -36,6 +36,7 @@ import {
 import { RECENT_REQUEST_COUNT } from '@/features/dashboard/lib/overview-queries'
 import { ModelBadge } from '@/features/usage-logs/components/model-badge'
 import type { UsageLog } from '@/features/usage-logs/data/schema'
+import { logTokenName } from '@/features/usage-logs/lib/format'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   formatLogQuota,
@@ -96,7 +97,7 @@ export function RecentRequestsPanel(props: {
           <TableRow>
             <TableHead className='w-[18%]'>{t('Time')}</TableHead>
             <TableHead className='w-[25%]'>{t('Model')}</TableHead>
-            <TableHead className='w-[17%]'>{t('Key')}</TableHead>
+            <TableHead className='w-[17%]'>{t('Source')}</TableHead>
             <TableHead className='w-[23%]'>
               {t('Tokens, input → output')}
             </TableHead>
@@ -131,7 +132,7 @@ export function RecentRequestsPanel(props: {
                 />
               </TableCell>
               <TableCell className='text-muted-foreground wrap-anywhere @max-2xl/recent:col-start-1 @max-2xl/recent:row-start-2'>
-                {log.token_name}
+                {logTokenName(log, t)}
               </TableCell>
               <TableCell className='text-muted-foreground font-mono wrap-anywhere @max-2xl/recent:hidden'>
                 {formatNumber(log.prompt_tokens, locale)} →{' '}

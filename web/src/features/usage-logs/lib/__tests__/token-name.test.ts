@@ -21,6 +21,47 @@ import { describe, expect, test } from 'vitest'
 import { logTokenName } from '../format'
 
 describe('usage log token name', () => {
+  test('labels built-in chat requests in every group without renaming actual API keys', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'ru',
+      resources: {
+        ru: {
+          translation: {
+            'Built-in chat': 'Встроенный чат',
+            Stop: 'Остановить',
+          },
+        },
+      },
+    })
+    for (const name of [
+      'playground-default',
+      'playground-team-a',
+      'playground-auto',
+    ]) {
+      expect(logTokenName({ token_id: 0, token_name: name }, i18n.t)).toBe(
+        'Встроенный чат'
+      )
+      expect(logTokenName({ token_id: 5, token_name: name }, i18n.t)).toBe(name)
+    }
+    expect(
+      logTokenName({ token_id: 0, token_name: 'my-playground-default' }, i18n.t)
+    ).toBe('my-playground-default')
+    expect(logTokenName({ token_id: 0, token_name: 'Stop' }, i18n.t)).toBe(
+      'Stop'
+    )
+    expect(
+      logTokenName(
+        {
+          token_id: 0,
+          token_name: 'playground-default',
+          other: JSON.stringify({ request_path: '/v1/chat/completions' }),
+        },
+        i18n.t
+      )
+    ).toBe('playground-default')
+  })
+
   test('translates the name the gateway wrote when the log has no token', async () => {
     const i18n = createInstance()
     await i18n.init({

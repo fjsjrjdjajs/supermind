@@ -92,6 +92,41 @@ function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
 }
 
+test('describes a disconnected client without claiming the request failed or was stopped manually', () => {
+  const client = renderDetails({
+    stream_status: {
+      status: 'error',
+      end_reason: 'client_gone',
+      end_error: 'context canceled',
+    },
+  })
+  expect(screen.getByText('Client disconnected')).toBeVisible()
+  expect(screen.queryByText('context canceled')).toBeNull()
+  expect(screen.queryByText('client_gone')).toBeNull()
+  client.clear()
+})
+
+test.each([
+  { response_status: 'failed' },
+  { response_status: 'incomplete' },
+  { error_count: 1, errors: ['Provider error'] },
+  { end_error: 'connection reset' },
+  { end_reason: 'timeout' },
+])('keeps failure diagnostics for a stream with %j', (extras) => {
+  const client = renderDetails({
+    stream_status: {
+      status: 'error',
+      end_reason: 'client_gone',
+      end_error: 'context canceled',
+      ...extras,
+    },
+  })
+  expect(screen.queryByText('Client disconnected')).toBeNull()
+  expect(screen.getByText('Error')).toBeVisible()
+  expect(screen.getByText('End Reason')).toBeVisible()
+  client.clear()
+})
+
 test('shows the main group label in request details', () => {
   const queryClient = renderDetails({})
   expect(rowValue('Group')).toBe('Main group')

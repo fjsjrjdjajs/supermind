@@ -15,21 +15,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { KeyIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { GroupBadge } from '@/components/group-badge'
-import { StatusBadge } from '@/components/status-badge'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { formatNumber } from '@/lib/format'
 
+import { SOURCE_ICONS } from '../constants'
 import type { UsageLog } from '../data/schema'
-import { formatRatioCompact, logTokenName, parseLogOther } from '../lib/format'
+import { formatRatioCompact, getLogSource, parseLogOther } from '../lib/format'
 import type { LogOtherData } from '../types'
 import { useUsageLogsContext } from './usage-logs-provider'
 
@@ -100,50 +94,42 @@ export function LogTokensSummary(props: { log: UsageLog; locale?: string }) {
   )
 }
 
-/** The API key that made the request, with its group and group ratio. */
 export function LogApiKeySummary(props: { log: UsageLog }) {
   const { t } = useTranslation()
   const log = props.log
   const { sensitiveVisible } = useUsageLogsContext()
 
-  const tokenName = logTokenName(log, t)
+  const other = parseLogOther(log.other)
+  const { name: tokenName, kind } = getLogSource(log, t, other)
   if (!tokenName) return null
 
-  const other = parseLogOther(log.other)
-  const displayName = sensitiveVisible ? tokenName : '••••'
+  const Icon = sensitiveVisible ? SOURCE_ICONS[kind] : SOURCE_ICONS.key
+  const sourceLabel = (
+    <span className='text-muted-foreground line-clamp-2 min-w-0 text-xs leading-4 wrap-anywhere'>
+      <Icon aria-hidden className='mr-1 inline size-3.5 align-[-2px]' />
+      {sensitiveVisible ? tokenName : '••••'}
+    </span>
+  )
   let group = log.group
   if (!group) group = other?.group || ''
   const groupRatio = getGroupRatio(other)
 
   return (
     <div className='flex max-w-40 flex-col items-center gap-0.5 text-center'>
-      <TooltipProvider delay={300}>
-        <Tooltip>
-          <TooltipTrigger render={<div className='max-w-full' />}>
-            <StatusBadge
-              label={displayName}
-              copyText={sensitiveVisible ? log.token_name : undefined}
-              size='sm'
-              showDot={false}
-              className='text-muted-foreground h-auto max-w-full justify-center border-0 bg-transparent px-0 py-0 [font-family:var(--font-body)] text-xs whitespace-normal'
-            >
-              {/* The icon flows with the name, so a wrapped name stays centred with it. */}
-              <span className='line-clamp-2 min-w-0 leading-4 break-words'>
-                <KeyIcon
-                  aria-hidden
-                  className='mr-1 inline size-3.5 align-[-2px]'
-                />
-                {displayName}
-              </span>
-            </StatusBadge>
-          </TooltipTrigger>
-          {sensitiveVisible && tokenName.length > 24 && (
-            <TooltipContent side='top' className='max-w-xs break-all'>
-              {tokenName}
-            </TooltipContent>
-          )}
-        </Tooltip>
-      </TooltipProvider>
+      {sensitiveVisible ? (
+        <CopyButton
+          value={log.token_name}
+          aria-label={`${t('Copy for filtering')}: ${tokenName}`}
+          tooltip={tokenName.length > 24 ? tokenName : t('Copy for filtering')}
+          size='xs'
+          iconClassName='hidden'
+          className='h-auto min-h-6 max-w-full min-w-0 cursor-copy px-0 py-0 font-normal whitespace-normal'
+        >
+          {sourceLabel}
+        </CopyButton>
+      ) : (
+        sourceLabel
+      )}
       {(group || groupRatio != null) && (
         <span className='block max-w-full truncate text-xs leading-none'>
           {group ? (

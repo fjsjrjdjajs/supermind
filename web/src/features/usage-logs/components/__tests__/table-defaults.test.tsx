@@ -30,6 +30,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -61,12 +62,12 @@ const record = usageLogSchema.parse({
 })
 
 // Renders the common usage logs and returns the log list requests it made.
-async function renderLogs(role: number) {
+async function renderLogs(role: number, entry = record) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'tester', role })
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     let data: unknown = { quota: 0, rpm: 0, tpm: 0 }
     if (url.startsWith('/api/log?') || url.startsWith('/api/log/self?')) {
-      data = { items: [record], total: 1 }
+      data = { items: [entry], total: 1 }
     } else if (url === '/api/subscription/admin/plans') {
       data = []
     } else if (url === '/api/subscription/self') {
@@ -134,7 +135,7 @@ test.each([
   {
     reader: 'a client',
     role: ROLE.USER,
-    headers: ['Time', 'Model', 'Cost', 'Timing', 'API key', 'Details'],
+    headers: ['Time', 'Model', 'Cost', 'Timing', 'Source', 'Details'],
   },
   {
     reader: 'an admin',
@@ -170,6 +171,47 @@ test.each([
     expect(requests.map(pageSizeOf)).toEqual(requests.map(() => expected))
   }
 )
+
+test('shows a readable source and copies its exact filter value only when visible', async () => {
+  const user = userEvent.setup()
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+  await renderLogs(ROLE.ADMIN, {
+    ...record,
+    token_name: 'playground-default',
+    token_id: 0,
+    other: JSON.stringify({
+      admin_info: { channel_affinity: { rule_name: 'test-rule' } },
+    }),
+  })
+  expect(screen.queryByText('playground-default')).toBeNull()
+  expect(screen.getByTitle('Click to view full details')).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Channel Affinity' })).toBeVisible()
+  const source = screen.getByRole('button', {
+    name: 'Copy for filtering: Built-in chat',
+  })
+  source.focus()
+  await user.keyboard('{Enter}')
+  expect(copy).toHaveBeenCalledWith('playground-default')
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(screen.queryByText('Built-in chat')).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: /Copy for filtering/ })
+  ).toBeNull()
+  expect(screen.queryByTitle(/playground-default/)).toBeNull()
+  expect(screen.queryByTitle('Click to view full details')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Channel Affinity' })).toBeNull()
+  const row = within(screen.getAllByRole('row')[1])
+  expect(row.queryByText('tester')).toBeNull()
+  expect(row.queryByText('primary')).toBeNull()
+  for (const masked of row.getAllByText('••••')) {
+    await user.click(masked)
+  }
+  expect(copy).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Show' }))
+  await user.click(screen.getByTitle('Click to view full details'))
+  expect(await screen.findByRole('dialog')).toHaveTextContent('Built-in chat')
+})
 
 test('keeps the merged details: tokens under the cost and the API key under the admin user', async () => {
   await renderLogs(ROLE.ADMIN)

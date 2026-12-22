@@ -27,10 +27,7 @@ import {
   getCachePriceLabels,
   getTierCachePricingMode,
 } from '@/features/pricing/lib/cache-pricing'
-import {
-  serverMessageParams,
-  translateServerText,
-} from '@/lib/server-error-message'
+import { serverMessageParams } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
@@ -590,17 +587,50 @@ export function renderLogContent(
     .join(', ')
 }
 
-/**
- * The token name to show for a log. A log written without a token, such as a
- * channel test, carries a name the gateway stored as an English source key.
- */
+type LogSource = Pick<UsageLog, 'token_id' | 'token_name'> & { other?: string }
+
+export function isClientDisconnect(
+  status: LogOtherData['stream_status']
+): boolean {
+  return (
+    status?.end_reason === 'client_gone' &&
+    (!status.end_error || status.end_error === 'context canceled') &&
+    (!status.response_status ||
+      status.response_status === 'completed' ||
+      status.response_status === 'cancelled') &&
+    !status.error_count &&
+    !status.errors?.length
+  )
+}
+
+export function getLogSource(
+  log: LogSource,
+  t: (key: string) => string,
+  other?: LogOtherData | null
+): { name: string; kind: 'chat' | 'test' | 'key' } {
+  if (log.token_id === 0) {
+    if (log.token_name?.startsWith('playground-')) {
+      const metadata =
+        other === undefined ? parseLogOther(log.other ?? '') : other
+      if (
+        !metadata?.request_path ||
+        metadata.request_path === '/pg/chat/completions'
+      ) {
+        return { name: t('Built-in chat'), kind: 'chat' }
+      }
+    }
+    if (log.token_name === 'Model test') {
+      return { name: t('Model test'), kind: 'test' }
+    }
+  }
+  return { name: log.token_name, kind: 'key' }
+}
+
 export function logTokenName(
-  log: Pick<UsageLog, 'token_id' | 'token_name'>,
-  t: (key: string, opts?: Record<string, unknown>) => string
+  log: LogSource,
+  t: (key: string) => string
 ): string {
-  return log.token_id === 0
-    ? translateServerText(t, log.token_name)
-    : log.token_name
+  return getLogSource(log, t).name
 }
 
 /**

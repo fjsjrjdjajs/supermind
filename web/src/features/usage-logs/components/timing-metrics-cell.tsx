@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { WarningCircleIcon } from '@phosphor-icons/react'
+import { StopCircleIcon, WarningCircleIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -33,7 +33,11 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatUseTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getFirstResponseTimeColor, getResponseTimeColor } from '../lib/format'
+import {
+  getFirstResponseTimeColor,
+  getResponseTimeColor,
+  isClientDisconnect,
+} from '../lib/format'
 import type { LogOtherData } from '../types'
 
 /**
@@ -174,8 +178,10 @@ interface StreamTpsCellProps {
 export function StreamTpsCell(props: StreamTpsCellProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const showStreamError =
+  const showStreamStatus =
     props.isStream && props.streamStatus && props.streamStatus.status !== 'ok'
+  const disconnected = isClientDisconnect(props.streamStatus)
+  const statusText = disconnected ? t('Client disconnected') : t('Error')
   const tpsLabel =
     props.tokensPerSecond != null
       ? t('{{value}} tokens/s', {
@@ -207,20 +213,27 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         )}
       >
         {streamLabel}
-        {showStreamError && (
+        {showStreamStatus && (
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger
-                render={
-                  <WarningCircleIcon className='text-destructive size-3' />
-                }
-              />
+                aria-label={statusText}
+                className='inline-flex rounded-sm'
+              >
+                {disconnected ? (
+                  <StopCircleIcon className='text-muted-foreground size-3.5' />
+                ) : (
+                  <WarningCircleIcon className='text-destructive size-3.5' />
+                )}
+              </TooltipTrigger>
               <TooltipContent>
                 <div className='space-y-0.5 text-xs'>
                   <p>
-                    {t('Stream Status')}: {t('Error')}
+                    {t('Stream Status')}: {statusText}
                   </p>
-                  <p>{props.streamStatus?.end_reason || 'unknown'}</p>
+                  {!disconnected && props.streamStatus?.end_reason && (
+                    <p>{props.streamStatus.end_reason}</p>
+                  )}
                   {(props.streamStatus?.error_count ?? 0) > 0 && (
                     <p>
                       {t('Soft Errors')}: {props.streamStatus?.error_count}

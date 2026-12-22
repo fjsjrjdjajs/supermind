@@ -81,7 +81,9 @@ export function CopyButton({
       <Tooltip>
         <TooltipTrigger render={button} />
         <TooltipContent>
-          <p>{isCopied ? resolvedSuccessTooltip : resolvedTooltip}</p>
+          <p className='min-w-0 wrap-anywhere'>
+            {isCopied ? resolvedSuccessTooltip : resolvedTooltip}
+          </p>
         </TooltipContent>
       </Tooltip>
     )

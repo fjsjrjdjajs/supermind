@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Built-in chat": "Встроенный чат",
+    "Copy for filtering": "Скопировать для фильтра",
+    "Exact API key name": "Точное имя API-ключа",
+    "Show sensitive data to view details": "Чтобы посмотреть подробности, покажите скрытые данные",
+    "Client disconnected": "Клиент отключился",
     "Generation stopped": "Генерация остановлена",
     "Waiting for a response…": "Ждём ответ…",
     "Still waiting for a response…": "Всё ещё ждём ответ…",
