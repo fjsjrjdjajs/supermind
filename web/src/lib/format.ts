@@ -270,8 +270,12 @@ export function formatTimeStr(date: Date): string {
  * Format quota for usage logs with higher precision
  * Uses 6 decimal places to show very small costs accurately
  */
-export function formatLogQuota(quota: number): string {
+export function formatLogQuota(
+  quota: number,
+  locale?: Intl.LocalesArgument
+): string {
   return formatQuotaWithCurrency(quota, {
+    locale,
     digitsLarge: 4,
     digitsSmall: 6,
     abbreviate: false,

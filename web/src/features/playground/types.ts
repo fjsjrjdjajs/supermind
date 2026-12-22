@@ -68,6 +68,7 @@ export interface Message {
   isContentComplete?: boolean
   status?: MessageStatus
   stoppedByUser?: boolean
+  interrupted?: boolean
   errorMessage?: string
   errorCode?: string | null
   usage?: MessageUsage

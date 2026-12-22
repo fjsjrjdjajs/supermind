@@ -81,9 +81,10 @@ export function MessageMetadata(props: MessageMetadataProps) {
   if (duration) {
     details.push({
       key: 'duration',
-      node: props.message.stoppedByUser
-        ? t('Elapsed: {{duration}}', { duration })
-        : t('Response time: {{duration}}', { duration }),
+      node:
+        props.message.stoppedByUser || props.message.interrupted
+          ? t('Elapsed: {{duration}}', { duration })
+          : t('Response time: {{duration}}', { duration }),
     })
   }
 

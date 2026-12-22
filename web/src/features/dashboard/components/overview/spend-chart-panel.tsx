@@ -30,6 +30,7 @@ import {
 } from '@/features/dashboard/lib/overview'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
+import { toIntlLocale } from '@/i18n/languages'
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import { accentSeriesColors, useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
@@ -49,7 +50,8 @@ export function SpendChartPanel(props: {
   usage: UseQueryResult<QuotaDataItem[]>
   statsOff: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isModuleVisible = useSidebarModuleVisibility()
   const headingId = useId()
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
@@ -60,13 +62,24 @@ export function SpendChartPanel(props: {
 
   const chartData = useMemo(
     () =>
-      processChartData(rows ?? [], granularity, t, chartRadius, colors, {
-        start,
-        end,
-      }),
-    [rows, granularity, t, chartRadius, colors, start, end]
+      processChartData(
+        rows ?? [],
+        granularity,
+        t,
+        chartRadius,
+        colors,
+        {
+          start,
+          end,
+        },
+        locale
+      ),
+    [rows, granularity, t, chartRadius, colors, start, end, locale]
   )
-  const ranking = useMemo(() => rankModelSpend(rows ?? [], 1), [rows])
+  const ranking = useMemo(
+    () => rankModelSpend(rows ?? [], 1, t('Unknown model')),
+    [rows, t]
+  )
   const leader = ranking.leaders.at(0)
   const [leaderColor, otherColor] = accentSeriesColors(
     colors.series[0] ?? '',

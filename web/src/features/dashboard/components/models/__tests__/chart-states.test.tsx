@@ -235,6 +235,78 @@ it('shows a metric-specific leader and the amount for a selected model', async (
   expect(screen.getByRole('status')).toHaveTextContent('7')
 })
 
+const sparseWeek = [
+  { created_at: 1700000000, model_name: 'leader', quota: 158840, count: 17 },
+  { created_at: 1700000000, model_name: 'second', quota: 1677, count: 3 },
+  { created_at: 1700000000, model_name: 'tiny', quota: 1, count: 3 },
+  { created_at: 1700000000, model_name: 'free', quota: 0, count: 1 },
+]
+
+it.each(['bar', 'area'] as const)(
+  'compares small amounts and restores the leader on %s',
+  async (type) => {
+    const user = userEvent.setup()
+    render(
+      <ConsumptionDistributionChart
+        data={sparseWeek}
+        timeGranularity='week'
+        defaultChartType={type}
+      />
+    )
+    const tiny = await screen.findByRole('button', { name: 'tiny' })
+    expect(tiny).toHaveTextContent('$0.000002')
+    expect(screen.getByRole('button', { name: 'free' })).toHaveTextContent('$0')
+    const without = screen.getByRole('button', { name: 'Without leader' })
+    await user.click(without)
+    expect(without).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByLabelText('second, tiny, free', { selector: 'canvas' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('$0.003356')
+    expect(screen.getByRole('status')).toHaveTextContent('1.05%')
+    expect(screen.getByRole('button', { name: 'All models' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+    await user.click(tiny)
+    expect(
+      screen.getByLabelText('tiny', { selector: 'canvas' })
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'All models' }))
+    expect(without).toHaveAttribute('aria-pressed', 'false')
+    expect(
+      screen.getByLabelText('leader, second, tiny, free', {
+        selector: 'canvas',
+      })
+    ).toBeInTheDocument()
+  }
+)
+
+it('distinguishes overlapping call counts and keeps the selected name when a period changes', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(
+    <ModelCharts data={sparseWeek} timeGranularity='week' />
+  )
+  const tiny = await screen.findByRole('button', { name: 'tiny' })
+  expect(tiny).toHaveTextContent('3')
+  expect(screen.getByText('Most calls').parentElement).toHaveTextContent(
+    '70.83%'
+  )
+  expect(screen.getByRole('button', { name: 'second' })).toHaveTextContent('3')
+  await user.click(tiny)
+  expect(
+    screen.getByLabelText('tiny', { selector: 'canvas' })
+  ).toBeInTheDocument()
+  rerender(<ModelCharts data={sparseWeek.slice(1)} timeGranularity='day' />)
+  expect(tiny).toHaveAttribute('aria-pressed', 'true')
+  await user.click(tiny)
+  expect(
+    screen.getByLabelText('second, tiny, free', { selector: 'canvas' })
+  ).toBeInTheDocument()
+  expect(screen.getByText('Tied for first')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Without leader' })).toBeNull()
+})
+
 it('finds a thin band by name and clears a keyboard selection', async () => {
   const user = userEvent.setup()
   const data = Array.from({ length: 42 }, (_, i) => ({

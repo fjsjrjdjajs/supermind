@@ -33,6 +33,7 @@ import type {
   FlowSummary,
   ProcessedFlowData,
 } from '@/features/dashboard/types'
+import { formatNumber } from '@/lib/format'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VChartSpec = Record<string, any>
@@ -44,6 +45,7 @@ type FlowMetrics = {
 }
 
 type FlowSankeyLabels = {
+  locale?: Intl.LocalesArgument
   quota: string
   tokens: string
   requests: string
@@ -488,6 +490,7 @@ function addNode(
     id: pathNode.id,
     label: pathNode.label,
     kind: pathNode.kind,
+    share: 0,
     value: 0,
     requests: 0,
     quota: 0,
@@ -891,6 +894,9 @@ function buildFlowGraph(
     connected.add(link.target)
     if (firstStepSources.has(link.source)) total += link.value
   }
+  for (const node of nodes.values()) {
+    node.share = total > 0 ? node.value / total : 0
+  }
   for (const link of flowLinks) {
     link.share = total > 0 ? link.value / total : 0
   }
@@ -904,16 +910,11 @@ function buildFlowGraph(
   }
 }
 
-function formatNumber(value: number): string {
-  return Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(
-    value
-  )
-}
-
 function buildUserFilterOptions(
   rows: FlowQuotaDataItem[],
   metric: FlowMetric = 'quota',
-  palette?: readonly string[]
+  palette?: readonly string[],
+  formatValue: (value: number) => string = formatNumber
 ): FlowFilterOptions['users'] {
   const users = new Map<
     string,
@@ -946,7 +947,7 @@ function buildUserFilterOptions(
     .map(([value, user]) => ({
       value,
       label: user.label,
-      valueLabel: formatNumber(user.value),
+      valueLabel: formatValue(user.value),
       valueRaw: user.value,
       color: user.color,
     }))
@@ -959,7 +960,8 @@ function buildNodeFilterOptions(
   stages: FlowNodeKind[],
   palette: readonly string[] | undefined,
   ctx: FlowPathContext,
-  selectedNodes?: readonly FlowNodeFilter[]
+  selectedNodes?: readonly FlowNodeFilter[],
+  formatValue: (value: number) => string = formatNumber
 ): FlowFilterOptions['nodes'] {
   const stageOrder = new Map(stages.map((stage, index) => [stage, index]))
   const colorIds = new Set<string>()
@@ -1005,7 +1007,7 @@ function buildNodeFilterOptions(
         kind: rank.node.kind,
         value: rank.node.id,
         label: rank.node.label,
-        valueLabel: formatNumber(rank.value),
+        valueLabel: formatValue(rank.value),
         valueRaw: rank.value,
         color: colors.get(rank.node.id) ?? colorAt(0, palette),
       })
@@ -1079,14 +1081,20 @@ export function buildDashboardFlowData(
       maskSensitive: options.maskSensitive,
     }),
     filterOptions: {
-      users: buildUserFilterOptions(rows, metric, palette),
+      users: buildUserFilterOptions(
+        rows,
+        metric,
+        palette,
+        options.formatMetricValue
+      ),
       nodes: buildNodeFilterOptions(
         userFilteredRows,
         metric,
         stages,
         palette,
         ctx,
-        options.selectedNodes
+        options.selectedNodes,
+        options.formatMetricValue
       ),
     },
   }
@@ -1157,7 +1165,12 @@ function tooltipMetricLines(
   const metricValue = (datum: Record<string, unknown>, key: string) =>
     numberValue(sankeyDatumValue(datum, key))
   const formattedNumber = (datum: Record<string, unknown>, key: string) =>
-    formatNumber(metricValue(datum, key))
+    formatNumber(metricValue(datum, key), labels.locale)
+  const percent = new Intl.NumberFormat(labels.locale, {
+    style: 'percent',
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 2,
+  })
   const hasMetric = (datum: Record<string, unknown>, key: string) =>
     metricValue(datum, key) > 0
 
@@ -1179,8 +1192,12 @@ function tooltipMetricLines(
     },
     {
       key: labels.share,
-      value: (datum: Record<string, unknown>) =>
-        `${(metricValue(datum, 'share') * 100).toFixed(1)}%`,
+      value: (datum: Record<string, unknown>) => {
+        const share = metricValue(datum, 'share')
+        return share > 0 && share < 0.0001
+          ? `<${percent.format(0.0001)}`
+          : percent.format(share)
+      },
       visible: (datum: Record<string, unknown>) => hasMetric(datum, 'share'),
     },
   ]
@@ -1189,8 +1206,9 @@ function tooltipMetricLines(
 const FLOW_NODE_WIDTH = 14
 const FLOW_LABEL_WIDTH = 176
 const FLOW_COLUMN_WIDTH = FLOW_NODE_WIDTH + FLOW_LABEL_WIDTH + 20
-const FLOW_NODE_GAP = 14
-const FLOW_MIN_NODE_HEIGHT = 8
+// VChart reduces this gap to fit the minimum heights of low-volume nodes.
+const FLOW_NODE_GAP = 22
+const FLOW_MIN_NODE_HEIGHT = 4
 const FLOW_PADDING = {
   left: 8,
   right: FLOW_COLUMN_WIDTH - FLOW_NODE_WIDTH,
@@ -1215,6 +1233,39 @@ export function getFlowChartSize(nodes: DashboardFlowNode[]) {
   }
 }
 
+function flowNodeOrder(flow: DashboardFlowGraph) {
+  const order = new Map(flow.nodes.map((node, index) => [node.id, index]))
+  const models = flow.nodes.filter((node) => node.kind === 'model')
+  if (models.length < 3) return order
+
+  const mainRoute = new Map<string, DashboardFlowLink>()
+  for (const link of flow.links) {
+    const current = mainRoute.get(link.source)
+    if (!current || link.value > current.value) mainRoute.set(link.source, link)
+  }
+  const channelPosition = (model: DashboardFlowNode) => {
+    const channel = mainRoute.get(model.id)?.target
+    return channel ? (order.get(channel) ?? 0) : 0
+  }
+
+  const leader = models[0]
+  models.sort((a, b) => channelPosition(a) - channelPosition(b))
+  if (leader.share > 0.5) {
+    const start = models.indexOf(leader)
+    let end = start
+    while (
+      end < Math.floor(models.length / 2) &&
+      channelPosition(models[end + 1]) === channelPosition(leader)
+    ) {
+      end++
+    }
+    models.splice(start, 1)
+    models.splice(end, 0, leader)
+  }
+  for (const [index, model] of models.entries()) order.set(model.id, index)
+  return order
+}
+
 export function buildFlowSankeySpec(
   flow: DashboardFlowGraph,
   title: string,
@@ -1230,6 +1281,14 @@ export function buildFlowSankeySpec(
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
   const nodeStroke = outlineColor ?? DEFAULT_FLOW_NODE_STROKE
+  const order = flowNodeOrder(flow)
+  const position = (id: string) => order.get(id) ?? 0
+  const linkColor = (datum: Record<string, unknown>) =>
+    String(
+      sankeyDatumValue(datum, 'linkColor') ??
+        sankeyDatumValue(datum, 'color') ??
+        colorAt(0)
+    )
   return {
     type: 'sankey',
     padding: { ...FLOW_PADDING },
@@ -1244,6 +1303,7 @@ export function buildFlowSankeySpec(
               rawLabel: node.label,
               kind: node.kind,
               value: node.value,
+              share: node.share,
               requests: node.requests,
               quota: node.quota,
               tokens: node.tokens,
@@ -1295,18 +1355,16 @@ export function buildFlowSankeySpec(
     direction: 'horizontal',
     nodeAlign: 'justify',
     crossNodeAlign: 'middle',
-    linkSortBy: (
-      a: { value?: number; source?: string; target?: string; index?: number },
-      b: { value?: number; source?: string; target?: string; index?: number }
-    ) =>
-      numberValue(b.value) - numberValue(a.value) ||
-      `${a.source ?? ''}\u0000${a.target ?? ''}`.localeCompare(
-        `${b.source ?? ''}\u0000${b.target ?? ''}`
-      ) ||
-      numberValue(a.index) - numberValue(b.index),
+    // Relaxation pulls sparse columns toward the highest-volume model.
+    iterations: 0,
+    nodeSortBy: (a: { key: string }, b: { key: string }) =>
+      position(a.key) - position(b.key),
+    linkSortBy: (a: FlowLinkSelection, b: FlowLinkSelection) =>
+      position(a.source) - position(b.source) ||
+      position(a.target) - position(b.target),
     nodeGap: FLOW_NODE_GAP,
     nodeWidth: FLOW_NODE_WIDTH,
-    minLinkHeight: 2,
+    minLinkHeight: 0,
     minNodeHeight: FLOW_MIN_NODE_HEIGHT,
     title: {
       visible: false,
@@ -1367,12 +1425,15 @@ export function buildFlowSankeySpec(
     link: {
       interactive: true,
       style: {
-        fill: (datum: Record<string, unknown>) =>
-          String(
-            sankeyDatumValue(datum, 'linkColor') ??
-              sankeyDatumValue(datum, 'color') ??
-              colorAt(0)
-          ),
+        round: false,
+        fill: linkColor,
+        stroke: (datum: Record<string, unknown>) =>
+          Number(datum.thickness) < 1 ? linkColor(datum) : false,
+        lineWidth: 0.8,
+        strokeOpacity: (datum: Record<string, unknown>) => {
+          if (sankeyDatumFlag(datum, 'dimmed')) return 0.08
+          return sankeyDatumFlag(datum, 'highlighted') ? 1 : 0.38
+        },
         fillOpacity: (datum: Record<string, unknown>) => {
           if (sankeyDatumFlag(datum, 'dimmed')) return 0.08
           if (sankeyDatumFlag(datum, 'highlighted')) return 0.86
@@ -1396,6 +1457,7 @@ export function buildFlowSankeySpec(
                 colorAt(0)
             ),
           fillOpacity: 0.9,
+          strokeOpacity: 1,
         },
         selected: {
           fill: (datum: Record<string, unknown>) =>
@@ -1408,6 +1470,7 @@ export function buildFlowSankeySpec(
         },
         blur: {
           fillOpacity: 0.22,
+          strokeOpacity: 0.12,
         },
       },
     },

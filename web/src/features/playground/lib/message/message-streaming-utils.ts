@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { t } from 'i18next'
 
-import { ERROR_MESSAGES, MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
+import { MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
 import type {
   ChatCompletionResponse,
   Message,
@@ -257,29 +257,16 @@ function findLastPendingAssistantIndex(messages: Message[]): number {
   return messages.map(isPendingAssistantMessage).lastIndexOf(true)
 }
 
-/**
- * Settle a pending assistant message whose generation ended early: keep what
- * arrived, or mark it interrupted when nothing did.
- */
-export function interruptAssistantMessage(message: Message): Message {
-  const finalized = finalizeMessage(message)
-  const hasContent = hasMessageContent(finalized)
-  const hasReasoning = finalized.reasoning?.content?.trim()
-
-  return hasContent || hasReasoning
-    ? completeAssistantTiming({
-        ...finalized,
-        status: MESSAGE_STATUS.COMPLETE,
-        isReasoningStreaming: false,
-      })
-    : completeAssistantTiming({
-        ...updateCurrentVersionContent(
-          finalized,
-          `${t(ERROR_MESSAGES.API_REQUEST_ERROR)}: ${t(
-            ERROR_MESSAGES.INTERRUPTED
-          )}`
-        ),
-        status: MESSAGE_STATUS.ERROR,
-        isReasoningStreaming: false,
-      })
+export function interruptAssistantMessage(
+  message: Message,
+  completedAt?: number
+): Message {
+  return completeAssistantTiming(
+    {
+      ...finalizeMessage(message),
+      status: MESSAGE_STATUS.COMPLETE,
+      interrupted: true,
+    },
+    completedAt
+  )
 }

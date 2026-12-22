@@ -34,6 +34,49 @@ import {
 } from '../storage'
 import { MAX_LOADED_MESSAGE_CHARS } from '../storage-schema'
 
+test.each(['', 'First paragraph'])(
+  'restores a saved interrupted reply %j without changing the model text',
+  (content) => {
+    const reply: Message = {
+      key: 'a',
+      from: 'assistant',
+      versions: [{ id: 'v', content }],
+      status: 'complete',
+      interrupted: true,
+    }
+    expect(normalizeStoredMessages(prepareMessagesForStorage([reply]))).toEqual(
+      [reply]
+    )
+    expect(
+      normalizeStoredMessages([
+        { ...reply, interrupted: undefined, status: 'streaming' },
+      ])[0]
+    ).toMatchObject(reply)
+  }
+)
+
+test.each([
+  'Request error occurred: Generation was interrupted',
+  'Произошла ошибка запроса: Генерация была прервана',
+])('repairs only legacy chat interruption placeholders (%s)', (content) => {
+  const snapshot: Message = {
+    key: 'a',
+    from: 'assistant',
+    status: 'error',
+    versions: [{ id: 'v', content }],
+    isReasoningStreaming: false,
+    startedAt: 123,
+  }
+  const failure = { ...snapshot, errorCode: null, completedAt: 456 }
+  const [repaired, original] = normalizeStoredMessages([snapshot, failure])
+  expect(repaired).toMatchObject({
+    status: 'complete',
+    interrupted: true,
+    versions: [{ id: 'v', content: '' }],
+  })
+  expect(original).toEqual(failure)
+})
+
 const messages: Message[] = [
   {
     key: 'a-chat',

@@ -37,12 +37,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Progress } from '@/components/ui/progress'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { moneyAxes } from '@/features/dashboard/lib/charts'
+import { formatModelShare, moneyAxes } from '@/features/dashboard/lib/charts'
 import type { ProcessedChartData } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatLogQuota, formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 
 type SeriesField = 'Model' | 'User' | 'model'
@@ -61,7 +63,13 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const [previewName, setPreviewName] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const chart = useRef<IVChart | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const legend = useRef<HTMLDivElement>(null)
+  const [filter, setFilter] = useState<{
+    name: string
+    mode: 'only' | 'except'
+  } | null>(null)
+  const selected = filter?.mode === 'only' ? filter.name : null
+  const excluded = filter?.mode === 'except' ? filter.name : null
   const data: { id: string; values: SeriesPoint[] } = spec.data[0]
   const chartKind = spec.series?.[0]?.point?.visible ? 'points' : spec.type
   const spend = typeof data.values[0]?.rawQuota === 'number'
@@ -89,16 +97,35 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         : totals.keys()
     return [...ordered]
       .filter((name) => totals.has(name))
-      .map((name) => ({
-        name,
-        color: palette.get(name),
-        total: totals.get(name) ?? 0,
-      }))
-  }, [data, field, spec.color])
+      .map((name) => {
+        const total = totals.get(name) ?? 0
+        return {
+          name,
+          color: palette.get(name),
+          total,
+          display: spend
+            ? formatLogQuota(total, locale)
+            : formatNumber(total, locale),
+        }
+      })
+  }, [data, field, spec.color, spend, locale])
 
-  if (selected !== null && !series.some((item) => item.name === selected)) {
-    setSelected(null)
+  const compare = field === 'Model' && series.length > 1
+  const leader = series[0]
+  const canExclude =
+    compare && leader.total > series[1].total && series[1].total > 0
+  const excluding = canExclude && excluded === leader.name
+  if (
+    (excluded !== null && !excluding) ||
+    (selected !== null && !series.some((item) => item.name === selected))
+  ) {
+    setFilter(null)
   }
+  const visibleSeries = excluding ? series.slice(1) : series
+  const maximum = visibleSeries[0]?.total ?? 0
+  const periodTotal = compare
+    ? series.reduce((sum, row) => sum + row.total, 0)
+    : 0
 
   const view = useMemo(() => {
     const base = {
@@ -107,26 +134,50 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
       background: 'transparent',
       select: { trigger: [], triggerOff: [] },
     }
-    if (selected === null) return base
-    const values: SeriesPoint[] = data.values
-      .filter((row) => row[field] === selected)
-      .map((row) => ({ ...row, seriesOnly: true }))
+    if (selected === null && !excluding) return base
+    const rows = data.values.filter((row) =>
+      excluding ? row[field] !== excluded : row[field] === selected
+    )
+    const totals = new Map<unknown, number>()
     let axes = spec.axes
-    if (typeof values[0]?.rawQuota === 'number') {
+    if (spend) {
+      let maxQuota = 0
+      for (const row of rows) {
+        const total = (totals.get(row.Time) ?? 0) + Number(row.rawQuota)
+        totals.set(row.Time, total)
+        maxQuota = Math.max(maxQuota, total)
+      }
       const { quotaPerUnit } = getCurrencyDisplay().config
-      const max = values.reduce(
-        (n, row) => Math.max(n, Number(row.rawQuota)),
-        0
+      axes = moneyAxes(
+        maxQuota / quotaPerUnit,
+        field === 'User' ? 1 : quotaPerUnit,
+        locale
       )
-      axes = moneyAxes(max / quotaPerUnit, field === 'User' ? 1 : quotaPerUnit)
     }
+    const values = rows.map((row) => ({
+      ...row,
+      ...(excluding ? { excludedModel: excluded } : { seriesOnly: true }),
+      ...(spend && { TimeSum: totals.get(row.Time) }),
+    }))
     return {
       ...base,
       axes,
       data: [{ ...data, values }],
-      color: { specified: { [selected]: accent } },
+      color:
+        selected === null ? spec.color : { specified: { [selected]: accent } },
     }
-  }, [spec, data, field, theme, accent, selected])
+  }, [
+    spec,
+    data,
+    field,
+    theme,
+    accent,
+    selected,
+    excluded,
+    excluding,
+    spend,
+    locale,
+  ])
 
   const showAll = field === 'User' ? t('All users') : t('All models')
   const preview = (name: string | null) => {
@@ -146,20 +197,40 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
     chart.current.setSelected(target)
   }
 
-  const select = (name: string | null) => {
+  const select = (name: string | null, mode: 'only' | 'except' = 'only') => {
     chart.current?.setSelected(null)
     setPreviewName(null)
-    setSelected(name)
+    if (legend.current && compare && (name === null || mode === 'except')) {
+      legend.current.scrollTop = 0
+    }
+    setFilter(name === null ? null : { name, mode })
   }
-  const formatValue = (total: number) =>
-    spend ? formatLogQuota(total) : formatNumber(total, locale)
-  const target = series.find((item) => item.name === (selected ?? previewName))
-  const summary = target ?? (series[0]?.total > 0 ? series[0] : undefined)
+  const target = visibleSeries.find(
+    (item) => item.name === (selected ?? previewName)
+  )
+  let summary = target ?? (leader?.total > 0 ? leader : undefined)
+  if (excluding && !target) {
+    const total = periodTotal - leader.total
+    summary = {
+      ...leader,
+      total,
+      display: spend
+        ? formatLogQuota(total, locale)
+        : formatNumber(total, locale),
+    }
+  }
   const searchLabel =
     field === 'User' ? t('Filter by username') : t('Search models')
   let label = spend ? t('Highest spend') : t('Most calls')
-  if (selected !== null) label = t('Selected series')
-  else if (target) label = t('Series preview')
+  if (selected !== null) {
+    label = t('Selected series')
+  } else if (target) {
+    label = t('Series preview')
+  } else if (excluding) {
+    label = t('Total excluding')
+  } else if (compare && leader.total === series[1].total) {
+    label = t('Tied for first')
+  }
 
   return (
     <div className='@container/series flex h-full min-w-0 flex-col gap-2'>
@@ -167,7 +238,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         <div className='flex h-10 min-w-0 items-center gap-2 text-xs @md/series:h-7'>
           {summary && (
             <div
-              role={selected !== null ? 'status' : undefined}
+              role={selected !== null || excluding ? 'status' : undefined}
               className='grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 @md/series:flex'
             >
               {selected !== null ? (
@@ -191,7 +262,12 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                 {summary.name}
               </span>
               <span className='text-signal shrink-0 font-mono font-semibold tabular-nums'>
-                {formatValue(summary.total)}
+                {summary.display}
+                {periodTotal > 0 && (
+                  <span className='text-muted-foreground ms-1.5 font-normal'>
+                    · {formatModelShare(summary.total, periodTotal, locale)}
+                  </span>
+                )}
               </span>
             </div>
           )}
@@ -219,7 +295,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                   <CommandInput placeholder={searchLabel} />
                   <CommandList>
                     <CommandEmpty>{t('No results found')}</CommandEmpty>
-                    {series.map((item) => (
+                    {visibleSeries.map((item) => (
                       <CommandItem
                         key={item.name}
                         value={item.name}
@@ -232,7 +308,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                           {item.name}
                         </span>
                         <span className='font-mono text-xs tabular-nums'>
-                          {formatValue(item.total)}
+                          {item.display}
                         </span>
                         {item.name === selected && <CheckIcon weight='bold' />}
                       </CommandItem>
@@ -264,39 +340,81 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         />
       </div>
       {series.length > 0 && (
-        <div className='flex min-w-0 items-start gap-2 border-t pt-2'>
-          <Button
-            type='button'
-            size='sm'
-            variant='outline'
-            aria-label={showAll}
-            title={showAll}
-            aria-pressed={selected === null}
-            className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal shrink-0'
-            onClick={() => select(null)}
-          >
-            <SquaresFourIcon data-icon='inline-start' />
-            {t('All')}
-          </Button>
+        <div
+          className={cn(
+            'flex min-w-0 items-start gap-2 border-t pt-2',
+            compare && 'flex-col gap-1'
+          )}
+        >
+          <div className={cn('flex items-center gap-1', compare && 'w-full')}>
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              aria-label={showAll}
+              title={showAll}
+              aria-pressed={selected === null && !excluding}
+              className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal shrink-0'
+              onClick={() => select(null)}
+            >
+              <SquaresFourIcon data-icon='inline-start' />
+              {t('All')}
+              {compare && (
+                <span className='font-mono tabular-nums'>
+                  {formatNumber(series.length, locale)}
+                </span>
+              )}
+            </Button>
+            {canExclude && (
+              <Button
+                type='button'
+                size='sm'
+                variant='ghost'
+                aria-pressed={excluding}
+                className='text-muted-foreground aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+                onClick={() => select(excluding ? null : leader.name, 'except')}
+              >
+                {t('Without leader')}
+              </Button>
+            )}
+            {compare && (
+              <span className='text-muted-foreground ms-auto pe-2 text-xs whitespace-nowrap @max-2xs/series:sr-only'>
+                {t('Period total')}
+              </span>
+            )}
+          </div>
           <ToggleGroup
+            ref={legend}
             aria-label={field === 'User' ? t('Users') : t('Models')}
             size='sm'
+            orientation={compare ? 'vertical' : 'horizontal'}
             spacing={1}
             value={selected === null ? [] : [selected]}
             onValueChange={(names) => select(names[0] ?? null)}
-            className='visible-scrollbar max-h-16 min-w-0 flex-1 snap-y snap-mandatory scroll-py-0.5 flex-wrap content-start gap-x-1 gap-y-1 overflow-y-auto overscroll-contain px-1 py-0.5'
+            className={cn(
+              'visible-scrollbar min-w-0 snap-y snap-mandatory scroll-py-0.5 overflow-y-auto overscroll-contain p-0.5',
+              compare
+                ? 'grid max-h-41 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]'
+                : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
+            )}
           >
-            {series.map(({ name, color }) => (
+            {visibleSeries.map(({ name, color, total, display }) => (
               <ToggleGroupItem
                 key={name}
                 value={name}
                 title={name}
                 aria-label={name}
+                aria-description={compare ? display : undefined}
                 onMouseEnter={() => preview(name)}
                 onMouseLeave={() => preview(null)}
                 onFocus={() => preview(name)}
                 onBlur={() => preview(null)}
-                className='text-muted-foreground aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start gap-1.5 aria-pressed:font-semibold'
+                className={cn(
+                  'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start aria-pressed:font-semibold',
+                  compare
+                    ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start @sm/series:h-8'
+                    : 'text-muted-foreground gap-1.5'
+                )}
               >
                 {selected === name ? (
                   <CheckIcon weight='bold' />
@@ -308,6 +426,19 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                   />
                 )}
                 <span className='min-w-0 truncate'>{name}</span>
+                {compare && (
+                  <>
+                    <Progress
+                      aria-hidden='true'
+                      value={maximum ? (total / maximum) * 100 : 0}
+                      className='col-span-2 col-start-2 row-start-2 min-w-0 @sm/series:col-auto @sm/series:row-auto [&_[data-slot=progress-indicator]]:bg-current'
+                      style={{ color: selected === name ? accent : color }}
+                    />
+                    <span className='text-end font-mono tabular-nums'>
+                      {display}
+                    </span>
+                  </>
+                )}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>

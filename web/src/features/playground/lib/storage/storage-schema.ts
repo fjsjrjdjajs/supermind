@@ -91,6 +91,7 @@ const messageSchema = z.object({
   isContentComplete: z.boolean().optional(),
   status: messageStatusSchema.optional(),
   stoppedByUser: z.boolean().optional(),
+  interrupted: z.boolean().optional(),
   errorMessage: z.string().optional(),
   errorCode: z.string().nullable().optional(),
   usage: usageSchema.optional(),

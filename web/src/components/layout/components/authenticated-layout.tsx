@@ -22,6 +22,7 @@ import { AnimatedOutlet } from '@/components/page-transition'
 import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { SearchProvider } from '@/context/search-provider'
+import { ChatRuntimeBoundary } from '@/features/playground/runtime-boundary'
 import { useMediaQuery } from '@/hooks/use-media-query'
 import { getCookie } from '@/lib/cookies'
 import { useAuthStore } from '@/stores/auth-store'
@@ -86,7 +87,9 @@ function AccountLayout({
         <div className='flex h-svh min-w-0 flex-1 flex-col'>
           <AppHeader />
           <SidebarInset className='@container/content min-h-0 overflow-hidden'>
-            {children ?? <AnimatedOutlet />}
+            <ChatRuntimeBoundary>
+              {children ?? <AnimatedOutlet />}
+            </ChatRuntimeBoundary>
             {/* Docs live in the sidebar at every width. */}
             <SiteFooter className='shrink-0 md:hidden' />
           </SidebarInset>

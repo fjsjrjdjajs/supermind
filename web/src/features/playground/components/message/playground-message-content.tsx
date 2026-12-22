@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { StopCircleIcon } from '@phosphor-icons/react'
+import { InfoIcon, StopCircleIcon } from '@phosphor-icons/react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -114,7 +114,7 @@ export function PlaygroundMessageContent({
     sources,
   } = getMessageContentState(message, versionContent)
   const isError = isErrorMessage(message)
-  const stopped = message.stoppedByUser && !isError
+  const stopped = (message.stoppedByUser || message.interrupted) && !isError
   const hasAnswer =
     showMessageContent && (!isError || Boolean(message.errorMessage))
   const isMessageFinal =
@@ -199,8 +199,14 @@ export function PlaygroundMessageContent({
           role='status'
           className='text-muted-foreground text-ui flex items-center gap-1.5 py-1'
         >
-          <StopCircleIcon className='size-4' />
-          {t('Generation stopped')}
+          {message.interrupted ? (
+            <InfoIcon aria-hidden='true' className='size-4' />
+          ) : (
+            <StopCircleIcon aria-hidden='true' className='size-4' />
+          )}
+          {message.interrupted
+            ? t('Response incomplete')
+            : t('Generation stopped')}
         </div>
       )}
       {isError && (

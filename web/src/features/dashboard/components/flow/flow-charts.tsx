@@ -78,6 +78,7 @@ import {
   flowDisplayState,
   requireSuccessfulFlowRows,
 } from '@/features/dashboard/lib/flow-selection'
+import { missingModelLabel } from '@/features/dashboard/lib/text'
 import type {
   DashboardFilters,
   FlowLinkSelection,
@@ -87,7 +88,8 @@ import type {
   FlowOverflowMode,
   FlowRole,
 } from '@/features/dashboard/types'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatLogQuota, formatNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -252,14 +254,13 @@ function toggleSelectedNodeFilter(
     : [...filters, filter]
 }
 
-function formatFlowMetricNumber(value: number): string {
-  return Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(
-    value
-  )
-}
-
 export function FlowCharts(props: FlowChartsProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const formatSpend = useCallback(
+    (value: number) => formatLogQuota(value, locale),
+    [locale]
+  )
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
   const chartInstanceRef = useRef<IVChart | null>(null)
   const user = useAuthStore((state) => state.auth.user)
@@ -375,6 +376,10 @@ export function FlowCharts(props: FlowChartsProps) {
     () =>
       buildDashboardFlowData(isLoading ? [] : (flowRows ?? []), metric, {
         role: flowRole,
+        formatMetricValue:
+          metric === 'quota'
+            ? formatSpend
+            : (value) => formatNumber(value, locale),
         selectedUsers,
         selectedNodes,
         activeNode: activeFlowNode,
@@ -386,7 +391,7 @@ export function FlowCharts(props: FlowChartsProps) {
         missingLabels: {
           token: t('API key not recorded'),
           user: t('Unknown user'),
-          model: t('Unknown model'),
+          model: missingModelLabel(flowRows ?? [], t('Unknown model')),
           channel: t('Unknown channel'),
           group: t('Unknown group'),
           node: t('Unknown node'),
@@ -398,6 +403,8 @@ export function FlowCharts(props: FlowChartsProps) {
       }),
     [
       flowPalette,
+      formatSpend,
+      locale,
       flowRole,
       flowRows,
       isLoading,
@@ -431,11 +438,6 @@ export function FlowCharts(props: FlowChartsProps) {
     [flowData.filterOptions.nodes]
   )
   const metricLabel = t(FLOW_METRIC_LABEL_KEYS[metric])
-  const formatNodeMetricValue = useCallback(
-    (value: number) =>
-      metric === 'quota' ? formatQuota(value) : formatFlowMetricNumber(value),
-    [metric]
-  )
   // Explicit filters (the chips/dropdown control) narrow the rows that feed the
   // chart. They are intentionally independent from the click-to-highlight state
   // below so selecting a filter never dims a node, it removes unrelated rows.
@@ -496,8 +498,9 @@ export function FlowCharts(props: FlowChartsProps) {
       buildFlowSankeySpec(
         flowData.flow,
         chartTitle,
-        formatQuota,
+        formatSpend,
         {
+          locale,
           quota: t('Spend'),
           tokens: t('Tokens'),
           requests: t('Requests'),
@@ -507,7 +510,7 @@ export function FlowCharts(props: FlowChartsProps) {
         colors.grid,
         colors.surface
       ),
-    [chartTitle, flowData.flow, t, colors]
+    [chartTitle, flowData.flow, t, colors, formatSpend, locale]
   )
   const chartKey = [
     metric,
@@ -692,7 +695,6 @@ export function FlowCharts(props: FlowChartsProps) {
             stages={nodeFilterStages}
             stageLabels={FLOW_STAGE_LABEL_KEYS}
             metricLabel={metricLabel}
-            formatMetricValue={formatNodeMetricValue}
             options={nodeFilterOptions}
             selectedNodes={selectedNodes.filter((node) =>
               visibleStages.includes(node.kind)

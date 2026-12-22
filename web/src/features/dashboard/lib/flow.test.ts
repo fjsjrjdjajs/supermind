@@ -15,7 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { sankeyLayout } from '@visactor/vchart/esm/data/transforms/sankey'
 import { describe, expect, test } from 'vitest'
+
+import { formatLogQuota } from '@/lib/format'
 
 import type { FlowNodeKind, FlowQuotaDataItem } from '../types'
 import {
@@ -1029,6 +1032,43 @@ describe('dashboard flow data', () => {
     ])
   })
 
+  test('keeps tiny amounts and non-zero shares legible on models, links and both filters', () => {
+    const data = [
+      { ...rows[0], model_name: 'tiny', quota: 3 },
+      { ...rows[2], model_name: 'large', quota: 166990 },
+    ]
+    const spend = (value: number) => formatLogQuota(value, 'ru-RU')
+    const { flow, filterOptions } = buildDashboardFlowData(data, 'quota', {
+      role: 'root',
+      formatMetricValue: spend,
+    })
+    expect(
+      filterOptions.users.find((user) => user.value === 'user:1')?.valueLabel
+    ).toMatch(/0,000006\s\$/)
+    expect(
+      filterOptions.nodes.find((node) => node.value === 'model:tiny')
+        ?.valueLabel
+    ).toMatch(/0,000006\s\$/)
+    const spec = buildFlowSankeySpec(flow, 'Flow', spend, {
+      quota: 'Spend',
+      tokens: 'Tokens',
+      requests: 'Requests',
+      share: 'Share',
+      locale: 'ru-RU',
+    })
+    const { nodes, links } = spec.data[0].values[0]
+    const model = nodes.find((row: { key: string }) => row.key === 'model:tiny')
+    const branch = links.find(
+      (row: { source: string }) => row.source === 'model:tiny'
+    )
+    for (const datum of [model, branch]) {
+      const fields = spec.tooltip.mark.content
+      expect(fields[0].value({ datum })).toMatch(/0,000006\s\$/)
+      expect(fields[3].visible({ datum })).toBe(true)
+      expect(fields[3].value({ datum })).toMatch(/<0,01\s%/)
+    }
+  })
+
   test('reserves one label lane per rendered stage including the last column', () => {
     const dense = Array.from({ length: 45 }, (_, i) => ({
       ...rows[0],
@@ -1058,6 +1098,57 @@ describe('dashboard flow data', () => {
     const compact = getFlowChartSize(small.flow.nodes)
     expect(compact.minWidth).toBeLessThan(minWidth / 2)
     expect(compact.height).toBeLessThan(height / 2)
+  })
+
+  test('centers a single source and separates 42 models when one accounts for 95% of spend', () => {
+    const dense = Array.from({ length: 42 }, (_, i) => ({
+      ...rows[0],
+      model_name: `model-${i}`,
+      channel_id: i % 4 === 3 ? 102 : 101,
+      channel_name: i % 4 === 3 ? 'west' : 'east',
+      quota: i === 0 ? 779 : 1,
+    }))
+    const { flow } = buildDashboardFlowData(dense, 'quota', {
+      role: 'root',
+      visibleStages: ['user', 'model', 'channel'],
+      topNodeLimit: 50,
+    })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const { minWidth, height } = getFlowChartSize(flow.nodes)
+    const innerHeight = height - spec.padding.top - spec.padding.bottom
+    const [layout] = sankeyLayout(spec.data[0].values, {
+      ...spec,
+      sourceField: spec.sourceField,
+      targetField: spec.targetField,
+      valueField: spec.valueField,
+      view: () => ({
+        x0: 0,
+        x1: minWidth - spec.padding.left - spec.padding.right,
+        y0: 0,
+        y1: innerHeight,
+      }),
+    })
+    const [[source], models] = layout.columns
+    const sourceCenter = (Number(source.y0) + Number(source.y1)) / 2
+    expect(sourceCenter).toBeCloseTo(innerHeight / 2)
+    expect(models).toHaveLength(42)
+    const centers = models.map(
+      (node) => (Number(node.y0) + Number(node.y1)) / 2
+    )
+    for (let i = 1; i < centers.length; i++) {
+      expect(centers[i] - centers[i - 1]).toBeGreaterThanOrEqual(20)
+    }
+    const primary = models.findIndex((node) => node.key === 'model:model-0')
+    expect(Math.abs(centers[primary] - sourceCenter)).toBeLessThan(20)
+    const inbound = layout.links.filter((link) => link.source === source.key)
+    const outbound = layout.links.filter((link) => link.source !== source.key)
+    for (const links of [inbound, outbound]) {
+      const bySource = [...links].sort((a, b) => Number(a.y0) - Number(b.y0))
+      const destinations = bySource.map((link) => Number(link.y1))
+      expect(destinations).toEqual([...destinations].sort((a, b) => a - b))
+    }
+    const widths = layout.links.map((link) => Number(link.thickness))
+    expect(Math.max(...widths) / Math.min(...widths)).toBeCloseTo(779)
   })
 
   test('draws labels and the active node outline in the theme text color', () => {

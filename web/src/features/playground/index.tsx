@@ -16,11 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useBlocker } from '@tanstack/react-router'
-import { useState, type RefObject } from 'react'
+import { useContext, useLayoutEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { useAuthStore } from '@/stores/auth-store'
 
 import { NoModelsNotice } from './components/chat/no-models-notice'
 import { PlaygroundChat } from './components/chat/playground-chat'
@@ -35,14 +34,38 @@ import {
   usePlaygroundState,
 } from './hooks'
 import { isModelAvailable } from './lib'
+import {
+  ChatRuntimeContext,
+  ChatRuntimeDispatch,
+  type ChatRuntime,
+} from './runtime-context'
 import type { Message } from './types'
 
 export function Playground() {
-  const userId = useAuthStore((state) => state.auth.user?.id)
-  return <PlaygroundSession key={userId} />
+  const dispatch = useContext(ChatRuntimeDispatch)
+  const runtime = useContext(ChatRuntimeContext)
+  useLayoutEffect(() => {
+    dispatch({ type: 'visit', owner: <RuntimeOwner /> })
+    return () => dispatch({ type: 'leave' })
+  }, [dispatch])
+  return runtime && <PlaygroundSession runtime={runtime} />
 }
 
-function PlaygroundSession() {
+function RuntimeOwner() {
+  const state = usePlaygroundState()
+  const chat = useChatHandler({
+    config: state.config,
+    parameterEnabled: state.parameterEnabled,
+    onMessageUpdate: state.updateMessages,
+  })
+  const dispatch = useContext(ChatRuntimeDispatch)
+  useLayoutEffect(() => {
+    dispatch({ type: 'update', runtime: { ...state, ...chat } })
+  }, [dispatch, state, chat])
+  return null
+}
+
+function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const { t } = useTranslation()
   const [hasDraft, setHasDraft] = useState(false)
   const [dirtyEditor, setDirtyEditor] =
@@ -72,7 +95,10 @@ function PlaygroundSession() {
     updateConfig,
     updateParameterEnabled,
     conversations,
-  } = usePlaygroundState()
+    sendChat,
+    stopGeneration,
+    isGenerating,
+  } = runtime
 
   const {
     models,
@@ -92,12 +118,6 @@ function PlaygroundSession() {
   const noModelsNotice = areModelsUnavailable ? (
     <NoModelsNotice hasModelsInOtherGroups={hasModelsInOtherGroups} />
   ) : null
-
-  const { sendChat, stopGeneration, isGenerating } = useChatHandler({
-    config,
-    parameterEnabled,
-    onMessageUpdate: updateMessages,
-  })
 
   const {
     editingMessageKey,

@@ -46,7 +46,10 @@ export function ModelSpendPanel(props: {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { colors } = useChartTheme()
   const rows = props.usage.data
-  const ranking = useMemo(() => rankModelSpend(rows ?? []), [rows])
+  const ranking = useMemo(
+    () => rankModelSpend(rows ?? [], undefined, t('Unknown model')),
+    [rows, t]
+  )
   const percent = new Intl.NumberFormat(locale, {
     style: 'percent',
     maximumFractionDigits: 0,
@@ -108,7 +111,7 @@ export function ModelSpendPanel(props: {
                 </span>
                 <span className='ml-auto flex min-w-0 gap-3 font-mono tabular-nums'>
                   <span className='wrap-anywhere'>
-                    {renderQuotaCompat(entry.quota, 2)}
+                    {renderQuotaCompat(entry.quota, 2, locale)}
                   </span>
                   <span className='text-muted-foreground min-w-10 text-end'>
                     {percent.format(entry.share)}

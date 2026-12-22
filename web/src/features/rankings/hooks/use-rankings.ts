@@ -22,13 +22,19 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { getRankings } from '../api'
 import type { RankingPeriod } from '../types'
 
+const SNAPSHOT_TTL_MS = 5 * 60 * 1000
+
 export function useRankings(period: RankingPeriod) {
   return useQuery({
     queryKey: ['rankings', period],
     // The previous answer stays on screen until the next one arrives, so
     // switching the period does not flash the loading state.
     placeholderData: (previousData) => previousData,
-    queryFn: async () => requireServerSuccess(await getRankings(period)),
-    staleTime: 5 * 60 * 1000,
+    queryFn: async () => ({
+      ...requireServerSuccess(await getRankings(period)),
+      period,
+    }),
+    staleTime: SNAPSHOT_TTL_MS,
+    refetchInterval: SNAPSHOT_TTL_MS,
   })
 }

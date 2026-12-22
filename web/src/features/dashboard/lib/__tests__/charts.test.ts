@@ -26,6 +26,7 @@ import {
   processUserChartData,
   renderQuotaCompat,
 } from '../charts'
+import { rankModelSpend } from '../overview'
 
 const cases: Array<{
   granularity: TimeGranularity
@@ -429,6 +430,75 @@ describe('dashboard chart colours', () => {
     ])
     expect(all).toHaveLength(4)
     expect(all[0].value).toBe('$0.0300')
+  })
+
+  test('excludes the leader from the hovered bar and its period total', () => {
+    const { spec_line } = processChartData(data, 'day')
+    const visible = spec_line.tooltip.mark.updateContent([
+      {
+        key: 'small',
+        value: 1000,
+        datum: {
+          Model: 'small',
+          Time: '06-01',
+          TimeSum: 6000,
+          rawQuota: 1000,
+          excludedModel: 'large',
+        },
+      },
+    ])
+    expect(visible).toMatchObject([
+      { key: 'Total:', value: '$0.0120' },
+      { key: 'small', value: '$0.0020' },
+      { key: 'medium', value: '$0.0100' },
+    ])
+  })
+
+  test('localizes spend ticks and distinguishes single quota units in the same tooltip', () => {
+    const rows = [usage('a', 'alice', 1), usage('b', 'bob', 2)]
+    const { spec_line, spec_area, totalQuotaDisplay } = processChartData(
+      rows,
+      'day',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'ru-RU'
+    )
+    expect(totalQuotaDisplay).toMatch(/0,000006\s\$/)
+    for (const spec of [spec_line, spec_area]) {
+      const tick = spec.axes[1].label.formatMethod
+      expect(tick(0.000002)).toMatch(/0,000002\s\$/)
+      expect(tick(0)).toMatch(/0,000000\s\$/)
+      const list = spec.tooltip.dimension.updateContent([
+        { key: 'a', value: 1 },
+        { key: 'b', value: 2 },
+      ])
+      expect(list[0].value).toMatch(/0,000006\s\$/)
+      expect(list[1].value).toMatch(/0,000004\s\$/)
+      expect(list[2].value).toMatch(/0,000002\s\$/)
+    }
+  })
+
+  test('separates unnamed usage from real model names in the overview and both charts', () => {
+    const rows = ['Unknown', 'Unknown model', 'Unknown model (2)', ''].map(
+      (name, i) => ({
+        ...usage(name, 'alice', i + 1),
+        count: i + 1,
+      })
+    )
+    const charts = processChartData(rows, 'day')
+    const expected = [
+      'Unknown model (3)',
+      'Unknown model (2)',
+      'Unknown model',
+      'Unknown',
+    ]
+    expect(charts.modelCalls.ranking.map((r) => r.Model)).toEqual(expected)
+    expect(charts.modelCalls.ranking.map((r) => r.Count)).toEqual([4, 3, 2, 1])
+    expect(rankModelSpend(rows).leaders.map((r) => r.model)).toEqual(expected)
+    expect(charts.spec_line.color.domain).toEqual(expected)
+    expect(charts.modelCalls.total).toBe(10)
   })
 
   test('resolves ties consistently without reserving a translated name or adding phantom calls', () => {

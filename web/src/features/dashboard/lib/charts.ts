@@ -33,6 +33,8 @@ import {
   type ChartColors,
 } from '@/lib/use-chart-theme'
 
+import { missingModelLabel } from './text'
+
 type TFunction = (key: string) => string
 type TooltipLineItem = {
   key: string
@@ -516,8 +518,16 @@ function periodAxis() {
  * `quotaPerValue` turns an axis value into raw quota: the quota per unit
  * for a chart drawn in USD, 1 for one drawn in raw quota.
  */
-export function moneyAxes(maxUsd: number, quotaPerValue: number) {
-  const decimals = moneyTickDecimals(maxUsd)
+export function moneyAxes(
+  maxUsd: number,
+  quotaPerValue: number,
+  locale?: Intl.LocalesArgument
+) {
+  const { meta } = getCurrencyDisplay()
+  const decimals = moneyTickDecimals(
+    maxUsd * ('exchangeRate' in meta ? meta.exchangeRate : 1)
+  )
+  const formatTick = chartQuotaFormatter(decimals, locale)
   return [
     periodAxis(),
     {
@@ -525,7 +535,7 @@ export function moneyAxes(maxUsd: number, quotaPerValue: number) {
       type: 'linear',
       label: {
         formatMethod: (value: number) =>
-          renderQuotaCompat((Number(value) || 0) * quotaPerValue, decimals),
+          formatTick((Number(value) || 0) * quotaPerValue),
       },
     },
   ]
@@ -552,21 +562,44 @@ function countChartAxes(formatInt: (value: number) => string) {
  * token mode. A non-zero amount that would round to zero reads as less than
  * the smallest step ("<$0.01"), never as that step itself.
  */
-export function renderQuotaCompat(rawQuota: number, digits = 4): string {
+function chartQuotaFormatter(
+  digits: number,
+  locale?: Intl.LocalesArgument,
+  maxDigits = digits
+) {
   const { config, meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens') return rawQuota.toLocaleString()
-  const usd = rawQuota / config.quotaPerUnit
-  const rate = 'exchangeRate' in meta ? meta.exchangeRate : 1
-  const symbol = 'symbol' in meta ? meta.symbol : '$'
-  const value = usd * rate
-  const fixed = value.toFixed(digits)
-  if (Number.parseFloat(fixed) === 0 && rawQuota > 0 && value > 0) {
-    return `<${symbol}${Math.pow(10, -digits).toFixed(digits)}`
+  if (meta.kind === 'tokens') {
+    return (value: number) => formatNumber(value, locale)
   }
-  return symbol + fixed
+  const formatter = new Intl.NumberFormat(locale, {
+    ...(meta.kind === 'currency' && {
+      style: 'currency',
+      currency: meta.currencyCode,
+      currencyDisplay: 'narrowSymbol',
+    }),
+    minimumFractionDigits: digits,
+    maximumFractionDigits: maxDigits,
+  })
+  const prefix = meta.kind === 'custom' ? `${meta.symbol} ` : ''
+  const step = 10 ** -maxDigits
+  return (rawQuota: number) => {
+    const value = (rawQuota / config.quotaPerUnit) * meta.exchangeRate
+    if (value > 0 && value < step / 2) {
+      return `<${prefix}${formatter.format(step)}`
+    }
+    return `${prefix}${formatter.format(value)}`
+  }
 }
 
-export function formatCallShare(
+export function renderQuotaCompat(
+  rawQuota: number,
+  digits = 4,
+  locale?: Intl.LocalesArgument
+): string {
+  return chartQuotaFormatter(digits, locale)(rawQuota)
+}
+
+export function formatModelShare(
   count: number,
   total: number,
   locale?: Intl.LocalesArgument
@@ -594,7 +627,7 @@ export function processChartData(
   const look = dashboardChartLook(colors)
 
   const formatInt = (value: number) => formatNumber(value, locale)
-  const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
+  const formatQuotaValue = chartQuotaFormatter(4, locale, 6)
 
   const formatBreakdown = (items: TooltipLineItem[], active?: string) => {
     const total =
@@ -672,7 +705,7 @@ export function processChartData(
         legends: { visible: false },
       },
       modelCalls: { total: 0, shares: [], ranking: [] },
-      totalQuotaDisplay: formatLogQuota(0),
+      totalQuotaDisplay: formatLogQuota(0, locale),
     }
   }
 
@@ -688,6 +721,7 @@ export function processChartData(
     string,
     { quota: number; count: number; tokens: number }
   >()
+  const unnamed = missingModelLabel(data, tt('Unknown model'))
   const {
     times: chartTimes,
     rowLabels,
@@ -697,12 +731,12 @@ export function processChartData(
     timeGranularity,
     MAX_CHART_TREND_POINTS,
     window,
-    window ? new Set(data.map((row) => row.model_name || 'Unknown')).size : 1
+    window ? new Set(data.map((row) => row.model_name || unnamed)).size : 1
   )
 
   data.forEach((item, index) => {
     const timeKey = rowLabels[index]
-    const model = item.model_name || 'Unknown'
+    const model = item.model_name || unnamed
     const quota = Number(item.quota) || 0
     const count = Number(item.count) || 0
     const tokens = Number(item.token_used) || 0
@@ -819,13 +853,19 @@ export function processChartData(
       shapeFill:
         modelColor.range?.[modelRank.get(model) ?? 0] ?? colors.neutral,
     }))
-    return formatBreakdown(rows, String(datum?.Model))
+    return formatBreakdown(
+      datum?.excludedModel
+        ? rows.filter((row) => row.key !== datum.excludedModel)
+        : rows,
+      String(datum?.Model)
+    )
   }
 
   const maxOf = (values: number[]) => values.reduce((a, b) => Math.max(a, b), 0)
   const stackedAxes = moneyAxes(
     maxOf(lineValues.map((row) => row.TimeSum)) / quotaPerUnit,
-    quotaPerUnit
+    quotaPerUnit,
+    locale
   )
   const countAxes = countChartAxes(formatInt)
   const spendBars = {
@@ -912,7 +952,7 @@ export function processChartData(
               key: (datum: Record<string, unknown>) => datum?.Model,
               value: (datum: Record<string, unknown>) => {
                 const count = Number(datum?.Count) || 0
-                return `${formatNumber(count, locale)} · ${formatCallShare(count, totalTimes, locale)}`
+                return `${formatNumber(count, locale)} · ${formatModelShare(count, totalTimes, locale)}`
               },
             },
           ],
@@ -1050,7 +1090,7 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
-    totalQuotaDisplay: formatLogQuota(totalQuotaRaw),
+    totalQuotaDisplay: formatLogQuota(totalQuotaRaw, locale),
   }
 }
 
@@ -1060,14 +1100,15 @@ export function processUserChartData(
   t?: TFunction,
   limit = 10,
   colors: DashboardChartColors = UNTHEMED_CHART_COLORS,
-  window?: ChartWindow
+  window?: ChartWindow,
+  locale?: Intl.LocalesArgument
 ): ProcessedUserChartData {
   const tt: TFunction = t ?? ((x) => x)
   const { config } = getCurrencyDisplay()
   const quotaPerUnit = config.quotaPerUnit
   const look = dashboardChartLook(colors)
 
-  const formatVal = formatLogQuota
+  const formatVal = (amount: number) => formatLogQuota(amount, locale)
 
   const emptyResult: ProcessedUserChartData = {
     rankedUserCount: 0,
@@ -1259,7 +1300,8 @@ export function processUserChartData(
       axes: moneyAxes(
         trendValues.reduce((max, row) => Math.max(max, row.rawQuota), 0) /
           quotaPerUnit,
-        1
+        1,
+        locale
       ),
       ...look.lineCrosshair,
       tooltip: {

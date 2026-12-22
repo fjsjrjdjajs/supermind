@@ -75,6 +75,7 @@ export interface FlowLinkSelection {
 
 export interface FlowBuildOptions {
   role?: FlowRole
+  formatMetricValue?: (value: number) => string
   selectedUsers?: string[]
   selectedNodes?: FlowNodeFilter[]
   activeNode?: FlowNodeFilter
@@ -97,6 +98,7 @@ export interface FlowBuildOptions {
 
 export interface DashboardFlowNode {
   id: string
+  share: number
   label: string
   kind: FlowNodeKind
   value: number

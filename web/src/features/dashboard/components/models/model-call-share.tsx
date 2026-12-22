@@ -38,10 +38,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { formatCallShare } from '@/features/dashboard/lib/charts'
+import { formatModelShare } from '@/features/dashboard/lib/charts'
 import type { ProcessedChartData } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 
 function ModelCallBreakdown({
@@ -71,13 +72,13 @@ function ModelCallBreakdown({
   const matches = search
     ? calls.shares.filter((row) => row.Model.toLowerCase().includes(search))
     : calls.shares
-  const share = (count: number) => formatCallShare(count, calls.total, locale)
+  const share = (count: number) => formatModelShare(count, calls.total, locale)
 
   return (
     <div className='flex min-w-0 flex-col gap-3'>
       <ol
         aria-label={t('Share')}
-        className='visible-scrollbar max-h-60 divide-y overflow-y-auto overscroll-contain pe-2 @lg:max-h-72'
+        className='visible-scrollbar max-h-60 divide-y overflow-y-auto overscroll-contain pe-2 @lg:max-h-90'
       >
         {calls.shares.map((row) => (
           <li
@@ -191,7 +192,12 @@ export function ModelCallShare({
     [chartData.spec_pie, themeName]
   )
   return (
-    <div className='mx-auto grid max-w-4xl items-center gap-3 px-2 @lg:h-[22rem] @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] @lg:gap-6'>
+    <div
+      className={cn(
+        'mx-auto grid max-w-4xl items-center gap-3 px-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] @lg:gap-6',
+        chartData.modelCalls.ranking.length > 1 ? '@lg:h-112' : '@lg:h-88'
+      )}
+    >
       <div className='relative mx-auto aspect-square w-full max-w-48 @lg:max-w-80'>
         <VChart
           key={themeName}

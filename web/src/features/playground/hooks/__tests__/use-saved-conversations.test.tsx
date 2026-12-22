@@ -275,22 +275,36 @@ describe('useSavedConversations', () => {
     expect(question.messages[0].versions[0].content).toBe('Question')
     // Nothing arrived yet: a reload shows the answer as interrupted, with no
     // response time since it had not ended.
-    expect(question.messages[1].status).toBe('error')
+    expect(question.messages[1]).toMatchObject({
+      status: 'complete',
+      interrupted: true,
+    })
+    expect(question.messages[1].versions[0].content).toBe('')
     expect(question.messages[1].durationMs).toBeUndefined()
 
-    // Chunks within the interval go out together at its end.
+    // A quick reload should already have the first visible part of the answer.
     act(() => result.current.scheduleSave(arriving('Par')))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(updateSavedConversation).toHaveBeenCalledTimes(1)
+    const [id, revision, first] = vi.mocked(updateSavedConversation).mock
+      .calls[0]
+    expect([id, revision]).toEqual([created.id, created.revision])
+    expect(first.messages[1].versions[0].content).toBe('Par')
+    expect(first.messages[1].interrupted).toBe(true)
+
+    // Subsequent chunks within the interval go out together at its end.
     await act(() => vi.advanceTimersByTimeAsync(1000))
     act(() => result.current.scheduleSave(arriving('Partial')))
     await act(() =>
       vi.advanceTimersByTimeAsync(ARRIVING_ANSWER_SAVE_INTERVAL_MS - 1001)
     )
-    expect(updateSavedConversation).not.toHaveBeenCalled()
-    await act(() => vi.advanceTimersByTimeAsync(1))
     expect(updateSavedConversation).toHaveBeenCalledTimes(1)
-    const [id, revision, partial] = vi.mocked(updateSavedConversation).mock
-      .calls[0]
-    expect([id, revision]).toEqual([created.id, created.revision])
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(updateSavedConversation).toHaveBeenCalledTimes(2)
+    const [, nextRevision, partial] = vi.mocked(updateSavedConversation).mock
+      .calls[1]
+    expect(nextRevision).toBe(created.revision + 1)
+    expect(partial.messages[1].interrupted).toBe(true)
     expect(partial.messages[1].versions[0].content).toBe('Partial')
     expect(partial.messages[1].status).toBe('complete')
     expect(partial.messages[1].durationMs).toBeUndefined()
@@ -299,17 +313,17 @@ describe('useSavedConversations', () => {
     const complete = messages('Question', 'Answer')
     act(() => result.current.scheduleSave(complete))
     await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(updateSavedConversation).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(updateSavedConversation).mock.calls[1]).toEqual([
+    expect(updateSavedConversation).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(updateSavedConversation).mock.calls[2]).toEqual([
       created.id,
-      created.revision + 1,
+      created.revision + 2,
       { title: 'Question', messages: complete },
     ])
     // Nothing more goes out for it.
     await act(() =>
       vi.advanceTimersByTimeAsync(ARRIVING_ANSWER_SAVE_INTERVAL_MS * 2)
     )
-    expect(updateSavedConversation).toHaveBeenCalledTimes(2)
+    expect(updateSavedConversation).toHaveBeenCalledTimes(3)
     vi.useRealTimers()
 
     await waitFor(() => expect(result.current.activeId).toBe(created.id))
@@ -335,6 +349,12 @@ describe('useSavedConversations', () => {
 
     vi.useFakeTimers()
     act(() => result.current.scheduleSave(arriving('')))
+    act(() => result.current.scheduleSave(arriving('Long')))
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(createSavedConversation).toHaveBeenCalledTimes(1)
+    const first = vi.mocked(createSavedConversation).mock.calls[0][0]
+    expect(first.messages[1].versions[0].content).toBe('Long')
+    expect(first.messages[1].interrupted).toBe(true)
     act(() => result.current.scheduleSave(arriving('Long part')))
     // The answer then waits, with no new chunk to trigger a save.
     await act(() =>
@@ -626,6 +646,8 @@ describe('useSavedConversations', () => {
     vi.useFakeTimers()
     act(() => result.current.scheduleSave(arriving('')))
     await act(() => vi.advanceTimersByTimeAsync(0))
+    act(() => result.current.scheduleSave(arriving('Par')))
+    await act(() => vi.advanceTimersByTimeAsync(0))
     // Within the interval: the next save is planned, not sent.
     act(() => result.current.scheduleSave(arriving('Partial')))
 
@@ -634,8 +656,9 @@ describe('useSavedConversations', () => {
       vi.advanceTimersByTimeAsync(ARRIVING_ANSWER_SAVE_INTERVAL_MS * 2)
     )
 
-    expect(updateSavedConversation).toHaveBeenCalledTimes(1)
-    const sent = vi.mocked(updateSavedConversation).mock.calls[0][2]
+    expect(updateSavedConversation).toHaveBeenCalledTimes(2)
+    const sent = vi.mocked(updateSavedConversation).mock.calls[1][2]
+    expect(sent.messages[1].interrupted).toBe(true)
     expect(sent.messages.map((message) => message.versions[0].content)).toEqual(
       ['Question', 'Partial']
     )

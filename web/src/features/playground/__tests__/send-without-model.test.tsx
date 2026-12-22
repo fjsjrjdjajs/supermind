@@ -26,6 +26,7 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { toast } from 'sonner'
 import { SSE } from 'sse.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -36,11 +37,20 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Playground } from '..'
+import { saveConfig } from '../lib'
+import { ChatRuntimeBoundary } from '../runtime-boundary'
+import type { SavedConversationInput } from '../types'
+
+const createSource = vi.hoisted(() =>
+  vi.fn(() =>
+    Object.assign(new EventTarget(), { stream: vi.fn(), close: vi.fn() })
+  )
+)
 
 // The stream request boundary: a constructed source is a chat request sent.
 vi.mock('sse.js', () => ({
   SSE: vi.fn(function () {
-    return { addEventListener: vi.fn(), stream: vi.fn(), close: vi.fn() }
+    return createSource()
   }),
 }))
 
@@ -52,13 +62,17 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.mocked(SSE).mockClear()
+  createSource.mockClear()
   useAuthStore.getState().auth.reset()
 })
 
 async function renderChat(options: {
+  stream?: boolean
+  initialPath?: string
   role: number
   models: string[]
   savedChat?: boolean
+  savedAnswer?: () => string
   secondChat?: boolean
   delayOpen?: Promise<void>
   charge?: Promise<number>
@@ -74,6 +88,18 @@ async function renderChat(options: {
       accessExpiresAt: Math.floor(Date.now() / 1000) + 600,
     },
   }))
+  if (options.stream !== undefined) saveConfig({ stream: options.stream })
+  const stored = {
+    id: 17,
+    revision: 1,
+    title: 'Question',
+    messages: [],
+  } as SavedConversationInput & { id: number; revision: number }
+  const put = vi.spyOn(api, 'put').mockImplementation(async (_, input) => {
+    Object.assign(stored, structuredClone(input))
+    stored.revision++
+    return { data: { success: true, data: { ...stored } } }
+  })
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     if (url === '/api/playground/conversations/8') await options.delayOpen
     if (url === '/api/log/self' && options.charge) {
@@ -134,6 +160,9 @@ async function renderChat(options: {
             : [],
         }
       }
+      if (url === '/api/playground/conversations/17') {
+        return structuredClone(stored)
+      }
       if (url === '/api/playground/conversations/9') {
         return { id: 9, title: 'Other', revision: 1, messages: [] }
       }
@@ -152,7 +181,12 @@ async function renderChat(options: {
             {
               key: 'a',
               from: 'assistant',
-              versions: [{ id: 'r', content: 'Earlier answer' }],
+              versions: [
+                {
+                  id: 'r',
+                  content: options.savedAnswer?.() ?? 'Earlier answer',
+                },
+              ],
               status: 'complete',
               requestId: options.charge ? 'req-8' : undefined,
             },
@@ -163,7 +197,9 @@ async function renderChat(options: {
     }
     return { data: { success: true, data: answer() } }
   })
-  const post = vi.spyOn(api, 'post')
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { id: 17, revision: 1, title: 'Question' } },
+  })
 
   const root = createRootRoute()
   const chat = createRoute({
@@ -183,7 +219,9 @@ async function renderChat(options: {
   })
   const router = createRouter({
     routeTree: root.addChildren([chat, channels]),
-    history: createMemoryHistory({ initialEntries: ['/chat'] }),
+    history: createMemoryHistory({
+      initialEntries: [options.initialPath ?? '/chat'],
+    }),
   })
   await router.load()
   const redirect = vi.fn()
@@ -191,12 +229,22 @@ async function renderChat(options: {
   client.setDefaultOptions({
     queries: { ...client.getDefaultOptions().queries, retry: false },
   })
+  function Account() {
+    const id = useAuthStore((state) => state.auth.user?.id)
+    return (
+      <ChatRuntimeBoundary key={id}>
+        <RouterProvider router={router} />
+      </ChatRuntimeBoundary>
+    )
+  }
   render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <StrictMode>
+      <QueryClientProvider client={client}>
+        <Account />
+      </QueryClientProvider>
+    </StrictMode>
   )
-  return { post, redirect }
+  return { post, put, stored, redirect, router }
 }
 
 test('switching conversations waits for a decision and never transfers an image', async () => {
@@ -676,4 +724,199 @@ test('a starter prompt sends once the group has a model', async () => {
   await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
   const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
   expect(JSON.parse(request.payload)).toMatchObject({ model: 'gpt-a' })
+})
+
+test('chat finishes and saves its stream on another route', async () => {
+  const user = userEvent.setup()
+  const { router, post, put, stored } = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    initialPath: '/channels',
+  })
+  expect(api.get).not.toHaveBeenCalled()
+  const saved = { id: 17, revision: 1, title: 'Question' }
+  post.mockResolvedValue({ data: { success: true, data: saved } })
+  await act(() => router.navigate({ to: '/chat' }))
+  const prompt = await screen.findByRole('button', { name: 'Code' })
+  await vi.waitFor(() => expect(prompt).toBeEnabled())
+  await user.click(prompt)
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+  const source = createSource.mock.results[0].value
+  const onMessage = (data: string) =>
+    source.dispatchEvent(new MessageEvent('message', { data }))
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await screen.findByRole('heading', { name: 'Channels' })
+  expect(source.close).not.toHaveBeenCalled()
+  act(() => {
+    onMessage(
+      JSON.stringify({
+        choices: [{ delta: { content: 'Finished elsewhere' } }],
+      })
+    )
+    onMessage('[DONE]')
+  })
+  await vi.waitFor(() =>
+    expect(put.mock.calls.at(-1)?.[1]).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          status: 'complete',
+          versions: expect.arrayContaining([
+            expect.objectContaining({ content: 'Finished elsewhere' }),
+          ]),
+        }),
+      ]),
+    })
+  )
+  stored.messages.push({
+    ...stored.messages[0],
+    key: 'other-tab',
+    versions: [{ id: 'later', content: 'Added in another tab' }],
+  })
+  stored.revision++
+  await act(() => router.navigate({ to: '/chat' }))
+  await screen.findByText('Finished elsewhere')
+  await screen.findByText('Added in another tab')
+  expect(SSE).toHaveBeenCalledTimes(1)
+  expect(post.mock.calls.map(([url]) => url)).toEqual([
+    '/api/playground/conversations',
+  ])
+})
+
+test.each(['finish', 'stop', 'switch account', 'save conflict'])(
+  'a non-streaming request survives navigation until %s',
+  async (end) => {
+    const user = userEvent.setup()
+    const { router, post, put } = await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      stream: false,
+    })
+    let finish!: () => void
+    let signal: AbortSignal | undefined
+    const saved = { id: 17, revision: 1, title: 'Question' }
+    post.mockImplementation(async (url, _, config) => {
+      if (url === '/pg/chat/completions') {
+        signal = config?.signal as AbortSignal
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        return {
+          data: {
+            choices: [
+              { message: { role: 'assistant', content: 'Final answer' } },
+            ],
+          },
+        }
+      }
+      return { data: { success: true, data: saved } }
+    })
+    let rejectSave!: (error: unknown) => void
+    if (end === 'save conflict') {
+      put.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectSave = reject
+          })
+      )
+    }
+    const prompt = await screen.findByRole('button', { name: 'Code' })
+    await vi.waitFor(() => expect(prompt).toBeEnabled())
+    await user.click(prompt)
+    await vi.waitFor(() => expect(signal?.aborted).toBe(false))
+    if (end === 'save conflict') {
+      await vi.waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          '/api/playground/conversations',
+          expect.anything(),
+          expect.anything()
+        )
+      )
+      await act(async () => finish())
+      await screen.findByText('Final answer')
+      await vi.waitFor(() => expect(put).toHaveBeenCalled())
+    }
+    await user.click(screen.getByRole('link', { name: 'Channels' }))
+    await screen.findByRole('heading', { name: 'Channels' })
+    if (end !== 'save conflict') expect(signal?.aborted).toBe(false)
+    if (end === 'save conflict') {
+      await act(async () =>
+        rejectSave({
+          response: {
+            status: 409,
+            data: { code: 'PLAYGROUND_CONVERSATION_STALE' },
+          },
+        })
+      )
+      await act(() => router.navigate({ to: '/chat' }))
+      await screen.findByText('Final answer')
+      expect(
+        await screen.findByRole('button', {
+          name: 'Save as a new conversation',
+        })
+      ).toBeEnabled()
+    } else if (end === 'switch account') {
+      act(() =>
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 2, username: 'bob', role: ROLE.USER })
+      )
+      expect(signal?.aborted).toBe(true)
+      await act(async () => finish())
+      expect(put).not.toHaveBeenCalled()
+      await act(() => router.navigate({ to: '/chat' }))
+      await screen.findByRole('button', { name: 'Code' })
+      expect(screen.queryByText('Final answer')).not.toBeInTheDocument()
+    } else if (end === 'stop') {
+      await act(() => router.navigate({ to: '/chat' }))
+      const [stop] = await screen.findAllByRole('button', { name: 'Stop' })
+      await user.click(stop)
+      expect(signal?.aborted).toBe(true)
+      await act(async () => finish())
+      expect(screen.queryByText('Final answer')).not.toBeInTheDocument()
+    } else {
+      await act(async () => finish())
+      await vi.waitFor(() =>
+        expect(put.mock.calls.at(-1)?.[1]).toMatchObject({
+          messages: expect.arrayContaining([
+            expect.objectContaining({
+              status: 'complete',
+              versions: expect.arrayContaining([
+                expect.objectContaining({ content: 'Final answer' }),
+              ]),
+            }),
+          ]),
+        })
+      )
+      await act(() => router.navigate({ to: '/chat' }))
+      await screen.findByText('Final answer')
+    }
+    expect(post.mock.calls.map(([url]) => url).sort()).toEqual([
+      '/api/playground/conversations',
+      '/pg/chat/completions',
+    ])
+  }
+)
+
+test('returning after an idle departure opens the current server revision', async () => {
+  const user = userEvent.setup()
+  let answer = 'First revision'
+  const { router } = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    savedAnswer: () => answer,
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const open = await history.findByRole('button', { name: /^Earlier/ })
+  await vi.waitFor(() => expect(open).toBeEnabled())
+  await user.click(open)
+  await screen.findByText('First revision')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  answer = 'Edited elsewhere'
+  await act(() => router.navigate({ to: '/chat' }))
+  await screen.findByText('Edited elsewhere')
+  expect(screen.queryByText('First revision')).not.toBeInTheDocument()
+  expect(SSE).not.toHaveBeenCalled()
 })

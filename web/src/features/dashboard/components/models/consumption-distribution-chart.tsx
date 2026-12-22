@@ -43,6 +43,7 @@ import type {
   ConsumptionDistributionChartType,
   QuotaDataItem,
 } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import type { TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
@@ -70,7 +71,8 @@ const CHART_TYPE_ICONS: Record<
 export function ConsumptionDistributionChart(
   props: ConsumptionDistributionChartProps
 ) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { themeName, themeReady, colors } = useChartTheme()
   const chartRadius = useThemeRadiusPx('--radius-md')
   const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
@@ -90,7 +92,8 @@ export function ConsumptionDistributionChart(
         t,
         chartRadius,
         colors,
-        props.window
+        props.window,
+        locale
       ),
     [
       props.data,
@@ -100,6 +103,7 @@ export function ConsumptionDistributionChart(
       t,
       chartRadius,
       colors,
+      locale,
     ]
   )
   const spec = chartType === 'bar' ? chartData.spec_line : chartData.spec_area
@@ -187,7 +191,11 @@ export function ConsumptionDistributionChart(
         loading={Boolean(props.loading || !themeReady)}
         error={props.error}
         empty={!props.data.length}
-        className='h-80 sm:h-96'
+        className={
+          chartData.modelCalls.ranking.length > 1
+            ? 'h-112 sm:h-120'
+            : 'h-80 sm:h-96'
+        }
       >
         {themeReady && spec && (
           <SeriesChart

@@ -344,8 +344,12 @@ describe('interruptAssistantMessage', () => {
   test('marks a stopped reply without output as interrupted', () => {
     const stopped = interruptAssistantMessage(createLoadingAssistantMessage())
 
-    expect(stopped.status).toBe(MESSAGE_STATUS.ERROR)
-    expect(stopped.versions[0].content).toContain('Generation was interrupted')
+    expect(stopped).toMatchObject({
+      status: MESSAGE_STATUS.COMPLETE,
+      interrupted: true,
+    })
+    expect(stopped.stoppedByUser).toBeUndefined()
+    expect(stopped.versions[0].content).toBe('')
   })
 
   test('keeps partial output of a stopped reply', () => {
@@ -358,6 +362,7 @@ describe('interruptAssistantMessage', () => {
 
     expect(stopped.status).toBe(MESSAGE_STATUS.COMPLETE)
     expect(stopped.versions[0].content).toBe('Hel')
+    expect(stopped.interrupted).toBe(true)
   })
 })
 
@@ -390,10 +395,9 @@ describe('settleArrivingMessages', () => {
       createLoadingAssistantMessage(),
     ])
 
-    expect(settled[1].status).toBe(MESSAGE_STATUS.ERROR)
-    expect(settled[1].versions[0].content).toContain(
-      'Generation was interrupted'
-    )
+    expect(settled[1].status).toBe(MESSAGE_STATUS.COMPLETE)
+    expect(settled[1].interrupted).toBe(true)
+    expect(settled[1].versions[0].content).toBe('')
     expect(settled[1].durationMs).toBeUndefined()
   })
 

@@ -15,6 +15,17 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { PERIOD_LABEL_KEYS } from '@/lib/time'
+
+import type { RankingPeriod } from '../types'
+
+export const RANKING_PERIOD_LABEL_KEYS: Record<RankingPeriod, string> = {
+  today: PERIOD_LABEL_KEYS[1],
+  week: PERIOD_LABEL_KEYS[7],
+  month: PERIOD_LABEL_KEYS[30],
+  year: PERIOD_LABEL_KEYS[365],
+}
+
 // ----------------------------------------------------------------------------
 // Rankings formatting helpers
 // ----------------------------------------------------------------------------

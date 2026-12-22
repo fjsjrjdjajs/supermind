@@ -32,6 +32,7 @@ import {
 import {
   ARRIVING_ANSWER_SAVE_INTERVAL_MS,
   createConversationSaver,
+  hasMessageContent,
   isAssistantMessagePending,
   loadActiveConversationId,
   normalizeStoredMessages,
@@ -318,21 +319,33 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
 
   /**
    * Saves the messages after a quiet period. While an answer arrives, the
-   * question is saved as soon as the answer starts, then the answer as far as
-   * it came at most every few seconds, and the whole answer as soon as it
-   * ends, so closing the tab does not lose the exchange.
+   * question and the first text are saved immediately. Later chunks are
+   * batched until the next checkpoint or the end of the answer.
    */
   const scheduleSave = useCallback(
     (messages: Message[]) => {
       const saver = saverRef.current
-      if (!messages.some(isAssistantMessagePending)) {
+      const pending = messages.find(isAssistantMessagePending)
+      if (!pending) {
         const answerEnded = arrivingRef.current !== null
         stopArriving()
         saver?.schedule(messages)
         if (answerEnded) void saver?.flush()
         return
       }
+      const previous = arrivingRef.current?.find(isAssistantMessagePending)
       arrivingRef.current = messages
+      if (
+        previous &&
+        !hasMessageContent(previous) &&
+        hasMessageContent(pending)
+      ) {
+        if (arrivingTimerRef.current !== null) {
+          clearTimeout(arrivingTimerRef.current)
+        }
+        saveArriving()
+        return
+      }
       if (arrivingTimerRef.current !== null) return
       const savedAt = arrivingSavedAtRef.current
       const wait =
@@ -403,7 +416,18 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     [activeId, queryClient, showNewConversation, listKey]
   )
 
+  const finishSaving = useCallback(async () => {
+    const saver = saverRef.current
+    if (saver?.hasUnsavedChanges()) await saver.flush()
+    return (
+      saver === saverRef.current &&
+      !saver?.hasUnsavedChanges() &&
+      !issueRef.current
+    )
+  }, [])
+
   return {
+    finishSaving,
     conversationsQuery,
     composerKey,
     activeId,
