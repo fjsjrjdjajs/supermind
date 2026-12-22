@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Tied for first": "Делит первое место",
+    "Without leader": "Без лидера",
+    "Period total": "За период",
+    "Total excluding": "Сумма без",
     "Changes in model rank": "Изменения мест в рейтинге",
     "Models are ranked by token usage in each period ({{period}}). Only models ranked in both the latest and previous periods can move.": "Место зависит от числа токенов. Сравниваем два соседних периода по {{period}} и учитываем модели, активные в обоих.",
     "No token usage was recorded for this period.": "За выбранный период нет данных о токенах.",
@@ -774,7 +778,7 @@
     "Are you sure you want to unbind {{provider}} for this user? The user will no longer be able to log in via this method.": "Вы уверены, что хотите отвязать {{provider}} для этого пользователя? Пользователь больше не сможет входить через этот метод.",
     "Are you sure you want to unbind {{provider}}? You will no longer be able to log in via this method.": "Вы уверены, что хотите отвязать {{provider}}? Вы больше не сможете входить через этот метод.",
     "Are you sure?": "Вы уверены?",
-    "Area Chart": "Диаграмма с областями",
+    "Area Chart": "Области",
     "Arguments JSON": "Аргументы JSON",
     "Arguments must be a JSON array": "Аргументы должны быть массивом JSON",
     "Artifacts": "Артефакты",
@@ -935,7 +939,7 @@
     "Balance updated: {{balance}}": "Баланс обновлён: {{balance}}",
     "Balances are updating in the background. The list will refresh on its own.": "Балансы обновляются в фоне. Список обновится сам.",
     "Bank card number": "Номер банковской карты",
-    "Bar Chart": "Столбчатая диаграмма",
+    "Bar Chart": "Столбцы",
     "Base": "Базовая",
     "Base address provided by your Epay service": "Базовый адрес, предоставленный вашим сервисом Epay",
     "Base amount. Actual deduction = base amount × system group rate.": "Базовая сумма. Фактический вычет = базовая сумма × коэффициент группы.",

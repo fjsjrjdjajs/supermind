@@ -142,6 +142,10 @@ export function ModelCharts(props: ModelChartsProps) {
   )
 
   const showShare = activeTab === 'proportion'
+  const chartHeight =
+    chartData.modelCalls.ranking.length > 1
+      ? 'visible-scrollbar h-112 overflow-y-auto sm:h-120'
+      : 'visible-scrollbar h-80 overflow-y-auto sm:h-96'
 
   return (
     <section className='bg-card min-w-0 overflow-hidden rounded-lg border'>
@@ -197,11 +201,7 @@ export function ModelCharts(props: ModelChartsProps) {
         empty={
           showShare ? !chartData.modelCalls.shares.length : !props.data.length
         }
-        className={
-          showShare
-            ? '@container h-auto sm:h-auto'
-            : 'visible-scrollbar h-80 overflow-y-auto sm:h-96'
-        }
+        className={showShare ? '@container h-auto sm:h-auto' : chartHeight}
       >
         {themeReady && showShare && (
           <ModelCallShare chartData={chartData} themeName={themeName} />

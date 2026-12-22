@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { getPeriodStart } from '@/lib/time'
 
 import type { QuotaDataItem } from '../types'
+import { missingModelLabel } from './text'
 
 /** The periods the overview switches between, shortest first. */
 export const OVERVIEW_PERIODS = ['24h', '7d', '30d'] as const
@@ -154,17 +155,19 @@ export interface ModelSpend {
  */
 export function rankModelSpend(
   rows: readonly QuotaDataItem[],
-  limit = rows.length
+  limit = rows.length,
+  unknownLabel = 'Unknown model'
 ): {
   leaders: ModelSpend[]
   rest: { models: number; quota: number; share: number } | null
   total: number
 } {
+  const unnamed = missingModelLabel(rows, unknownLabel)
   const byModel = new Map<string, number>()
   let total = 0
   for (const row of rows) {
     const quota = Number(row.quota) || 0
-    const model = row.model_name || 'Unknown'
+    const model = row.model_name || unnamed
     byModel.set(model, (byModel.get(model) ?? 0) + quota)
     total += quota
   }

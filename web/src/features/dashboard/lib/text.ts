@@ -31,3 +31,14 @@ export function getPreviewText(
     ? `${plainText.slice(0, maxLength)}...`
     : plainText
 }
+
+export function missingModelLabel(
+  rows: readonly { model_name?: string }[],
+  label: string
+) {
+  if (!rows.some((row) => row.model_name === label)) return label
+  const names = new Set(rows.map((row) => row.model_name))
+  let suffix = 2
+  while (names.has(`${label} (${suffix})`)) suffix++
+  return `${label} (${suffix})`
+}

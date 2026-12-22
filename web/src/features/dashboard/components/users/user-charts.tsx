@@ -33,6 +33,7 @@ import {
   processUserChartData,
 } from '@/features/dashboard/lib'
 import type { UserChartsFilters } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { getPeriodRange, type TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
@@ -66,7 +67,8 @@ interface UserChartsProps {
 }
 
 export function UserCharts(props: UserChartsProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
 
   // The selection is owned by the dashboard parent so it persists across
@@ -140,9 +142,10 @@ export function UserCharts(props: UserChartsProps) {
         t,
         topUserLimit,
         colors,
-        userData?.window
+        userData?.window,
+        locale
       ),
-    [userData, t, topUserLimit, colors]
+    [userData, t, topUserLimit, colors, locale]
   )
 
   return (

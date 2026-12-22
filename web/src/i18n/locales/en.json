@@ -1,5 +1,9 @@
 {
   "translation": {
+    "Tied for first": "Tied for first",
+    "Without leader": "Without leader",
+    "Period total": "Period total",
+    "Total excluding": "Total excluding",
     "Changes in model rank": "Changes in model rank",
     "Models are ranked by token usage in each period ({{period}}). Only models ranked in both the latest and previous periods can move.": "Models are ranked by token usage in each period ({{period}}). Only models ranked in both the latest and previous periods can move.",
     "No token usage was recorded for this period.": "No token usage was recorded for this period.",
