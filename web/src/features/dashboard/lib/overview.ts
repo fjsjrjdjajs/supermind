@@ -154,7 +154,7 @@ export interface ModelSpend {
  */
 export function rankModelSpend(
   rows: readonly QuotaDataItem[],
-  limit: number
+  limit = rows.length
 ): {
   leaders: ModelSpend[]
   rest: { models: number; quota: number; share: number } | null

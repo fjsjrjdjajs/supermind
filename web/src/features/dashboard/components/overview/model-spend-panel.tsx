@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { UseQueryResult } from '@tanstack/react-query'
-import { useId, useMemo } from 'react'
+import { useId, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -29,15 +29,9 @@ import type { QuotaDataItem } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveModelProvider } from '@/lib/model-provider'
-import {
-  accentSeriesColors,
-  useChartTheme,
-  withAlpha,
-} from '@/lib/use-chart-theme'
+import { accentSeriesColors, useChartTheme } from '@/lib/use-chart-theme'
 
-const LEADING_MODELS = 5
-// The strength of the neutral the charts give "Other".
-const REST_ALPHA = 0.14
+const SKELETON_ROWS = [1, 2, 3, 4, 5]
 
 /**
  * The models that spent the most in the period, each with its part of the
@@ -52,10 +46,7 @@ export function ModelSpendPanel(props: {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { colors } = useChartTheme()
   const rows = props.usage.data
-  const ranking = useMemo(
-    () => rankModelSpend(rows ?? [], LEADING_MODELS),
-    [rows]
-  )
+  const ranking = useMemo(() => rankModelSpend(rows ?? []), [rows])
   const percent = new Intl.NumberFormat(locale, {
     style: 'percent',
     maximumFractionDigits: 0,
@@ -65,26 +56,7 @@ export function ModelSpendPanel(props: {
     colors.neutral,
     ranking.leaders.length
   )
-  const entries = ranking.leaders.map((leader, index) => ({
-    key: leader.model,
-    label: leader.model,
-    mono: true,
-    quota: leader.quota,
-    share: leader.share,
-    color: barColors[index],
-  }))
-  if (ranking.rest) {
-    entries.push({
-      key: '',
-      label: t('Other'),
-      mono: false,
-      quota: ranking.rest.quota,
-      share: ranking.rest.share,
-      color: colors.neutral ? withAlpha(colors.neutral, REST_ALPHA) : '',
-    })
-  }
-
-  let body
+  let body: ReactNode
   if (props.statsOff) {
     body = (
       <div className='flex flex-1 flex-col justify-center'>
@@ -98,8 +70,8 @@ export function ModelSpendPanel(props: {
         aria-label={t('Loading...')}
         className='flex flex-col gap-3'
       >
-        {Array.from({ length: LEADING_MODELS }, (_, index) => (
-          <li key={index} className='flex flex-col gap-2'>
+        {SKELETON_ROWS.map((row) => (
+          <li key={row} className='flex flex-col gap-2'>
             <Skeleton className='h-3.5 w-3/5' />
             <Skeleton className='h-1 w-full' />
           </li>
@@ -112,7 +84,7 @@ export function ModelSpendPanel(props: {
         <ErrorState className='min-h-36' title={t('Failed to load')} />
       </div>
     )
-  } else if (entries.length === 0) {
+  } else if (ranking.leaders.length === 0) {
     body = (
       <div className='flex flex-1 flex-col justify-center'>
         <EmptyState compact title={t('No spend in this period')} />
@@ -120,13 +92,11 @@ export function ModelSpendPanel(props: {
     )
   } else {
     body = (
-      <ol className='flex flex-1 flex-col justify-between gap-4'>
-        {entries.map((entry) => {
-          const icon = entry.mono
-            ? resolveModelProvider(entry.label)?.icon
-            : undefined
+      <ol className='visible-scrollbar flex max-h-80 flex-1 flex-col justify-between gap-4 overflow-y-auto pe-2'>
+        {ranking.leaders.map((entry, index) => {
+          const icon = resolveModelProvider(entry.model)?.icon
           return (
-            <li key={entry.key} className='flex flex-col gap-2'>
+            <li key={entry.model} className='flex flex-col gap-2'>
               <div className='text-ui flex flex-wrap items-center gap-x-3 gap-y-1'>
                 <span className='flex min-w-0 items-center gap-2'>
                   {icon && (
@@ -134,13 +104,7 @@ export function ModelSpendPanel(props: {
                       {getLobeIcon(icon, 18)}
                     </span>
                   )}
-                  <span
-                    className={
-                      entry.mono ? 'font-mono wrap-anywhere' : undefined
-                    }
-                  >
-                    {entry.label}
-                  </span>
+                  <span className='font-mono wrap-anywhere'>{entry.model}</span>
                 </span>
                 <span className='ml-auto flex min-w-0 gap-3 font-mono tabular-nums'>
                   <span className='wrap-anywhere'>
@@ -155,7 +119,7 @@ export function ModelSpendPanel(props: {
                 aria-hidden='true'
                 value={entry.share * 100}
                 className='[&_[data-slot=progress-indicator]]:bg-current'
-                style={{ color: entry.color }}
+                style={{ color: barColors[index] }}
               />
             </li>
           )

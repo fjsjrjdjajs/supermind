@@ -20,13 +20,13 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ChartViewport } from '@/features/dashboard/components/ui/chart-viewport'
+import { SeriesChart } from '@/features/dashboard/components/ui/series-chart'
 import { useChartTheme } from '@/lib/use-chart-theme'
-import { VChart } from '@/lib/vchart'
 
-import { formatTokens } from '../lib/format'
 import { buildModelHistorySpec } from '../lib/model-history-chart'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
 import { ModelLeaderboard } from './model-leaderboard'
+import { RankingChartHeader } from './ranking-chart-header'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Hourly token usage by model across the last 24 hours',
@@ -48,7 +48,7 @@ type ModelsSectionProps = {
  */
 export function ModelsSection(props: ModelsSectionProps) {
   const { t } = useTranslation()
-  const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
+  const { themeName, themeReady, colors } = useChartTheme()
 
   const totalTokens = useMemo(
     () => props.history.models.reduce((s, model) => s + model.total, 0),
@@ -70,44 +70,27 @@ export function ModelsSection(props: ModelsSectionProps) {
   return (
     <section className='bg-card min-w-0 overflow-hidden rounded-lg border'>
       {/* Chart block ----------------------------------------------------- */}
-      <header className='flex flex-wrap items-center justify-between gap-4 border-b px-5 py-4'>
-        <div className='min-w-0 flex-1'>
-          <h2 className='text-foreground text-title inline-flex items-center gap-2 font-medium'>
-            <ChartBarIcon
-              aria-hidden='true'
-              className='text-muted-foreground size-4'
-            />
-            {t('Top Models')}
-          </h2>
-          <p className='text-muted-foreground text-ui mt-1'>
-            {t(PERIOD_DESCRIPTIONS[props.period])}
-          </p>
-        </div>
-        <div className='shrink-0 text-right'>
-          <div className='text-foreground font-mono text-3xl font-semibold tracking-tight tabular-nums'>
-            {formatTokens(totalTokens)}
-          </div>
-          <div className='text-subtle-foreground text-2xs font-medium tracking-[0.08em] uppercase'>
-            {t('tokens')}
-          </div>
-        </div>
-      </header>
+      <RankingChartHeader
+        icon={<ChartBarIcon />}
+        title={t('Top Models')}
+        description={t(PERIOD_DESCRIPTIONS[props.period])}
+        totalTokens={totalTokens}
+      />
 
       <ChartViewport
         label={t('Top Models')}
         loading={!themeReady && Boolean(spec)}
         empty={!spec}
         emptyMessage={t('No history data available')}
-        className='h-56 sm:h-72'
+        className='h-72 sm:h-80'
       >
         {themeReady && spec && (
-          <VChart
-            key={`models-history-${resolvedTheme}-${props.period}`}
-            spec={{
-              ...spec,
-              theme: themeName,
-              background: 'transparent',
-            }}
+          <SeriesChart
+            key={props.period}
+            field='model'
+            spec={spec}
+            theme={themeName}
+            accent={colors.series[0]}
           />
         )}
       </ChartViewport>

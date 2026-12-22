@@ -78,18 +78,26 @@ export function dashboardChartLook(colors: DashboardChartColors) {
     : colors.other
   const accent = themed ? colors.series[0] : undefined
   return {
-    other,
     /**
      * Mark states for a hovered legend entry: its series takes the accent
      * and the others fade. `paint` names the property the mark draws with.
      */
     focusStates(paint: 'fill' | 'stroke') {
       return {
-        highlight: accent ? { [paint]: accent } : {},
-        blur: paint === 'fill' ? { fillOpacity: 0.25 } : { strokeOpacity: 0.2 },
+        selected: accent ? { [paint]: accent } : {},
+        selected_reverse:
+          paint === 'fill' ? { fillOpacity: 0.25 } : { strokeOpacity: 0.2 },
       }
     },
-    colorFor(ranked: string[], otherLabel: string) {
+    colorFor(
+      ranked: string[],
+      otherLabel?: string
+    ): {
+      type: 'ordinal'
+      domain: string[]
+      range?: string[]
+      specified?: Record<string, string>
+    } {
       return themed
         ? {
             type: 'ordinal',
@@ -99,14 +107,11 @@ export function dashboardChartLook(colors: DashboardChartColors) {
               colors.neutral,
               ranked.length
             ),
-            specified: { [otherLabel]: other },
+            ...(otherLabel ? { specified: { [otherLabel]: other } } : {}),
           }
         : { type: 'ordinal', domain: ranked }
     },
     separator: colors.surface ? { stroke: colors.surface, lineWidth: 1 } : {},
-    legendHighlight: {
-      interactions: [{ type: 'element-highlight-by-legend' }],
-    },
     bandCrosshair: {
       crosshair: {
         xField: {
@@ -134,8 +139,7 @@ export function dashboardChartLook(colors: DashboardChartColors) {
   }
 }
 
-// A VChart area combines its stroke and fill into one hit target. Separate
-// the decorative fill so only a visible line can identify a series.
+// Separate marks let the stroke of any series take priority over the fill.
 function trendSeries(
   seriesField: 'Model' | 'User',
   yField: 'Usage' | 'Count' | 'rawQuota',
@@ -150,32 +154,35 @@ function trendSeries(
     stack: false,
     point: { visible: false },
   }
-  const opacity = seriesField === 'Model' ? 0.08 : 0.15
+  const highlightedArea = {
+    ...look.focusStates('fill').selected,
+    visible: true,
+  }
+  const hiddenArea = { visible: false }
   return [
     {
       ...fields,
       type: 'area',
-      tooltip: { visible: false },
       line: { visible: false, interactive: false },
       area: {
-        interactive: false,
+        interactive: true,
         style: {
           curveType: 'monotone',
-          fillOpacity: (datum: Record<string, unknown>) =>
-            datum[seriesField] === leader ? opacity : 0,
+          fillOpacity: seriesField === 'Model' ? 0.08 : 0.15,
+          visible: (datum: Record<string, unknown>) =>
+            datum.seriesOnly === true || datum[seriesField] === leader,
         },
         state: {
-          highlight: {
-            ...look.focusStates('fill').highlight,
-            fillOpacity: opacity,
-          },
-          blur: { fillOpacity: 0 },
+          selected: highlightedArea,
+          selected_reverse: hiddenArea,
         },
       },
     },
     {
       ...fields,
       type: 'line',
+      // Both layers receive pointer events. Only the area supplies rows.
+      tooltip: { dimension: { content: [] } },
       line: {
         style: {
           curveType: 'monotone',
@@ -201,18 +208,17 @@ const neighboringPixels = [
 type TooltipUpdate = NonNullable<ITooltipSpec['updateElement']>
 type TooltipParams = Parameters<TooltipUpdate>[2]
 
-function hoveredLine(
+function hoveredTrendSeries(
   params: TooltipParams,
   field: 'Model' | 'User'
 ): string | undefined {
-  if (params.mark?.name === 'line') {
-    const datum = Array.isArray(params.datum) ? params.datum[0] : params.datum
-    return datum?.[field]
-  }
+  const datum = Array.isArray(params.datum) ? params.datum[0] : params.datum
+  if (params.mark?.name === 'line') return datum?.[field]
+  const fill = params.mark?.name === 'area' ? datum?.[field] : undefined
   // Segmented strokes can paint a pixel next to the one VChart picks.
   // Keep direct hits authoritative and leave ties between neighbors unfocused.
   const stage = params.chart?.getCompiler().getStage()
-  if (!stage || !params.event) return
+  if (!stage || !params.event) return fill
   const { viewX, viewY } = params.event
   let active: string | undefined
   for (const [dx, dy] of neighboringPixels) {
@@ -224,14 +230,18 @@ function hoveredLine(
     if (active !== undefined && active !== name) return
     active = name
   }
-  return active
+  return active ?? fill
 }
 
 // VChart caches the original rows while the pointer stays in one period.
-// Always pick the active line from that full set before fitting the tooltip.
-function periodTooltip(
-  lineField: 'Model' | 'User' | undefined,
-  measure: 'rawQuota' | 'Count',
+// Always pick the active row from that full set before fitting the tooltip.
+export function periodTooltip(
+  focus:
+    | 'Model'
+    | 'User'
+    | ((params: TooltipParams) => string | undefined)
+    | undefined,
+  measure: 'rawQuota' | 'Count' | 'tokens' | 'share',
   format: (value: number) => string,
   remainder: string
 ): TooltipUpdate {
@@ -239,7 +249,10 @@ function periodTooltip(
   let limit = Infinity
   return (element, spec, params) => {
     if (!spec.content?.length || !spec.data || !params.tooltipSpec) return
-    const active = lineField && hoveredLine(params, lineField)
+    const active =
+      typeof focus === 'function'
+        ? focus(params)
+        : focus && hoveredTrendSeries(params, focus)
     if (previous === active && params.changePositionOnly) return
     if (!params.changePositionOnly) limit = Infinity
     const clipped = () =>
@@ -261,7 +274,7 @@ function periodTooltip(
       )
     }
     const styled = rows.map((row) => {
-      if (!lineField) return row
+      if (!focus) return row
       const style =
         row.key === active
           ? { fontWeight: 700, fill: 'var(--chart-1-text)' }
@@ -399,7 +412,7 @@ export function moneyTickDecimals(maxUsd: number): number {
  * `quotaPerValue` turns an axis value into raw quota: the quota per unit
  * for a chart drawn in USD, 1 for one drawn in raw quota.
  */
-function moneyAxes(maxUsd: number, quotaPerValue: number) {
+export function moneyAxes(maxUsd: number, quotaPerValue: number) {
   const decimals = moneyTickDecimals(maxUsd)
   return [
     { orient: 'bottom', type: 'band' },
@@ -474,7 +487,6 @@ export function processChartData(
   locale?: Intl.LocalesArgument
 ): ProcessedChartData {
   const tt: TFunction = t ?? ((x) => x)
-  let otherLabel = tt('Other')
   const look = dashboardChartLook(colors)
 
   const formatInt = (value: number) =>
@@ -482,38 +494,20 @@ export function processChartData(
   const formatQuotaValue = (value: number) => renderQuotaCompat(value, 4)
   const formatQuotaTotal = (value: number) => renderQuotaCompat(value, 2)
 
-  const formatBreakdown = (
-    items: TooltipLineItem[],
-    limit = items.length,
-    active?: string
-  ) => {
+  const formatBreakdown = (items: TooltipLineItem[], active?: string) => {
     const total =
       items.length === 1
         ? Number(items[0].value)
         : Number(items[0]?.datum?.TimeSum) ||
           items.reduce((sum, item) => sum + Number(item.value), 0)
-    const sorted = items
+    const visible = items
       .filter((item) => !active || Number(item.value) !== 0)
       .sort((a, b) => {
         if (a.key === b.key) return 0
-        if (a.key === active || b.key === otherLabel) return -1
-        if (b.key === active || a.key === otherLabel) return 1
+        if (a.key === active) return -1
+        if (b.key === active) return 1
         return Number(b.value) - Number(a.value)
       })
-    const visible = sorted.slice(0, limit)
-    if (sorted.length > limit) {
-      visible.push({
-        key: otherLabel,
-        value: sorted
-          .slice(limit)
-          .reduce((sum, item) => sum + Number(item.value), 0),
-        hasShape: true,
-        shapeType: 'square',
-        shapeFill: look.other,
-        shapeStroke: look.other,
-        shapeSize: 8,
-      })
-    }
     const emphasis = { fontWeight: 700, fill: 'var(--chart-1-text)' }
     const normal = { fontWeight: 'inherit', fill: 'inherit' }
     return [
@@ -556,7 +550,7 @@ export function processChartData(
         yField: 'Usage',
         seriesField: 'Model',
         stack: true,
-        legends: { visible: true, selectMode: 'single' },
+        legends: { visible: false },
       },
       spec_area: {
         type: 'area',
@@ -565,7 +559,7 @@ export function processChartData(
         yField: 'Usage',
         seriesField: 'Model',
         stack: true,
-        legends: { visible: true, selectMode: 'single' },
+        legends: { visible: false },
       },
       spec_model_line: {
         type: 'area',
@@ -573,17 +567,9 @@ export function processChartData(
         xField: 'Time',
         yField: 'Count',
         seriesField: 'Model',
-        legends: { visible: true, selectMode: 'single' },
-      },
-      spec_rank_bar: {
-        type: 'bar',
-        data: [{ id: 'rankData', values: [] }],
-        xField: 'Model',
-        yField: 'Count',
-        seriesField: 'Model',
         legends: { visible: false },
       },
-      modelCalls: { total: 0, all: [], slices: [] },
+      modelCalls: { total: 0, shares: [], ranking: [] },
       totalQuotaDisplay: formatQuotaTotal(0),
     }
   }
@@ -639,8 +625,6 @@ export function processChartData(
     })
   })
 
-  const allModels = [...modelTotalsMap.keys()]
-  const sortedModels = [...allModels].sort()
   // The model that spent the most leads in the accent; the rest step down
   // through the neutral in rank order.
   const modelColorDomain = [...modelTotalsMap.entries()]
@@ -650,10 +634,7 @@ export function processChartData(
     )
     .map(([model]) => model)
   const modelRank = new Map(modelColorDomain.map((model, i) => [model, i]))
-  for (let i = 2; modelTotalsMap.has(otherLabel); i++) {
-    otherLabel = `${tt('Other')} (${i})`
-  }
-  const modelColor = look.colorFor(modelColorDomain, otherLabel)
+  const modelColor = look.colorFor(modelColorDomain)
 
   const isInProgress = (datum: Record<string, unknown>) =>
     openPeriod !== undefined && datum?.Time === openPeriod
@@ -674,65 +655,33 @@ export function processChartData(
   )
 
   const rankedCalls = [...modelTotalsMap.entries()]
-    .map(([Model, stats]) => ({ Model, Count: stats.count }))
+    .map(([Model, stats]) => ({
+      Model,
+      Count: stats.count,
+      color: modelColor.range?.[modelRank.get(Model) ?? 0],
+    }))
     .sort((a, b) => b.Count - a.Count || a.Model.localeCompare(b.Model))
   const calls = rankedCalls.filter((item) => item.Count > 0)
-  const sliceLimit = 6
-  const leaders = calls.slice(
-    0,
-    calls.length > sliceLimit ? sliceLimit - 1 : sliceLimit
-  )
-  const leaderNames = new Set(leaders.map((item) => item.Model))
-  const pieColor = look.colorFor(
-    modelColorDomain.filter((name) => leaderNames.has(name)),
-    otherLabel
-  )
-  const slices = leaders.map((item) => ({
-    ...item,
-    color: pieColor.range?.[pieColor.domain.indexOf(item.Model)],
-  }))
-  if (calls.length > sliceLimit) {
-    slices.push({
-      Model: otherLabel,
-      Count: calls
-        .slice(slices.length)
-        .reduce((sum, item) => sum + item.Count, 0),
-      color: look.other,
+
+  const lineValues = chartTimes.flatMap((Time) => {
+    const period = timeModelMap.get(Time)
+    let TimeSum = 0
+    if (period) {
+      for (const stats of period.values()) TimeSum += stats.quota
+    }
+    return modelColorDomain.map((Model) => {
+      const rawQuota = period?.get(Model)?.quota ?? 0
+      return { Time, Model, rawQuota, Usage: rawQuota / quotaPerUnit, TimeSum }
     })
-  }
-
-  // Stacked bar: model quota distribution (quota -> USD)
-  const lineValues: Array<{
-    Time: string
-    Model: string
-    rawQuota: number
-    Usage: number
-    TimeSum: number
-  }> = []
-
-  chartTimes.forEach((time) => {
-    let timeData = sortedModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
-      const rawQuota = Number(stats?.quota) || 0
-      // Drawn exact: the axis and tooltip round for display, the bar must
-      // not, or a fraction of a cent would stand at zero.
-      return {
-        Time: time,
-        Model: model,
-        rawQuota,
-        Usage: rawQuota / quotaPerUnit,
-        TimeSum: 0,
-      }
-    })
-
-    const timeSum = timeData.reduce((sum, item) => sum + item.rawQuota, 0)
-    // Stack in overall rank so the leader sits on the baseline in every bar.
-    timeData.sort(
-      (a, b) => (modelRank.get(a.Model) ?? 0) - (modelRank.get(b.Model) ?? 0)
-    )
-    timeData = timeData.map((item) => ({ ...item, TimeSum: timeSum }))
-    lineValues.push(...timeData)
   })
+
+  const modelLineValues = chartTimes.flatMap((Time) =>
+    rankedCalls.map(({ Model }) => ({
+      Time,
+      Model,
+      Count: timeModelMap.get(Time)?.get(Model)?.count ?? 0,
+    }))
+  )
 
   const periodBreakdown = {
     title: periodTitle,
@@ -747,15 +696,10 @@ export function processChartData(
     className: 'dashboard-model-tooltip',
     style: { keyLabel: { spacing: 12, multiLine: true } },
   }
-  const segmentBreakdown = (
-    items: TooltipLineItem[],
-    _data?: unknown,
-    params?: TooltipParams
-  ) => {
+  const segmentBreakdown = (items: TooltipLineItem[]) => {
     const datum = items[0]?.datum
-    const chart = params?.chart?.getOption().globalInstance
-    if (chart?.getLegendSelectedDataByIndex().length === 1) {
-      return formatBreakdown(items, 6, String(datum?.Model))
+    if (datum?.seriesOnly === true) {
+      return formatBreakdown(items, String(datum.Model))
     }
     const period = timeModelMap.get(String(datum?.Time))
     if (!period) return []
@@ -769,90 +713,7 @@ export function processChartData(
       shapeFill:
         modelColor.range?.[modelRank.get(model) ?? 0] ?? colors.neutral,
     }))
-    return formatBreakdown(rows, 6, String(datum?.Model))
-  }
-
-  // Area chart: top models by quota + "Other" bucket (too many series = unreadable)
-  const MAX_AREA_MODELS = 15
-  const rankedQuotaModels = [...modelTotalsMap.entries()]
-    .map(([model, stats]) => ({
-      Model: model,
-      Quota: Number(stats.quota) || 0,
-    }))
-    .sort((a, b) => b.Quota - a.Quota)
-  const topAreaModels = new Set(
-    rankedQuotaModels.slice(0, MAX_AREA_MODELS).map((m) => m.Model)
-  )
-
-  const areaValues: typeof lineValues = []
-  chartTimes.forEach((time) => {
-    const buckets = new Map<string, number>()
-    const modelMap = timeModelMap.get(time)
-    let timeSum = 0
-    sortedModels.forEach((model) => {
-      const stats = modelMap?.get(model)
-      const rawQuota = Number(stats?.quota) || 0
-      timeSum += rawQuota
-      const key = topAreaModels.has(model) ? model : otherLabel
-      buckets.set(key, (buckets.get(key) ?? 0) + rawQuota)
-    })
-    for (const [model, rawQuota] of buckets) {
-      areaValues.push({
-        Time: time,
-        Model: model,
-        rawQuota,
-        Usage: rawQuota / quotaPerUnit,
-        TimeSum: timeSum,
-      })
-    }
-  })
-
-  // Line chart: model call trend (top models + "Other" bucket)
-  const MAX_TREND_MODELS = 20
-  const topTrendModels = rankedCalls
-    .slice(0, MAX_TREND_MODELS)
-    .map((item) => item.Model)
-  const otherTrendModels = rankedCalls
-    .slice(MAX_TREND_MODELS)
-    .map((item) => item.Model)
-
-  const modelLineValues: Array<{
-    Time: string
-    Model: string
-    Count: number
-  }> = []
-  chartTimes.forEach((time) => {
-    const timeData = topTrendModels.map((model) => {
-      const stats = timeModelMap.get(time)?.get(model)
-      return {
-        Time: time,
-        Model: model,
-        Count: Number(stats?.count) || 0,
-      }
-    })
-    if (otherTrendModels.length > 0) {
-      const otherCount = otherTrendModels.reduce((sum, model) => {
-        const stats = timeModelMap.get(time)?.get(model)
-        return sum + (Number(stats?.count) || 0)
-      }, 0)
-      timeData.push({
-        Time: time,
-        Model: otherLabel,
-        Count: otherCount,
-      })
-    }
-    modelLineValues.push(...timeData)
-  })
-
-  // Rank bar: model call count ranking (top 20 + "Other" bucket)
-  const MAX_RANK_MODELS = 20
-  let rankValues = rankedCalls
-  if (rankedCalls.length > MAX_RANK_MODELS) {
-    const topModels = rankedCalls.slice(0, MAX_RANK_MODELS)
-    const otherCount = rankedCalls
-      .slice(MAX_RANK_MODELS)
-      .reduce((sum, item) => sum + item.Count, 0)
-    rankValues = [...topModels, { Model: otherLabel, Count: otherCount }]
+    return formatBreakdown(rows, String(datum?.Model))
   }
 
   const maxOf = (values: number[]) => values.reduce((a, b) => Math.max(a, b), 0)
@@ -861,37 +722,43 @@ export function processChartData(
     quotaPerUnit
   )
   const areaAxes = moneyAxes(
-    maxOf(areaValues.map((row) => row.rawQuota)) / quotaPerUnit,
+    maxOf(lineValues.map((row) => row.rawQuota)) / quotaPerUnit,
     quotaPerUnit
   )
   const countAxes = countChartAxes(formatInt)
 
   return {
-    modelCalls: { total: totalTimes, all: calls, slices },
+    modelCalls: { total: totalTimes, shares: calls, ranking: rankedCalls },
     spec_pie: {
       type: 'pie',
-      data: [{ id: 'id0', values: slices }],
+      data: [{ id: 'id0', values: calls }],
       outerRadius: 0.9,
       innerRadius: 0.63,
-      padAngle: slices.length > 1 ? 0.8 : 0,
+      padAngle: calls.length > 1 ? Math.min(0.8, 24 / calls.length) : 0,
       valueField: 'Count',
       categoryField: 'Model',
       pie: {
-        style: { cornerRadius: Math.min(chartCornerRadius ?? 0, 4) },
+        style: {
+          cornerRadius: Math.min(
+            chartCornerRadius ?? 0,
+            4,
+            36 / Math.max(calls.length, 1)
+          ),
+        },
         state: {
           hover: {
-            ...look.focusStates('fill').highlight,
+            ...look.focusStates('fill').selected,
             outerRadius: 0.94,
             stroke: colors.text,
             lineWidth: 1,
           },
-          hover_reverse: look.focusStates('fill').blur,
+          hover_reverse: look.focusStates('fill').selected_reverse,
           selected: { outerRadius: 0.94, stroke: colors.text, lineWidth: 1 },
         },
       },
       legends: { visible: false },
       label: { visible: false },
-      color: pieColor,
+      color: modelColor,
       tooltip: {
         ...modelTooltip,
         mark: {
@@ -917,11 +784,10 @@ export function processChartData(
       yField: 'Usage',
       seriesField: 'Model',
       stack: true,
-      legends: { visible: true, selectMode: 'single' },
+      legends: { visible: false },
       color: modelColor,
       axes: stackedAxes,
       ...look.bandCrosshair,
-      ...look.legendHighlight,
       bar: {
         style: {
           ...look.separator,
@@ -947,8 +813,7 @@ export function processChartData(
         mark: { ...periodBreakdown, updateContent: segmentBreakdown },
         dimension: {
           ...periodBreakdown,
-          updateContent: (items: TooltipLineItem[]) =>
-            formatBreakdown(items, 15),
+          updateContent: (items: TooltipLineItem[]) => formatBreakdown(items),
         },
       },
       background: { fill: 'transparent' },
@@ -956,7 +821,7 @@ export function processChartData(
     },
     spec_area: {
       type: 'common',
-      data: [{ id: 'areaData', values: areaValues }],
+      data: [{ id: 'areaData', values: lineValues }],
       series: trendSeries(
         'Model',
         'Usage',
@@ -964,11 +829,10 @@ export function processChartData(
         openPeriod,
         look
       ),
-      legends: { visible: true, selectMode: 'single' },
+      legends: { visible: false },
       color: modelColor,
       axes: areaAxes,
       ...look.lineCrosshair,
-      ...look.legendHighlight,
       tooltip: {
         updateElement: periodTooltip(
           'Model',
@@ -996,11 +860,10 @@ export function processChartData(
         openPeriod,
         look
       ),
-      legends: { visible: true, selectMode: 'single' },
+      legends: { visible: false },
       color: modelColor,
       axes: countAxes,
       ...look.lineCrosshair,
-      ...look.legendHighlight,
       tooltip: {
         updateElement: periodTooltip(
           'Model',
@@ -1026,12 +889,7 @@ export function processChartData(
               value: string | number
             }>
           ) => {
-            const modelItems = array.filter((item) => item.key !== otherLabel)
-            const otherItems = array.filter((item) => item.key === otherLabel)
-            modelItems.sort(
-              (a, b) => (Number(b.value) || 0) - (Number(a.value) || 0)
-            )
-            array = [...modelItems, ...otherItems]
+            array = [...array].sort((a, b) => Number(b.value) - Number(a.value))
 
             let sum = 0
             for (let i = 0; i < array.length; i++) {
@@ -1045,39 +903,6 @@ export function processChartData(
             })
             return array
           },
-        },
-      },
-      background: { fill: 'transparent' },
-      animation: true,
-    },
-    spec_rank_bar: {
-      type: 'bar',
-      data: [{ id: 'rankData', values: rankValues }],
-      xField: 'Model',
-      yField: 'Count',
-      seriesField: 'Model',
-      // The axis names every bar, so a legend would only repeat it.
-      legends: { visible: false },
-      barMaxWidth: 48,
-      color: modelColor,
-      axes: countChartAxes(formatInt),
-      ...look.bandCrosshair,
-      bar: {
-        state: {
-          hover: { stroke: colors.text, lineWidth: 1 },
-        },
-      },
-      tooltip: {
-        ...modelTooltip,
-        mark: {
-          title: { visible: false },
-          content: [
-            {
-              key: (datum: Record<string, unknown>) => datum?.Model,
-              value: (datum: Record<string, unknown>) =>
-                formatInt(Number(datum?.Count) || 0),
-            },
-          ],
         },
       },
       background: { fill: 'transparent' },
@@ -1119,7 +944,7 @@ export function processUserChartData(
       xField: 'Time',
       yField: 'rawQuota',
       seriesField: 'User',
-      legends: { visible: true, selectMode: 'single' },
+      legends: { visible: false },
       point: { visible: false },
       background: { fill: 'transparent' },
     },
@@ -1277,14 +1102,13 @@ export function processUserChartData(
       type: 'common',
       data: [{ id: 'userTrendData', values: trendValues }],
       series: trendSeries('User', 'rawQuota', topUsers[0], openPeriod, look),
-      legends: { visible: true, selectMode: 'single' },
+      legends: { visible: false },
       axes: moneyAxes(
         trendValues.reduce((max, row) => Math.max(max, row.rawQuota), 0) /
           quotaPerUnit,
         1
       ),
       ...look.lineCrosshair,
-      ...look.legendHighlight,
       tooltip: {
         className: 'dashboard-model-tooltip',
         updateElement: periodTooltip(

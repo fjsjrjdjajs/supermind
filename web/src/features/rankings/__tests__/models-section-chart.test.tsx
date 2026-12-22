@@ -15,24 +15,40 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { MarketShareSection } from '../components/market-share-section'
 import { ModelsSection } from '../components/models-section'
 
-type Spec = Record<string, unknown> & {
-  color?: { range?: string[] }
-  tooltip?: { mark: { content: Array<{ key: (d: object) => string }> } }
+type Row = { key: string; value: string | number; datum?: object }
+type Tooltip = {
+  mark: { visible: boolean }
+  dimension: {
+    content: Array<{ key: (d: object) => string; value: (d: object) => number }>
+    updateContent: (rows: Row[]) => Row[]
+  }
+  updateElement: (el: undefined, spec: object, params: object) => void
 }
 
-const drawn = vi.hoisted(() => ({ specs: [] as Spec[] }))
+type Spec = Record<string, unknown> & {
+  data: Array<{ values: Array<Record<string, unknown>> }>
+  color?: { range?: string[] }
+  tooltip: Tooltip
+}
+
+const drawn = vi.hoisted(() => ({ specs: [] as Spec[], setSelected: vi.fn() }))
 const accent = 'rgba(200, 0, 80, 1.00)'
 
 vi.mock('@/lib/vchart', () => ({
-  VChart: (props: { spec: Spec }) => {
+  VChart: (props: {
+    spec: Spec
+    onReady?: (chart: { setSelected: typeof drawn.setSelected }) => void
+  }) => {
     drawn.specs.push(props.spec)
+    props.onReady?.({ setSelected: drawn.setSelected })
     return null
   },
 }))
@@ -58,15 +74,23 @@ vi.mock('@/lib/use-chart-theme', async (importOriginal) => ({
   }),
 }))
 
+let originalSeparator: typeof i18next.options.nsSeparator
+beforeEach(() => {
+  originalSeparator = i18next.options.nsSeparator
+  // Production treats the colon in "Total:" as part of the translation key.
+  i18next.options.nsSeparator = false
+})
 afterEach(async () => {
+  i18next.options.nsSeparator = originalSeparator
   i18next.removeResourceBundle('ru', 'translation')
   drawn.specs.length = 0
+  drawn.setSelected.mockClear()
   await i18next.changeLanguage('en')
 })
 
 const point = { ts: '2026-12-08T00:00:00Z', label: 'Dec 8', tokens: 10 }
 
-test('draws the Top Models chart with a legend and the leading model in the accent', async () => {
+test('draws the Top Models chart with the leading model in the accent and no duplicate canvas legend', async () => {
   render(
     <ModelsSection
       period='week'
@@ -81,9 +105,47 @@ test('draws the Top Models chart with a legend and the leading model in the acce
 
   await waitFor(() => expect(drawn.specs.length).toBeGreaterThan(0))
   const spec = drawn.specs.at(-1)
-  expect(spec?.legends).toMatchObject({ visible: true, selectMode: 'single' })
+  expect(spec?.legends).toMatchObject({ visible: false })
   expect(spec?.color?.range?.[0]).toBe(accent)
   expect(spec?.theme).toBe('supermind-light')
+})
+
+test('previewing a model in the legend targets its bar in every period without filtering the chart', async () => {
+  const user = userEvent.setup()
+  const days = [
+    point,
+    { ...point, ts: '2026-12-09T00:00:00Z', label: 'Dec 9' },
+    { ...point, ts: '2026-12-10T00:00:00Z', label: 'Dec 10' },
+  ]
+  const models = ['alpha', 'beta'].map((name) => ({
+    name,
+    vendor: 'A',
+    total: 30,
+  }))
+  render(
+    <ModelsSection
+      period='week'
+      rows={[]}
+      history={{
+        buckets: 3,
+        models,
+        points: days.flatMap((day) =>
+          models.map(({ name, vendor }) => ({ ...day, model: name, vendor }))
+        ),
+      }}
+    />
+  )
+  const legendItem = screen.getByRole('button', { name: 'beta' })
+  await user.hover(legendItem)
+  expect(drawn.setSelected).toHaveBeenLastCalledWith(
+    days.map(({ label }) => expect.objectContaining({ model: 'beta', label }))
+  )
+  expect(screen.getByRole('button', { name: 'All models' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await user.unhover(legendItem)
+  expect(drawn.setSelected).toHaveBeenLastCalledWith(null)
 })
 
 test('names the server’s vendor placeholders in the reader’s language in the Market Share tooltip', async () => {
@@ -113,8 +175,91 @@ test('names the server’s vendor placeholders in the reader’s language in the
   )
 
   await waitFor(() => expect(drawn.specs.length).toBeGreaterThan(0))
-  const name = drawn.specs.at(-1)?.tooltip?.mark.content[0].key
+  expect(screen.getByText('10')).toBeVisible()
+  const name = drawn.specs.at(-1)?.tooltip.dimension.content[0].key
   expect(
     ['OpenAI', 'Unknown', 'Others'].map((vendor) => name?.({ vendor }))
   ).toEqual(['OpenAI', 'Неизвестно', 'Другое'])
 })
+
+test.each(['model', 'vendor'] as const)(
+  'moves focus between %s segments within one period and restores the ordinary rows',
+  async (field) => {
+    const points = [
+      { ...point, model: 'A', vendor: 'A', share: 0.9, tokens: 90 },
+      { ...point, model: 'Others', vendor: 'Others', share: 0.1, tokens: 10 },
+    ]
+    const names = points.map((p) => ({
+      name: p.model,
+      vendor: p.vendor,
+      total: p.tokens,
+      share: p.share,
+    }))
+    render(
+      field === 'model' ? (
+        <ModelsSection
+          period='week'
+          rows={[]}
+          history={{ buckets: 1, points, models: names }}
+        />
+      ) : (
+        <MarketShareSection
+          period='week'
+          rows={[]}
+          history={{ buckets: 1, points, vendors: names }}
+        />
+      )
+    )
+    await waitFor(() => expect(drawn.specs.length).toBeGreaterThan(0))
+    const spec = drawn.specs.at(-1)
+    if (!spec) throw new Error('Chart did not render')
+    expect(spec).toMatchObject({
+      barMaxWidth: 96,
+      bar: { style: { stroke: 'rgba(8, 8, 8, 1.00)', lineWidth: 1 } },
+    })
+    const { tooltip } = spec
+    expect(tooltip.mark.visible).toBe(false)
+    const data = spec.data[0].values
+    const rows = data.map((datum) => ({
+      key: tooltip.dimension.content[0].key(datum),
+      value: tooltip.dimension.content[0].value(datum),
+      datum,
+    }))
+    const content = tooltip.dimension.updateContent(rows)
+    const showTooltip = vi.fn()
+    const move = (datum?: object) => {
+      tooltip.updateElement(
+        undefined,
+        { content, data },
+        {
+          tooltipSpec: tooltip,
+          changePositionOnly: true,
+          tooltip: { tooltipHandler: { showTooltip } },
+          ...(datum && { mark: { name: 'bar' }, datum }),
+        }
+      )
+      return showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+    }
+    const emphasis = { fontWeight: 700, fill: 'var(--chart-1-text)' }
+    expect(move(data[1])).toMatchObject([
+      { key: 'Total:', value: '100' },
+      {
+        key: 'Other',
+        value: field === 'model' ? '10' : '10.0% · 10',
+        keyStyle: emphasis,
+        valueStyle: emphasis,
+      },
+      { key: 'A' },
+    ])
+    expect(move(data[0])[1]).toMatchObject({ key: 'A', keyStyle: emphasis })
+    expect(move()).toMatchObject([
+      { key: 'Total:' },
+      { key: 'A', keyStyle: { fontWeight: 'inherit' } },
+      { key: 'Other', keyStyle: { fontWeight: 'inherit' } },
+    ])
+    expect(tooltip.dimension.updateContent([rows[1]])).toMatchObject([
+      { key: 'Total:', value: '10' },
+      { key: 'Other' },
+    ])
+  }
+)

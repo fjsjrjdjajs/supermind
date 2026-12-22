@@ -37,9 +37,9 @@ import type {
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import type { TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
-import { VChart } from '@/lib/vchart'
 
 import { ChartViewport } from '../ui/chart-viewport'
+import { SeriesChart } from '../ui/series-chart'
 
 interface ConsumptionDistributionChartProps {
   data: QuotaDataItem[]
@@ -61,7 +61,7 @@ export function ConsumptionDistributionChart(
   props: ConsumptionDistributionChartProps
 ) {
   const { t } = useTranslation()
-  const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
+  const { themeName, themeReady, colors } = useChartTheme()
   const chartRadius = useThemeRadiusPx('--radius-md')
   const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
     props.defaultChartType ?? 'bar'
@@ -84,14 +84,6 @@ export function ConsumptionDistributionChart(
     [props.data, props.loading, timeGranularity, t, chartRadius, colors]
   )
   const spec = chartType === 'bar' ? chartData.spec_line : chartData.spec_area
-  const specType = typeof spec?.type === 'string' ? spec.type : chartType
-  const chartKey = [
-    chartType,
-    specType,
-    props.loading ? 'loading' : 'ready',
-    props.data.length,
-    resolvedTheme,
-  ].join('-')
 
   return (
     <section className='bg-card min-w-0 overflow-hidden rounded-lg border'>
@@ -143,15 +135,15 @@ export function ConsumptionDistributionChart(
         loading={Boolean(props.loading || !themeReady)}
         error={props.error}
         empty={!props.data.length}
+        className='h-80 sm:h-96'
       >
         {themeReady && spec && (
-          <VChart
-            key={chartKey}
-            spec={{
-              ...spec,
-              theme: themeName,
-              background: 'transparent',
-            }}
+          <SeriesChart
+            key={chartType}
+            spec={spec}
+            field='Model'
+            theme={themeName}
+            accent={colors.series[0]}
           />
         )}
       </ChartViewport>

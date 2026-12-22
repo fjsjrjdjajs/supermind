@@ -18,10 +18,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import i18next, { type TFunction } from 'i18next'
 import { describe, expect, test } from 'vitest'
 
-import {
-  buildModelHistorySpec,
-  openBucketLabel,
-} from '../lib/model-history-chart'
+import { buildModelHistorySpec } from '../lib/model-history-chart'
+import { openBucketLabel } from '../lib/ranking-period-chart'
 import type { ModelHistorySeries, RankingPeriod } from '../types'
 
 const series = ['rgba(1, 1, 1, 1.00)', 'rgba(2, 2, 2, 1.00)']
@@ -72,14 +70,11 @@ const history: ModelHistorySeries = {
 
 type Datum = Record<string, unknown>
 type Row = { key: string; value: string | number } & Datum
-type LegendItem = { label: string; shape: Datum }
 type Spec = {
   data: Array<{ values: Array<{ label: string; model: string }> }>
   color: unknown
   legends: {
     visible: boolean
-    selectMode: string
-    data: (items: LegendItem[]) => LegendItem[]
   }
   interactions: unknown
   bar: {
@@ -142,41 +137,6 @@ describe('Top Models chart', () => {
       'Dec 9 gamma',
       'Dec 9 Other',
     ])
-  })
-
-  test('has a legend whose entry under the pointer brings its model forward', () => {
-    const spec = specAt('2026-12-20T00:00:00Z')
-
-    expect(spec.legends).toMatchObject({ visible: true, selectMode: 'single' })
-    expect(spec.interactions).toEqual([{ type: 'element-highlight-by-legend' }])
-    expect(spec.bar.state.highlight).toEqual({ fill: series[0] })
-    expect(spec.bar.state.blur).toEqual({ fillOpacity: 0.25 })
-  })
-
-  test('lists the legend by rank with plain swatches, whatever bar a model first appears in', () => {
-    const hatched = { fill: 'x', texture: 'bias-rl' }
-    // VChart's order: first appearance in the data; "Other" and a model
-    // first seen in the open day come out of rank.
-    const items = specAt('2026-12-09T15:00:00Z').legends.data([
-      { label: 'beta', shape: { fill: 'x' } },
-      { label: 'Other', shape: { fill: 'x' } },
-      { label: 'alpha', shape: hatched },
-      { label: 'gamma', shape: { fill: 'x' } },
-    ])
-
-    expect(items.map((item) => item.label)).toEqual([
-      'alpha',
-      'beta',
-      'gamma',
-      'Other',
-    ])
-    expect(items.map((item) => item.shape.texture)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ])
-    expect(hatched.texture).toBe('bias-rl')
   })
 
   test('lists a period in the tooltip largest first, "Other" last, each row with its swatch', () => {
