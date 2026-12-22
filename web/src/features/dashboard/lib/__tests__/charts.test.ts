@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import type { TimeGranularity } from '@/lib/time'
@@ -196,16 +196,71 @@ describe('dashboard chart colours', () => {
     usage('medium', 'carol', 5000),
   ]
 
-  test('gives the model that spent the most the accent and steps the rest down through the neutral', () => {
-    const result = processChartData(data, 'day', undefined, undefined, colors)
+  test('accents the ten-call model across call views and the seven-call model across spend views', () => {
+    const rows = [
+      { ...data[0], count: 6 },
+      { ...data[1], count: 7 },
+      { ...data[2], count: 0 },
+      { ...data[0], count: 4, created_at: data[0].created_at + 86400 },
+    ]
+    const result = processChartData(rows, 'day', undefined, undefined, colors)
+    const range = [series[0], 'rgba(5, 5, 5, 0.62)', 'rgba(5, 5, 5, 0.44)']
 
     expect(result.spec_area.color).toEqual({
       type: 'ordinal',
       domain: ['large', 'medium', 'small'],
-      range: [series[0], 'rgba(5, 5, 5, 0.62)', 'rgba(5, 5, 5, 0.44)'],
+      range,
     })
-    expect(result.spec_pie.color).toEqual(result.spec_area.color)
     expect(result.spec_line.color).toEqual(result.spec_area.color)
+    expect(result.spec_model_line.color).toEqual({
+      type: 'ordinal',
+      domain: ['small', 'large', 'medium'],
+      range,
+    })
+    expect(result.spec_pie.color).toEqual(result.spec_model_line.color)
+    const ranking = [
+      { Model: 'small', Count: 10, color: range[0] },
+      { Model: 'large', Count: 7, color: range[1] },
+      { Model: 'medium', Count: 0, color: range[2] },
+    ]
+    expect(result.modelCalls.ranking).toEqual(ranking)
+    expect(result.modelCalls.shares).toEqual(ranking.slice(0, 2))
+  })
+
+  test('resolves a shared lead by model name in either input order', () => {
+    const rows = [
+      { ...usage('zulu', 'alice', 2000), count: 10 },
+      { ...usage('alpha', 'alice', 2000), count: 10 },
+      { ...usage('bravo', 'alice', 500), count: 1 },
+    ]
+    for (const input of [rows, [...rows].reverse()]) {
+      const result = processChartData(
+        input,
+        'day',
+        undefined,
+        undefined,
+        colors
+      )
+      const domain = ['alpha', 'zulu', 'bravo']
+      expect(result.spec_area.color.domain).toEqual(domain)
+      expect(result.spec_model_line.color.domain).toEqual(domain)
+      expect(result.modelCalls.ranking.map((row) => row.Model)).toEqual(domain)
+      expect(result.modelCalls.shares[0].color).toBe(series[0])
+      expect(result.modelCalls.shares[1].color).not.toBe(series[0])
+    }
+  })
+
+  test('keeps zero activity neutral and zero-call models out of the pie', () => {
+    const rows = data.map((row) => ({ ...row, count: 0, quota: 0 }))
+    const result = processChartData(rows, 'day', undefined, undefined, colors)
+    expect(result.modelCalls.ranking).toHaveLength(rows.length)
+    expect(result.modelCalls.shares).toEqual([])
+    expect(result.spec_pie.data[0].values).toEqual([])
+    expect(result.modelCalls.ranking.map((row) => row.color)).toEqual(
+      rows.map(() => colors.neutral)
+    )
+    expect(result.spec_model_line.color.range).not.toContain(series[0])
+    expect(result.spec_area.color.range).not.toContain(series[0])
   })
 
   test('keeps the call share readable without dropping models or merging a real Other', () => {
@@ -436,6 +491,235 @@ describe('dashboard chart colours', () => {
     }
   })
 
+  test('uses the height of each band for its own spend and highlights the band under the pointer', () => {
+    const { spec_area: area } = processChartData(data, 'day')
+    expect(area).toMatchObject({
+      type: 'area',
+      stack: true,
+      yField: 'Usage',
+      seriesField: 'Model',
+      area: { style: { curveType: 'linear' } },
+      line: { style: { curveType: 'linear' } },
+    })
+    const points = area.data[0].values.filter(
+      (row: { rawQuota: number }) => row.rawQuota > 0
+    )
+    expect(points.map((p: { rawQuota: number }) => p.rawQuota)).toEqual([
+      9000, 5000, 1000,
+    ])
+    const content = area.tooltip.dimension.updateContent(
+      points.map((datum: { Model: string; rawQuota: number }) => ({
+        key: datum.Model,
+        value: datum.rawQuota,
+        datum,
+      }))
+    )
+    const showTooltip = vi.fn()
+    for (const point of points) {
+      area.tooltip.updateElement(
+        undefined,
+        { content, data: [] },
+        {
+          mark: { name: 'area' },
+          datum: [point],
+          tooltipSpec: area.tooltip,
+          tooltip: { tooltipHandler: { showTooltip } },
+          changePositionOnly: true,
+        }
+      )
+      const rows = showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+      expect(rows[0].value).toBe('$0.0300')
+      expect(rows[1]).toMatchObject({
+        key: point.Model,
+        value: `$${(point.rawQuota / 500000).toFixed(4)}`,
+        keyStyle: { fontWeight: 700 },
+      })
+      expect(rows).toHaveLength(4)
+    }
+  })
+
+  test('keeps individual call and user lines independent of the spend bands', () => {
+    const { spec_model_line: calls } = processChartData(data, 'hour')
+    const users = processUserChartData(data, 'hour').spec_user_trend
+    for (const spec of [calls, users]) {
+      expect(spec.series).toHaveLength(1)
+      expect(spec.series[0]).toMatchObject({
+        type: 'line',
+        stack: false,
+        line: { style: { curveType: 'linear' } },
+      })
+    }
+    expect(users.series[0].point.visible).toBe(true)
+  })
+
+  test('shows a real column and individual points for a window with just one bucket', () => {
+    const start = Number(data[0].created_at)
+    const result = processChartData(
+      data,
+      'hour',
+      undefined,
+      undefined,
+      colors,
+      {
+        start,
+        end: start + 1,
+      }
+    )
+    expect(result.spec_area).toMatchObject({ type: 'bar', stack: true })
+    expect(result.spec_model_line.series[0].point.visible).toBe(true)
+  })
+
+  test.each(['Model', 'User'] as const)(
+    'leaves a shared %s point neutral when a single interval has tied values',
+    (field) => {
+      const start = Number(data[0].created_at)
+      const window = { start, end: start + 1 }
+      const chart =
+        field === 'Model'
+          ? processChartData(data, 'hour', undefined, undefined, colors, window)
+              .spec_model_line
+          : processUserChartData(data, 'hour', undefined, 10, colors, window)
+              .spec_user_trend
+      const tooltip = chart.tooltip
+      const measure = field === 'Model' ? 'Count' : 'rawQuota'
+      const rows = ['one', 'two', 'three'].map((key, i) => ({
+        key,
+        value: i === 0 ? '3' : '7',
+        datum: { [field]: key, [measure]: i === 0 ? 3 : 7 },
+      }))
+      const showTooltip = vi.fn()
+      const point = (index: number) => {
+        tooltip.updateElement(
+          undefined,
+          { content: [{ key: 'Total:', value: '17' }, ...rows], data: [] },
+          {
+            tooltipSpec: tooltip,
+            tooltip: { tooltipHandler: { showTooltip } },
+            mark: { name: 'point' },
+            datum: rows[index].datum,
+            changePositionOnly: true,
+          }
+        )
+        return showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+          .filter(
+            (row: { keyStyle?: { fontWeight?: number } }) =>
+              row.keyStyle?.fontWeight === 700
+          )
+          .map((row: { key: string }) => row.key)
+      }
+      expect(point(0)).toEqual(['one'])
+      expect(point(1)).toEqual([])
+      expect(point(2)).toEqual([])
+    }
+  )
+
+  test.each(['Model', 'User'] as const)(
+    'tracks the nearest %s line above the pointer, including crossings and exact ties',
+    (field) => {
+      const chart =
+        field === 'Model'
+          ? processChartData(data, 'hour').spec_model_line
+          : processUserChartData(data, 'hour').spec_user_trend
+      const tooltip = chart.tooltip
+      const showTooltip = vi.fn()
+      const content = [
+        { key: 'Total:', value: '12' },
+        { key: 'large', value: '7' },
+        { key: 'small', value: '5' },
+      ]
+      const graphics = ['large', 'small'].map((name, index) => ({
+        context: {
+          data: [
+            { [field]: name, x: 0, y: index ? 70 : 10 },
+            { [field]: name, x: 100, y: index ? 10 : 70 },
+          ],
+        },
+      }))
+      const series = {
+        type: 'line',
+        getMarkInName: () => ({ getGraphics: () => graphics }),
+        getRegion: () => ({ getLayoutStartPoint: () => ({ x: 10, y: 15 }) }),
+        dataToPositionX: (p: { x: number }) => p.x,
+        dataToPositionY: (p: { y: number }) => p.y,
+      }
+      const move = (x: number, y: number) => {
+        tooltip.updateElement(
+          undefined,
+          { content, data: [] },
+          {
+            event: { viewX: x + 10, viewY: y + 15 },
+            chart: { getAllSeries: () => [series] },
+            tooltipSpec: tooltip,
+            tooltip: { tooltipHandler: { showTooltip } },
+            changePositionOnly: true,
+          }
+        )
+        return showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+          .filter(
+            (item: { keyStyle?: { fontWeight?: number } }) =>
+              item.keyStyle?.fontWeight === 700
+          )
+          .map((item: { key: string }) => item.key)
+      }
+      expect(move(25, 30)).toEqual(['large'])
+      expect(move(25, 60)).toEqual(['small'])
+      expect(move(75, 38)).toEqual(['small'])
+      expect(move(75, 55)).toEqual(['large'])
+      expect(move(50, 45)).toEqual([])
+      expect(move(25, 55)).toEqual(['small'])
+      expect(move(25, 5)).toEqual([])
+
+      content.push({ key: 'third', value: '0' })
+      const cluster = ['large', 'small', 'third'].map((name, index) => ({
+        context: {
+          data: [0, 100].map((x) => ({
+            [field]: name,
+            x,
+            y: [39.9992, 40, 40.0005][index],
+          })),
+        },
+      }))
+      graphics.splice(0, graphics.length, ...cluster)
+      expect(move(50, 50)).toEqual([])
+      graphics.reverse()
+      expect(move(50, 50)).toEqual([])
+    }
+  )
+
+  test('keeps dense tooltips short, with the selected model and an exact remainder', () => {
+    const rows = Array.from({ length: 42 }, (_, i) => ({
+      ...usage(`m-${i}`, 'user', 20),
+      count: i + 1,
+    }))
+    const tooltip = processChartData(rows, 'day').spec_model_line.tooltip
+    const content = tooltip.dimension.updateContent(
+      rows.map((item) => ({
+        key: item.model_name,
+        value: item.count,
+        datum: { Count: item.count },
+      }))
+    )
+    const showTooltip = vi.fn()
+    tooltip.updateElement(
+      { clientHeight: 1500, scrollHeight: 1500 },
+      { content, data: [] },
+      {
+        mark: { name: 'line' },
+        datum: [{ Model: 'm-0' }],
+        tooltipSpec: tooltip,
+        tooltip: { tooltipHandler: { showTooltip } },
+      }
+    )
+    const actual = showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+    expect(actual.length).toBeLessThanOrEqual(8)
+    expect(actual[1]).toMatchObject({ key: 'm-0', value: '1' })
+    expect(actual.at(-1)).toMatchObject({
+      key: 'Remaining series',
+      value: '702',
+    })
+    expect(actual[0].value).toBe('903')
+  })
+
   test('focuses a zero-valued trend line and restores the same period on leaving it', () => {
     const { spec_area } = processChartData(data, 'day')
     const redraw = vi.fn()
@@ -464,23 +748,29 @@ describe('dashboard chart colours', () => {
       },
       content[1],
     ])
-    const largeLine = {
+    const boundaries = [39, 51]
+    const series = {
       type: 'line',
-      context: { markType: 'line', data: [{ Model: 'large' }] },
+      getRegion: () => ({ getLayoutStartPoint: () => ({ x: 0, y: 0 }) }),
+      getMarkInName: () => ({
+        getGraphics: () =>
+          ['large', 'small'].map((Model, index) => ({
+            context: {
+              data: [
+                { Model, x: 0, y: boundaries[index] },
+                { Model, x: 60, y: boundaries[index] },
+              ],
+            },
+          })),
+      }),
+      dataToPositionX: (p: { x: number }) => p.x,
+      dataToPositionY: (p: { y: number }) => p.y,
     }
-    const smallLine = {
-      type: 'line',
-      context: { markType: 'line', data: [{ Model: 'small' }] },
-    }
-    const pick = vi.fn().mockReturnValue(false)
     const nearby = {
       ...params,
       event: { viewX: 20, viewY: 40 },
-      chart: {
-        getCompiler: () => ({ getStage: () => ({ pick }) }),
-      },
+      chart: { getAllSeries: () => [series] },
     }
-    pick.mockReturnValueOnce({ graphic: largeLine })
     spec_area.tooltip.updateElement(undefined, spec, nearby)
     expect(
       redraw.mock.lastCall?.[2].activeTooltipSpec.content[1]
@@ -488,9 +778,7 @@ describe('dashboard chart colours', () => {
       key: 'large',
       keyStyle: { fontWeight: 700 },
     })
-    pick
-      .mockReturnValueOnce({ graphic: largeLine })
-      .mockReturnValueOnce({ graphic: smallLine })
+    boundaries[1] = 41
     spec_area.tooltip.updateElement(undefined, spec, nearby)
     expect(redraw.mock.lastCall?.[2].activeTooltipSpec.content).toMatchObject([
       content[0],
@@ -698,7 +986,26 @@ describe('dashboard chart colours', () => {
         colors
       ).spec_user_rank
     const small = rank(1000)
-    expect(small.label.formatMethod(1000)).toBe('<$0.01')
+    expect(small.label.formatMethod(1000)).toBe('$0.002')
+    const { spec_user_trend: userTrend, totalQuotaDisplay } =
+      processUserChartData(
+        [
+          usage('a', 'first', 17500),
+          usage('b', 'second', 17500),
+          usage('c', 'third', 7000),
+        ],
+        'hour'
+      )
+    expect(totalQuotaDisplay).toBe('$0.084')
+    expect(
+      userTrend.tooltip.dimension
+        .updateContent([
+          { key: 'first', value: 17500 },
+          { key: 'second', value: 17500 },
+          { key: 'third', value: 7000 },
+        ])
+        .map((row: { value: string }) => row.value)
+    ).toEqual(['$0.084', '$0.035', '$0.035', '$0.014'])
     expect(small.label.position).toBe('outside')
     expect(small.label.style.fill).toBe(colors.text)
     expect(small.label.overlap).toMatchObject({
@@ -802,6 +1109,11 @@ describe('the period that holds the present', () => {
       '06-01 12:00 · still counting'
     )
     expect(bar.tooltip.dimension.title.value(closed)).toBe('06-01 11:00')
+    const users = processUserChartData(data, 'hour').spec_user_trend as Spec
+    expect(users.tooltip.dimension.title.value(open)).toBe(
+      '06-01 12:00 · still counting'
+    )
+    expect(users.tooltip.dimension.title.value(closed)).toBe('06-01 11:00')
   })
 
   test('draws every period whole once the last one has closed', () => {
@@ -814,6 +1126,42 @@ describe('the period that holds the present', () => {
     expect(bar.tooltip.dimension.title.value({ Time: '06-01 12:00' })).toBe(
       '06-01 12:00'
     )
+  })
+
+  test('pads only through the open hour and retains a later observation', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2025-06-01T12:40:00'))
+    const window = {
+      start: hourly(10, 0).created_at,
+      end: hourly(16, 0).created_at,
+    }
+    const bare = processChartData(
+      data.slice(0, 1),
+      'hour',
+      undefined,
+      undefined,
+      undefined,
+      window
+    ).spec_line
+    const observed = processChartData(
+      [...data.slice(0, 1), hourly(15, 700)],
+      'hour',
+      undefined,
+      undefined,
+      undefined,
+      window
+    ).spec_line
+    for (const spec of [bare, observed]) {
+      expect(spec.bar.style.texture({ Time: '06-01 12:00' })).toBe('bias-rl')
+      expect(
+        spec.data[0].values
+          .slice(0, 3)
+          .map((point: { Time: string }) => point.Time)
+      ).toEqual(['06-01 10:00', '06-01 11:00', '06-01 12:00'])
+    }
+    expect(bare.data[0].values).toHaveLength(3)
+    expect(observed.data[0].values).toHaveLength(4)
+    expect(observed.data[0].values.at(-1)).toMatchObject({ rawQuota: 700 })
   })
 
   test('ticks the user spend trend in currency, not in raw quota', () => {
@@ -831,6 +1179,11 @@ describe('the period that holds the present', () => {
 })
 
 describe('a fixed window', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2027-01-01T12:00Z'), toFake: ['Date'] })
+  })
+  afterEach(() => vi.useRealTimers())
+
   const at = (time: string) => new Date(time).getTime() / 1000
   const row = (time: string, quota: number): QuotaDataItem => ({
     created_at: at(time),
@@ -838,6 +1191,81 @@ describe('a fixed window', () => {
     username: 'alice',
     quota,
     count: 1,
+  })
+
+  test('anchors five weekly buckets to the 30-day query across New Year and clips the final week', () => {
+    const window = {
+      start: at('2025-12-12T00:00:00'),
+      end: at('2026-01-10T16:30:00'),
+    }
+    const rows = [row('2026-01-10T16:00:00', 3), row('2025-12-26T14:00:00', 5)]
+    const charts = processChartData(
+      rows,
+      'week',
+      undefined,
+      undefined,
+      undefined,
+      window
+    )
+    const users = processUserChartData(
+      rows,
+      'week',
+      undefined,
+      10,
+      undefined,
+      window
+    )
+    for (const spec of [
+      charts.spec_line,
+      charts.spec_area,
+      charts.spec_model_line,
+      users.spec_user_trend,
+    ]) {
+      expect(spec.axes[0]).toMatchObject({
+        sampling: true,
+        label: { lastVisible: true, flush: true },
+      })
+      const points: { Time: string; rawQuota?: number; Count?: number }[] =
+        spec.data[0].values
+      expect(points.map((point) => point.Time)).toEqual([
+        '12-12 - 12-18',
+        '12-19 - 12-25',
+        '12-26 - 01-01',
+        '01-02 - 01-08',
+        '01-09 - 01-10',
+      ])
+      expect(points.map((point) => point.rawQuota ?? point.Count)).toEqual(
+        spec === charts.spec_model_line ? [0, 0, 1, 0, 1] : [0, 0, 5, 0, 3]
+      )
+    }
+  })
+
+  test('keeps observations and their neighboring empty hours across a sparse multi-year request', () => {
+    const rows = Array.from({ length: 42 }, (_, i) => ({
+      ...row('2025-12-03T16:00:00', i + 1),
+      model_name: `model-${i}`,
+    }))
+    const charts = processChartData(
+      rows,
+      'hour',
+      undefined,
+      undefined,
+      undefined,
+      {
+        start: at('2020-03-01T10:00:00'),
+        end: at('2026-12-09T19:30:00'),
+      }
+    )
+    const points: { Time: string; Count: number }[] =
+      charts.spec_model_line.data[0].values
+    expect([...new Set(points.map((p) => p.Time))]).toEqual([
+      '2020-03-01 10:00',
+      '… 2025-12-03 15:00',
+      '2025-12-03 16:00',
+      '2025-12-03 17:00',
+      '… 2026-12-09 19:00',
+    ])
+    expect(points.reduce((sum, p) => sum + p.Count, 0)).toBe(42)
   })
 
   test('holds every hour from the start to the open one, empty ones included', () => {
@@ -890,9 +1318,9 @@ describe('a fixed window', () => {
 
       // Each row lands in its own bar; no bar is left that no row can fill.
       expect(values.map((value) => value.Time)).toEqual([
-        '06-01 13:00',
-        '06-01 14:00',
-        '06-01 15:00',
+        '06-01 13:30',
+        '06-01 14:30',
+        '06-01 15:30',
       ])
       expect(values.map((value) => value.rawQuota / 500000)).toEqual([1, 0, 1])
     } finally {
@@ -961,6 +1389,52 @@ describe('calendar boundaries in dashboard series', () => {
     }
   })
 
+  test('closes the clipped final week after its last calendar day, including across DST', () => {
+    process.env.TZ = 'America/New_York'
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const measure = () =>
+      processChartData(
+        [row('2025-03-10T12:00Z', 2)],
+        'week',
+        undefined,
+        undefined,
+        undefined,
+        {
+          start: Date.parse('2025-03-01T05:00Z') / 1000,
+          end: Date.parse('2025-03-10T14:00Z') / 1000,
+        }
+      ).spec_line
+    vi.setSystemTime(new Date('2025-03-10T14:00Z'))
+    const open = measure()
+    const last = open.data[0].values.at(-1)
+    expect(last).toMatchObject({ Time: '03-08 - 03-10', rawQuota: 2 })
+    expect(open.bar.style.texture(last)).toBe('bias-rl')
+    vi.setSystemTime(new Date('2025-03-11T12:00Z'))
+    expect(measure().bar.style.texture(last)).toBeUndefined()
+  })
+
+  test('ends each week at its observed date if a later record is ahead of the clock', () => {
+    vi.useFakeTimers({ now: new Date('2025-03-10T12:15:00'), toFake: ['Date'] })
+    const report = processChartData(
+      [row('2025-03-10T12:00', 1), row('2025-03-20T12:00', 2)],
+      'week',
+      undefined,
+      undefined,
+      undefined,
+      {
+        start: new Date('2025-03-08T00:00:00').getTime() / 1000,
+        end: new Date('2025-03-31T12:00:00').getTime() / 1000,
+      }
+    ).spec_line
+    const points: Point[] = report.data[0].values
+    expect(points.map(({ Time, rawQuota }) => [Time, rawQuota])).toEqual([
+      ['03-08 - 03-10', 1],
+      ['03-15 - 03-20', 2],
+    ])
+    expect(report.bar.style.texture(points[0])).toBe('bias-rl')
+    expect(report.bar.style.texture(points[1])).toBeUndefined()
+  })
+
   test('keeps both occurrences of a repeated hour in a 24-hour window', () => {
     process.env.TZ = 'America/New_York'
     const rows = [row('2025-11-02T05:00Z', 3), row('2025-11-02T06:00Z', 5)]
@@ -1016,7 +1490,7 @@ describe('calendar boundaries in dashboard series', () => {
   })
 })
 
-describe('hovering a trend fill', () => {
+describe('hovering independent trends', () => {
   const rows = unorderedUsage('2025-02-01T10:00:00', 3600).map((row, i) => ({
     ...row,
     model_name: i === 0 ? 'small' : 'large',
@@ -1024,7 +1498,7 @@ describe('hovering a trend fill', () => {
   }))
 
   test.each(['Model', 'User'] as const)(
-    'focuses the painted %s area and leaves neighboring fills unfocused',
+    'highlights the %s line just above the pointer and clears it in empty space',
     (field) => {
       const chart =
         field === 'Model'
@@ -1037,18 +1511,31 @@ describe('hovering a trend fill', () => {
         { key: 'large', value: '7' },
       ]
       const showTooltip = vi.fn()
-      const area = { markType: 'area', data: [{ [field]: 'large' }] }
-      const pick = vi
-        .fn()
-        .mockReturnValue({ graphic: { type: 'area', context: area } })
+      const series = {
+        type: 'line',
+        getRegion: () => ({ getLayoutStartPoint: () => ({ x: 0, y: 0 }) }),
+        getMarkInName: () => ({
+          getGraphics: () =>
+            ['large', 'small'].map((value, index) => ({
+              context: {
+                data: [
+                  { [field]: value, x: 0, y: index ? 35 : 10 },
+                  { [field]: value, x: 80, y: index ? 35 : 10 },
+                ],
+              },
+            })),
+        }),
+        dataToPositionX: (p: { x: number }) => p.x,
+        dataToPositionY: (p: { y: number }) => p.y,
+      }
       const params = {
-        event: { viewX: 40, viewY: 20 },
-        chart: { getCompiler: () => ({ getStage: () => ({ pick }) }) },
+        event: { viewX: 40, viewY: 3 },
+        chart: { getAllSeries: () => [series] },
         tooltipSpec: tooltip,
         tooltip: { tooltipHandler: { showTooltip } },
         changePositionOnly: true,
       }
-      const inside = { ...params, mark: { name: 'area' }, datum: area.data }
+      const inside = { ...params, event: { viewX: 40, viewY: 20 } }
       const actual = { content, data: [] }
       tooltip.updateElement(undefined, actual, inside)
       expect(
@@ -1058,14 +1545,10 @@ describe('hovering a trend fill', () => {
         keyStyle: { fontWeight: 700 },
       })
 
-      // A stroke on the adjacent pixel can be a segmented/dashed line.
-      pick.mockReturnValueOnce({
-        graphic: {
-          type: 'line',
-          context: { markType: 'line', data: [{ [field]: 'small' }] },
-        },
+      tooltip.updateElement(undefined, actual, {
+        ...params,
+        event: { viewX: 40, viewY: 34 },
       })
-      tooltip.updateElement(undefined, actual, inside)
       expect(
         showTooltip.mock.lastCall?.[2].activeTooltipSpec.content[1]
       ).toMatchObject({

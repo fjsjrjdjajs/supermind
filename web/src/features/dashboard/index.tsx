@@ -35,10 +35,10 @@ import { getPeriodRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import type { ModelChartReport } from './components/models/log-stat-cards'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
-import { DEFAULT_TIME_GRANULARITY } from './constants'
 import {
   buildDefaultDashboardFilters,
   getDefaultDays,
@@ -55,7 +55,6 @@ import {
 import type {
   DashboardChartPreferences,
   DashboardFilters,
-  QuotaDataItem,
   UserChartsFilters,
 } from './types'
 
@@ -207,9 +206,10 @@ export function Dashboard() {
   const activeSection = (params.section ??
     DASHBOARD_DEFAULT_SECTION) as DashboardSectionId
 
-  const [modelData, setModelData] = useState<QuotaDataItem[]>([])
-  const [dataLoading, setDataLoading] = useState(true)
-  const [dataError, setDataError] = useState(false)
+  const [modelReport, setModelReport] = useState<ModelChartReport>({
+    data: [],
+    loading: true,
+  })
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
   const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
@@ -234,15 +234,6 @@ export function Dashboard() {
   const handleResetFilters = useCallback(() => {
     setModelFilters(buildDefaultDashboardFilters(chartPreferences))
   }, [chartPreferences])
-
-  const handleDataUpdate = useCallback(
-    (data: QuotaDataItem[], loading: boolean, error = false) => {
-      setModelData(data)
-      setDataLoading(loading)
-      setDataError(error)
-    },
-    []
-  )
 
   const handleChartPreferencesChange = useCallback(
     (preferences: DashboardChartPreferences) => {
@@ -395,7 +386,7 @@ export function Dashboard() {
                 <Suspense fallback={<LogStatCardsFallback />}>
                   <LazyLogStatCards
                     filters={modelFilters}
-                    onDataUpdate={handleDataUpdate}
+                    onDataUpdate={setModelReport}
                   />
                 </Suspense>
               </FadeIn>
@@ -410,15 +401,9 @@ export function Dashboard() {
                 <FadeIn delay={0.1} className='min-w-0'>
                   <Suspense fallback={<ModelChartsFallback />}>
                     <LazyConsumptionDistributionChart
-                      error={dataError}
-                      data={modelData}
-                      loading={dataLoading}
+                      {...modelReport}
                       defaultChartType={
                         chartPreferences.consumptionDistributionChart
-                      }
-                      timeGranularity={
-                        modelFilters.time_granularity ||
-                        DEFAULT_TIME_GRANULARITY
                       }
                     />
                   </Suspense>
@@ -426,14 +411,8 @@ export function Dashboard() {
                 <FadeIn delay={0.15} className='min-w-0'>
                   <Suspense fallback={<ModelChartsFallback />}>
                     <LazyModelCharts
-                      error={dataError}
-                      data={modelData}
-                      loading={dataLoading}
+                      {...modelReport}
                       defaultChartTab={chartPreferences.modelAnalyticsChart}
-                      timeGranularity={
-                        modelFilters.time_granularity ||
-                        DEFAULT_TIME_GRANULARITY
-                      }
                     />
                   </Suspense>
                 </FadeIn>

@@ -26,7 +26,9 @@ import {
   buildQueryParams,
   calculateDashboardStats,
   getDefaultDays,
+  getSavedGranularity,
 } from '@/features/dashboard/lib'
+import type { ChartWindow } from '@/features/dashboard/lib/charts'
 import type {
   QuotaDataItem,
   DashboardFilters,
@@ -34,17 +36,21 @@ import type {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { computeTimeRange } from '@/lib/time'
+import { computeTimeRange, type TimeGranularity } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+export interface ModelChartReport {
+  data: QuotaDataItem[]
+  loading: boolean
+  error?: boolean
+  window?: ChartWindow
+  timeGranularity?: TimeGranularity
+}
+
 interface LogStatCardsProps {
   filters?: DashboardFilters
-  onDataUpdate?: (
-    data: QuotaDataItem[],
-    loading: boolean,
-    error?: boolean
-  ) => void
+  onDataUpdate?: (report: ModelChartReport) => void
 }
 
 const MAX_INLINE_STAT_CHARS = 7
@@ -86,7 +92,7 @@ export function LogStatCards(props: LogStatCardsProps) {
     if (!loadedRef.current) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setLoading(true)
-      onDataUpdate?.([], true)
+      onDataUpdate?.({ data: [], loading: true })
     }
 
     const timeRange = computeTimeRange(
@@ -95,6 +101,11 @@ export function LogStatCards(props: LogStatCardsProps) {
       filters?.end_timestamp
     )
     const timeDiff = (timeRange.end_timestamp - timeRange.start_timestamp) / 60
+    const timeGranularity = getSavedGranularity(filters?.time_granularity)
+    const visibleEnd = Math.min(
+      timeRange.end_timestamp,
+      Math.floor(Date.now() / 1000)
+    )
 
     void getUserQuotaDates(buildQueryParams(timeRange, filters), isAdmin)
       .then((res) => {
@@ -104,13 +115,21 @@ export function LogStatCards(props: LogStatCardsProps) {
         // The per-minute figures change with the range and the totals at once.
         setTimeRangeMinutes(timeDiff)
         setStats(calculateDashboardStats(data))
-        onDataUpdate?.(data, false)
+        onDataUpdate?.({
+          data,
+          loading: false,
+          timeGranularity,
+          window: {
+            start: timeRange.start_timestamp,
+            end: visibleEnd,
+          },
+        })
       })
       .catch(() => {
         if (abortController.signal.aborted) return
         setStats(null)
         setError(true)
-        onDataUpdate?.([], false, true)
+        onDataUpdate?.({ data: [], loading: false, error: true })
       })
       .finally(() => {
         if (!abortController.signal.aborted) {

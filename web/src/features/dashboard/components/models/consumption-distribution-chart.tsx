@@ -18,18 +18,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import {
   ChartLineIcon,
   ChartBarIcon,
+  InfoIcon,
   CardholderIcon,
 } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import {
   CONSUMPTION_DISTRIBUTION_CHART_OPTIONS,
   DEFAULT_TIME_GRANULARITY,
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
+import type { ChartWindow } from '@/features/dashboard/lib/charts'
 import type {
   ConsumptionDistributionChartType,
   QuotaDataItem,
@@ -46,6 +55,7 @@ interface ConsumptionDistributionChartProps {
   loading?: boolean
   error?: boolean
   timeGranularity?: TimeGranularity
+  window?: ChartWindow
   defaultChartType?: ConsumptionDistributionChartType
 }
 
@@ -79,9 +89,18 @@ export function ConsumptionDistributionChart(
         timeGranularity,
         t,
         chartRadius,
-        colors
+        colors,
+        props.window
       ),
-    [props.data, props.loading, timeGranularity, t, chartRadius, colors]
+    [
+      props.data,
+      props.loading,
+      props.window,
+      timeGranularity,
+      t,
+      chartRadius,
+      colors,
+    ]
   )
   const spec = chartType === 'bar' ? chartData.spec_line : chartData.spec_area
 
@@ -93,7 +112,40 @@ export function ConsumptionDistributionChart(
             <CardholderIcon />
           </IconBadge>
           <div>
-            <h3 className='text-ui font-semibold'>{t('Spend by model')}</h3>
+            <div className='flex items-center gap-1'>
+              <h3 className='text-ui font-semibold'>{t('Spend by model')}</h3>
+              {chartType === 'area' &&
+                !props.loading &&
+                !props.error &&
+                props.data.length > 0 && (
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='icon-xs'
+                            className='text-muted-foreground size-4'
+                            aria-label={t('How to read this chart')}
+                          />
+                        }
+                      >
+                        <InfoIcon className='size-3.5' />
+                      </TooltipTrigger>
+                      <TooltipContent className='max-w-60'>
+                        {spec.type === 'bar'
+                          ? t(
+                              'Only one interval is available. The column shows how much each model spent.'
+                            )
+                          : t(
+                              'The thickness of each band shows spend for one model. The total height shows spend for all visible models.'
+                            )}
+                      </TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                )}
+            </div>
             {!props.loading && !props.error && (
               <span className='text-muted-foreground font-mono text-xs tabular-nums'>
                 {t('Total:')} {chartData.totalQuotaDisplay}
@@ -139,7 +191,6 @@ export function ConsumptionDistributionChart(
       >
         {themeReady && spec && (
           <SeriesChart
-            key={chartType}
             spec={spec}
             field='Model'
             theme={themeName}

@@ -33,6 +33,7 @@ import {
   MODEL_ANALYTICS_CHART_OPTIONS,
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
+import type { ChartWindow } from '@/features/dashboard/lib/charts'
 import type {
   ModelAnalyticsChartTab,
   ProcessedChartData,
@@ -59,6 +60,7 @@ interface ModelChartsProps {
   loading?: boolean
   error?: boolean
   timeGranularity?: TimeGranularity
+  window?: ChartWindow
   defaultChartTab?: ModelAnalyticsChartTab
 }
 
@@ -124,10 +126,19 @@ export function ModelCharts(props: ModelChartsProps) {
         t,
         chartRadius,
         colors,
-        undefined,
+        props.window,
         locale
       ),
-    [props.data, props.loading, timeGranularity, t, chartRadius, colors, locale]
+    [
+      props.data,
+      props.loading,
+      props.window,
+      timeGranularity,
+      t,
+      chartRadius,
+      colors,
+      locale,
+    ]
   )
 
   const showShare = activeTab === 'proportion'

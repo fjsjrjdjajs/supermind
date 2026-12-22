@@ -33,7 +33,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
@@ -46,11 +46,30 @@ import { getSavedChartPreferences } from '../lib'
 import type { FlowQuotaDataItem } from '../types'
 
 vi.mock('@/lib/vchart', () => ({
-  VChart: () => <canvas />,
+  VChart: ({
+    spec,
+  }: {
+    spec: { data?: { values?: { Time?: string }[] }[] }
+  }) => (
+    <canvas
+      data-periods={spec.data?.[0]?.values?.map((row) => row.Time).join('|')}
+    />
+  ),
   ThemeManager: { registerTheme: vi.fn(), setCurrentTheme: vi.fn() },
 }))
 
 let queryClient: QueryClient | undefined
+
+beforeAll(() => {
+  if ('getAnimations' in HTMLElement.prototype) return
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+  return () => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  }
+})
 
 async function renderAnalytics(
   path: string,
@@ -137,6 +156,76 @@ test('an administrator also gets the users view', async () => {
   ).toEqual(['Models', 'Flow', 'Users'])
 })
 
+test.for(['models', 'users'])(
+  '%s keeps the previous calendar until the weekly query returns',
+  async (section, ctx) => {
+    vi.useFakeTimers({ now: new Date(2026, 0, 10, 23, 30), toFake: ['Date'] })
+    ctx.onTestFinished(() => {
+      localStorage.clear()
+      vi.useRealTimers()
+    })
+    const user = userEvent.setup()
+    const rows = [
+      {
+        username: 'alice',
+        model_name: 'demo',
+        quota: 100,
+        count: 1,
+        created_at: new Date(2026, 0, 10, 16).getTime() / 1000,
+      },
+    ]
+    await renderAnalytics(
+      `/dashboard/${section}`,
+      section === 'models' ? ROLE.USER : ROLE.ADMIN,
+      rows
+    )
+    const names =
+      section === 'models'
+        ? ['Spend by model', 'Model Call Analytics']
+        : ['User Consumption Trend']
+    const periods = () =>
+      names.map(
+        (name) =>
+          screen
+            .getByRole('group', { name })
+            .querySelector('canvas')
+            ?.dataset.periods?.split('|') ?? []
+      )
+    await waitFor(() =>
+      expect(periods().map((p) => p.length)).toEqual(names.map(() => 24))
+    )
+    const before = periods()
+    let finishRequest!: () => void
+    vi.mocked(api.get).mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finishRequest = resolve
+      })
+      return { data: { success: true, data: rows } }
+    })
+    if (section === 'models') {
+      await user.click(screen.getByRole('button', { name: 'Filter' }))
+      await user.click(screen.getByRole('button', { name: '30 days' }))
+      await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
+      await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+      expect(vi.mocked(api.get).mock.lastCall?.[1]?.params).toMatchObject({
+        end_timestamp: Date.now() / 1000 + 3600,
+      })
+    } else {
+      await user.click(screen.getByRole('tab', { name: 'Week' }))
+    }
+    expect(periods()).toEqual(before)
+    finishRequest()
+    const weeks = [
+      '12-12 - 12-18',
+      '12-19 - 12-25',
+      '12-26 - 01-01',
+      '01-02 - 01-08',
+      '01-09 - 01-10',
+    ]
+    await waitFor(() => expect(periods()).toEqual(names.map(() => weeks)))
+  }
+)
+
 test('losing the admin role while viewing user analytics returns to the visible Models tab', async () => {
   const router = await renderAnalytics('/dashboard/users', ROLE.ADMIN)
   expect(
@@ -155,15 +244,6 @@ test('losing the admin role while viewing user analytics returns to the visible 
 })
 
 test('saving chart preferences changes only explicitly selected analytics filters', async (ctx) => {
-  if (!HTMLElement.prototype.getAnimations) {
-    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
-      configurable: true,
-      value: () => [],
-    })
-    ctx.onTestFinished(() => {
-      Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
-    })
-  }
   const now = new Date(2026, 11, 8, 12, 30)
   vi.useFakeTimers({ now, toFake: ['Date'] })
   ctx.onTestFinished(() => {
