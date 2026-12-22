@@ -395,11 +395,13 @@ test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
     await vi.waitFor(() =>
       expect(log.getByRole('button', { name: 'Save' })).toBeEnabled()
     )
-    if (action === 'Other') {
-      // Removing the other message leaves this edit in place.
+    if (action === 'Other' || action === 'Regenerate') {
       vi.spyOn(api, 'put').mockResolvedValue({
         data: { success: true, data: { id: 8, revision: 2, title: 'Earlier' } },
       })
+    }
+    if (action === 'Other') {
+      // Removing the other message leaves this edit in place.
       await user.click(log.getByRole('button', { name: 'Delete' }))
       expect(log.queryByText('Earlier answer')).not.toBeInTheDocument()
       expect(editor).toHaveTextContent('Unpublished')
@@ -422,6 +424,7 @@ test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
     await request()
     await user.click(await screen.findByRole('button', { name: 'Stay' }))
     expect(SSE).not.toHaveBeenCalled()
+    if (action === 'Regenerate') expect(api.put).not.toHaveBeenCalled()
     expect(editor).toHaveTextContent('Unpublished')
     await vi.waitFor(() =>
       expect(within(editor).getByRole('textbox')).toHaveFocus()
@@ -434,6 +437,11 @@ test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
     await vi.waitFor(() => expect(editor).not.toBeInTheDocument())
     if (action === 'Regenerate') {
       await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+      expect(api.put).toHaveBeenCalledExactlyOnceWith(
+        '/api/playground/conversations/8',
+        expect.objectContaining({ revision: 1, title: 'Earlier question' }),
+        expect.anything()
+      )
       expect(log.getByText('Earlier question')).toBeInTheDocument()
       expect(log.queryByText('Unpublished')).not.toBeInTheDocument()
       return
