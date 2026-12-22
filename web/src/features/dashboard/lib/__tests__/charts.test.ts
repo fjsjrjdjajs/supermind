@@ -203,7 +203,6 @@ describe('dashboard chart colours', () => {
       type: 'ordinal',
       domain: ['large', 'medium', 'small'],
       range: [series[0], 'rgba(5, 5, 5, 0.62)', 'rgba(5, 5, 5, 0.44)'],
-      specified: { Other: 'rgba(5, 5, 5, 0.14)' },
     })
     expect(result.spec_pie.color).toEqual(result.spec_area.color)
     expect(result.spec_line.color).toEqual(result.spec_area.color)
@@ -223,18 +222,52 @@ describe('dashboard chart colours', () => {
     )
     expect(spec_pie.label.visible).toBe(false)
     expect(spec_pie.legends.visible).toBe(false)
-    expect(modelCalls.all).toHaveLength(45)
+    expect(modelCalls.shares).toHaveLength(45)
     expect(modelCalls.total).toBe(1038)
-    expect(modelCalls.slices.map((item) => item.Count)).toEqual([
-      48, 44, 43, 42, 41, 820,
-    ])
-    expect(modelCalls.slices[0].Model).toBe('Other')
-    expect(new Set(modelCalls.slices.map((item) => item.Model)).size).toBe(6)
-    expect(spec_pie.data[0].values).toEqual(modelCalls.slices)
-    const small = processChartData(calls.slice(0, 6), 'hour').modelCalls
-    expect(small.slices.map((item) => item.Model)).toEqual(
-      small.all.map((item) => item.Model)
+    expect(modelCalls.shares[0]).toMatchObject({ Model: 'Other', Count: 48 })
+    expect(new Set(modelCalls.shares.map((item) => item.Model)).size).toBe(45)
+    expect(spec_pie.data[0].values).toEqual(modelCalls.shares)
+    expect(modelCalls.shares.reduce((sum, item) => sum + item.Count, 0)).toBe(
+      1038
     )
+    const small = processChartData(calls.slice(0, 6), 'hour').modelCalls
+    expect(small.shares.map((item) => item.Model)).toEqual(
+      calls.slice(0, 6).map((item) => item.model_name)
+    )
+  })
+
+  test('shows each of 42 models in share, ranking, calls and spend with no synthetic leader', () => {
+    const calls = Array.from({ length: 42 }, (_, i) => ({
+      ...usage(`model-${i}`, 'alice', i + 1),
+      count: [8, 6, 4, 3, 3, 3, 3, 3][i] ?? 2,
+    }))
+    const charts = processChartData(calls, 'day')
+    expect(charts.modelCalls.total).toBe(101)
+    for (const spec of [
+      charts.spec_pie,
+      charts.spec_model_line,
+      charts.spec_area,
+      charts.spec_line,
+    ]) {
+      const points: Array<{
+        Model: string
+        Time?: string
+        Count?: number
+        rawQuota?: number
+      }> = spec.data[0].values
+      const models = points.filter(
+        (p) => p.Time === undefined || p.Time === '06-01'
+      )
+      expect(models.map((p) => p.Model).sort()).toEqual(
+        calls.map((p) => p.model_name).sort()
+      )
+      if (models[0].Count !== undefined) {
+        expect(Math.max(...models.map((p) => p.Count ?? 0))).toBe(8)
+        expect(models.reduce((sum, p) => sum + (p.Count ?? 0), 0)).toBe(101)
+      } else {
+        expect(models.reduce((sum, p) => sum + (p.rawQuota ?? 0), 0)).toBe(903)
+      }
+    }
   })
 
   test('follows the hovered stack segment down to the smallest amount and counts it once', () => {
@@ -274,7 +307,12 @@ describe('dashboard chart colours', () => {
       expect(
         tip.slice(1).reduce((sum, item) => sum + Number(item.value.slice(1)), 0)
       ).toBeCloseTo(0.21)
-      expect(tip.at(-1)?.key).toBe('Other')
+      expect(
+        tip
+          .slice(1)
+          .map((item) => item.key)
+          .sort()
+      ).toEqual(rows.map((item) => item.model_name).sort())
     }
     const tip = spec_line.tooltip.dimension.updateContent([
       {
@@ -302,25 +340,23 @@ describe('dashboard chart colours', () => {
 
   test('a single legend selection limits the spend total and breakdown on the bar, in gaps, and on an area', () => {
     const { spec_line, spec_area } = processChartData(data, 'day')
-    const selectedNames = ['small']
-    const params = {
-      chart: {
-        getOption: () => ({
-          globalInstance: { getLegendSelectedDataByIndex: () => selectedNames },
-        }),
-      },
-    }
     const selected = {
       key: 'small',
       value: 1000,
-      datum: { Model: 'small', Time: '06-01', TimeSum: 15000, rawQuota: 1000 },
+      datum: {
+        Model: 'small',
+        Time: '06-01',
+        TimeSum: 15000,
+        rawQuota: 1000,
+        seriesOnly: true,
+      },
     }
     for (const tooltip of [
       spec_line.tooltip.mark,
       spec_line.tooltip.dimension,
       spec_area.tooltip.dimension,
     ]) {
-      expect(tooltip.updateContent([selected], [], params)).toMatchObject([
+      expect(tooltip.updateContent([selected])).toMatchObject([
         { key: 'Total:', value: '$0.0020' },
         { key: 'small', value: '$0.0020' },
       ])
@@ -330,16 +366,17 @@ describe('dashboard chart colours', () => {
       value: 0,
       datum: { ...selected.datum, rawQuota: 0 },
     }
-    expect(
-      spec_area.tooltip.dimension.updateContent([zero], [], params)[0].value
-    ).toBe('$0.0000')
-    selectedNames.push('large', 'medium')
-    const all = spec_line.tooltip.mark.updateContent([selected], [], params)
+    expect(spec_area.tooltip.dimension.updateContent([zero])[0].value).toBe(
+      '$0.0000'
+    )
+    const all = spec_line.tooltip.mark.updateContent([
+      { ...selected, datum: { ...selected.datum, seriesOnly: false } },
+    ])
     expect(all).toHaveLength(4)
     expect(all[0].value).toBe('$0.0300')
   })
 
-  test('uses the same six slots for tied call counts with a translated aggregate and no phantom calls', () => {
+  test('resolves ties consistently without reserving a translated name or adding phantom calls', () => {
     const calls = [
       'zulu',
       'alpha',
@@ -354,18 +391,17 @@ describe('dashboard chart colours', () => {
         .modelCalls
     const breakdown = summaries(calls)
     expect(summaries([...calls].reverse())).toEqual(breakdown)
-    expect(breakdown.all).toHaveLength(7)
-    expect(breakdown.slices).toHaveLength(6)
-    expect(breakdown.slices.at(-1)).toMatchObject({
-      Model: 'Другое (2)',
-      Count: 2,
+    expect(breakdown.shares).toHaveLength(7)
+    expect(
+      breakdown.shares.find((entry) => entry.Model === 'Другое')
+    ).toMatchObject({
+      Model: 'Другое',
+      Count: 1,
     })
     const six = summaries([...calls.slice(1), { ...calls[0], count: 0 }])
-    expect(six.slices).toHaveLength(6)
-    expect(six.slices.map((row) => row.Model)).toEqual(
-      six.all.map((row) => row.Model)
-    )
-    expect(summaries([])).toEqual({ total: 0, all: [], slices: [] })
+    expect(six.shares).toHaveLength(6)
+    expect(six.shares.some((row) => row.Model === 'zulu')).toBe(false)
+    expect(summaries([])).toEqual({ total: 0, shares: [], ranking: [] })
   })
 
   test('keeps every area series and the original period breakdown outside the bar', () => {
@@ -390,9 +426,9 @@ describe('dashboard chart colours', () => {
       const before = structuredClone(rows)
       const tip: Array<{ key: string; value: string }> =
         spec.tooltip.dimension.updateContent(rows)
-      expect(tip).toHaveLength(17)
+      expect(tip).toHaveLength(22)
       expect(tip.at(0)?.value).toBe('$0.2310')
-      expect(tip.at(-1)).toMatchObject({ key: 'Other', value: '$0.0210' })
+      expect(tip.at(-1)).toMatchObject({ key: 'series-0', value: '$0.0010' })
       expect(tip).toContainEqual(
         expect.objectContaining({ key: 'series-6', value: '$0.0070' })
       )
@@ -563,8 +599,8 @@ describe('dashboard chart colours', () => {
       undefined,
       colors
     )
-    const palette = new Set(modelCalls.slices.map((item) => item.color))
-    expect(palette.size).toBe(6)
+    const palette = new Set(modelCalls.shares.map((item) => item.color))
+    expect(palette.size).toBeGreaterThanOrEqual(5)
     expect(palette.has(series[0])).toBe(true)
   })
 
@@ -678,12 +714,13 @@ describe('dashboard chart colours', () => {
   test('ticks the request count axes in whole numbers', () => {
     const result = processChartData(data, 'day', undefined, undefined, colors)
 
-    for (const spec of [result.spec_model_line, result.spec_rank_bar]) {
-      const left = (
-        spec.axes as Array<{ orient: string; tick?: { noDecimals?: boolean } }>
-      ).find((axis) => axis.orient === 'left')
-      expect(left?.tick?.noDecimals).toBe(true)
-    }
+    const axis = (
+      result.spec_model_line.axes as Array<{
+        orient: string
+        tick?: { noDecimals?: boolean }
+      }>
+    ).find((axis) => axis.orient === 'left')
+    expect(axis?.tick?.noDecimals).toBe(true)
   })
 
   test('leaves the chart name to the panel, not the canvas', () => {
@@ -693,7 +730,6 @@ describe('dashboard chart colours', () => {
     for (const spec of [
       result.spec_pie,
       result.spec_model_line,
-      result.spec_rank_bar,
       users.spec_user_rank,
       users.spec_user_trend,
     ]) {
@@ -978,4 +1014,73 @@ describe('calendar boundaries in dashboard series', () => {
       'bias-rl'
     )
   })
+})
+
+describe('hovering a trend fill', () => {
+  const rows = unorderedUsage('2025-02-01T10:00:00', 3600).map((row, i) => ({
+    ...row,
+    model_name: i === 0 ? 'small' : 'large',
+    username: i === 0 ? 'small' : 'large',
+  }))
+
+  test.each(['Model', 'User'] as const)(
+    'focuses the painted %s area and leaves neighboring fills unfocused',
+    (field) => {
+      const chart =
+        field === 'Model'
+          ? processChartData(rows, 'hour').spec_model_line
+          : processUserChartData(rows, 'hour').spec_user_trend
+      const tooltip = chart.tooltip
+      const content = [
+        { key: 'Total:', value: '12' },
+        { key: 'small', value: '5' },
+        { key: 'large', value: '7' },
+      ]
+      const showTooltip = vi.fn()
+      const area = { markType: 'area', data: [{ [field]: 'large' }] }
+      const pick = vi
+        .fn()
+        .mockReturnValue({ graphic: { type: 'area', context: area } })
+      const params = {
+        event: { viewX: 40, viewY: 20 },
+        chart: { getCompiler: () => ({ getStage: () => ({ pick }) }) },
+        tooltipSpec: tooltip,
+        tooltip: { tooltipHandler: { showTooltip } },
+        changePositionOnly: true,
+      }
+      const inside = { ...params, mark: { name: 'area' }, datum: area.data }
+      const actual = { content, data: [] }
+      tooltip.updateElement(undefined, actual, inside)
+      expect(
+        showTooltip.mock.lastCall?.[2].activeTooltipSpec.content[1]
+      ).toMatchObject({
+        key: 'large',
+        keyStyle: { fontWeight: 700 },
+      })
+
+      // A stroke on the adjacent pixel can be a segmented/dashed line.
+      pick.mockReturnValueOnce({
+        graphic: {
+          type: 'line',
+          context: { markType: 'line', data: [{ [field]: 'small' }] },
+        },
+      })
+      tooltip.updateElement(undefined, actual, inside)
+      expect(
+        showTooltip.mock.lastCall?.[2].activeTooltipSpec.content[1]
+      ).toMatchObject({
+        key: 'small',
+        keyStyle: { fontWeight: 700 },
+      })
+
+      tooltip.updateElement(undefined, actual, params)
+      expect(
+        showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+      ).toMatchObject([
+        content[0],
+        { ...content[1], keyStyle: { fontWeight: 'inherit' } },
+        { ...content[2], keyStyle: { fontWeight: 'inherit' } },
+      ])
+    }
+  )
 })

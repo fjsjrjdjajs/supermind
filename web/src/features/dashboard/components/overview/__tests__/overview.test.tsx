@@ -113,6 +113,7 @@ async function renderOverview(options: {
   status?: Record<string, unknown> | Promise<unknown>
   self?: Promise<unknown> | Error
   emptyUsage?: boolean
+  usage?: typeof CURRENT_USAGE
   recentLogs?: Promise<unknown>
   laterUsage?: Promise<unknown>
   path?: string
@@ -129,6 +130,7 @@ async function renderOverview(options: {
       }
       if (url === '/api/data/self') {
         if (options.emptyUsage) return []
+        if (options.usage) return options.usage
         const params = (config as { params: { start_timestamp: number } })
           .params
         return usageFor(params.start_timestamp, options.laterUsage ?? [])
@@ -374,6 +376,24 @@ test('with usage statistics off the spend chart offers no analytics', async () =
   expect(
     within(chart).queryByRole('link', { name: 'Analytics' })
   ).not.toBeInTheDocument()
+})
+
+test('spend by model lists each positive amount instead of a combined remainder on the overview', async () => {
+  const usage = Array.from({ length: 12 }, (_, index) => ({
+    ...CURRENT_USAGE[0],
+    model_name: `test-model-${index}`,
+    quota: (index + 1) * 5000,
+  }))
+  await renderOverview({ role: ROLE.USER, usage })
+  const panel = within(
+    await screen.findByRole('region', { name: 'Spend by model' })
+  )
+  await panel.findByText('test-model-11')
+  const rows = panel.getAllByRole('listitem')
+  expect(rows).toHaveLength(12)
+  expect(rows[0]).toHaveTextContent('test-model-11')
+  expect(rows.at(-1)).toHaveTextContent('test-model-0')
+  expect(panel.queryByText('Other')).toBeNull()
 })
 
 test('with the analytics hidden from the sidebar the spend chart offers no analytics', async () => {

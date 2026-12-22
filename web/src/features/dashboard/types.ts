@@ -242,19 +242,19 @@ type VChartSpec = Record<string, any>
 export interface ModelCallCount {
   Model: string
   Count: number
+  color?: string
 }
 
 export interface ProcessedChartData {
   modelCalls: {
     total: number
-    all: ModelCallCount[]
-    slices: Array<ModelCallCount & { color?: string }>
+    shares: ModelCallCount[]
+    ranking: ModelCallCount[]
   }
   spec_pie: VChartSpec
   spec_line: VChartSpec
   spec_area: VChartSpec
   spec_model_line: VChartSpec
-  spec_rank_bar: VChartSpec
   totalQuotaDisplay: string
 }
 

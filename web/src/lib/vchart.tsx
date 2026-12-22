@@ -28,7 +28,6 @@ import {
   registerCartesianLinearAxis,
   registerDiscreteLegend,
   registerDomTooltipHandler,
-  registerElementHighlightByLegend,
   registerLabel,
   registerLineChart,
   registerPieChart,
@@ -60,7 +59,6 @@ for (const register of [
   registerTooltip,
   registerDomTooltipHandler,
   registerLabel,
-  registerElementHighlightByLegend,
   // Shows the full text of an axis label cut short by its width.
   registerPoptip,
   registerAllMarks,

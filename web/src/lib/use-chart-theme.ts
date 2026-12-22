@@ -251,12 +251,12 @@ export function useChartTheme() {
     }
   }, [resolvedTheme])
 
-  const themeReady = ready?.theme === resolvedTheme
+  const theme = ready?.theme ?? resolvedTheme
   return {
-    resolvedTheme,
+    resolvedTheme: theme,
     /** The registered VChart theme a spec names to draw with these colours. */
-    themeName: `supermind-${resolvedTheme}`,
-    themeReady,
-    colors: themeReady && ready ? ready.colors : EMPTY_CHART_COLORS,
+    themeName: `supermind-${theme}`,
+    themeReady: ready !== null,
+    colors: ready?.colors ?? EMPTY_CHART_COLORS,
   }
 }

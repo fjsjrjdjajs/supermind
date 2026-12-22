@@ -28,8 +28,10 @@ import {
 import { VChart } from '@/lib/vchart'
 
 import { formatShare, formatTokens } from '../lib/format'
+import { rankingPeriodChart } from '../lib/ranking-period-chart'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { UNKNOWN_VENDOR, VendorLink } from './entity-links'
+import { RankingChartHeader } from './ranking-chart-header'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Token share by model author across the last 24 hours',
@@ -108,6 +110,16 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       paddingInner: 0.12,
       legends: { visible: false },
       color: { specified: colourMap },
+      ...rankingPeriodChart({
+        history: props.history,
+        period: props.period,
+        now: Date.now(),
+        colors,
+        t,
+        seriesName: vendorName,
+        formatRow: (tokens, datum) =>
+          `${formatShare(Number(datum?.share))} · ${formatTokens(tokens)}`,
+      }),
       axes: [
         {
           orient: 'bottom',
@@ -133,103 +145,63 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           },
         },
       ],
-      tooltip: {
-        mark: {
-          content: [
-            {
-              key: vendorName,
-              value: (datum: Record<string, unknown>) =>
-                `${(Number(datum?.share) * 100).toFixed(1)}% · ${formatTokens(Number(datum?.tokens) || 0)}`,
-            },
-          ],
-        },
-        dimension: {
-          title: {
-            value: (datum: Record<string, unknown>) =>
-              String(datum?.label ?? ''),
-          },
-          content: [
-            {
-              key: vendorName,
-              value: (datum: Record<string, unknown>) =>
-                Number(datum?.share) || 0,
-            },
-          ],
-          updateContent: (
-            array: Array<{ key: string; value: string | number }>
-          ) => {
-            return array
-              .filter((item) => Number(item.value) > 0.001)
-              .sort((a, b) => Number(b.value) - Number(a.value))
-              .map((item) => ({
-                key: item.key,
-                value: `${(Number(item.value) * 100).toFixed(1)}%`,
-              }))
-          },
-        },
-      },
       animationAppear: { duration: 500 },
     }
-  }, [colourMap, orderedPoints, t])
+  }, [colourMap, orderedPoints, props.history, props.period, colors, t])
 
   const visible = props.rows.slice(0, MAX_VENDORS_IN_LIST)
 
+  const totalTokens = props.history.vendors.reduce(
+    (sum, vendor) => sum + vendor.total,
+    0
+  )
   return (
-    <section className='bg-card min-w-0 overflow-hidden rounded-lg border xl:grid xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]'>
-      <div className='min-w-0'>
-        {/* Chart block ----------------------------------------------------- */}
-        <header className='px-5 py-4'>
-          <h2 className='text-foreground text-title inline-flex items-center gap-2 font-medium'>
-            <ChartPieIcon
-              aria-hidden='true'
-              className='text-muted-foreground size-4'
-            />
-            {t('Market Share')}
-          </h2>
-          <p className='text-muted-foreground text-ui mt-1'>
-            {t(PERIOD_DESCRIPTIONS[props.period])}
-          </p>
-        </header>
+    <section className='bg-card min-w-0 overflow-hidden rounded-lg border'>
+      <RankingChartHeader
+        icon={<ChartPieIcon />}
+        title={t('Market Share')}
+        description={t(PERIOD_DESCRIPTIONS[props.period])}
+        totalTokens={totalTokens}
+      />
+      <div className='xl:grid xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]'>
+        <div className='min-w-0'>
+          <ChartViewport
+            label={t('Market Share')}
+            loading={!themeReady && Boolean(spec)}
+            empty={!spec}
+            emptyMessage={t('No history data available')}
+            className='h-56 sm:h-72 xl:h-full'
+          >
+            {themeReady && spec && (
+              <VChart
+                key={`vendor-share-${resolvedTheme}-${props.period}`}
+                spec={{
+                  ...spec,
+                  theme: themeName,
+                  background: 'transparent',
+                }}
+              />
+            )}
+          </ChartViewport>
+        </div>
 
-        <ChartViewport
-          label={t('Market Share')}
-          loading={!themeReady && Boolean(spec)}
-          empty={!spec}
-          emptyMessage={t('No history data available')}
-          className='h-56 sm:h-72'
-        >
-          {themeReady && spec && (
-            <VChart
-              key={`vendor-share-${resolvedTheme}-${props.period}`}
-              spec={{
-                ...spec,
-                theme: themeName,
-                background: 'transparent',
-              }}
-            />
+        {/* Vendor list block ----------------------------------------------- */}
+        <div className='min-w-0 border-t xl:border-t-0 xl:border-l'>
+          <header className='px-5 pt-4 pb-2'>
+            <h3 className='text-foreground text-ui font-semibold'>
+              {t('By model author')}
+            </h3>
+          </header>
+          {visible.length === 0 ? (
+            <div className='text-muted-foreground px-5 py-8 text-center text-sm'>
+              {t('No vendor data available')}
+            </div>
+          ) : (
+            <div className='px-5 pt-1 pb-4'>
+              <VendorList rows={visible} colourMap={colourMap} />
+            </div>
           )}
-        </ChartViewport>
-      </div>
-
-      {/* Vendor list block ----------------------------------------------- */}
-      <div className='bg-muted/20 min-w-0 border-t xl:border-t-0 xl:border-l'>
-        <header className='px-5 pt-4 pb-2'>
-          <h3 className='text-foreground text-ui font-semibold'>
-            {t('By model author')}
-          </h3>
-          <p className='text-muted-foreground mt-0.5 text-xs'>
-            {t('Vendors ranked by aggregated token volume')}
-          </p>
-        </header>
-        {visible.length === 0 ? (
-          <div className='text-muted-foreground px-5 py-8 text-center text-sm'>
-            {t('No vendor data available')}
-          </div>
-        ) : (
-          <div className='px-5 pt-1 pb-4'>
-            <VendorList rows={visible} colourMap={colourMap} />
-          </div>
-        )}
+        </div>
       </div>
     </section>
   )
@@ -242,14 +214,18 @@ function VendorList(props: {
   return (
     <ul className='divide-border/70 divide-y'>
       {props.rows.map((vendor) => (
-        <li key={vendor.vendor} className='flex items-center gap-3 py-2.5'>
-          <span className='text-muted-foreground w-6 shrink-0 text-right font-mono text-xs tabular-nums'>
+        <li key={vendor.vendor} className='flex items-center gap-2 py-2'>
+          <span className='text-muted-foreground w-4 shrink-0 text-right font-mono text-xs tabular-nums'>
             {vendor.rank}.
           </span>
           <span
             aria-hidden
-            className='bg-subtle-foreground size-2.5 shrink-0 rounded-full'
-            style={{ backgroundColor: props.colourMap[vendor.vendor] }}
+            className='bg-subtle-foreground size-2 shrink-0 rounded-full'
+            style={{
+              backgroundColor:
+                props.colourMap[vendor.vendor] ??
+                props.colourMap[OTHER_VENDORS],
+            }}
           />
           <VendorLink
             vendor={vendor.vendor}
@@ -259,10 +235,10 @@ function VendorList(props: {
           </VendorLink>
           <div className='shrink-0 text-right'>
             <div className='text-foreground font-mono text-sm font-semibold tabular-nums'>
-              {formatTokens(vendor.total_tokens)}
+              {formatShare(vendor.share)}
             </div>
             <div className='text-muted-foreground text-2xs font-mono tabular-nums'>
-              {formatShare(vendor.share)}
+              {formatTokens(vendor.total_tokens)}
             </div>
           </div>
         </li>

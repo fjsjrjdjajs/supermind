@@ -711,6 +711,7 @@ function pathContainsFlowLink(
 
 function buildFlowHighlightSets(
   preparedPaths: PreparedFlowPath[],
+  metric: FlowMetric,
   activeNode: FlowNodeFilter | undefined,
   activeLink: FlowLinkSelection | undefined,
   stages: FlowNodeKind[]
@@ -729,7 +730,9 @@ function buildFlowHighlightSets(
   const highlightedLinks = new Set<string>()
   for (const prepared of preparedPaths) {
     const { path } = prepared
-    if (!matchesPath(path)) continue
+    if (metricValue(prepared.metrics, metric) <= 0 || !matchesPath(path)) {
+      continue
+    }
 
     for (const node of path) {
       highlightedNodes.add(node.id)
@@ -863,31 +866,40 @@ function buildFlowGraph(
     links.values(),
     buildFlowHighlightSets(
       preparedPaths,
+      metric,
       options.activeNode,
       options.activeLink,
       stages
     )
   )
 
-  const flowLinks = [...links.values()].sort(
-    (a, b) =>
-      a.source.localeCompare(b.source) || a.target.localeCompare(b.target)
-  )
+  const flowLinks = [...links.values()]
+    .filter((link) => link.value > 0)
+    .sort(
+      (a, b) =>
+        a.source.localeCompare(b.source) || a.target.localeCompare(b.target)
+    )
   const firstStepSources = new Set(
     preparedPaths
       .map((prepared) => prepared.path[0]?.id)
       .filter((id): id is string => Boolean(id))
   )
-  const total = flowLinks
-    .filter((link) => firstStepSources.has(link.source))
-    .reduce((sum, link) => sum + link.value, 0)
+  let total = 0
+  const connected = new Set<string>()
+  for (const link of flowLinks) {
+    connected.add(link.source)
+    connected.add(link.target)
+    if (firstStepSources.has(link.source)) total += link.value
+  }
   for (const link of flowLinks) {
     link.share = total > 0 ? link.value / total : 0
   }
   assignLinkDisplayColors(flowLinks)
 
   return {
-    nodes: [...nodes.values()].sort(byValueThenLabel),
+    nodes: [...nodes.values()]
+      .filter((node) => connected.has(node.id))
+      .sort(byValueThenLabel),
     links: flowLinks,
   }
 }
@@ -1174,9 +1186,9 @@ function tooltipMetricLines(
   ]
 }
 
-const FLOW_NODE_WIDTH = 16
-const FLOW_LABEL_WIDTH = 148
-const FLOW_COLUMN_WIDTH = FLOW_NODE_WIDTH + FLOW_LABEL_WIDTH + 12
+const FLOW_NODE_WIDTH = 14
+const FLOW_LABEL_WIDTH = 176
+const FLOW_COLUMN_WIDTH = FLOW_NODE_WIDTH + FLOW_LABEL_WIDTH + 20
 const FLOW_NODE_GAP = 14
 const FLOW_MIN_NODE_HEIGHT = 8
 const FLOW_PADDING = {
@@ -1212,7 +1224,8 @@ export function buildFlowSankeySpec(
   // the surrounding UI in every light/dark mode and theme preset.
   textColor?: string,
   // The theme's hairline color, outlining nodes at rest.
-  outlineColor?: string
+  outlineColor?: string,
+  surfaceColor?: string
 ): VChartSpec {
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
@@ -1239,8 +1252,7 @@ export function buildFlowSankeySpec(
               highlighted: node.highlighted,
               dimmed: node.dimmed,
             })),
-            links: flow.links
-              .filter((link) => link.value > 0)
+            links: [...flow.links]
               .sort(byLinkDrawPriority)
               .map((link, index) => {
                 let zIndex = 100_000 + index
@@ -1304,13 +1316,19 @@ export function buildFlowSankeySpec(
     label: {
       visible: true,
       position: 'right',
+      offset: 6,
       overlap: false,
       limit: FLOW_LABEL_WIDTH,
       interactive: false,
       style: {
         fill: labelColor,
-        fontSize: 11,
-        fontWeight: 600,
+        fontSize: 12,
+        fontWeight: 500,
+        suffixPosition: 'middle',
+        ellipsis: '…',
+        stroke: surfaceColor,
+        lineWidth: surfaceColor ? 3 : 0,
+        lineJoin: 'round',
       },
     },
     node: {
@@ -1417,7 +1435,7 @@ export function buildFlowSankeySpec(
             if (source && target) {
               const sourceLabel = sankeyDatumValue(datum, 'sourceLabel')
               const targetLabel = sankeyDatumValue(datum, 'targetLabel')
-              return `${sourceLabel ?? source} -> ${targetLabel ?? target}`
+              return `${sourceLabel ?? source} → ${targetLabel ?? target}`
             }
             return `${sankeyDatumValue(datum, 'name') ?? sankeyDatumValue(datum, 'rawLabel') ?? ''}`
           },

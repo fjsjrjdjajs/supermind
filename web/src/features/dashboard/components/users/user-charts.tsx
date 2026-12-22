@@ -39,6 +39,7 @@ import { useChartTheme } from '@/lib/use-chart-theme'
 import { VChart } from '@/lib/vchart'
 
 import { ChartViewport } from '../ui/chart-viewport'
+import { SeriesChart } from '../ui/series-chart'
 
 const USER_CHARTS: {
   value: string
@@ -232,20 +233,25 @@ export function UserCharts(props: UserChartsProps) {
               <ChartViewport
                 label={t(chart.labelKey)}
                 className={
-                  chart.value === 'rank' ? 'overflow-y-auto' : undefined
+                  chart.value === 'rank' ? 'overflow-y-auto' : 'h-80 sm:h-96'
                 }
                 loading={isPending || !themeReady}
                 empty={!userData?.length}
                 error={isError}
               >
-                {themeReady && spec && (
+                {themeReady && spec && chart.value === 'trend' && (
+                  <SeriesChart
+                    key={topUserLimit}
+                    spec={spec}
+                    field='User'
+                    theme={themeName}
+                    accent={colors.series[0]}
+                  />
+                )}
+                {themeReady && spec && chart.value === 'rank' && (
                   <VChart
-                    key={`user-${chart.value}-${topUserLimit}-${resolvedTheme}`}
-                    style={
-                      chart.value === 'rank'
-                        ? { minHeight: 40 + chartData.rankedUserCount * 22 }
-                        : undefined
-                    }
+                    key={`user-rank-${topUserLimit}-${resolvedTheme}`}
+                    style={{ minHeight: 40 + chartData.rankedUserCount * 22 }}
                     spec={{
                       ...spec,
                       theme: themeName,

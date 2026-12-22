@@ -504,7 +504,8 @@ export function FlowCharts(props: FlowChartsProps) {
           share: t('Share'),
         },
         colors.text,
-        colors.grid
+        colors.grid,
+        colors.surface
       ),
     [chartTitle, flowData.flow, t, colors]
   )
@@ -573,7 +574,14 @@ export function FlowCharts(props: FlowChartsProps) {
             <PathIcon />
           </EmptyMedia>
           <EmptyTitle>{t('No flow data available')}</EmptyTitle>
-          <EmptyDescription>{t('No data available')}</EmptyDescription>
+          <EmptyDescription>
+            {flowData.summary[metric] === 0 &&
+            Object.values(flowData.summary).some((value) => value > 0)
+              ? t(
+                  'This metric is zero for the current selection. Choose another metric to see the flow.'
+                )
+              : t('No data available')}
+          </EmptyDescription>
         </EmptyHeader>
       </Empty>
     )
