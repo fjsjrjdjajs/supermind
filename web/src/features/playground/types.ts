@@ -67,6 +67,8 @@ export interface Message {
   isReasoningComplete?: boolean
   isContentComplete?: boolean
   status?: MessageStatus
+  stoppedByUser?: boolean
+  errorMessage?: string
   errorCode?: string | null
   usage?: MessageUsage
   // The relay's id for the request, which names the answer's usage log.

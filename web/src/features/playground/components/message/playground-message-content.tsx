@@ -15,7 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { ReactNode } from 'react'
+import { StopCircleIcon } from '@phosphor-icons/react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -30,13 +31,14 @@ import {
   ReasoningTrigger,
 } from '@/components/ai-elements/reasoning'
 import { Response } from '@/components/ai-elements/response'
-import { Shimmer } from '@/components/ai-elements/shimmer'
 import {
   Source,
   Sources,
   SourcesContent,
   SourcesTrigger,
 } from '@/components/ai-elements/sources'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { MESSAGE_STATUS } from '../../constants'
@@ -50,6 +52,39 @@ import { getMessageContentStyles } from '../../lib/message/message-styles'
 import type { Message } from '../../types'
 import { MessageError } from './message-error'
 import { MessageMetadata } from './message-metadata'
+
+function PendingResponse({ startedAt }: { startedAt?: number }) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [start] = useState(() => startedAt ?? Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const seconds = Math.max(0, Math.floor((now - start) / 1000))
+  return (
+    <div className='flex flex-wrap items-center gap-2 py-2 text-sm'>
+      <Loader
+        aria-hidden='true'
+        className='text-signal motion-reduce:animate-none'
+      />
+      <span role='status'>
+        {seconds >= 15
+          ? t('Still waiting for a response…')
+          : t('Waiting for a response…')}
+      </span>
+      {seconds > 0 && (
+        <span
+          role='timer'
+          className='text-muted-foreground font-mono text-xs tabular-nums'
+        >
+          {formatUptime(seconds, locale, 'second')}
+        </span>
+      )}
+    </div>
+  )
+}
 
 type PlaygroundMessageContentProps = {
   actions: ReactNode
@@ -79,6 +114,9 @@ export function PlaygroundMessageContent({
     sources,
   } = getMessageContentState(message, versionContent)
   const isError = isErrorMessage(message)
+  const stopped = message.stoppedByUser && !isError
+  const hasAnswer =
+    showMessageContent && (!isError || Boolean(message.errorMessage))
   const isMessageFinal =
     message.status !== MESSAGE_STATUS.LOADING &&
     message.status !== MESSAGE_STATUS.STREAMING
@@ -117,20 +155,7 @@ export function PlaygroundMessageContent({
       )}
 
       {showLoader && (
-        <div className='flex items-center gap-2 py-2'>
-          <Loader />
-          <Shimmer className='text-sm' duration={1}>
-            {t('Responding...')}
-          </Shimmer>
-        </div>
-      )}
-
-      {isError && (
-        <>
-          <MessageError message={message} className='mb-2 wrap-anywhere' />
-          <MessageMetadata alignment={alignment} message={message} />
-          {errorActions}
-        </>
+        <PendingResponse startedAt={message.startedAt ?? message.createdAt} />
       )}
 
       {message.images && message.images.length > 0 && (
@@ -146,32 +171,45 @@ export function PlaygroundMessageContent({
         </div>
       )}
 
-      {!isError && showMessageContent && (
+      {hasAnswer && isSourceVisible && (
+        <CodeBlock
+          code={versionContent}
+          className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch]'
+          collapsedLines={24}
+          defaultCollapsed={false}
+          language='markdown'
+          maxExpandedLines={48}
+          showLineNumbers
+          showToolbar
+          title={t('Raw response')}
+        >
+          <CodeBlockCopyButton />
+        </CodeBlock>
+      )}
+      {hasAnswer && !isSourceVisible && (
+        <MessageContent
+          variant='flat'
+          className={cn(getMessageContentStyles())}
+        >
+          <Response final={isMessageFinal}>{displayContent}</Response>
+        </MessageContent>
+      )}
+      {stopped && (
+        <div
+          role='status'
+          className='text-muted-foreground text-ui flex items-center gap-1.5 py-1'
+        >
+          <StopCircleIcon className='size-4' />
+          {t('Generation stopped')}
+        </div>
+      )}
+      {isError && (
+        <MessageError message={message} className='mb-2 wrap-anywhere' />
+      )}
+      {(isError || stopped || hasAnswer) && (
         <>
-          {isSourceVisible ? (
-            <CodeBlock
-              code={versionContent}
-              className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch]'
-              collapsedLines={24}
-              defaultCollapsed={false}
-              language='markdown'
-              maxExpandedLines={48}
-              showLineNumbers
-              showToolbar
-              title={t('Raw response')}
-            >
-              <CodeBlockCopyButton />
-            </CodeBlock>
-          ) : (
-            <MessageContent
-              variant='flat'
-              className={cn(getMessageContentStyles())}
-            >
-              <Response final={isMessageFinal}>{displayContent}</Response>
-            </MessageContent>
-          )}
           <MessageMetadata alignment={alignment} message={message} />
-          {actions}
+          {isError ? errorActions : actions}
         </>
       )}
     </div>

@@ -15,32 +15,29 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { ERROR_MESSAGES, MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
+import { ERROR_MESSAGES, MESSAGE_STATUS } from '../../constants'
 import type { Message } from '../../types'
+import { finalizeMessage } from './message-streaming-utils'
 import { completeAssistantTiming } from './message-timing-utils'
-import { updateCurrentVersionContent } from './message-utils'
+import { hasMessageContent, updateCurrentVersionContent } from './message-utils'
 
-/**
- * Update the last assistant message with an error.
- */
-export function updateAssistantMessageWithError(
-  messages: Message[],
+export function failAssistantMessage(
+  message: Message,
   errorMessage: string,
   errorCode?: string,
   title: string = ERROR_MESSAGES.API_REQUEST_ERROR
-): Message[] {
-  return updateLastAssistantMessage(messages, (message) => {
-    const updatedMessage = updateCurrentVersionContent(
-      message,
-      `${title}: ${errorMessage}`
-    )
-
-    return completeAssistantTiming({
-      ...updatedMessage,
-      status: MESSAGE_STATUS.ERROR,
-      isReasoningStreaming: false,
-      errorCode: errorCode || null,
-    })
+): Message {
+  const finalized = finalizeMessage(message)
+  const description =
+    errorMessage === title ? title : `${title}: ${errorMessage}`
+  const updatedMessage = hasMessageContent(finalized)
+    ? { ...finalized, errorMessage: description }
+    : updateCurrentVersionContent(finalized, description)
+  return completeAssistantTiming({
+    ...updatedMessage,
+    status: MESSAGE_STATUS.ERROR,
+    isReasoningStreaming: false,
+    errorCode: errorCode || null,
   })
 }
 
@@ -60,22 +57,5 @@ export function updateMessageByKey(
 
   const updated = [...messages]
   updated[index] = message
-  return updated
-}
-
-/**
- * Update the most recent assistant message, preserving the array when absent.
- */
-export function updateLastAssistantMessage(
-  messages: Message[],
-  updater: (message: Message) => Message
-): Message[] {
-  if (messages.length === 0) return messages
-
-  const last = messages.at(-1)
-  if (!last || last.from !== MESSAGE_ROLES.ASSISTANT) return messages
-
-  const updated = [...messages]
-  updated[updated.length - 1] = updater(last)
   return updated
 }

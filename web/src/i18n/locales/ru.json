@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Generation stopped": "Генерация остановлена",
+    "Waiting for a response…": "Ждём ответ…",
+    "Still waiting for a response…": "Всё ещё ждём ответ…",
+    "The model returned an empty response.": "Модель вернула пустой ответ.",
+    "Elapsed: {{duration}}": "Прошло: {{duration}}",
     "360": "360",
     "1000": "1000",
     "10000": "10000",
@@ -5383,7 +5388,6 @@
     "Resolve Conflicts": "Разрешить конфликты",
     "Resolve the conflict on the Installed tab, then install again.": "Устраните конфликт на вкладке «Установленные», затем установите снова.",
     "Resources": "Ресурсы",
-    "Responding...": "Отвечаем...",
     "Response": "Ответ",
     "Response Model": "Модель в ответе",
     "Response model mismatch": "Несовпадение модели в ответе",

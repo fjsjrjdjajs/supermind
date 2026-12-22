@@ -1,5 +1,10 @@
 {
   "translation": {
+    "Generation stopped": "Generation stopped",
+    "Waiting for a response…": "Waiting for a response…",
+    "Still waiting for a response…": "Still waiting for a response…",
+    "The model returned an empty response.": "The model returned an empty response.",
+    "Elapsed: {{duration}}": "Elapsed: {{duration}}",
     "360": "360",
     "1000": "1000",
     "10000": "10000",
@@ -5383,7 +5388,6 @@
     "Resolve Conflicts": "Resolve Conflicts",
     "Resolve the conflict on the Installed tab, then install again.": "Resolve the conflict on the Installed tab, then install again.",
     "Resources": "Resources",
-    "Responding...": "Responding...",
     "Response": "Response",
     "Response Model": "Response Model",
     "Response model mismatch": "Response model mismatch",

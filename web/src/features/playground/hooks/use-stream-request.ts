@@ -110,11 +110,17 @@ export function createStreamRequestController(
     }
     if (generation !== requestGeneration) return
 
-    const nextSource = runtime.createSource(payload, headers)
+    let nextSource: StreamEventSource
+    try {
+      nextSource = runtime.createSource(payload, headers)
+    } catch {
+      callbacks.onError(ERROR_MESSAGES.STREAM_START_ERROR)
+      return
+    }
     source = nextSource
     runtime.setStreaming(true)
     let completed = false
-    let receivedUpdate = false
+    let receivedText = false
 
     const isCurrent = () =>
       generation === requestGeneration && source === nextSource
@@ -151,7 +157,6 @@ export function createStreamRequestController(
             handleError(update.error.errorMessage, update.error.errorCode)
             return
           }
-          receivedUpdate = true
           if (update.type === 'sources') {
             callbacks.onSources?.(update.sources)
             continue
@@ -160,30 +165,32 @@ export function createStreamRequestController(
             callbacks.onUsage?.(update.usage)
             continue
           }
+          if (update.chunk.trim()) receivedText = true
           callbacks.onUpdate(update.type, update.chunk)
         }
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error('Failed to parse SSE message:', error)
+      } catch {
         handleError(ERROR_MESSAGES.PARSE_ERROR)
       }
     })
 
     nextSource.addEventListener('error', (event) => {
       if (!isCurrent() || completed) return
-      if (!isStreamClosedReadyState(nextSource.readyState)) {
-        // eslint-disable-next-line no-console
-        console.error('SSE Error:', event)
-        const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
-        handleError(errorMessage, errorCode)
+      if (!event.data?.trim()) {
+        handleError(ERROR_MESSAGES.NETWORK_ERROR)
+        return
       }
+      if (/^(?:data|event|id|retry)?:/.test(event.data.trimStart())) {
+        handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
+        return
+      }
+      const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
+      handleError(errorMessage, errorCode)
     })
 
-    // A stream that closes without [DONE] or an error event was cut off.
     nextSource.addEventListener('readystatechange', (event) => {
       if (!isCurrent() || completed) return
       if (!isStreamClosedReadyState(event.readyState)) return
-      if (!receivedUpdate) {
+      if (!receivedText) {
         handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
         return
       }
@@ -195,10 +202,7 @@ export function createStreamRequestController(
     try {
       if (!isCurrent()) return
       nextSource.stream()
-    } catch (error: unknown) {
-      if (!isCurrent() || completed) return
-      // eslint-disable-next-line no-console
-      console.error('Failed to start SSE stream:', error)
+    } catch {
       handleError(ERROR_MESSAGES.STREAM_START_ERROR)
     }
   }
@@ -230,6 +234,7 @@ export function useStreamRequest() {
       getHeaders: getFreshAuthHeaders,
       createSource: (payload, headers) =>
         new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
+          start: false,
           headers,
           method: 'POST',
           payload: JSON.stringify(payload),

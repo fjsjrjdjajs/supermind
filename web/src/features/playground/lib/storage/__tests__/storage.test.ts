@@ -26,10 +26,13 @@ import {
   loadConfig,
   loadMessages,
   loadParameterEnabled,
+  normalizeStoredMessages,
+  prepareMessagesForStorage,
   saveConfig,
   saveMessages,
   saveParameterEnabled,
 } from '../storage'
+import { MAX_LOADED_MESSAGE_CHARS } from '../storage-schema'
 
 const messages: Message[] = [
   {
@@ -120,6 +123,21 @@ test('long history keeps its most recent messages instead of being wiped on load
 
   expect(loaded?.length).toBeGreaterThan(0)
   expect(loaded?.at(-1)?.key).toBe('m-99')
+})
+
+test('bounds diagnostics alongside partial text on save and on load', () => {
+  const errors: Message[] = ['first', 'second', 'third', 'last'].map((key) => ({
+    key,
+    from: 'assistant',
+    status: 'error',
+    versions: [{ id: key, content: 'Part of an answer' }],
+    errorMessage: 'x'.repeat(MAX_LOADED_MESSAGE_CHARS + 1),
+  }))
+  const saved = prepareMessagesForStorage(errors)
+  expect(saved.map((message) => message.key)).toEqual(['third', 'last'])
+  expect(saved[1].errorMessage).toHaveLength(MAX_LOADED_MESSAGE_CHARS)
+  expect(normalizeStoredMessages(errors)).toEqual(saved)
+  expect(saved[1].versions[0].content).toBe('Part of an answer')
 })
 
 test('keeps the usage and the charged amount of an answer across a reload', () => {

@@ -24,24 +24,16 @@ import {
   addMessageSources,
   applyStreamingChunk,
   buildChatCompletionPayload,
-  updateAssistantMessageWithError,
-  updateLastAssistantMessage,
+  failAssistantMessage,
   parseRequestErrorDetails,
   applyChatCompletionResponse,
   completeAssistantMessage,
-  hasChatCompletionChoice,
-  isAssistantMessageFinal,
-  isAssistantMessagePending,
-  interruptAssistantMessage,
+  isPendingAssistantMessage,
+  stopAssistantMessage,
   toMessageUsage,
   updateMessageByKey,
 } from '../lib'
-import type {
-  Message,
-  MessageSource,
-  PlaygroundConfig,
-  ParameterEnabled,
-} from '../types'
+import type { Message, PlaygroundConfig, ParameterEnabled } from '../types'
 import { useStreamRequest } from './use-stream-request'
 
 interface UseChatHandlerOptions {
@@ -56,15 +48,15 @@ const STREAM_UPDATE_FLUSH_MS = 50
 // can come too early; these are the waits before the later ones.
 const QUOTA_LOOKUP_RETRY_DELAYS_MS = [500, 1500]
 
-type PendingStreamChunks = {
-  generation: number
+interface ActiveRequest {
+  answerKey: string
+  requestId?: string
+  controller?: AbortController
+  flushTimer?: number
   content: string
   reasoning: string
 }
 
-/**
- * Hook for handling chat message sending and receiving
- */
 export function useChatHandler({
   config,
   parameterEnabled,
@@ -73,115 +65,57 @@ export function useChatHandler({
   const { t } = useTranslation()
   const { sendStreamRequest, stopStream, isStreaming } = useStreamRequest()
   const [isRequesting, setIsRequesting] = useState(false)
-  const abortControllerRef = useRef<AbortController | null>(null)
-  const requestGenerationRef = useRef(0)
-  const pendingStreamChunksRef = useRef<PendingStreamChunks>({
-    generation: 0,
-    content: '',
-    reasoning: '',
-  })
-  const streamFlushTimerRef = useRef<number | null>(null)
+  const activeRequest = useRef<ActiveRequest | null>(null)
   const quotaLookupTimersRef = useRef(new Set<number>())
   const unmountedRef = useRef(false)
 
-  const discardPendingStreamUpdates = useCallback((generation: number) => {
-    if (streamFlushTimerRef.current !== null) {
-      window.clearTimeout(streamFlushTimerRef.current)
-      streamFlushTimerRef.current = null
-    }
-    pendingStreamChunksRef.current = {
-      generation,
-      content: '',
-      reasoning: '',
-    }
+  const cancelRequest = useCallback(() => {
+    const request = activeRequest.current
+    activeRequest.current = null
+    if (!request) return
+    window.clearTimeout(request.flushTimer)
+    request.controller?.abort()
   }, [])
-
-  const flushStreamUpdates = useCallback(
-    (generation: number) => {
-      if (generation !== requestGenerationRef.current) return
-      if (streamFlushTimerRef.current !== null) {
-        window.clearTimeout(streamFlushTimerRef.current)
-        streamFlushTimerRef.current = null
-      }
-
-      const pendingChunks = pendingStreamChunksRef.current
-      if (pendingChunks.generation !== generation) return
-      if (!pendingChunks.reasoning && !pendingChunks.content) {
-        return
-      }
-
-      pendingStreamChunksRef.current = {
-        generation,
-        content: '',
-        reasoning: '',
-      }
-      onMessageUpdate((prev) => {
-        if (generation !== requestGenerationRef.current) return prev
-        return updateLastAssistantMessage(prev, (message) => {
-          let updatedMessage = message
-
-          if (pendingChunks.reasoning) {
-            updatedMessage = applyStreamingChunk(
-              updatedMessage,
-              'reasoning',
-              pendingChunks.reasoning
-            )
-          }
-
-          if (pendingChunks.content) {
-            updatedMessage = applyStreamingChunk(
-              updatedMessage,
-              'content',
-              pendingChunks.content
-            )
-          }
-
-          return updatedMessage
-        })
-      })
-    },
-    [onMessageUpdate]
-  )
-
-  const scheduleStreamFlush = useCallback(
-    (generation: number) => {
-      if (generation !== requestGenerationRef.current) return
-      if (streamFlushTimerRef.current !== null) {
-        return
-      }
-
-      streamFlushTimerRef.current = window.setTimeout(() => {
-        flushStreamUpdates(generation)
-      }, STREAM_UPDATE_FLUSH_MS)
-    },
-    [flushStreamUpdates]
-  )
 
   useEffect(() => {
     unmountedRef.current = false
     const quotaLookupTimers = quotaLookupTimersRef.current
     return () => {
       unmountedRef.current = true
-      requestGenerationRef.current += 1
-      if (streamFlushTimerRef.current !== null) {
-        window.clearTimeout(streamFlushTimerRef.current)
-      }
+      cancelRequest()
       for (const timer of quotaLookupTimers) window.clearTimeout(timer)
       quotaLookupTimers.clear()
-      abortControllerRef.current?.abort()
-      abortControllerRef.current = null
     }
-  }, [])
+  }, [cancelRequest])
 
   const updateCurrentAnswer = useCallback(
-    (generation: number, updater: (message: Message) => Message) => {
-      if (generation !== requestGenerationRef.current) return
-      onMessageUpdate((prev) => {
-        if (generation !== requestGenerationRef.current) return prev
-        return updateLastAssistantMessage(prev, updater)
-      })
+    (request: ActiveRequest, update: (message: Message) => Message) => {
+      if (request !== activeRequest.current) return
+      onMessageUpdate((messages) =>
+        updateMessageByKey(messages, request.answerKey, (message) =>
+          isPendingAssistantMessage(message) ? update(message) : message
+        )
+      )
     },
     [onMessageUpdate]
+  )
+
+  const flushStreamUpdates = useCallback(
+    (request: ActiveRequest) => {
+      window.clearTimeout(request.flushTimer)
+      request.flushTimer = undefined
+      const { content, reasoning } = request
+      if (!content && !reasoning) return
+      request.content = ''
+      request.reasoning = ''
+      updateCurrentAnswer(request, (message) => {
+        let next = message
+        if (reasoning) next = applyStreamingChunk(next, 'reasoning', reasoning)
+        if (content) next = applyStreamingChunk(next, 'content', content)
+        return next
+      })
+    },
+    [updateCurrentAnswer]
   )
 
   // Write the amount the usage log charged into the answer. The answer is
@@ -232,247 +166,137 @@ export function useChatHandler({
     [t]
   )
 
-  // Handle stream update
-  const handleStreamUpdate = useCallback(
-    (generation: number, type: 'reasoning' | 'content', chunk: string) => {
-      if (generation !== requestGenerationRef.current) return
-      if (pendingStreamChunksRef.current.generation !== generation) return
-      pendingStreamChunksRef.current[type] += chunk
-      scheduleStreamFlush(generation)
-    },
-    [scheduleStreamFlush]
-  )
-
-  const handleStreamSources = useCallback(
-    (generation: number, sources: MessageSource[]) => {
-      if (generation !== requestGenerationRef.current) return
-      onMessageUpdate((prev) => {
-        if (generation !== requestGenerationRef.current) return prev
-        return updateLastAssistantMessage(prev, (message) =>
-          addMessageSources(message, sources)
-        )
-      })
-    },
-    [onMessageUpdate]
-  )
-
-  // Handle stream complete
-  const handleStreamComplete = useCallback(
-    (generation: number) => {
-      if (generation !== requestGenerationRef.current) return
-      flushStreamUpdates(generation)
+  const finishAnswer = useCallback(
+    (
+      request: ActiveRequest,
+      update: (message: Message) => Message,
+      outcome: 'received' | 'stopped' | 'failed'
+    ) => {
+      if (request !== activeRequest.current) return
+      flushStreamUpdates(request)
+      updateCurrentAnswer(request, update)
+      activeRequest.current = null
       setIsRequesting(false)
-      onMessageUpdate((prev) => {
-        if (generation !== requestGenerationRef.current) return prev
-        return updateLastAssistantMessage(prev, (message) =>
-          isAssistantMessageFinal(message)
-            ? message
-            : completeAssistantMessage(message)
-        )
-      })
-    },
-    [flushStreamUpdates, onMessageUpdate]
-  )
-
-  // Handle stream error
-  const handleStreamError = useCallback(
-    (generation: number, error: string, errorCode?: string) => {
-      if (generation !== requestGenerationRef.current) return
-      flushStreamUpdates(generation)
-      setIsRequesting(false)
-      // The error is written into the assistant message, which is where the
-      // answer would have been; a toast would repeat it.
-      const displayError = getDisplayError(error)
-      const errorTitle = t(ERROR_MESSAGES.API_REQUEST_ERROR)
-      onMessageUpdate((prev) => {
-        if (generation !== requestGenerationRef.current) return prev
-        return updateAssistantMessageWithError(
-          prev,
-          displayError,
-          errorCode,
-          errorTitle
-        )
-      })
-    },
-    [flushStreamUpdates, getDisplayError, onMessageUpdate, t]
-  )
-
-  // Send streaming chat request
-  const sendStreamingChat = useCallback(
-    (messages: Message[]) => {
-      const generation = requestGenerationRef.current + 1
-      requestGenerationRef.current = generation
-      abortControllerRef.current?.abort()
-      abortControllerRef.current = null
-      discardPendingStreamUpdates(generation)
-      setIsRequesting(true)
-      const payload = buildChatCompletionPayload(
-        messages,
-        config,
-        parameterEnabled
-      )
-      const answerKey = messages.at(-1)?.key
-      let requestId: string | undefined
-      void sendStreamRequest(payload, {
-        onUpdate: (type, chunk) => handleStreamUpdate(generation, type, chunk),
-        onSources: (sources) => handleStreamSources(generation, sources),
-        onUsage: (usage) =>
-          updateCurrentAnswer(generation, (message) => ({
-            ...message,
-            usage,
-          })),
-        onRequestId: (id) => {
-          requestId = id
-          updateCurrentAnswer(generation, (message) => ({
-            ...message,
-            requestId: id,
-          }))
-        },
-        onComplete: () => {
-          const current = generation === requestGenerationRef.current
-          handleStreamComplete(generation)
-          if (current && answerKey && requestId) {
-            loadAnswerQuota(answerKey, requestId)
-          }
-        },
-        onError: (error, errorCode) =>
-          handleStreamError(generation, error, errorCode),
-      })
-    },
-    [
-      config,
-      parameterEnabled,
-      sendStreamRequest,
-      discardPendingStreamUpdates,
-      handleStreamUpdate,
-      handleStreamSources,
-      handleStreamComplete,
-      handleStreamError,
-      updateCurrentAnswer,
-      loadAnswerQuota,
-    ]
-  )
-
-  // Send non-streaming chat request
-  const sendNonStreamingChat = useCallback(
-    async (messages: Message[]) => {
-      const payload = buildChatCompletionPayload(
-        messages,
-        config,
-        parameterEnabled
-      )
-      const generation = requestGenerationRef.current + 1
-      const abortController = new AbortController()
-      const answerKey = messages.at(-1)?.key
-
-      requestGenerationRef.current = generation
-      stopStream()
-      discardPendingStreamUpdates(generation)
-      abortControllerRef.current?.abort()
-      abortControllerRef.current = abortController
-
-      try {
-        setIsRequesting(true)
-        const { completion: response, requestId } = await sendChatCompletion(
-          payload,
-          abortController.signal
-        )
-        if (
-          abortController.signal.aborted ||
-          requestGenerationRef.current !== generation
-        ) {
-          return
-        }
-
-        if (!hasChatCompletionChoice(response)) {
-          handleStreamError(generation, ERROR_MESSAGES.API_REQUEST_ERROR)
-          return
-        }
-
-        onMessageUpdate((prev) => {
-          if (requestGenerationRef.current !== generation) return prev
-          return updateLastAssistantMessage(prev, (message) => {
-            const updatedMessage = applyChatCompletionResponse(
-              message,
-              response
-            )
-            if (!updatedMessage) return message
-
-            return {
-              ...updatedMessage,
-              usage: toMessageUsage(response.usage, response.model),
-              requestId,
-            }
-          })
-        })
-        if (answerKey && requestId) {
-          loadAnswerQuota(answerKey, requestId)
-        }
-      } catch (error: unknown) {
-        if (
-          abortController.signal.aborted ||
-          requestGenerationRef.current !== generation
-        ) {
-          return
-        }
-
-        const { errorCode, errorMessage } = parseRequestErrorDetails(error)
-        handleStreamError(generation, errorMessage, errorCode)
-      } finally {
-        if (requestGenerationRef.current === generation) {
-          abortControllerRef.current = null
-          setIsRequesting(false)
-        }
+      if (outcome === 'stopped') {
+        stopStream()
+        request.controller?.abort()
+      }
+      if (outcome !== 'failed' && request.requestId) {
+        loadAnswerQuota(request.answerKey, request.requestId)
       }
     },
-    [
-      config,
-      parameterEnabled,
-      stopStream,
-      discardPendingStreamUpdates,
-      onMessageUpdate,
-      handleStreamError,
-      loadAnswerQuota,
-    ]
+    [flushStreamUpdates, updateCurrentAnswer, stopStream, loadAnswerQuota]
   )
 
-  // Send chat request (stream or non-stream based on config)
+  const failRequest = useCallback(
+    (request: ActiveRequest, error: string, errorCode?: string) => {
+      const description = getDisplayError(error)
+      const title = t(ERROR_MESSAGES.API_REQUEST_ERROR)
+      finishAnswer(
+        request,
+        (message) =>
+          failAssistantMessage(message, description, errorCode, title),
+        'failed'
+      )
+    },
+    [finishAnswer, getDisplayError, t]
+  )
+
   const sendChat = useCallback(
     (messages: Message[]) => {
-      if (config.stream) {
-        sendStreamingChat(messages)
-      } else {
-        sendNonStreamingChat(messages)
+      const answer = messages.at(-1)
+      if (!answer || !isPendingAssistantMessage(answer)) return
+      const payload = buildChatCompletionPayload(
+        messages,
+        config,
+        parameterEnabled
+      )
+      cancelRequest()
+      const request: ActiveRequest = {
+        answerKey: answer.key,
+        content: '',
+        reasoning: '',
       }
+      activeRequest.current = request
+      setIsRequesting(true)
+
+      if (config.stream) {
+        void sendStreamRequest(payload, {
+          onUpdate: (type, chunk) => {
+            if (request !== activeRequest.current) return
+            request[type] += chunk
+            request.flushTimer ??= window.setTimeout(
+              () => flushStreamUpdates(request),
+              STREAM_UPDATE_FLUSH_MS
+            )
+          },
+          onSources: (sources) =>
+            updateCurrentAnswer(request, (message) =>
+              addMessageSources(message, sources)
+            ),
+          onUsage: (usage) =>
+            updateCurrentAnswer(request, (message) => ({
+              ...message,
+              usage,
+            })),
+          onRequestId: (id) => {
+            request.requestId = id
+            updateCurrentAnswer(request, (message) => ({
+              ...message,
+              requestId: id,
+            }))
+          },
+          onComplete: () =>
+            finishAnswer(request, completeAssistantMessage, 'received'),
+          onError: (error, code) => failRequest(request, error, code),
+        })
+        return
+      }
+
+      stopStream()
+      request.controller = new AbortController()
+      void sendChatCompletion(payload, request.controller.signal)
+        .then(({ completion, requestId }) => {
+          if (request !== activeRequest.current) return
+          const completed = applyChatCompletionResponse(answer, completion)
+          if (!completed) {
+            failRequest(request, ERROR_MESSAGES.API_REQUEST_ERROR)
+            return
+          }
+          request.requestId = requestId
+          finishAnswer(
+            request,
+            () => ({
+              ...completed,
+              usage: toMessageUsage(completion.usage, completion.model),
+              requestId,
+            }),
+            'received'
+          )
+        })
+        .catch((error: unknown) => {
+          if (request !== activeRequest.current) return
+          const { errorCode, errorMessage } = parseRequestErrorDetails(error)
+          failRequest(request, errorMessage, errorCode)
+        })
     },
-    [config.stream, sendStreamingChat, sendNonStreamingChat]
+    [
+      config,
+      parameterEnabled,
+      cancelRequest,
+      sendStreamRequest,
+      stopStream,
+      flushStreamUpdates,
+      updateCurrentAnswer,
+      finishAnswer,
+      failRequest,
+    ]
   )
 
-  // Stop generation
   const stopGeneration = useCallback(() => {
-    const stoppedGeneration = requestGenerationRef.current
-    flushStreamUpdates(stoppedGeneration)
-    const idleGeneration = stoppedGeneration + 1
-    requestGenerationRef.current = idleGeneration
-    discardPendingStreamUpdates(idleGeneration)
-    stopStream()
-    abortControllerRef.current?.abort()
-    abortControllerRef.current = null
-    setIsRequesting(false)
-    onMessageUpdate((prev) => {
-      if (requestGenerationRef.current !== idleGeneration) return prev
-      return updateLastAssistantMessage(prev, (message) =>
-        isAssistantMessagePending(message)
-          ? interruptAssistantMessage(message)
-          : message
-      )
-    })
-  }, [
-    stopStream,
-    flushStreamUpdates,
-    discardPendingStreamUpdates,
-    onMessageUpdate,
-  ])
+    const request = activeRequest.current
+    if (request) finishAnswer(request, stopAssistantMessage, 'stopped')
+  }, [finishAnswer])
 
   return {
     sendChat,
