@@ -49,7 +49,6 @@ interface FlowNodeFilterControlProps {
   stages: FlowNodeKind[]
   stageLabels: Record<FlowNodeKind, string>
   metricLabel: string
-  formatMetricValue: (value: number) => string
   options: FlowNodeFilterOption[]
   selectedNodes: FlowNodeFilter[]
   onToggleNode: (filter: FlowNodeFilter) => void
@@ -151,13 +150,10 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                           kind: option.kind,
                           id: option.value,
                         })
-                        const metricValueLabel = props.formatMetricValue(
-                          option.valueRaw
-                        )
                         return (
                           <CommandItem
                             key={key}
-                            value={`${stageLabel} ${option.label} ${props.metricLabel} ${metricValueLabel}`}
+                            value={`${stageLabel} ${option.label} ${props.metricLabel} ${option.valueLabel}`}
                             data-checked={selectedKeys.has(key)}
                             onSelect={() =>
                               props.onToggleNode({
@@ -177,7 +173,7 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                             <span className='text-muted-foreground flex shrink-0 items-center gap-1 text-xs'>
                               <span>{props.metricLabel}</span>
                               <span className='font-mono'>
-                                {metricValueLabel}
+                                {option.valueLabel}
                               </span>
                             </span>
                           </CommandItem>
