@@ -100,6 +100,34 @@ function specAt(now: string, period: RankingPeriod = 'week', from = history) {
 }
 
 describe('Top Models chart', () => {
+  test('keeps a model named Other separate from the translated remainder', () => {
+    const models = [
+      { name: 'Other', vendor: 'A', total: 3 },
+      { name: 'Other (2)', vendor: 'B', total: 2 },
+      { name: 'Others', vendor: 'Various', total: 5 },
+    ]
+    const spec = specAt('2026-12-10T00:00:00Z', 'week', {
+      buckets: 1,
+      models,
+      points: models.map((model) =>
+        point(DAY_1, 'Dec 8', model.name, model.total)
+      ),
+    })
+    expect(spec.data[0].values.map((row) => row.model)).toEqual([
+      'Other',
+      'Other (2)',
+      'Other (3)',
+    ])
+    expect(
+      spec.tooltip.dimension
+        .updateContent([
+          { key: 'Other (3)', value: 5 },
+          { key: 'Other', value: 3 },
+          { key: 'Other (2)', value: 2 },
+        ])
+        .map((row) => row.key)
+    ).toEqual(['Total:', 'Other', 'Other (2)', 'Other (3)'])
+  })
   test('gives the leading model the accent, steps the rest down through the neutral and keeps the remainder faintest', () => {
     expect(specAt('2026-12-20T00:00:00Z').color).toEqual({
       type: 'ordinal',

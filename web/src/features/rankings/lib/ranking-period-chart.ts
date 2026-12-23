@@ -66,6 +66,7 @@ export function rankingPeriodChart(options: {
   colors: DashboardChartColors
   t: TFunction
   seriesName: (datum: Datum) => string
+  otherLabel?: string
   formatRow?: (tokens: number, datum?: Datum) => string
 }) {
   const { colors, t, seriesName } = options
@@ -77,7 +78,7 @@ export function rankingPeriodChart(options: {
   )
   const isOpen = (datum: Datum) =>
     openLabel !== undefined && datum?.label === openLabel
-  const otherLabel = t('Other')
+  const otherLabel = options.otherLabel ?? t('Other')
   return {
     ...look.bandCrosshair,
     barMaxWidth: 96,

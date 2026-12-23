@@ -21,6 +21,7 @@ import {
   dashboardChartLook,
   type DashboardChartColors,
 } from '@/features/dashboard/lib/charts'
+import { uniqueSeriesLabel } from '@/features/dashboard/lib/text'
 
 import type { ModelHistorySeries, RankingPeriod } from '../types'
 import { formatTokens } from './format'
@@ -53,7 +54,10 @@ export function buildModelHistorySpec(options: {
   const { history, colors, t } = options
   if (history.points.length === 0) return null
 
-  const otherLabel = t('Other')
+  const otherLabel = uniqueSeriesLabel(
+    t('Other'),
+    new Set(history.models.map((model) => model.name))
+  )
   const displayName = (model: string) =>
     model === OTHER_MODELS ? otherLabel : model
   const look = dashboardChartLook(colors)
@@ -92,6 +96,7 @@ export function buildModelHistorySpec(options: {
     ...rankingPeriodChart({
       ...options,
       seriesName: (datum) => String(datum?.model ?? ''),
+      otherLabel,
     }),
     axes: [
       {
