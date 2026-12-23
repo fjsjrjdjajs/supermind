@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
-  ArrowLeftIcon,
   CheckIcon,
   MagnifyingGlassIcon,
   SquaresFourIcon,
@@ -53,11 +52,6 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 
-import {
-  ModelComparisonHeader,
-  ModelComparisonValues,
-} from '../models/model-comparison'
-
 type SeriesField = 'Model' | 'User' | 'model'
 type SeriesPoint = Record<string, unknown>
 
@@ -66,22 +60,9 @@ interface SeriesChartProps {
   field: SeriesField
   theme: string
   accent: string
-  comparison?: boolean
-  openPeriod?: string
-  periodLabels?: string[]
-  periodOffsets?: number[]
 }
 
-export function SeriesChart({
-  spec,
-  field,
-  theme,
-  accent,
-  openPeriod,
-  periodLabels,
-  periodOffsets,
-  comparison = false,
-}: SeriesChartProps) {
+export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [previewName, setPreviewName] = useState<string | null>(null)
@@ -89,9 +70,6 @@ export function SeriesChart({
   const chart = useRef<IVChart | null>(null)
   const legend = useRef<HTMLDivElement>(null)
   const selectedRow = useRef<HTMLButtonElement>(null)
-  const allButton = useRef<HTMLButtonElement>(null)
-  const excludeButton = useRef<HTMLButtonElement>(null)
-  const restoreFilter = useRef<'all' | 'except' | null>(null)
   const centerSearchResult = useRef(false)
   const [selected, setSelected] = useState<string | null>(null)
   const [excluded, setExcluded] = useState<string | null>(null)
@@ -100,20 +78,12 @@ export function SeriesChart({
   const data: { id: string; values: SeriesPoint[] } = spec.data[0]
   const chartKind = spec.series?.[0]?.point?.visible ? 'points' : spec.type
   const spend = typeof data.values[0]?.rawQuota === 'number'
-  const { series, periods } = useMemo(() => {
+  const series = useMemo(() => {
     const totals = new Map<string, number>()
-    const timelines = new Map<string, number[]>()
-    const times = new Set<string>()
     for (const row of data.values) {
       const name = String(row[field])
       const value = Number(row.rawQuota ?? row.Count ?? row.tokens ?? 0)
       totals.set(name, (totals.get(name) ?? 0) + value)
-      if (field === 'Model') {
-        times.add(String(row.Time))
-        const values = timelines.get(name) ?? []
-        values.push(value)
-        timelines.set(name, values)
-      }
     }
     const scale: {
       domain?: string[]
@@ -130,7 +100,7 @@ export function SeriesChart({
       field === 'model'
         ? new Set([...palette.keys(), ...totals.keys()])
         : totals.keys()
-    const series = [...ordered]
+    return [...ordered]
       .filter((name) => totals.has(name))
       .map((name) => {
         const total = totals.get(name) ?? 0
@@ -138,19 +108,17 @@ export function SeriesChart({
           name,
           color: palette.get(name),
           total,
-          timeline: timelines.get(name) ?? [],
           display: spend
             ? formatChartSpend(total, locale)
             : formatNumber(total, locale),
         }
       })
-    return { series, periods: [...times] }
   }, [data, field, spec.color, spend, locale])
 
-  const compare = field === 'Model' && series.length > 1
+  const hasMultipleModels = field === 'Model' && series.length > 1
   const leader = series[0]
   const canExclude =
-    compare && leader.total > series[1].total && series[1].total > 0
+    hasMultipleModels && leader.total > series[1].total && series[1].total > 0
   const excluding = canExclude && excluded === leader.name
   if (excluded !== null && !excluding) setExcluded(null)
   const visibleSeries = excluding ? series.slice(1) : series
@@ -160,51 +128,16 @@ export function SeriesChart({
       : visibleSeries.findIndex((item) => item.name === selected)
   if (selected !== null && selectedIndex === -1) setSelected(null)
   const maximum = visibleSeries[0]?.total ?? 0
-  const periodTotal = compare
+  const periodTotal = hasMultipleModels
     ? series.reduce((sum, row) => sum + row.total, 0)
     : 0
 
-  const detailed = compare && comparison
-  const current = openPeriod !== undefined && openPeriod === periods.at(-1)
-  const separate = detailed && selected === null
   const focusModel =
     excluding && maximum > (visibleSeries[1]?.total ?? 0)
       ? visibleSeries[0].name
       : null
-  const formatValue = (value: number) =>
-    spend ? formatChartSpend(value, locale) : formatNumber(value, locale)
-  const totalsByTime = useMemo(() => {
-    const totals = Array<number>(periods.length).fill(0)
-    if (separate) {
-      for (const row of series) {
-        if (row.name === excluded) continue
-        row.timeline.forEach((value, i) => {
-          totals[i] += value
-        })
-      }
-    }
-    return totals
-  }, [separate, periods.length, series, excluded])
-
-  const hasTrend = totalsByTime.filter((value) => value > 0).length > 1
-  const paired = periods.length === 2 && hasTrend
-  const second = visibleSeries[1]?.total ?? 0
-  const zoom = !hasTrend && second > 0 && maximum > 10 * second
-  const scale = {
-    trend: hasTrend && !paired,
-    offsets: periodOffsets,
-    total: excluding ? periodTotal - leader.total : periodTotal,
-    periodTotal,
-    current,
-    spend,
-    paired,
-    zoom,
-    maximum: zoom ? second : maximum,
-    formatValue,
-  }
 
   useLayoutEffect(() => {
-    if (separate) chart.current = null
     const list = legend.current
     if (!list) return
     const row = returnTo.current
@@ -231,13 +164,6 @@ export function SeriesChart({
     } else if (selectedIndex < 0 && !returnTo.current) {
       list.scrollTop = 0
     }
-    if (restoreFilter.current === 'all') {
-      allButton.current?.focus({ preventScroll: true })
-    }
-    if (restoreFilter.current === 'except') {
-      excludeButton.current?.focus({ preventScroll: true })
-    }
-    restoreFilter.current = null
     centerSearchResult.current = false
     returnTo.current = null
     if (!row || selected === null || typeof ResizeObserver === 'undefined') {
@@ -247,7 +173,7 @@ export function SeriesChart({
     observer.observe(row)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [selected, selectedIndex, excluded, separate, visibleSeries.length])
+  }, [selected, selectedIndex, excluded, visibleSeries.length])
 
   const firstVisible = visibleSeries[0]?.name
   const view = useMemo(() => {
@@ -257,7 +183,6 @@ export function SeriesChart({
       background: 'transparent',
       select: { trigger: [], triggerOff: [] },
     }
-    if (separate) return base
     let points = data.values
     if (
       field === 'Model' &&
@@ -296,6 +221,7 @@ export function SeriesChart({
       axes = moneyAxes(
         maxQuota / quotaPerUnit,
         field === 'User' ? 1 : quotaPerUnit,
+        totals.size,
         locale
       )
     }
@@ -312,45 +238,8 @@ export function SeriesChart({
     } else if (focusModel !== null) {
       color = { ...spec.color, specified: { [focusModel]: accent } }
     }
-    if (
-      detailed &&
-      selected !== null &&
-      periodLabels?.length === periods.length &&
-      periods.length <= 2
-    ) {
-      const [xAxis, yAxis] = axes
-      const axisLabels = new Map(
-        rows.map((point, index) => {
-          const value = Number(point.rawQuota ?? point.Count ?? 0)
-          const display = spend
-            ? formatChartSpend(value, locale)
-            : formatNumber(value, locale)
-          const lines = [periodLabels[index], display]
-          if (current && index === rows.length - 1) {
-            lines.push(t('still counting'))
-          }
-          return [point.Time, lines]
-        })
-      )
-      axes = [
-        {
-          ...xAxis,
-          sampling: false,
-          label: {
-            ...xAxis.label,
-            autoHideSeparation: 2,
-            style: { ...xAxis.label?.style, fontSize: 11 },
-            formatMethod: (time: string) => axisLabels.get(time) ?? time,
-          },
-        },
-        yAxis,
-      ]
-    }
     return {
       ...base,
-      ...(detailed &&
-        selected !== null &&
-        spec.type === 'bar' && { barMaxWidth: 64 }),
       axes,
       data: [{ ...data, values }],
       color,
@@ -368,17 +257,11 @@ export function SeriesChart({
     locale,
     focusModel,
     firstVisible,
-    separate,
-    detailed,
-    periods.length,
-    periodLabels,
-    current,
-    t,
   ])
 
   const showAll = field === 'User' ? t('All users') : t('All models')
   const preview = (name: string | null) => {
-    if (selected !== null || separate) return
+    if (selected !== null) return
     setPreviewName(name)
     if (!chart.current) return
     if (name === null) {
@@ -402,14 +285,6 @@ export function SeriesChart({
     chart.current?.setSelected(null)
     setPreviewName(null)
     if (mode === 'except' || name === null) {
-      if (detailed && selected !== null) {
-        if (document.activeElement === allButton.current) {
-          restoreFilter.current = 'all'
-        }
-        if (document.activeElement === excludeButton.current) {
-          restoreFilter.current = 'except'
-        }
-      }
       setExcluded(name)
       setSelected(null)
       if (legend.current) legend.current.scrollTop = 0
@@ -446,7 +321,7 @@ export function SeriesChart({
     label = t('Series preview')
   } else if (excluding) {
     label = t('Total excluding')
-  } else if (compare && leader.total === series[1].total) {
+  } else if (hasMultipleModels && leader.total === series[1].total) {
     label = t('Tied for first')
   }
 
@@ -458,7 +333,6 @@ export function SeriesChart({
         type='button'
         size='sm'
         variant='outline'
-        ref={allButton}
         aria-label={showAll}
         title={showAll}
         aria-pressed={selected === null && !excluding}
@@ -467,7 +341,7 @@ export function SeriesChart({
       >
         <SquaresFourIcon data-icon='inline-start' />
         {t('All')}
-        {compare && (
+        {hasMultipleModels && (
           <span className='font-mono tabular-nums'>
             {formatNumber(series.length, locale)}
           </span>
@@ -478,7 +352,6 @@ export function SeriesChart({
           type='button'
           size='sm'
           variant='ghost'
-          ref={excludeButton}
           aria-pressed={excluding}
           className='text-muted-foreground aria-pressed:bg-brand-subtle aria-pressed:text-signal'
           onClick={() => select(excluding ? null : leader.name, 'except')}
@@ -492,14 +365,8 @@ export function SeriesChart({
   return (
     <div className='@container/series flex h-full min-w-0 flex-col gap-2'>
       {field !== 'model' && (summary || series.length > 6) && (
-        <div
-          className={cn(
-            'flex min-w-0 items-center gap-2 text-xs',
-            !separate && 'min-h-10 @md/series:min-h-7'
-          )}
-        >
-          {separate && filters}
-          {summary && !separate && (
+        <div className='flex min-h-10 min-w-0 items-center gap-2 text-xs @md/series:min-h-7'>
+          {summary && (
             <div
               role={selected !== null || excluding ? 'status' : undefined}
               className='grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-0.5 @md/series:flex'
@@ -608,99 +475,55 @@ export function SeriesChart({
           <span className='truncate'>{selected}</span>
         </div>
       )}
-      {!separate && (
-        <div className='min-h-0 flex-1'>
-          <VChart
-            key={`${theme}-${chartKind}`}
-            spec={view}
-            onReady={(instance: IVChart) => {
-              chart.current = instance
-            }}
-          />
-        </div>
-      )}
+      <div className='min-h-0 flex-1'>
+        <VChart
+          key={`${theme}-${chartKind}`}
+          spec={view}
+          onReady={(instance: IVChart) => {
+            chart.current = instance
+          }}
+        />
+      </div>
       {series.length > 0 && (
         <div
           className={cn(
             'flex min-w-0 items-start gap-2 border-t pt-2',
-            compare && 'flex-col gap-1',
-            separate &&
-              'grid min-h-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)] items-stretch gap-x-2 border-0 pt-0 @lg/series:grid-cols-[auto_minmax(0,1.1fr)_minmax(0,1fr)_minmax(5.5rem,max-content)_minmax(4rem,max-content)]'
+            hasMultipleModels && 'flex-col gap-1'
           )}
         >
-          {!separate && (
-            <div
-              className={cn(
-                'flex flex-wrap items-center gap-1',
-                compare && 'w-full'
-              )}
-            >
-              {filters}
-              {compare && !detailed && (
-                <span className='text-muted-foreground ms-auto pe-2 text-xs whitespace-nowrap @max-2xs/series:sr-only'>
-                  {t('Period total')}
-                </span>
-              )}
-              {detailed && selected !== null && (
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  aria-label={t('Clear selection')}
-                  title={t('Clear selection')}
-                  className='ms-auto shrink-0 @max-xs/series:size-7 @max-xs/series:p-0'
-                  onClick={clearSelection}
-                >
-                  <ArrowLeftIcon />
-                  <span className='@max-xs/series:sr-only'>
-                    {t('Clear selection')}
-                  </span>
-                </Button>
-              )}
-            </div>
-          )}
-          {separate && (
-            <ModelComparisonHeader
-              scale={scale}
-              labels={periodLabels ?? periods}
-              totals={totalsByTime}
-              excluding={excluding}
-            />
-          )}
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-1',
+              hasMultipleModels && 'w-full'
+            )}
+          >
+            {filters}
+            {hasMultipleModels && (
+              <span className='text-muted-foreground ms-auto pe-2 text-xs whitespace-nowrap @max-2xs/series:sr-only'>
+                {t('Period total')}
+              </span>
+            )}
+          </div>
           <ToggleGroup
             key={`${excluding}-${visibleSeries.length}`}
             ref={legend}
             aria-label={field === 'User' ? t('Users') : t('Models')}
             size='sm'
-            orientation={compare ? 'vertical' : 'horizontal'}
+            orientation={hasMultipleModels ? 'vertical' : 'horizontal'}
             spacing={1}
             value={selected === null ? [] : [selected]}
             onValueChange={(names) => {
-              if (separate && names[0]) {
-                centerSearchResult.current = true
-              }
               if (!names.length) clearSelection()
               else select(names[0] ?? null)
             }}
             className={cn(
               'visible-scrollbar min-w-0 snap-y snap-mandatory scroll-py-0.5 overflow-y-auto overscroll-contain p-0.5 [overflow-anchor:none]',
-              compare
-                ? 'grid w-full gap-x-2 gap-y-0'
-                : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1',
-              detailed &&
-                !separate &&
-                'max-h-51 grid-cols-[auto_minmax(0,1fr)_auto] @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_auto_auto]',
-              compare &&
-                !detailed &&
-                !separate &&
-                'max-h-51 grid-cols-[auto_minmax(0,1fr)_auto] @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]',
-              separate &&
-                'col-span-full min-h-0 auto-rows-[20%] grid-cols-subgrid content-start gap-y-0 border-t p-0 scroll-p-0 @lg/series:auto-rows-[calc(100%/7)]'
+              hasMultipleModels
+                ? 'grid max-h-51 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0 @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]'
+                : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
             )}
           >
-            {visibleSeries.map(({ name, color, total, display, timeline }) => {
-              const share = detailed
-                ? formatModelShare(total, periodTotal, locale)
-                : ''
+            {visibleSeries.map(({ name, color, total, display }) => {
               // Keep variant IDs readable when several models share a long prefix.
               const suffix =
                 field === 'Model' && name.length > 16
@@ -709,46 +532,24 @@ export function SeriesChart({
               let dot = name === focusModel ? accent : color
               if (selected !== null) {
                 dot = name === selected ? accent : 'var(--subtle-foreground)'
-              } else if (separate && maximum === second && total === maximum) {
-                dot = undefined
               }
-              const isLeader =
-                !selected &&
-                total > 0 &&
-                total === maximum &&
-                total !== visibleSeries[1]?.total
-              const description =
-                separate && periods.length === 2
-                  ? `${periodLabels?.[0] ?? periods[0]}: ${formatValue(timeline[0])}, ${periodLabels?.[1] ?? periods[1]}: ${formatValue(timeline[1])}. `
-                  : ''
               return (
                 <ToggleGroupItem
                   key={name}
                   ref={selected === name ? selectedRow : undefined}
                   value={name}
-                  title={description ? `${name}\n${description.trim()}` : name}
+                  title={name}
                   aria-label={name}
-                  aria-description={
-                    compare
-                      ? description + display + (detailed ? ' · ' + share : '')
-                      : undefined
-                  }
+                  aria-description={hasMultipleModels ? display : undefined}
                   onMouseEnter={() => preview(name)}
                   onMouseLeave={() => preview(null)}
                   onFocus={() => preview(name)}
                   onBlur={() => preview(null)}
                   className={cn(
                     'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start aria-pressed:font-semibold',
-                    compare
-                      ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start'
-                      : 'text-muted-foreground gap-1.5',
-                    compare && !separate && '@sm/series:h-8',
-                    detailed &&
-                      !separate &&
-                      '@max-sm/series:gap-y-0 @max-sm/series:leading-4',
-                    separate &&
-                      'group/row h-full min-h-0 px-2 focus-visible:outline-offset-[-2px]',
-                    separate && isLeader && 'bg-brand-subtle/50'
+                    hasMultipleModels
+                      ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start @sm/series:h-8'
+                      : 'text-muted-foreground gap-1.5'
                   )}
                 >
                   {selected === name ? (
@@ -760,13 +561,7 @@ export function SeriesChart({
                       style={{ backgroundColor: dot }}
                     />
                   )}
-                  <span
-                    className={cn(
-                      'min-w-0 truncate',
-                      suffix && 'flex',
-                      detailed && !separate && '@max-sm/series:col-span-2'
-                    )}
-                  >
+                  <span className={cn('min-w-0 truncate', suffix && 'flex')}>
                     {suffix ? (
                       <>
                         <span className='truncate'>
@@ -778,27 +573,7 @@ export function SeriesChart({
                       name
                     )}
                   </span>
-                  {separate && (
-                    <ModelComparisonValues
-                      scale={scale}
-                      total={total}
-                      display={display}
-                      timeline={timeline}
-                      share={share}
-                      leader={isLeader}
-                    />
-                  )}
-                  {!separate && detailed && (
-                    <>
-                      <span className='text-end font-mono tabular-nums @max-sm/series:col-start-2 @max-sm/series:text-start'>
-                        {display}
-                      </span>
-                      <span className='text-muted-foreground min-w-14 text-end font-mono tabular-nums'>
-                        {share}
-                      </span>
-                    </>
-                  )}
-                  {!separate && !detailed && compare && (
+                  {hasMultipleModels && (
                     <>
                       <Progress
                         aria-hidden='true'

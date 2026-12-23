@@ -488,22 +488,6 @@ function chartTimeline(
   const currentBucket = bucketStart(now)
   return {
     times: [...labels.values()],
-    starts: ordered,
-    periodOffsets: sparse
-      ? ordered.map((start) =>
-          dayjs.unix(start).diff(dayjs.unix(ordered[0]), granularity)
-        )
-      : undefined,
-    lastEnd:
-      granularity === 'week'
-        ? Math.max(
-            last,
-            Math.min(
-              dayjs.unix(last).add(6, 'day').unix(),
-              futureWeekEnds.get(last) ?? visibleEnd ?? Infinity
-            )
-          )
-        : last,
     rowLabels: rowStarts.map(
       (start) => labels.get(start) ?? formatChartTime(start, granularity)
     ),
@@ -527,18 +511,21 @@ export function moneyTickDecimals(maxUsd: number): number {
   return Math.min(12, Math.max(2, Math.ceil(-Math.log10(maxUsd)) + 1))
 }
 
-function periodAxis(compact = false) {
+function periodAxis(periodCount: number, compact = false) {
+  // With only two periods, sampling can discard the first date before
+  // the chart checks whether the labels actually overlap.
+  const pair = periodCount === 2
   return {
     orient: 'bottom',
     type: 'band',
-    sampling: true,
+    sampling: !pair,
     label: {
       lastVisible: true,
       flush: true,
       autoHide: true,
       autoHideMethod: 'greedy',
       autoHideSeparation: 8,
-      ...(compact && { style: { fontSize: 11 } }),
+      ...((compact || pair) && { style: { fontSize: 11 } }),
     },
   }
 }
@@ -551,6 +538,7 @@ function periodAxis(compact = false) {
 export function moneyAxes(
   maxUsd: number,
   quotaPerValue: number,
+  periodCount: number,
   locale?: Intl.LocalesArgument
 ) {
   const { meta } = getCurrencyDisplay()
@@ -566,7 +554,7 @@ export function moneyAxes(
   // squeezing the two end dates together on a small phone.
   const compact = decimals > 6 && meta.kind !== 'tokens'
   return [
-    periodAxis(compact),
+    periodAxis(periodCount, compact),
     {
       orient: 'left',
       type: 'linear',
@@ -584,9 +572,12 @@ export function moneyAxes(
  * The axes of a chart of request counts: whole-number ticks only, so a
  * small count never repeats a rounded label such as "1, 1, 1, 0".
  */
-function countChartAxes(formatInt: (value: number) => string) {
+function countChartAxes(
+  formatInt: (value: number) => string,
+  periodCount: number
+) {
   return [
-    periodAxis(),
+    periodAxis(periodCount),
     {
       orient: 'left',
       type: 'linear',
@@ -773,9 +764,6 @@ export function processChartData(
   const unnamed = missingModelLabel(data, tt('Unknown model'))
   const {
     times: chartTimes,
-    starts,
-    periodOffsets,
-    lastEnd,
     rowLabels,
     openPeriod,
   } = chartTimeline(
@@ -920,32 +908,10 @@ export function processChartData(
   const stackedAxes = moneyAxes(
     maxOf(lineValues.map((row) => row.TimeSum)) / quotaPerUnit,
     quotaPerUnit,
+    chartTimes.length,
     locale
   )
-  const countAxes = countChartAxes(formatInt)
-  const periodDates = new Intl.DateTimeFormat(locale, {
-    month: 'short',
-    day: 'numeric',
-    ...(timeGranularity === 'hour' && {
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-    ...(dayjs.unix(starts[0]).year() !== dayjs.unix(lastEnd).year() && {
-      year: 'numeric',
-    }),
-  })
-  const periodLabels =
-    chartTimes.length === 2
-      ? [
-          periodDates.formatRange(
-            starts[0] * 1000,
-            (timeGranularity === 'week'
-              ? dayjs.unix(starts[1]).subtract(1, 'day').unix()
-              : starts[0]) * 1000
-          ),
-          periodDates.formatRange(starts[1] * 1000, lastEnd * 1000),
-        ]
-      : [periodDates.formatRange(starts[0] * 1000, lastEnd * 1000)]
+  const countAxes = countChartAxes(formatInt, chartTimes.length)
   const spendBars = {
     type: 'bar',
     data: [{ id: 'barData', values: lineValues }],
@@ -995,12 +961,6 @@ export function processChartData(
   }
 
   return {
-    openPeriod,
-    periodLabels:
-      periodLabels.length === 2 && periodLabels[0] === periodLabels[1]
-        ? chartTimes
-        : periodLabels,
-    periodOffsets,
     modelCalls: { total: totalTimes, shares: calls, ranking: rankedCalls },
     spec_pie: {
       type: 'pie',
@@ -1417,6 +1377,7 @@ export function processUserChartData(
         trendValues.reduce((max, row) => Math.max(max, row.rawQuota), 0) /
           quotaPerUnit,
         1,
+        sortedTimePoints.length,
         locale
       ),
       ...look.lineCrosshair,

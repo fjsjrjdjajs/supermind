@@ -115,7 +115,6 @@ export function getSavedChartPreferences(): DashboardChartPreferences {
         ? LONGEST_PRESET_DAYS
         : parsed.defaultTimeRangeDays
     return {
-      autoCompareModels: parsed.autoCompareModels !== false,
       consumptionDistributionChart: isConsumptionDistributionChartType(
         parsed.consumptionDistributionChart
       )
