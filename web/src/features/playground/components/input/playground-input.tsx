@@ -67,11 +67,10 @@ interface PlaygroundInputProps {
     value: boolean
   ) => void
   parameterEnabled: ParameterEnabled
-  /**
-   * The chosen group has no model (or there is no group). Nothing in the
-   * composer works then, but the selector may offer another group.
-   */
+  /** A group without models can still offer a switch to another group. */
   modelsUnavailable?: boolean
+  /** Keep drafts editable while waiting for the group to recover. */
+  temporarilyUnavailable?: boolean
   canSwitchGroups?: boolean
 }
 
@@ -94,10 +93,12 @@ export function PlaygroundInput({
   onParameterEnabledChange,
   parameterEnabled,
   modelsUnavailable = false,
+  temporarilyUnavailable = false,
   canSwitchGroups = false,
 }: PlaygroundInputProps) {
   const { t } = useTranslation()
-  const composerDisabled = disabled || modelsUnavailable
+  const composerDisabled =
+    disabled || (modelsUnavailable && !temporarilyUnavailable)
   const selectorDisabled = disabled || (modelsUnavailable && !canSwitchGroups)
   const [text, setText] = useState('')
   const [hasAttachments, setHasAttachments] = useState(false)

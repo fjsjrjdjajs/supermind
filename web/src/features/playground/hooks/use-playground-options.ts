@@ -20,8 +20,9 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getUserGroups, getUserModels } from '../api'
+import { chatModelsKey, getUserGroups, getUserModels } from '../api'
 import {
   getGroupFallback,
   getModelFallback,
@@ -33,6 +34,8 @@ import type { GroupOption, PlaygroundConfig } from '../types'
 type UsePlaygroundOptionsParams = {
   currentGroup: string
   currentModel: string
+  keepRejectedModel?: boolean
+  isGenerating: boolean
   setGroups: (groups: GroupOption[]) => void
   updateConfig: <K extends keyof PlaygroundConfig>(
     key: K,
@@ -43,20 +46,30 @@ type UsePlaygroundOptionsParams = {
 export function usePlaygroundOptions({
   currentGroup,
   currentModel,
+  keepRejectedModel,
+  isGenerating,
   setGroups,
   updateConfig,
 }: UsePlaygroundOptionsParams) {
   const { t } = useTranslation()
+  const userId = useAuthStore((s) => s.auth.user?.id)
 
   const {
-    data: modelsData,
+    data: catalog,
     error: modelsError,
     isError: isModelsError,
     isLoading: isLoadingModels,
   } = useQuery({
-    queryKey: ['playground-models', currentGroup],
+    queryKey: chatModelsKey(userId, currentGroup),
     queryFn: () => getUserModels(currentGroup),
     enabled: currentGroup !== '',
+    // The operator may have just checked the provider on the Channels page.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      keepRejectedModel || query.state.data?.unavailableModels.length
+        ? 60_000
+        : false,
     meta: { errorToast: false, redirectOn500: false },
   })
 
@@ -65,19 +78,22 @@ export function usePlaygroundOptions({
     error: groupsError,
     isError: isGroupsError,
   } = useQuery({
-    queryKey: ['playground-groups'],
+    queryKey: ['playground-groups', userId],
     queryFn: getUserGroups,
   })
 
   // Without a group, the server lists the models of every group the account
   // can use. Asked only when the chosen group has none and there are others,
   // so the chat suggests another group only when one has models.
+  const modelsData = catalog?.models
+  const awaitingModel = catalog?.unavailableModels.includes(currentModel)
   const hasOtherGroups = (groupsData?.length ?? 0) > 1
   const { data: anyGroupModelsData, isError: isAnyGroupError } = useQuery({
     // Group names are arbitrary strings, including "any-group".
-    queryKey: ['playground-models', null],
+    queryKey: chatModelsKey(userId, null),
     queryFn: () => getUserModels(''),
     enabled: modelsData?.length === 0 && hasOtherGroups,
+    refetchOnMount: 'always',
     meta: { errorToast: false, redirectOn500: false },
   })
 
@@ -106,7 +122,17 @@ export function usePlaygroundOptions({
   }, [isGroupsError, groupsError, t])
 
   useEffect(() => {
-    if (!modelsData) return
+    // A refresh can arrive before the active request's rejection.
+    // Keep that request's selection until its outcome is known.
+    if (isGenerating || !modelsData || awaitingModel) return
+    // A disabled or deleted channel can disappear from both lists. Only
+    // release the original selection once the same ID is usable again.
+    if (keepRejectedModel) {
+      if (modelsData.some((model) => model.value === currentModel)) {
+        updateConfig('keepRejectedModel', false)
+      }
+      return
+    }
 
     const fallback = getModelFallback(modelsData, currentModel)
 
@@ -118,24 +144,37 @@ export function usePlaygroundOptions({
     if (shouldClearModelForGroup(modelsData, currentModel)) {
       updateConfig('model', '')
     }
-  }, [modelsData, currentModel, updateConfig])
+  }, [
+    modelsData,
+    currentModel,
+    awaitingModel,
+    keepRejectedModel,
+    isGenerating,
+    updateConfig,
+  ])
 
   useEffect(() => {
     if (!groupsData) return
 
     setGroups(groupsData)
+    if (isGenerating) return
     const fallback = getGroupFallback(groupsData, currentGroup)
 
     if (fallback) {
       updateConfig('group', fallback)
     }
-  }, [groupsData, currentGroup, setGroups, updateConfig])
+  }, [groupsData, currentGroup, isGenerating, setGroups, updateConfig])
 
   const hasModelsInOtherGroups =
-    hasOtherGroups && !isAnyGroupError && (anyGroupModelsData?.length ?? 0) > 0
+    hasOtherGroups &&
+    !isAnyGroupError &&
+    (anyGroupModelsData?.models.length ?? 0) > 0
   return {
     // Only the chosen group's query can supply models for selection and sending.
     models: modelsData ?? [],
+    hasUnavailableModels: Boolean(
+      keepRejectedModel || catalog?.unavailableModels.length
+    ),
     isLoadingModels,
     // The server answered with no group, or with no model for the chosen one.
     // Undefined data (loading, failed) is not an empty answer.

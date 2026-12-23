@@ -13,6 +13,7 @@ var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterTaskPluginEndpoint,
 	dto.FilterTaskPluginIdentity,
 	dto.FilterResponsesWebSocket,
+	dto.FilterPlaygroundAvailability,
 }
 
 // ChannelSatisfiesFilters reports whether ch passes every filter.
@@ -91,12 +92,14 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
+	case dto.FilterPlaygroundAvailability:
+		return ch.playgroundModelAvailable(filter.PlaygroundUserID, filter.PlaygroundGroup, modelName)
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true
 		}
 		if !constant.IsAdvancedCustomChannel(ch.Type) {
-			return true
+			return filter.RequestPath != "/pg/chat/completions" || ch.supportsPlaygroundChat(modelName)
 		}
 		config := ch.GetOtherSettings().AdvancedCustom
 		return config != nil && config.SupportsPathForModel(filter.RequestPath, modelName)

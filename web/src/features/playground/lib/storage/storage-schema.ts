@@ -25,6 +25,7 @@ export const MAX_LOADED_MESSAGE_CHARS = 40_000
 export const playgroundConfigSchema = z.object({
   model: z.string().optional(),
   group: z.string().optional(),
+  keepRejectedModel: z.boolean().optional(),
   temperature: z.number().optional(),
   top_p: z.number().optional(),
   max_tokens: z.number().optional(),
@@ -94,6 +95,7 @@ const messageSchema = z.object({
   interrupted: z.boolean().optional(),
   errorMessage: z.string().optional(),
   errorCode: z.string().nullable().optional(),
+  requestedModel: z.string().optional(),
   usage: usageSchema.optional(),
   requestId: z.string().optional(),
   quota: z.number().optional(),

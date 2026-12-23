@@ -606,6 +606,10 @@ func GetUserModels(c *gin.Context) {
 	}
 	groups := service.GetUserUsableGroups(user.Group)
 	group := c.Query("group")
+	if c.Query("for_chat") == "true" {
+		getPlaygroundModels(c, id, user.Group, groups)
+		return
+	}
 	var groupsToQuery []string
 	switch group {
 	case "":

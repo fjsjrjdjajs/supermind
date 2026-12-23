@@ -79,6 +79,32 @@ export function MessageError({
     )
   }
 
+  if (errorState.kind === 'model-unavailable') {
+    return (
+      <Alert tone='warning' className={className}>
+        <WarningIcon />
+        <AlertTitle className='flex flex-wrap items-baseline gap-x-2 gap-y-1'>
+          {t('Model unavailable')}
+          {message.requestedModel && (
+            <span className='font-mono wrap-anywhere'>
+              {message.requestedModel}
+            </span>
+          )}
+        </AlertTitle>
+        <AlertDescription className='flex flex-col items-start gap-1'>
+          <span>{t('Choose another model or try again later.')}</span>
+          <RequestDetails
+            details={errorState.content}
+            channelModel={
+              isAdminRole(user?.role) ? message.requestedModel : undefined
+            }
+          />
+          {actions}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
   if (errorState.kind === 'model-price') {
     const content =
       errorState.content === FALLBACK_ERROR_CONTENT
@@ -163,24 +189,52 @@ function InsufficientBalanceError(props: InsufficientBalanceErrorProps) {
             <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
           </Link>
         )}
-        <Collapsible className='w-full'>
-          <CollapsibleTrigger
-            render={<Button variant='ghost' size='xs' className='-ml-2' />}
-          >
-            <CaretDownIcon
-              aria-hidden='true'
-              className='transition-transform group-aria-expanded/button:rotate-180'
-            />
-            {t('Details')}
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <p className='text-muted-foreground pt-1 font-mono text-xs break-all'>
-              {props.details}
-            </p>
-          </CollapsibleContent>
-        </Collapsible>
+        <RequestDetails details={props.details} />
         {props.actions}
       </div>
     </Alert>
+  )
+}
+
+function RequestDetails({
+  details,
+  channelModel,
+}: {
+  details: string
+  channelModel?: string
+}) {
+  const { t } = useTranslation()
+  const isVisible = useSidebarModuleVisibility()
+  return (
+    <Collapsible className='w-full'>
+      <CollapsibleTrigger
+        render={<Button variant='ghost' size='xs' className='-ml-2' />}
+      >
+        <CaretDownIcon
+          aria-hidden='true'
+          className='transition-transform group-aria-expanded/button:rotate-180'
+        />
+        {t('Details')}
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className='text-muted-foreground pt-1 font-mono text-xs wrap-anywhere'>
+          {details}
+        </div>
+        {channelModel && isVisible('/channels') && (
+          <Link
+            to='/channels'
+            search={{ model: channelModel }}
+            className={buttonVariants({
+              variant: 'link',
+              size: 'sm',
+              className: 'mt-2 h-auto px-0',
+            })}
+          >
+            {t('Open Channels')}
+            <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
+          </Link>
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

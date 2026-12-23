@@ -71,6 +71,7 @@ async function renderChat(options: {
   initialPath?: string
   role: number
   models: string[]
+  unavailableModels?: string[]
   savedChat?: boolean
   savedAnswer?: () => string
   secondChat?: boolean
@@ -194,6 +195,15 @@ async function renderChat(options: {
         }
       }
       throw new Error(`unexpected read of ${url}`)
+    }
+    if (url === '/api/user/models' && options.unavailableModels) {
+      return {
+        data: {
+          success: true,
+          data: answer(),
+          unavailable_models: options.unavailableModels,
+        },
+      }
     }
     return { data: { success: true, data: answer() } }
   })
@@ -581,7 +591,7 @@ test('another group is suggested only when one of them has models', async () => 
   const emptyNotice = await screen.findByRole('alert')
   await vi.waitFor(() =>
     expect(api.get).toHaveBeenCalledWith('/api/user/models', {
-      params: { group: '' },
+      params: { group: '', for_chat: true },
     })
   )
   expect(emptyNotice).not.toHaveTextContent('another group')
@@ -667,6 +677,111 @@ test('a failed group switch keeps the draft but cannot send with the previous mo
   expect(screen.getByRole('button', { name: 'Code' })).toBeEnabled()
 })
 
+test.each([
+  { route: 'the last one in the group', available: false, last: true },
+  { route: 'gone', available: false },
+  {
+    route: 'removed from the channel while sending',
+    available: false,
+    removed: true,
+  },
+  {
+    route: 'removed before returning to an active stream',
+    available: false,
+    removed: true,
+    revisit: true,
+  },
+  { route: 'still available on another channel', available: true },
+])(
+  'model_not_found refreshes the group when the model is $route',
+  async ({ available, last, removed, revisit }) => {
+    const user = userEvent.setup()
+    const options = {
+      role: ROLE.USER,
+      models: ['claude-opus-4-8'],
+      unavailableModels: [] as string[],
+    }
+    const { router } = await renderChat(options)
+    const prompt = await screen.findByRole('button', { name: 'Code' })
+    await vi.waitFor(() => expect(prompt).toBeEnabled())
+    await user.click(prompt)
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+
+    options.models = last ? [] : ['gpt-b']
+    if (available) options.models.push('claude-opus-4-8')
+    options.unavailableModels = available || removed ? [] : ['claude-opus-4-8']
+    if (revisit) {
+      await act(() => router.navigate({ to: '/channels' }))
+      await act(() => router.navigate({ to: '/chat' }))
+      await vi.waitFor(() =>
+        expect(
+          screen.getAllByRole('combobox', { name: 'Select model' })[0]
+        ).not.toHaveTextContent('claude-opus-4-8')
+      )
+    }
+    vi.mocked(api.get).mockClear()
+    const error = {
+      code: 'model_not_found',
+      message: 'Unknown model: claude-opus-4-8',
+    }
+    act(() => {
+      createSource.mock.results[0].value.dispatchEvent(
+        new MessageEvent('error', { data: JSON.stringify({ error }) })
+      )
+    })
+    await vi.waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/user/models', {
+        params: { group: 'default', for_chat: true },
+      })
+    )
+    const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+    if (available) {
+      await user.click(selector)
+      await screen.findByRole('option', { name: 'gpt-b' })
+      await user.keyboard('{Escape}')
+      expect(selector).toHaveTextContent('claude-opus-4-8')
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+    } else {
+      const field = screen.getByRole('textbox', { name: 'Ask anything' })
+      await vi.waitFor(() => expect(field).toBeEnabled())
+      await user.type(field, 'My draft{Enter}')
+      if (last) {
+        expect(selector).toBeDisabled()
+        const chat = within(screen.getByRole('log'))
+        for (const name of ['Edit', 'Delete']) {
+          const actions = chat.getAllByRole('button', { name })
+          // Both the original prompt and the failed reply keep these actions.
+          expect(actions).toHaveLength(2)
+          for (const action of actions) expect(action).toBeEnabled()
+        }
+      }
+      expect(
+        screen.queryByRole('button', { name: 'Retry' })
+      ).not.toBeInTheDocument()
+      expect(SSE).toHaveBeenCalledTimes(1)
+      expect(field).toHaveValue('My draft')
+      const [send] = screen.getAllByRole('button', { name: 'Send' })
+      expect(send).toBeDisabled()
+      if (last) return
+      await user.click(selector)
+      const replacement = await screen.findByRole('option', { name: 'gpt-b' })
+      expect(
+        screen.queryByRole('option', { name: 'claude-opus-4-8' })
+      ).not.toBeInTheDocument()
+      await user.click(replacement)
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+      expect(field).toHaveValue('My draft')
+      await user.click(send)
+    }
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+    const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject({
+      model: available ? 'claude-opus-4-8' : 'gpt-b',
+      group: 'default',
+    })
+  }
+)
+
 test('a group named any-group cannot use the combined list of models', async () => {
   const user = userEvent.setup()
   await renderChat({
@@ -680,7 +795,7 @@ test('a group named any-group cannot use the combined list of models', async () 
   await user.click(await screen.findByRole('button', { name: 'any-group' }))
   await vi.waitFor(() =>
     expect(api.get).toHaveBeenCalledWith('/api/user/models', {
-      params: { group: 'any-group' },
+      params: { group: 'any-group', for_chat: true },
     })
   )
   await user.keyboard('{Escape}')
@@ -780,6 +895,64 @@ test('chat finishes and saves its stream on another route', async () => {
   expect(post.mock.calls.map(([url]) => url)).toEqual([
     '/api/playground/conversations',
   ])
+})
+
+test('an administrator can check the rejected ID after a non-streaming failure', async () => {
+  const user = userEvent.setup()
+  const name = 'claude-opus-4-8'
+  const options = {
+    role: ROLE.ADMIN,
+    models: [name],
+    unavailableModels: [] as string[],
+    stream: false,
+  }
+  const { post } = await renderChat(options)
+  post.mockImplementation(async (url) => {
+    if (url === '/pg/chat/completions') {
+      options.models = ['another-model']
+      options.unavailableModels = [name]
+      const error = {
+        code: 'model_not_found',
+        message: `Unknown model: ${name}`,
+      }
+      throw Object.assign(new Error(error.message), {
+        response: { data: { error } },
+      })
+    }
+    return {
+      data: { success: true, data: { id: 17, revision: 1, title: 'Question' } },
+    }
+  })
+  const prompt = await screen.findByRole('button', { name: 'Code' })
+  await vi.waitFor(() => expect(prompt).toBeEnabled())
+  await user.click(prompt)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(name)
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  expect(
+    await screen.findByRole('link', { name: 'Open Channels' })
+  ).toHaveAttribute('href', `/channels?model=${name}`)
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('the picker refreshes after a catalog check even on an immediate return to chat', async () => {
+  const options = {
+    role: ROLE.ADMIN,
+    models: ['old-id'],
+    unavailableModels: [] as string[],
+  }
+  const { router } = await renderChat(options)
+  const selector = () =>
+    screen.getAllByRole('combobox', { name: 'Select model' })[0]
+  await vi.waitFor(() => expect(selector()).toHaveTextContent('old-id'))
+  await act(() => router.navigate({ to: '/channels' }))
+  options.models = ['active-id']
+  options.unavailableModels = ['old-id']
+  await act(() => router.navigate({ to: '/chat' }))
+  await vi.waitFor(() => expect(selector()).toHaveTextContent('Select model'))
+  expect(selector()).not.toHaveTextContent('old-id')
+  expect(SSE).not.toHaveBeenCalled()
 })
 
 test.each(['finish', 'stop', 'switch account', 'save conflict'])(

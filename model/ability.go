@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 
@@ -44,6 +45,42 @@ func GetGroupEnabledModels(group string) []string {
 	// Find distinct models
 	DB.Table("abilities").Where(commonGroupCol+" = ? and enabled = ?", group, true).Distinct("model").Pluck("model", &models)
 	return models
+}
+
+// PlaygroundModelRoutes keeps the channel behind each name until all
+// candidates have been checked. The model picker needs no upstream keys.
+func PlaygroundModelRoutes(groups []string) ([]Ability, map[int]*Channel, error) {
+	if len(groups) == 0 {
+		return nil, nil, nil
+	}
+	var routes []Ability
+	if err := DB.Select(commonGroupCol, "model", "channel_id").Where(commonGroupCol+" IN ? AND enabled = ?", groups, true).
+		Order("model").Find(&routes).Error; err != nil {
+		return nil, nil, err
+	}
+	if len(routes) == 0 {
+		return nil, nil, nil
+	}
+	ids := make(map[int]struct{})
+	for _, route := range routes {
+		ids[route.ChannelId] = struct{}{}
+	}
+	var channels []*Channel
+	if err := DB.Select("id", "type", "status", "channel_info", "setting", "settings", "param_override").
+		Where("id IN ? AND status = ?", lo.Keys(ids), common.ChannelStatusEnabled).Find(&channels).Error; err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[int]*Channel, len(channels))
+	for _, channel := range channels {
+		// Route filters read the settings of custom channels. Their regular
+		// getters repair malformed settings, which a read-only list must not do.
+		if (constant.IsAdvancedCustomChannel(channel.Type) || channel.Type == constant.ChannelTypeTaskPlugin) &&
+			channel.ValidateSettings() != nil {
+			continue
+		}
+		byID[channel.Id] = channel
+	}
+	return routes, byID, nil
 }
 
 func GetEnabledModels() []string {

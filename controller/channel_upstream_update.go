@@ -240,20 +240,6 @@ func collectPendingUpstreamModelChangesFromModels(
 	return normalizeModelNames(pendingAdd), normalizeModelNames(pendingRemove)
 }
 
-func collectPendingUpstreamModelChanges(channel *model.Channel, settings dto.ChannelOtherSettings) (pendingAddModels []string, pendingRemoveModels []string, err error) {
-	upstreamModels, err := fetchChannelUpstreamModelIDs(channel)
-	if err != nil {
-		return nil, nil, err
-	}
-	pendingAddModels, pendingRemoveModels = collectPendingUpstreamModelChangesFromModels(
-		channel.GetModels(),
-		upstreamModels,
-		settings.UpstreamModelUpdateIgnoredModels,
-		normalizeChannelModelMapping(channel),
-	)
-	return pendingAddModels, pendingRemoveModels, nil
-}
-
 func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 	interval := int64(common.GetEnvOrDefault(
 		"CHANNEL_UPSTREAM_MODEL_UPDATE_MIN_CHECK_INTERVAL_SECONDS",
@@ -265,9 +251,15 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 	return interval
 }
 
+// A partial page is useful for previews and additions, but cannot prove
+// that an existing ID is missing.
+var errPartialModelList = errors.New("incomplete upstream model list")
+
 func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	var result struct {
-		Data *[]OpenAIModel `json:"data"`
+		Data          *[]OpenAIModel `json:"data"`
+		HasMore       bool           `json:"has_more"`
+		NextPageToken string         `json:"next_page_token"`
 	}
 	if err := common.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("invalid OpenAI Models response: %w", err)
@@ -280,6 +272,9 @@ func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	}))
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("OpenAI Models response contains no valid model IDs")
+	}
+	if result.HasMore || result.NextPageToken != "" {
+		return ids, errPartialModelList
 	}
 	return ids, nil
 }
@@ -375,6 +370,14 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
+	ids, err := fetchChannelModelPage(channel)
+	if errors.Is(err, errPartialModelList) {
+		return ids, nil
+	}
+	return ids, err
+}
+
+func fetchChannelModelPage(channel *model.Channel) ([]string, error) {
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 		if !ok {
@@ -431,13 +434,13 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	if err := common.Unmarshal(body, &result); err != nil {
 		return nil, err
 	}
-	ids := lo.Map(result.Data, func(item OpenAIModel, _ int) string {
-		if channel.Type == constant.ChannelTypeGemini {
-			return strings.TrimPrefix(item.ID, "models/")
-		}
+	ids := normalizeModelNames(lo.Map(result.Data, func(item OpenAIModel, _ int) string {
 		return item.ID
-	})
-	return normalizeModelNames(ids), nil
+	}))
+	if result.HasMore || result.NextPageToken != "" {
+		return ids, errPartialModelList
+	}
+	return ids, nil
 }
 
 // fetchChannelModelsBody reads the raw OpenAI-style model list of a channel.
@@ -625,8 +628,15 @@ func checkAndPersistChannelUpstreamModelUpdates(
 		}
 	}
 
-	pendingAddModels, pendingRemoveModels, fetchErr := collectPendingUpstreamModelChanges(channel, *settings)
+	upstreamModels, fetchErr := fetchChannelModelPage(channel)
+	partial := errors.Is(fetchErr, errPartialModelList)
+	if partial {
+		fetchErr = nil
+	}
 	settings.UpstreamModelUpdateLastCheckTime = now
+	if fetchErr == nil && len(upstreamModels) == 0 {
+		fetchErr = common.NewMessage("The provider returned no valid model IDs.")
+	}
 	if fetchErr != nil {
 		if err = updateChannelUpstreamModelSettings(channel, *settings, false); err != nil {
 			return false, 0, err
@@ -634,8 +644,15 @@ func checkAndPersistChannelUpstreamModelUpdates(
 		return false, 0, fetchErr
 	}
 
+	localModels := channel.GetModels()
+	pendingAddModels, pendingRemoveModels := collectPendingUpstreamModelChangesFromModels(
+		localModels, upstreamModels, settings.UpstreamModelUpdateIgnoredModels, normalizeChannelModelMapping(channel),
+	)
+	if partial {
+		pendingRemoveModels = nil
+	}
 	if allowAutoApply && settings.UpstreamModelUpdateAutoSyncEnabled && len(pendingAddModels) > 0 {
-		originModels := normalizeModelNames(channel.GetModels())
+		originModels := normalizeModelNames(localModels)
 		mergedModels := mergeModelNames(originModels, pendingAddModels)
 		if len(mergedModels) > len(originModels) {
 			channel.Models = strings.Join(mergedModels, ",")
@@ -651,6 +668,9 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	if err = updateChannelUpstreamModelSettings(channel, *settings, modelsChanged); err != nil {
 		return false, autoAdded, err
 	}
+	// Only a successful scheduled or administrator-initiated check supplies
+	// evidence. LastCheckTime alone also advances after failed checks.
+	model.RecordPlaygroundCatalog(channel, localModels, upstreamModels, pendingRemoveModels)
 	if modelsChanged {
 		err = channel.UpdateAbilities(nil)
 		model.BumpSyncTopic(model.SyncTopicChannels)

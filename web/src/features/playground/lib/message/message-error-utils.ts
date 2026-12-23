@@ -28,7 +28,11 @@ const MODEL_PRICE_ERROR_CODE = 'model_price_error'
 const INSUFFICIENT_BALANCE_ERROR_CODE = 'insufficient_user_quota'
 export const FALLBACK_ERROR_CONTENT = 'An unknown error occurred'
 
-type MessageErrorKind = 'generic' | 'model-price' | 'insufficient-balance'
+type MessageErrorKind =
+  | 'model-unavailable'
+  | 'generic'
+  | 'model-price'
+  | 'insufficient-balance'
 
 type MessageErrorState = {
   content: string
@@ -55,7 +59,9 @@ export function getMessageErrorState(
   const content =
     message.errorMessage || getMessageContent(message) || FALLBACK_ERROR_CONTENT
   let kind: MessageErrorKind = 'generic'
-  if (message.errorCode === MODEL_PRICE_ERROR_CODE) {
+  if (message.errorCode === 'model_not_found') {
+    kind = 'model-unavailable'
+  } else if (message.errorCode === MODEL_PRICE_ERROR_CODE) {
     kind = 'model-price'
   } else if (message.errorCode === INSUFFICIENT_BALANCE_ERROR_CODE) {
     kind = 'insufficient-balance'

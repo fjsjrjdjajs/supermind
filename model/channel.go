@@ -713,6 +713,7 @@ func (channel *Channel) UpdateChecked(check func(stored *Channel) error) error {
 	if err != nil {
 		return err
 	}
+	clearPlaygroundChannels(channel.Id)
 	BumpSyncTopic(SyncTopicChannels)
 	return nil
 }
@@ -1088,6 +1089,7 @@ func EditChannelByTag(tag string, check func(tagged []*Channel) error, newTag *s
 		updateData.HeaderOverride = headerOverride
 	}
 
+	var ids []int
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var tagged []*Channel
 		if err := lockForUpdate(tx).Where("tag = ?", tag).Find(&tagged).Error; err != nil {
@@ -1101,7 +1103,7 @@ func EditChannelByTag(tag string, check func(tagged []*Channel) error, newTag *s
 		if len(tagged) == 0 {
 			return nil
 		}
-		ids := make([]int, 0, len(tagged))
+		ids = make([]int, 0, len(tagged))
 		for _, channel := range tagged {
 			ids = append(ids, channel.Id)
 		}
@@ -1124,6 +1126,9 @@ func EditChannelByTag(tag string, check func(tagged []*Channel) error, newTag *s
 	})
 	if err != nil {
 		return err
+	}
+	if shouldReCreateAbilities || modelMapping != nil || paramOverride != nil || headerOverride != nil {
+		clearPlaygroundChannels(ids...)
 	}
 	BumpSyncTopic(SyncTopicChannels)
 	return nil

@@ -71,6 +71,7 @@ export interface Message {
   interrupted?: boolean
   errorMessage?: string
   errorCode?: string | null
+  requestedModel?: string
   usage?: MessageUsage
   // The relay's id for the request, which names the answer's usage log.
   requestId?: string
@@ -155,6 +156,8 @@ export interface ChatCompletionUsage {
 export interface PlaygroundConfig {
   model: string
   group: string
+  /** Do not choose a different model automatically after a rejected request. */
+  keepRejectedModel?: boolean
   temperature: number
   top_p: number
   max_tokens: number
