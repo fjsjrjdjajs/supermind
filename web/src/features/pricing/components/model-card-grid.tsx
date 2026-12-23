@@ -24,10 +24,13 @@ import { Button } from '@/components/ui/button'
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_TOKEN_UNIT } from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
 import type { ModelPerfBadgeData } from './model-perf-badge'
+
+// Fill complete rows in all three grid layouts without repaginating on resize.
+const CARDS_PER_PAGE = 24
 
 export interface ModelCardGridProps {
   models: PricingModel[]
@@ -44,15 +47,17 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 ) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
-  const pageSize = DEFAULT_PRICING_PAGE_SIZE
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
-  const totalPages = Math.max(1, Math.ceil(props.models.length / pageSize))
+  const totalPages = Math.max(
+    1,
+    Math.ceil(props.models.length / CARDS_PER_PAGE)
+  )
   const currentPage = Math.min(page, totalPages)
 
   const pagedModels = useMemo(() => {
-    const start = (currentPage - 1) * pageSize
-    return props.models.slice(start, start + pageSize)
-  }, [currentPage, pageSize, props.models])
+    const start = (currentPage - 1) * CARDS_PER_PAGE
+    return props.models.slice(start, start + CARDS_PER_PAGE)
+  }, [currentPage, props.models])
   const recentModels = pagedModels.map((model) => model.model_name || '')
   const perfQuery = useQuery({
     queryKey: ['perf-metrics-summary', 24, recentModels],
@@ -124,7 +129,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
+              onClick={() => setPage(currentPage - 1)}
               disabled={currentPage <= 1}
               className='gap-1.5'
             >
@@ -135,9 +140,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() =>
-                setPage((current) => Math.min(totalPages, current + 1))
-              }
+              onClick={() => setPage(currentPage + 1)}
               disabled={currentPage >= totalPages}
               className='gap-1.5'
             >
