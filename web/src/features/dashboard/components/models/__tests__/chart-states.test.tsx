@@ -186,6 +186,36 @@ it('keeps models with zero calls in the ranking without giving them a pie sector
   const share = within(screen.getByRole('list', { name: 'Share' }))
   expect(share.queryByText('idle')).toBeNull()
   expect(share.getByText('100%')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Show all models/ })).toBeNull()
+})
+
+it('only offers the full share list when at least two models have calls', async () => {
+  const user = userEvent.setup()
+  const data = ['first', 'second'].map((model_name) => ({
+    created_at: 1700000000,
+    model_name,
+    count: 3,
+    quota: 1000,
+  }))
+  const single = (
+    <ModelCharts data={data.slice(0, 1)} defaultChartTab='proportion' />
+  )
+  const multiple = <ModelCharts data={data} defaultChartTab='proportion' />
+  const { rerender } = render(single)
+  expect(await screen.findByText('100%')).toBeVisible()
+  expect(screen.getByText('Model')).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Show all models/ })).toBeNull()
+  rerender(multiple)
+  await user.click(screen.getByRole('button', { name: 'Show all models (2)' }))
+  await user.type(await screen.findByRole('searchbox'), 'second')
+  rerender(single)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Show all models/ })).toBeNull()
+  expect(screen.getByText('100%')).toBeVisible()
+  rerender(multiple)
+  await user.click(screen.getByRole('button', { name: 'Show all models (2)' }))
+  expect(await screen.findByRole('searchbox')).toHaveValue('')
+  expect(within(screen.getByRole('dialog')).getByText('first')).toBeVisible()
 })
 
 it.each(['bar', 'area'] as const)(
