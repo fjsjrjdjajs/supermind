@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { CaretDownIcon, ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
-import { memo, useMemo, type ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -26,6 +26,8 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
@@ -37,8 +39,8 @@ import {
   getEndpointTypeLabel,
   QUOTA_TYPE_LABELS,
 } from '../constants'
-import { getModelQuotaType, parseTags } from '../lib/filters'
-import type { PricingModel, PricingVendor } from '../types'
+import type { PricingFilterCounts } from '../lib/filters'
+import type { PricingVendor } from '../types'
 
 type FilterOption = {
   value: string
@@ -70,8 +72,7 @@ export interface PricingSidebarProps {
   vendors: PricingVendor[]
   groups: string[]
   groupRatios?: Record<string, number>
-  tags: string[]
-  models: PricingModel[]
+  filterCounts: PricingFilterCounts
   hasActiveFilters: boolean
   onClearFilters: () => void
   className?: string
@@ -89,18 +90,23 @@ function formatGroupRatio(ratio: number | undefined): string | undefined {
 function FilterChip(props: {
   option: FilterOption
   active: boolean
+  reset: boolean
   onClick: () => void
 }) {
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const disabled = !props.active && !props.reset && props.option.count === 0
   return (
     <Button
       type='button'
       variant={props.active ? 'secondary' : 'outline'}
       size='sm'
       onClick={props.onClick}
+      disabled={disabled}
       aria-pressed={props.active}
       className={cn(
         'h-auto max-w-full gap-1.5 px-2 py-1 text-xs',
-        props.option.value !== FILTER_ALL &&
+        !props.reset &&
           'aria-pressed:border-brand-border aria-pressed:bg-brand-subtle aria-pressed:text-signal'
       )}
       title={props.option.label}
@@ -112,16 +118,16 @@ function FilterChip(props: {
         </span>
       )}
       <span className='truncate'>{props.option.label}</span>
-      {(props.option.suffix || props.option.count != null) && (
+      {(props.option.suffix || props.option.count != null || !props.reset) && (
         <span
           className={cn(
-            'rounded-sm px-1.5 py-0.5 font-mono text-2xs tabular-nums',
+            'min-w-[calc(2ch+0.75rem)] rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
             props.active
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'
           )}
         >
-          {props.option.suffix ?? props.option.count}
+          {props.option.suffix ?? formatNumber(props.option.count ?? 0, locale)}
         </span>
       )}
     </Button>
@@ -130,12 +136,11 @@ function FilterChip(props: {
 
 function FilterSection(props: FilterSectionProps) {
   const selected = typeof props.value === 'string' ? [props.value] : props.value
-  // The first option is "All". An option no model has would only lead to an
-  // empty list, so it shows only while selected (an old link can name it), and
-  // a section left with "All" alone has nothing to filter by.
+  // Missing options have no models in the catalog. Zero means that the
+  // option exists, but conflicts with another selection or the search.
   const options = props.options.filter(
     (option, index) =>
-      index === 0 || option.count !== 0 || selected.includes(option.value)
+      index === 0 || option.count != null || selected.includes(option.value)
   )
   if (options.length < 2) return null
 
@@ -154,15 +159,17 @@ function FilterSection(props: FilterSectionProps) {
           </p>
         )}
         <div className='flex flex-wrap gap-1.5'>
-          {options.map((option) => (
+          {options.map((option, index) => (
             <FilterChip
               key={option.value}
               option={option}
+              reset={index === 0}
               active={selected.includes(option.value)}
               onClick={() =>
                 props.onChange(
-                  selected.length === 1 && selected[0] === option.value
-                    ? FILTER_ALL
+                  selected.includes(option.value) &&
+                    (selected.length === 1 || !option.count)
+                    ? options[0].value
                     : option.value
                 )
               }
@@ -178,50 +185,25 @@ export const PricingSidebar = memo(function PricingSidebar(
   props: PricingSidebarProps
 ) {
   const { t } = useTranslation()
-  const counts = useMemo(() => {
-    const vendors = new Map<number, number>()
-    const vendorNames = new Map<string, number>()
-    for (const { name } of props.vendors) {
-      vendorNames.set(name, (vendorNames.get(name) ?? 0) + 1)
-    }
-    const groups = new Map<string, number>()
-    const tags = new Map<string, number>()
-    const endpoints = new Map<string, number>()
-    const quotas = new Map<string, number>()
-    for (const model of props.models) {
-      if (model.vendor_id) {
-        vendors.set(model.vendor_id, (vendors.get(model.vendor_id) ?? 0) + 1)
-      }
-      for (const group of new Set(model.enable_groups ?? [])) {
-        groups.set(group, (groups.get(group) ?? 0) + 1)
-      }
-      for (const tag of new Set(
-        parseTags(model.tags).map((tag) => tag.toLowerCase())
-      )) {
-        tags.set(tag, (tags.get(tag) ?? 0) + 1)
-      }
-      for (const endpoint of new Set(model.supported_endpoint_types ?? [])) {
-        endpoints.set(endpoint, (endpoints.get(endpoint) ?? 0) + 1)
-      }
-      const quotaType = getModelQuotaType(model)
-      quotas.set(quotaType, (quotas.get(quotaType) ?? 0) + 1)
-    }
-    return { vendors, vendorNames, groups, tags, endpoints, quotas }
-  }, [props.models, props.vendors])
+  const counts = props.filterCounts
+  const vendorNames = new Map<string, number>()
+  for (const { name } of props.vendors) {
+    vendorNames.set(name, (vendorNames.get(name) ?? 0) + 1)
+  }
 
   const vendorOptions: FilterOption[] = [
     {
       value: FILTER_ALL,
       label: t('All Vendors'),
-      count: props.models.length,
+      count: counts.totals.vendors,
     },
     ...props.vendors.map((vendor) => ({
       value: String(vendor.id),
       label:
-        counts.vendorNames.get(vendor.name) === 1
+        vendorNames.get(vendor.name) === 1
           ? vendor.name
           : `${vendor.name} #${vendor.id}`,
-      count: counts.vendors.get(vendor.id) ?? 0,
+      count: counts.vendors.get(String(vendor.id)),
       icon: vendor.icon ? getLobeIcon(vendor.icon, 14) : undefined,
     })),
   ]
@@ -231,18 +213,12 @@ export const PricingSidebar = memo(function PricingSidebar(
       value: FILTER_ALL,
       label: t('All Groups'),
     },
-    // A group chip shows its price ratio rather than a count, so groups no
-    // model is enabled in are left out here instead of by their count.
-    ...props.groups
-      .filter(
-        (group) =>
-          (counts.groups.get(group) ?? 0) > 0 || group === props.groupFilter
-      )
-      .map((group) => ({
-        value: group,
-        label: getGroupLabel(group, t),
-        suffix: formatGroupRatio(props.groupRatios?.[group]),
-      })),
+    ...props.groups.map((group) => ({
+      value: group,
+      label: getGroupLabel(group, t),
+      count: counts.groups.get(group),
+      suffix: formatGroupRatio(props.groupRatios?.[group]),
+    })),
   ]
 
   const quotaOptions = Object.entries(QUOTA_TYPE_LABELS).map(
@@ -251,22 +227,24 @@ export const PricingSidebar = memo(function PricingSidebar(
       label: t(label),
       count:
         value === QUOTA_TYPES.ALL
-          ? props.models.length
-          : (counts.quotas.get(value) ?? 0),
+          ? counts.totals.quotas
+          : counts.quotas.get(value),
     })
   )
 
   const tagOptions: FilterOption[] = [
     {
-      value: FILTER_ALL,
+      value: '',
       label: t('All Tags'),
-      count: props.models.length,
+      count: counts.totals.tags,
     },
-    ...props.tags.map((tag) => ({
-      value: tag,
-      label: tag,
-      count: counts.tags.get(tag.toLowerCase()) ?? 0,
-    })),
+    ...[...counts.tags.keys()]
+      .sort((a, b) => a.localeCompare(b))
+      .map((tag) => ({
+        value: tag,
+        label: tag,
+        count: counts.tags.get(tag),
+      })),
   ]
 
   const availableEndpoints = new Set([
@@ -280,8 +258,8 @@ export const PricingSidebar = memo(function PricingSidebar(
       label: getEndpointTypeLabel(value, t),
       count:
         value === ENDPOINT_TYPES.ALL
-          ? props.models.length
-          : (counts.endpoints.get(value) ?? 0),
+          ? counts.totals.endpoints
+          : counts.endpoints.get(value),
     })
   )
 

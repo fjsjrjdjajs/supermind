@@ -46,7 +46,8 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getSortLabels, type SortOption, type ViewMode } from '../constants'
-import type { PricingModel, PricingVendor, TokenUnit } from '../types'
+import type { PricingFilterCounts } from '../lib/filters'
+import type { PricingVendor, TokenUnit } from '../types'
 import { PricingSidebar } from './pricing-sidebar'
 
 export interface PricingToolbarProps {
@@ -73,8 +74,7 @@ export interface PricingToolbarProps {
   vendors: PricingVendor[]
   groups: string[]
   groupRatios?: Record<string, number>
-  tags: string[]
-  models: PricingModel[]
+  filterCounts: PricingFilterCounts
   hasActiveFilters: boolean
   activeFilterCount: number
   onClearFilters: () => void
@@ -230,8 +230,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
               vendors={props.vendors}
               groups={props.groups}
               groupRatios={props.groupRatios}
-              tags={props.tags}
-              models={props.models}
+              filterCounts={props.filterCounts}
               hasActiveFilters={props.hasActiveFilters}
               onClearFilters={props.onClearFilters}
             />

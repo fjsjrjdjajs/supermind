@@ -30,7 +30,7 @@ import {
   type PricingToolbarProps,
 } from '../components/pricing-toolbar'
 import { SearchBar } from '../components/search-bar'
-import { filterByQuotaType } from '../lib/filters'
+import { filterPricingCatalog, indexPricingModels } from '../lib/filters'
 import type { PricingModel } from '../types'
 
 function toolbarProps(): PricingToolbarProps {
@@ -45,7 +45,7 @@ function toolbarProps(): PricingToolbarProps {
     endpointTypeFilter: 'all',
     vendorFilter: undefined,
     groupFilter: 'all',
-    tagFilter: 'all',
+    tagFilter: '',
     onSortChange: vi.fn(),
     onTokenUnitChange: vi.fn(),
     onRechargePriceChange: vi.fn(),
@@ -58,8 +58,7 @@ function toolbarProps(): PricingToolbarProps {
     vendors: [],
     groups: ['default', 'premium'],
     groupRatios: { default: 1, premium: 3 },
-    tags: [],
-    models: [],
+    filterCounts: filterPricingCatalog([]).counts,
     hasActiveFilters: false,
     activeFilterCount: 0,
     onClearFilters: vi.fn(),
@@ -91,7 +90,7 @@ describe('pricing controls', () => {
     render(
       <>
         <SearchBar value='' onChange={vi.fn()} onClear={vi.fn()} />
-        <PricingSidebar {...toolbarProps()} models={[]} />
+        <PricingSidebar {...toolbarProps()} />
       </>
     )
     expect(
@@ -316,8 +315,13 @@ describe('pricing controls', () => {
         enable_groups: ['default'],
         ...pricing,
       }
-      const models = [model]
-      render(<PricingSidebar {...toolbarProps()} models={models} />)
+      const catalog = indexPricingModels([model])
+      render(
+        <PricingSidebar
+          {...toolbarProps()}
+          filterCounts={filterPricingCatalog(catalog).counts}
+        />
+      )
 
       for (const [quotaType, label] of [
         ['token', 'Token-based'],
@@ -330,7 +334,7 @@ describe('pricing controls', () => {
         ['mixed', 'Token or per-call pricing'],
       ]) {
         const included = matches.includes(quotaType)
-        expect(filterByQuotaType(models, quotaType)).toEqual(
+        expect(filterPricingCatalog(catalog, { quotaType }).matches).toEqual(
           included ? [model] : []
         )
         // A type no model has is not offered at all.
@@ -343,7 +347,9 @@ describe('pricing controls', () => {
           expect(chip).toBeNull()
         }
       }
-      expect(filterByQuotaType(models, 'all')).toEqual([model])
+      expect(
+        filterPricingCatalog(catalog, { quotaType: 'all' }).matches
+      ).toEqual([model])
       // With no type to pick, the section would offer "All Models" alone.
       const all = screen.queryByRole('button', { name: /^All Models\s*1$/ })
       if (matches.length > 0) {
@@ -397,10 +403,12 @@ describe('pricing controls', () => {
         { id: 1, name: 'Vendor A' },
         { id: 2, name: 'Vendor B' },
       ],
-      tags: ['Chat', 'Image', 'Video'],
     }
     const { rerender } = render(
-      <PricingSidebar {...sidebarProps} models={models} />
+      <PricingSidebar
+        {...sidebarProps}
+        filterCounts={filterPricingCatalog(indexPricingModels(models)).counts}
+      />
     )
 
     expect(
@@ -417,7 +425,7 @@ describe('pricing controls', () => {
     ).toBeVisible()
     expect(screen.getByRole('button', { name: /^Vendor A\s*2$/ })).toBeVisible()
     expect(screen.getByRole('button', { name: /^Vendor B\s*1$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Chat\s*2$/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /^chat\s*2$/i })).toBeVisible()
     expect(
       screen.getByRole('button', { name: /^OpenAI Chat Completions\s*1$/ })
     ).toBeVisible()
@@ -431,15 +439,22 @@ describe('pricing controls', () => {
       screen.getByRole('button', { name: /^Task billing\s*1$/ })
     ).toBeVisible()
 
-    rerender(<PricingSidebar {...sidebarProps} models={[models[1]]} />)
+    rerender(
+      <PricingSidebar
+        {...sidebarProps}
+        filterCounts={
+          filterPricingCatalog(indexPricingModels([models[1]])).counts
+        }
+      />
+    )
     expect(
       screen.getByRole('button', { name: /^All Vendors\s*1$/ })
     ).toBeVisible()
     expect(screen.getByRole('button', { name: /^Vendor A\s*1$/ })).toBeVisible()
     expect(screen.queryByRole('button', { name: /^Vendor B/ })).toBeNull()
     // The tag "chat" still has the image model; the Chat endpoint has none.
-    expect(screen.getByRole('button', { name: /^Chat\s*1$/ })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^Chat\s*0$/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /^chat\s*1$/i })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /^chat\s*0$/i })).toBeNull()
     expect(
       screen.getByRole('button', { name: /^Per Request\s*1$/ })
     ).toBeVisible()
@@ -460,7 +475,7 @@ describe('pricing controls', () => {
       <PricingSidebar
         {...toolbarProps()}
         groups={['default', 'premium']}
-        models={[model]}
+        filterCounts={filterPricingCatalog(indexPricingModels([model])).counts}
       />
     )
 
@@ -484,6 +499,39 @@ describe('pricing controls', () => {
     expect(screen.getByRole('button', { name: 'Pricing Type' })).toBeVisible()
   })
 
+  it('disables unavailable groups while keeping their price ratios and alternative providers visible', async () => {
+    const models = indexPricingModels([
+      {
+        id: 1,
+        model_name: 'a',
+        vendor_id: 1,
+        enable_groups: ['default', 'default'],
+      },
+      { id: 2, model_name: 'b', vendor_id: 2, enable_groups: ['premium'] },
+    ])
+    const filters = filterPricingCatalog(models, { vendor: [1] })
+    expect(filters.matches.map((model) => model.model_name)).toEqual(['a'])
+    expect(filters.counts.groups.get('default')).toBe(1)
+    render(
+      <PricingSidebar
+        {...toolbarProps()}
+        filterCounts={filters.counts}
+        vendorFilter={[1]}
+        vendors={[
+          { id: 1, name: 'DeepSeek' },
+          { id: 2, name: 'OpenAI' },
+        ]}
+      />
+    )
+    expect(
+      screen.getByRole('button', { name: /^premium\s*x3$/ })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: /^Main group\s*x1$/ })
+    ).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^OpenAI\s*1$/ })).toBeEnabled()
+  })
+
   it('keeps a selected option without models so it can be cleared', async () => {
     const props = toolbarProps()
     const model: PricingModel = {
@@ -500,7 +548,13 @@ describe('pricing controls', () => {
         endpointTypeFilter='gemini'
         vendors={[{ id: 1, name: 'Vendor A' }]}
         vendorFilter={[1]}
-        models={[model]}
+        filterCounts={
+          filterPricingCatalog(indexPricingModels([model]), {
+            group: 'premium',
+            endpointType: 'gemini',
+            vendor: [1],
+          }).counts
+        }
       />
     )
 
@@ -515,8 +569,10 @@ describe('pricing controls', () => {
     // The other endpoint types without models stay hidden.
     expect(screen.queryByRole('button', { name: /^Rerank/ })).toBeNull()
 
+    // Clearing the format still leaves a vendor and group with no results.
+    // The reset action must remain usable in this state.
     await userEvent.click(
-      screen.getByRole('button', { name: /^All formats\s*1$/ })
+      screen.getByRole('button', { name: /^All formats\s*0$/ })
     )
     expect(props.onEndpointTypeChange).toHaveBeenCalledWith('all')
   })
@@ -529,9 +585,14 @@ describe('pricing controls', () => {
         groups={['default']}
         vendors={[{ id: 1, name: 'OpenAI', icon: 'OpenAI' }]}
         vendorFilter={[1]}
-        models={[
-          { id: 1, model_name: 'chat-model', enable_groups: ['default'] },
-        ]}
+        filterCounts={
+          filterPricingCatalog(
+            indexPricingModels([
+              { id: 1, model_name: 'chat-model', enable_groups: ['default'] },
+            ]),
+            { vendor: [1] }
+          ).counts
+        }
       />
     )
 
@@ -603,13 +664,15 @@ describe('pricing controls', () => {
   it('opens mobile filters from the left, selects a group, and restores focus on close', async () => {
     const props = {
       ...toolbarProps(),
-      models: [
-        {
-          id: 1,
-          model_name: 'example-model',
-          enable_groups: ['default', 'premium'],
-        },
-      ],
+      filterCounts: filterPricingCatalog(
+        indexPricingModels([
+          {
+            id: 1,
+            model_name: 'example-model',
+            enable_groups: ['default', 'premium'],
+          },
+        ])
+      ).counts,
     }
     const user = userEvent.setup()
     const { rerender } = render(<PricingToolbar {...props} />)
