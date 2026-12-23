@@ -35,6 +35,34 @@ func (p ChatCompletionsToResponsesPolicy) IsChannelEnabled(channelID int, channe
 	return false
 }
 
+var chatResponsesRegexCache sync.Map // map[string]*regexp.Regexp
+
+// Matches is shared by the chat model picker and the relay conversion policy.
+func (p ChatCompletionsToResponsesPolicy) Matches(channelID, channelType int, model string) bool {
+	if !p.IsChannelEnabled(channelID, channelType) || model == "" {
+		return false
+	}
+	for _, pattern := range p.ModelPatterns {
+		if pattern == "" {
+			continue
+		}
+		re, ok := chatResponsesRegexCache.Load(pattern)
+		if !ok {
+			compiled, err := regexp.Compile(pattern)
+			if err != nil {
+				// Treat invalid patterns as non-matching to avoid breaking runtime traffic.
+				continue
+			}
+			re = compiled
+			chatResponsesRegexCache.Store(pattern, re)
+		}
+		if re.(*regexp.Regexp).MatchString(model) {
+			return true
+		}
+	}
+	return false
+}
+
 type GlobalSettings struct {
 	PassThroughRequestEnabled bool     `json:"pass_through_request_enabled"`
 	ThinkingModelBlacklist    []string `json:"thinking_model_blacklist"`
