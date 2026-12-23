@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
-  RowsIcon,
   ChartPieIcon as PieChartIcon,
   ChartPieSliceIcon,
   RankingIcon,
@@ -31,7 +30,6 @@ import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   DEFAULT_TIME_GRANULARITY,
-  MODEL_COMPARISON_THRESHOLD,
   MODEL_ANALYTICS_CHART_OPTIONS,
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
@@ -60,7 +58,6 @@ const CHART_TAB_ICONS: Record<ModelAnalyticsChartTab, typeof TrendUpIcon> = {
 
 interface ModelChartsProps {
   data: QuotaDataItem[]
-  autoCompare?: boolean
   loading?: boolean
   error?: boolean
   timeGranularity?: TimeGranularity
@@ -113,12 +110,14 @@ export function ModelCharts(props: ModelChartsProps) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { themeName, themeReady, colors } = useChartTheme()
   const chartRadius = useThemeRadiusPx('--radius-md')
-  const [choice, setChoice] = useState<ModelAnalyticsChartTab | 'comparison'>()
+  const [activeTab, setActiveTab] = useState<ModelAnalyticsChartTab>(
+    props.defaultChartTab ?? 'trend'
+  )
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
 
   useEffect(() => {
-    setChoice(undefined)
-  }, [props.defaultChartTab, props.autoCompare])
+    setActiveTab(props.defaultChartTab ?? 'trend')
+  }, [props.defaultChartTab])
 
   const chartData = useMemo(
     () =>
@@ -143,15 +142,6 @@ export function ModelCharts(props: ModelChartsProps) {
     ]
   )
 
-  const canCompare =
-    chartData.modelCalls.ranking.length > MODEL_COMPARISON_THRESHOLD
-  const preferred = props.defaultChartTab ?? 'trend'
-  const autoCompare =
-    canCompare && props.autoCompare !== false && preferred === 'trend'
-  const requested = choice ?? (autoCompare ? 'comparison' : preferred)
-  const activeTab =
-    requested === 'comparison' && !canCompare ? preferred : requested
-  const comparing = canCompare && activeTab === 'comparison'
   let help = t(
     'Each line shows calls to one model over time. Select a model to see its exact trend, even when lines overlap.'
   )
@@ -182,7 +172,7 @@ export function ModelCharts(props: ModelChartsProps) {
               <h3 className='text-ui font-semibold'>
                 {t('Model Call Analytics')}
               </h3>
-              <ChartHelp comparison={comparing}>{help}</ChartHelp>
+              <ChartHelp>{help}</ChartHelp>
             </div>
             {!props.loading && !props.error && (
               <span className='text-muted-foreground font-mono text-xs tabular-nums'>
@@ -195,7 +185,7 @@ export function ModelCharts(props: ModelChartsProps) {
         <Tabs
           value={activeTab}
           onValueChange={(value) =>
-            setChoice(value as ModelAnalyticsChartTab | 'comparison')
+            setActiveTab(value as ModelAnalyticsChartTab)
           }
           className='w-full max-w-full @min-[36rem]/chart:w-auto'
         >
@@ -203,18 +193,6 @@ export function ModelCharts(props: ModelChartsProps) {
             aria-label={t('Model Call Analytics')}
             className='w-full max-w-full flex-wrap group-data-horizontal/tabs:h-auto'
           >
-            {canCompare && (
-              <TabsTrigger
-                value='comparison'
-                className='min-h-8 px-1 text-xs @sm/chart:px-2'
-              >
-                <RowsIcon
-                  aria-hidden='true'
-                  className='hidden size-3.5 @min-[41rem]/chart:block'
-                />
-                {t('Comparison')}
-              </TabsTrigger>
-            )}
             {MODEL_ANALYTICS_CHART_OPTIONS.map((tab) => {
               const Icon = CHART_TAB_ICONS[tab.value]
               return (
@@ -225,7 +203,7 @@ export function ModelCharts(props: ModelChartsProps) {
                 >
                   <Icon
                     aria-hidden='true'
-                    className='hidden size-3.5 @min-[41rem]/chart:block'
+                    className='hidden size-3.5 @min-[36rem]/chart:block'
                   />
                   {t(tab.labelKey)}
                 </TabsTrigger>
@@ -247,14 +225,10 @@ export function ModelCharts(props: ModelChartsProps) {
         {themeReady && showShare && (
           <ModelCallShare chartData={chartData} themeName={themeName} />
         )}
-        {themeReady && (activeTab === 'trend' || comparing) && (
+        {themeReady && activeTab === 'trend' && (
           <SeriesChart
             spec={chartData.spec_model_line}
             field='Model'
-            comparison={comparing}
-            openPeriod={chartData.openPeriod}
-            periodLabels={chartData.periodLabels}
-            periodOffsets={chartData.periodOffsets}
             theme={themeName}
             accent={colors.series[0]}
           />

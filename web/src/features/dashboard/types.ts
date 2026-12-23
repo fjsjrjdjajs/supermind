@@ -201,7 +201,6 @@ export type ConsumptionDistributionChartType = 'bar' | 'area'
 export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 
 export interface DashboardChartPreferences {
-  autoCompareModels: boolean
   consumptionDistributionChart: ConsumptionDistributionChartType
   modelAnalyticsChart: ModelAnalyticsChartTab
   defaultTimeRangeDays: number
@@ -249,9 +248,6 @@ export interface ModelCallCount {
 }
 
 export interface ProcessedChartData {
-  openPeriod?: string
-  periodLabels?: string[]
-  periodOffsets?: number[]
   modelCalls: {
     total: number
     shares: ModelCallCount[]

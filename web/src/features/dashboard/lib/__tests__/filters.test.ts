@@ -52,13 +52,26 @@ it('opens an unknown saved range on the default period', () => {
   expect(getSavedChartPreferences().defaultTimeRangeDays).toBe(1)
 })
 
-it('keeps the existing chart preferences when automatic comparison is switched off', () => {
-  savePreferences(14)
-  const prefs = getSavedChartPreferences()
-  expect(prefs.autoCompareModels).toBe(true)
-  saveChartPreferences({ ...prefs, autoCompareModels: false })
-  expect(getSavedChartPreferences()).toEqual({
-    ...prefs,
-    autoCompareModels: false,
-  })
-})
+it.each([true, false])(
+  'ignores the removed autoCompareModels flag (%s) while preserving chart preferences',
+  (autoCompareModels) => {
+    const preferences = {
+      consumptionDistributionChart: 'area',
+      modelAnalyticsChart: 'top',
+      defaultTimeRangeDays: 14,
+      defaultTimeGranularity: 'week',
+    }
+    localStorage.setItem(
+      DASHBOARD_CHART_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ ...preferences, autoCompareModels })
+    )
+    const saved = getSavedChartPreferences()
+    expect(saved).toEqual(preferences)
+    saveChartPreferences(saved)
+    expect(
+      JSON.parse(
+        localStorage.getItem(DASHBOARD_CHART_PREFERENCES_STORAGE_KEY) ?? '{}'
+      )
+    ).toEqual(preferences)
+  }
+)

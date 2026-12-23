@@ -30,11 +30,9 @@ import {
 
 export function ChartHelp({
   label,
-  comparison,
   children,
 }: {
   label?: string
-  comparison?: boolean
   children: string
 }) {
   const { t } = useTranslation()
@@ -80,11 +78,7 @@ export function ChartHelp({
       >
         <PopoverTitle className='sr-only'>{title}</PopoverTitle>
         <PopoverDescription className='text-popover-foreground text-xs leading-relaxed'>
-          {comparison
-            ? t(
-                'Compare model totals and shares. Shares always use the full period total. Each trend has its own scale. Select a model for details.'
-              )
-            : children}
+          {children}
         </PopoverDescription>
       </PopoverContent>
     </Popover>

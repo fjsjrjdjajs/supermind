@@ -1384,15 +1384,6 @@ describe('a fixed window', () => {
     )
     const points: { Time: string; Count: number }[] =
       charts.spec_model_line.data[0].values
-    const offset = (stamp: string) =>
-      (at(stamp) - at('2020-03-01T10:00:00')) / 3600
-    expect(charts.periodOffsets).toEqual([
-      0,
-      offset('2025-12-03T15:00:00'),
-      offset('2025-12-03T16:00:00'),
-      offset('2025-12-03T17:00:00'),
-      offset('2026-12-09T19:00:00'),
-    ])
     expect([...new Set(points.map((p) => p.Time))]).toEqual([
       '2020-03-01 10:00',
       '… 2025-12-03 15:00',
@@ -1596,7 +1587,8 @@ describe('calendar boundaries in dashboard series', () => {
       { start: rows[0].created_at, end: rows[1].created_at },
       'en-US'
     )
-    expect(new Set(pair.periodLabels).size).toBe(2)
+    const hours: Point[] = pair.spec_line.data[0].values
+    expect(new Set(hours.map((v) => v.Time)).size).toBe(2)
     const users: Point[] = processUserChartData(rows, 'hour').spec_user_trend
       .data[0].values
     expect(users.map((v) => v.rawQuota)).toEqual([3, 5])

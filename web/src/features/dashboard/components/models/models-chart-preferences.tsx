@@ -30,11 +30,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import {
   CONSUMPTION_DISTRIBUTION_CHART_OPTIONS,
   MODEL_ANALYTICS_CHART_OPTIONS,
-  MODEL_COMPARISON_THRESHOLD,
   TIME_GRANULARITY_OPTIONS,
   TIME_RANGE_PRESETS,
 } from '@/features/dashboard/constants'
@@ -211,21 +209,6 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
             </SelectGroup>
           </SelectContent>
         </Select>
-      </div>
-      <div className='flex items-center justify-between gap-4'>
-        <Label htmlFor='compare-many-models' className='leading-5'>
-          {t(
-            'Compare models automatically on time charts with more than {{count}} models',
-            { count: MODEL_COMPARISON_THRESHOLD }
-          )}
-        </Label>
-        <Switch
-          id='compare-many-models'
-          checked={draft.autoCompareModels}
-          onCheckedChange={(autoCompareModels) =>
-            setDraft((prev) => ({ ...prev, autoCompareModels }))
-          }
-        />
       </div>
     </Dialog>
   )

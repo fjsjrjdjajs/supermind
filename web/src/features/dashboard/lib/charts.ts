@@ -488,22 +488,6 @@ function chartTimeline(
   const currentBucket = bucketStart(now)
   return {
     times: [...labels.values()],
-    starts: ordered,
-    periodOffsets: sparse
-      ? ordered.map((start) =>
-          dayjs.unix(start).diff(dayjs.unix(ordered[0]), granularity)
-        )
-      : undefined,
-    lastEnd:
-      granularity === 'week'
-        ? Math.max(
-            last,
-            Math.min(
-              dayjs.unix(last).add(6, 'day').unix(),
-              futureWeekEnds.get(last) ?? visibleEnd ?? Infinity
-            )
-          )
-        : last,
     rowLabels: rowStarts.map(
       (start) => labels.get(start) ?? formatChartTime(start, granularity)
     ),
@@ -773,9 +757,6 @@ export function processChartData(
   const unnamed = missingModelLabel(data, tt('Unknown model'))
   const {
     times: chartTimes,
-    starts,
-    periodOffsets,
-    lastEnd,
     rowLabels,
     openPeriod,
   } = chartTimeline(
@@ -923,29 +904,6 @@ export function processChartData(
     locale
   )
   const countAxes = countChartAxes(formatInt)
-  const periodDates = new Intl.DateTimeFormat(locale, {
-    month: 'short',
-    day: 'numeric',
-    ...(timeGranularity === 'hour' && {
-      hour: '2-digit',
-      minute: '2-digit',
-    }),
-    ...(dayjs.unix(starts[0]).year() !== dayjs.unix(lastEnd).year() && {
-      year: 'numeric',
-    }),
-  })
-  const periodLabels =
-    chartTimes.length === 2
-      ? [
-          periodDates.formatRange(
-            starts[0] * 1000,
-            (timeGranularity === 'week'
-              ? dayjs.unix(starts[1]).subtract(1, 'day').unix()
-              : starts[0]) * 1000
-          ),
-          periodDates.formatRange(starts[1] * 1000, lastEnd * 1000),
-        ]
-      : [periodDates.formatRange(starts[0] * 1000, lastEnd * 1000)]
   const spendBars = {
     type: 'bar',
     data: [{ id: 'barData', values: lineValues }],
@@ -995,12 +953,6 @@ export function processChartData(
   }
 
   return {
-    openPeriod,
-    periodLabels:
-      periodLabels.length === 2 && periodLabels[0] === periodLabels[1]
-        ? chartTimes
-        : periodLabels,
-    periodOffsets,
     modelCalls: { total: totalTimes, shares: calls, ranking: rankedCalls },
     spec_pie: {
       type: 'pie',
