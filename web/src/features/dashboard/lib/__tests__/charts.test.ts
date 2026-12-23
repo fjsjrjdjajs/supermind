@@ -18,15 +18,47 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import type { QuotaDataItem } from '@/features/dashboard/types'
+import { toIntlLocale } from '@/i18n/languages'
 import type { TimeGranularity } from '@/lib/time'
 
 import {
+  formatChartSpend,
+  formatModelShare,
   moneyTickDecimals,
   processChartData,
   processUserChartData,
   renderQuotaCompat,
 } from '../charts'
 import { rankModelSpend } from '../overview'
+
+test('distinguishes unnamed users from real account names in both spend charts', () => {
+  const data = [
+    { username: 'unknown', quota: 5 },
+    { username: 'Unknown user', quota: 4 },
+    { username: '', quota: 3 },
+    { user_id: 7, quota: 2 },
+    { user_id: 8, quota: 1 },
+  ].map((row) => ({ ...row, created_at: 1700000000 }))
+  const result = processUserChartData(data)
+  const rank = result.spec_user_rank.data[0].values
+  expect(rank.map((p: { rawQuota: number }) => p.rawQuota)).toEqual([
+    5, 4, 3, 2, 1,
+  ])
+  expect(result.spec_user_trend.data[0].values).toMatchObject(rank)
+  expect(new Set(rank.map((p: { User: string }) => p.User)).size).toBe(5)
+})
+
+test('keeps spend precise across the unit threshold and distinguishes a small remainder from 100%', () => {
+  expect(formatChartSpend(500001, 'en-US')).toBe('$1.000002')
+  expect(formatChartSpend(500001, 'ru-RU')).toMatch(/1,000002\s\$/)
+  expect(formatChartSpend(500001, toIntlLocale('not_an_intl_tag'))).toBe(
+    formatChartSpend(500001)
+  )
+  expect(formatModelShare(999999, 1000000, 'en-US')).toBe('>99.99%')
+  expect(formatModelShare(1, 1000000, 'ru-RU')).toMatch(/<0,01\s%/)
+  expect(formatModelShare(2000, 2000, 'en-US')).toBe('100%')
+  expect(formatModelShare(0, 0, 'en-US')).toBe('0%')
+})
 
 const cases: Array<{
   granularity: TimeGranularity
@@ -432,8 +464,14 @@ describe('dashboard chart colours', () => {
     expect(all[0].value).toBe('$0.0300')
   })
 
-  test('excludes the leader from the hovered bar and its period total', () => {
-    const { spec_line } = processChartData(data, 'day')
+  test('excludes the leader and keeps the new accent in the hovered bar breakdown', () => {
+    const { spec_line } = processChartData(
+      data,
+      'day',
+      undefined,
+      undefined,
+      colors
+    )
     const visible = spec_line.tooltip.mark.updateContent([
       {
         key: 'small',
@@ -444,13 +482,14 @@ describe('dashboard chart colours', () => {
           TimeSum: 6000,
           rawQuota: 1000,
           excludedModel: 'large',
+          focusModel: 'medium',
         },
       },
     ])
     expect(visible).toMatchObject([
       { key: 'Total:', value: '$0.0120' },
       { key: 'small', value: '$0.0020' },
-      { key: 'medium', value: '$0.0100' },
+      { key: 'medium', value: '$0.0100', shapeFill: colors.series[0] },
     ])
   })
 
@@ -1004,7 +1043,7 @@ describe('dashboard chart colours', () => {
 
   test.each([
     [0, 2],
-    [0.00000144, 6],
+    [0.00000144, 7],
     [0.000144, 5],
     [0.0004, 5],
     [0.004, 4],
@@ -1016,6 +1055,23 @@ describe('dashboard chart colours', () => {
     [2500, 0],
   ])('ticks a spend axis up to %s with %s decimals', (max, decimals) => {
     expect(moneyTickDecimals(max)).toBe(decimals)
+  })
+
+  test('distinguishes all axis ticks when one quota unit spans the plot', () => {
+    const rows = [
+      { model_name: 'tiny', created_at: 1700000000, quota: 1, count: 1 },
+    ]
+    const { spec_line, spec_area } = processChartData(rows, 'day')
+    const { spec_user_trend } = processUserChartData(rows, 'day')
+
+    for (const spec of [spec_line, spec_area, spec_user_trend]) {
+      const formatTick = spec.axes[1].label.formatMethod
+      const peak = spec === spec_user_trend ? 1 : 0.000002
+      const ticks = [0, 0.25, 0.5, 0.75, 1].map((part) =>
+        formatTick(part * peak)
+      )
+      expect(new Set(ticks).size).toBe(ticks.length)
+    }
   })
 
   test('draws spend at its exact height, however small', () => {
@@ -1328,6 +1384,15 @@ describe('a fixed window', () => {
     )
     const points: { Time: string; Count: number }[] =
       charts.spec_model_line.data[0].values
+    const offset = (stamp: string) =>
+      (at(stamp) - at('2020-03-01T10:00:00')) / 3600
+    expect(charts.periodOffsets).toEqual([
+      0,
+      offset('2025-12-03T15:00:00'),
+      offset('2025-12-03T16:00:00'),
+      offset('2025-12-03T17:00:00'),
+      offset('2026-12-09T19:00:00'),
+    ])
     expect([...new Set(points.map((p) => p.Time))]).toEqual([
       '2020-03-01 10:00',
       '… 2025-12-03 15:00',
@@ -1522,6 +1587,16 @@ describe('calendar boundaries in dashboard series', () => {
     const points: Point[] = model.spec_line.data[0].values
     expect(new Set(points.map((v) => v.Time)).size).toBe(24)
     expect(points.slice(-2).map((v) => v.rawQuota)).toEqual([3, 5])
+    const pair = processChartData(
+      rows,
+      'hour',
+      undefined,
+      undefined,
+      undefined,
+      { start: rows[0].created_at, end: rows[1].created_at },
+      'en-US'
+    )
+    expect(new Set(pair.periodLabels).size).toBe(2)
     const users: Point[] = processUserChartData(rows, 'hour').spec_user_trend
       .data[0].values
     expect(users.map((v) => v.rawQuota)).toEqual([3, 5])

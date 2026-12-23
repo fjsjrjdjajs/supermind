@@ -24,8 +24,11 @@ export const DASHBOARD_CHART_PREFERENCES_STORAGE_KEY =
   'dashboard_models_chart_preferences'
 export const DEFAULT_TIME_GRANULARITY = 'hour' as const
 export const MAX_CHART_TREND_POINTS = 7
+export const MODEL_COMPARISON_THRESHOLD = 6
+export const CHART_POINT_BUDGET = 10_000
 
 export const DEFAULT_DASHBOARD_CHART_PREFERENCES: DashboardChartPreferences = {
+  autoCompareModels: true,
   consumptionDistributionChart: 'bar',
   modelAnalyticsChart: 'trend',
   defaultTimeRangeDays: 1,

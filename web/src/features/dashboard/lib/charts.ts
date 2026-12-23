@@ -18,14 +18,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import type { ITooltipSpec } from '@visactor/vchart'
 import dayjs from 'dayjs'
 
-import { MAX_CHART_TREND_POINTS } from '@/features/dashboard/constants'
+import {
+  CHART_POINT_BUDGET,
+  MAX_CHART_TREND_POINTS,
+} from '@/features/dashboard/constants'
 import type {
   QuotaDataItem,
   ProcessedChartData,
   ProcessedUserChartData,
 } from '@/features/dashboard/types'
 import { getCurrencyDisplay } from '@/lib/currency'
-import { formatLogQuota, formatNumber, formatPercent } from '@/lib/format'
+import { formatNumber, formatPercent } from '@/lib/format'
 import { formatChartTime, type TimeGranularity } from '@/lib/time'
 import {
   accentSeriesColors,
@@ -33,7 +36,7 @@ import {
   type ChartColors,
 } from '@/lib/use-chart-theme'
 
-import { missingModelLabel } from './text'
+import { missingModelLabel, uniqueSeriesLabel } from './text'
 
 type TFunction = (key: string) => string
 type TooltipLineItem = {
@@ -174,7 +177,10 @@ function trendSeries(
         style: {
           curveType: 'linear',
           lineWidth: (datum: Record<string, unknown>) =>
-            datum.seriesOnly || datum[seriesField] === leader ? 2.5 : 1.75,
+            datum.seriesOnly ||
+            datum[seriesField] === (datum.focusModel ?? leader)
+              ? 2.5
+              : 1.75,
           lineDash: (datum: Record<string, unknown>) =>
             openPeriod !== undefined && datum.Time === openPeriod
               ? [4, 4]
@@ -405,7 +411,9 @@ function chartTimeline(
     const start = dayjs.unix(bucketStart(window.start))
     const end = dayjs.unix(bucketStart(visibleEnd))
     const buckets = end.diff(start, granularity) + 1
-    const maxFilledBuckets = Math.floor(10_000 / Math.max(1, seriesCount))
+    const maxFilledBuckets = Math.floor(
+      CHART_POINT_BUDGET / Math.max(1, seriesCount)
+    )
     if (buckets <= maxFilledBuckets) {
       for (
         let bucket = start;
@@ -480,6 +488,22 @@ function chartTimeline(
   const currentBucket = bucketStart(now)
   return {
     times: [...labels.values()],
+    starts: ordered,
+    periodOffsets: sparse
+      ? ordered.map((start) =>
+          dayjs.unix(start).diff(dayjs.unix(ordered[0]), granularity)
+        )
+      : undefined,
+    lastEnd:
+      granularity === 'week'
+        ? Math.max(
+            last,
+            Math.min(
+              dayjs.unix(last).add(6, 'day').unix(),
+              futureWeekEnds.get(last) ?? visibleEnd ?? Infinity
+            )
+          )
+        : last,
     rowLabels: rowStarts.map(
       (start) => labels.get(start) ?? formatChartTime(start, granularity)
     ),
@@ -494,22 +518,28 @@ function chartTimeline(
 }
 
 /**
- * Decimals for the ticks of a money axis whose largest value is `maxUsd`:
- * every tick takes the same count, enough to tell the smallest step apart
- * (two for cents, up to six for fractions of a cent, none past 100).
+ * A tick can be finer than the smallest charge, e.g. $0.0000005 on
+ * a scale ending at $0.000002. Extra digits apply only to the axis.
  */
 export function moneyTickDecimals(maxUsd: number): number {
   if (!(maxUsd > 0)) return 2
   if (maxUsd >= 100) return 0
-  return Math.min(6, Math.max(2, Math.ceil(-Math.log10(maxUsd)) + 1))
+  return Math.min(12, Math.max(2, Math.ceil(-Math.log10(maxUsd)) + 1))
 }
 
-function periodAxis() {
+function periodAxis(compact = false) {
   return {
     orient: 'bottom',
     type: 'band',
     sampling: true,
-    label: { lastVisible: true, flush: true },
+    label: {
+      lastVisible: true,
+      flush: true,
+      autoHide: true,
+      autoHideMethod: 'greedy',
+      autoHideSeparation: 8,
+      ...(compact && { style: { fontSize: 11 } }),
+    },
   }
 }
 
@@ -525,15 +555,24 @@ export function moneyAxes(
 ) {
   const { meta } = getCurrencyDisplay()
   const decimals = moneyTickDecimals(
-    maxUsd * ('exchangeRate' in meta ? meta.exchangeRate : 1)
+    maxUsd * (meta.kind === 'tokens' ? meta.quotaPerUnit : meta.exchangeRate)
   )
-  const formatTick = chartQuotaFormatter(decimals, locale)
+  const formatTick = chartQuotaFormatter(
+    Math.min(6, decimals),
+    locale,
+    decimals
+  )
+  // Sub-micro ticks need room for the last distinguishing digit without
+  // squeezing the two end dates together on a small phone.
+  const compact = decimals > 6 && meta.kind !== 'tokens'
   return [
-    periodAxis(),
+    periodAxis(compact),
     {
       orient: 'left',
       type: 'linear',
+      ...(compact && { maxWidth: '40%' }),
       label: {
+        ...(compact && { style: { fontSize: 11 } }),
         formatMethod: (value: number) =>
           formatTick((Number(value) || 0) * quotaPerValue),
       },
@@ -591,6 +630,13 @@ function chartQuotaFormatter(
   }
 }
 
+export function formatChartSpend(
+  rawQuota: number,
+  locale?: Intl.LocalesArgument
+) {
+  return chartQuotaFormatter(0, locale, 6)(rawQuota)
+}
+
 export function renderQuotaCompat(
   rawQuota: number,
   digits = 4,
@@ -606,6 +652,9 @@ export function formatModelShare(
 ) {
   const percent = total > 0 ? (count / total) * 100 : 0
   if (percent > 0 && percent < 0.01) return `<${formatPercent(0.01, locale)}`
+  if (percent >= 99.995 && count < total) {
+    return `>${formatPercent(99.99, locale)}`
+  }
   return formatPercent(percent, locale)
 }
 
@@ -705,7 +754,7 @@ export function processChartData(
         legends: { visible: false },
       },
       modelCalls: { total: 0, shares: [], ranking: [] },
-      totalQuotaDisplay: formatLogQuota(0, locale),
+      totalQuotaDisplay: formatChartSpend(0, locale),
     }
   }
 
@@ -724,6 +773,9 @@ export function processChartData(
   const unnamed = missingModelLabel(data, tt('Unknown model'))
   const {
     times: chartTimes,
+    starts,
+    periodOffsets,
+    lastEnd,
     rowLabels,
     openPeriod,
   } = chartTimeline(
@@ -833,6 +885,7 @@ export function processChartData(
     ],
   }
   const modelTooltip = {
+    trigger: ['hover', 'click'],
     className: 'dashboard-model-tooltip',
     style: { keyLabel: { spacing: 12, multiLine: true } },
   }
@@ -851,7 +904,9 @@ export function processChartData(
       shapeType: 'square',
       shapeSize: 8,
       shapeFill:
-        modelColor.range?.[modelRank.get(model) ?? 0] ?? colors.neutral,
+        model === datum?.focusModel
+          ? colors.series[0]
+          : (modelColor.range?.[modelRank.get(model) ?? 0] ?? colors.neutral),
     }))
     return formatBreakdown(
       datum?.excludedModel
@@ -868,6 +923,29 @@ export function processChartData(
     locale
   )
   const countAxes = countChartAxes(formatInt)
+  const periodDates = new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(timeGranularity === 'hour' && {
+      hour: '2-digit',
+      minute: '2-digit',
+    }),
+    ...(dayjs.unix(starts[0]).year() !== dayjs.unix(lastEnd).year() && {
+      year: 'numeric',
+    }),
+  })
+  const periodLabels =
+    chartTimes.length === 2
+      ? [
+          periodDates.formatRange(
+            starts[0] * 1000,
+            (timeGranularity === 'week'
+              ? dayjs.unix(starts[1]).subtract(1, 'day').unix()
+              : starts[0]) * 1000
+          ),
+          periodDates.formatRange(starts[1] * 1000, lastEnd * 1000),
+        ]
+      : [periodDates.formatRange(starts[0] * 1000, lastEnd * 1000)]
   const spendBars = {
     type: 'bar',
     data: [{ id: 'barData', values: lineValues }],
@@ -881,7 +959,12 @@ export function processChartData(
     ...look.bandCrosshair,
     bar: {
       style: {
-        ...look.separator,
+        // A 1px outline on both sides hides narrow hourly bars. Only
+        // draw the boundary between neighbouring layers of a stack.
+        ...(colors.surface && {
+          stroke: [colors.surface, false, false, false],
+          lineWidth: 1,
+        }),
         texture: (datum: Record<string, unknown>) =>
           isInProgress(datum) ? 'bias-rl' : undefined,
         textureColor: colors.surface || undefined,
@@ -912,6 +995,12 @@ export function processChartData(
   }
 
   return {
+    openPeriod,
+    periodLabels:
+      periodLabels.length === 2 && periodLabels[0] === periodLabels[1]
+        ? chartTimes
+        : periodLabels,
+    periodOffsets,
     modelCalls: { total: totalTimes, shares: calls, ranking: rankedCalls },
     spec_pie: {
       type: 'pie',
@@ -977,7 +1066,10 @@ export function processChartData(
               style: {
                 curveType: 'linear',
                 fillOpacity: (datum: Record<string, unknown>) =>
-                  datum.seriesOnly || datum.Model === spendLeader ? 0.55 : 0.85,
+                  datum.seriesOnly ||
+                  datum.Model === (datum.focusModel ?? spendLeader)
+                    ? 0.55
+                    : 0.85,
               },
               state: look.focusStates('fill'),
             },
@@ -991,10 +1083,15 @@ export function processChartData(
                   ) {
                     return 1.5
                   }
-                  return datum.Model === spendLeader ? 1.25 : 0.45
+                  return datum.Model === (datum.focusModel ?? spendLeader)
+                    ? 1.25
+                    : 0.45
                 },
                 stroke: (datum: Record<string, unknown>) => {
-                  if (datum.seriesOnly || datum.Model === spendLeader) {
+                  if (
+                    datum.seriesOnly ||
+                    datum.Model === (datum.focusModel ?? spendLeader)
+                  ) {
                     return colors.series[0]
                   }
                   return datum.Model === modelColorDomain.at(-1)
@@ -1090,7 +1187,7 @@ export function processChartData(
       background: { fill: 'transparent' },
       animation: true,
     },
-    totalQuotaDisplay: formatLogQuota(totalQuotaRaw, locale),
+    totalQuotaDisplay: formatChartSpend(totalQuotaRaw, locale),
   }
 }
 
@@ -1108,7 +1205,7 @@ export function processUserChartData(
   const quotaPerUnit = config.quotaPerUnit
   const look = dashboardChartLook(colors)
 
-  const formatVal = (amount: number) => formatLogQuota(amount, locale)
+  const formatVal = (amount: number) => formatChartSpend(amount, locale)
 
   const emptyResult: ProcessedUserChartData = {
     rankedUserCount: 0,
@@ -1137,9 +1234,28 @@ export function processUserChartData(
 
   if (!data || data.length === 0) return emptyResult
 
+  const knownNames = new Set(data.map((row) => row.username))
+  const namesById = new Map<number, string>()
+  for (const row of data) {
+    if (row.user_id && row.username) namesById.set(row.user_id, row.username)
+  }
+  const usernames = data.map((item) => {
+    if (item.username) return item.username
+    const id = item.user_id ?? 0
+    const existing = namesById.get(id)
+    if (existing) return existing
+    const label = tt('Unknown user')
+    const name = uniqueSeriesLabel(
+      id > 0 ? `${label} #${id}` : label,
+      knownNames
+    )
+    knownNames.add(name)
+    namesById.set(id, name)
+    return name
+  })
   const userQuotaTotal = new Map<string, number>()
-  data.forEach((item) => {
-    const username = item.username || 'unknown'
+  data.forEach((item, index) => {
+    const username = usernames[index]
     const prev = userQuotaTotal.get(username) || 0
     userQuotaTotal.set(username, prev + (Number(item.quota) || 0))
   })
@@ -1193,7 +1309,7 @@ export function processUserChartData(
 
   data.forEach((item, index) => {
     const timeKey = rowLabels[index]
-    const user = item.username || 'unknown'
+    const user = usernames[index]
     if (!topUserSet.has(user)) return
     let map = timeUserMap.get(timeKey)
     if (!map) {

@@ -20,6 +20,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ChartViewport } from '@/features/dashboard/components/ui/chart-viewport'
+import { uniqueSeriesLabel } from '@/features/dashboard/lib/text'
 import {
   chartSeriesColors,
   entitySeriesSlots,
@@ -94,9 +95,13 @@ export function MarketShareSection(props: MarketShareSectionProps) {
   const spec = useMemo(() => {
     if (orderedPoints.length === 0) return null
     // The server's placeholders, in the reader's words, as in the list.
+    const vendorNames = new Set(
+      props.history.vendors.map((vendor) => vendor.name)
+    )
+    const otherLabel = uniqueSeriesLabel(t('Other'), vendorNames)
     const vendorName = (datum: Record<string, unknown>) => {
       const name = String(datum?.vendor ?? '')
-      if (name === OTHER_VENDORS) return t('Other')
+      if (name === OTHER_VENDORS) return otherLabel
       if (name === UNKNOWN_VENDOR) return t('Unknown')
       return name
     }
@@ -117,6 +122,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
         colors,
         t,
         seriesName: vendorName,
+        otherLabel,
         formatRow: (tokens, datum) =>
           `${formatShare(Number(datum?.share))} · ${formatTokens(tokens)}`,
       }),

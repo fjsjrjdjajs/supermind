@@ -30,6 +30,7 @@ import { useTranslation } from 'react-i18next'
 import { CountUp } from '@/components/count-up'
 import { buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { formatChartSpend } from '@/features/dashboard/lib/charts'
 import {
   type OverviewPeriod,
   type OverviewWindow,
@@ -244,12 +245,14 @@ export function OverviewKpis(props: {
       </div>
       <dl
         aria-busy={usageLoading}
-        className='bg-card grid min-w-0 grid-cols-3 divide-x rounded-lg border py-4 @max-sm/overview:text-center @min-[60rem]/overview:col-span-2 @max-sm/overview:[&_dt]:justify-center @max-sm/overview:[&_svg]:hidden [&>div]:px-1.5 @sm/overview:[&>div]:px-4 @min-[60rem]/overview:[&>div]:px-6'
+        className='bg-card grid min-w-0 grid-cols-3 divide-x rounded-lg border py-4 @max-sm/overview:text-center @min-[60rem]/overview:col-span-2 @max-sm/overview:[&_dd:first-of-type]:text-sm @max-[22rem]/overview:[&_dd:first-of-type]:text-xs @max-sm/overview:[&_dt]:justify-center @max-sm/overview:[&_svg]:hidden [&>div]:px-1.5 @sm/overview:[&>div]:px-4 @min-[60rem]/overview:[&>div]:px-6'
       >
         <Kpi
           icon={<CoinsIcon />}
           label={t('Spend')}
-          value={usageValue(current?.quota, formatQuota)}
+          value={usageValue(current?.quota, (quota) =>
+            formatChartSpend(quota, locale)
+          )}
           detail={changeDetail((totals) => totals.quota)}
           valueLoading={usageLoading}
           detailLoading={changeLoading}

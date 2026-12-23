@@ -1194,9 +1194,9 @@ function tooltipMetricLines(
       key: labels.share,
       value: (datum: Record<string, unknown>) => {
         const share = metricValue(datum, 'share')
-        return share > 0 && share < 0.0001
-          ? `<${percent.format(0.0001)}`
-          : percent.format(share)
+        if (share > 0 && share < 0.0001) return `<${percent.format(0.0001)}`
+        if (share >= 0.99995 && share < 1) return `>${percent.format(0.9999)}`
+        return percent.format(share)
       },
       visible: (datum: Record<string, unknown>) => hasMetric(datum, 'share'),
     },
@@ -1205,28 +1205,62 @@ function tooltipMetricLines(
 
 const FLOW_NODE_WIDTH = 14
 const FLOW_LABEL_WIDTH = 176
-const FLOW_COLUMN_WIDTH = FLOW_NODE_WIDTH + FLOW_LABEL_WIDTH + 20
+const FLOW_LABEL_PADDING = 20
 // VChart reduces this gap to fit the minimum heights of low-volume nodes.
 const FLOW_NODE_GAP = 22
+const FLOW_WRAPPED_NODE_GAP = 27
 const FLOW_MIN_NODE_HEIGHT = 4
 const FLOW_PADDING = {
   left: 8,
-  right: FLOW_COLUMN_WIDTH - FLOW_NODE_WIDTH,
   top: 16,
   bottom: 16,
 }
 
-export function getFlowChartSize(nodes: DashboardFlowNode[]) {
+export function flowLabelWidth(paneWidth: number, stages = 2) {
+  const usable = paneWidth - FLOW_PADDING.left
+  const gap = FLOW_NODE_WIDTH + FLOW_LABEL_PADDING
+  const twoColumns = Math.floor(usable / 2) - gap
+  const allColumns = Math.floor(usable / Math.max(2, stages)) - gap
+  // Use spare room for distinguishing model suffixes on a wide chart.
+  const limit = Math.max(FLOW_LABEL_WIDTH, Math.min(240, allColumns))
+  return Math.max(92, Math.min(limit, twoColumns))
+}
+
+// A single middle ellipsis can hide the only difference between model
+// versions. Break at a separator and keep the original ID in the tooltip.
+function flowModelLabel(name: string, width: number) {
+  if (name.length * 7 <= width) return name
+  const middle = Math.floor(name.length / 2)
+  const split =
+    Math.max(name.lastIndexOf('-', middle), name.lastIndexOf('/', middle)) + 1
+  if (split < name.length / 4) return name
+  return [name.slice(0, split), name.slice(split)]
+}
+
+function flowNodeGap(nodes: DashboardFlowNode[], width: number) {
+  const multiline = nodes.some(
+    (node) =>
+      node.kind === 'model' && Array.isArray(flowModelLabel(node.label, width))
+  )
+  return multiline ? FLOW_WRAPPED_NODE_GAP : FLOW_NODE_GAP
+}
+
+export function getFlowChartSize(
+  nodes: DashboardFlowNode[],
+  labelWidth = FLOW_LABEL_WIDTH
+) {
   const counts = new Map<FlowNodeKind, number>()
   for (const node of nodes) {
     counts.set(node.kind, (counts.get(node.kind) ?? 0) + 1)
   }
   const rows = Math.max(0, ...counts.values())
   return {
-    minWidth: FLOW_PADDING.left + counts.size * FLOW_COLUMN_WIDTH,
+    minWidth:
+      FLOW_PADDING.left +
+      counts.size * (FLOW_NODE_WIDTH + labelWidth + FLOW_LABEL_PADDING),
     height: Math.max(
       240,
-      rows * (FLOW_NODE_GAP + FLOW_MIN_NODE_HEIGHT) +
+      rows * (flowNodeGap(nodes, labelWidth) + FLOW_MIN_NODE_HEIGHT) +
         FLOW_PADDING.top +
         FLOW_PADDING.bottom
     ),
@@ -1236,26 +1270,37 @@ export function getFlowChartSize(nodes: DashboardFlowNode[]) {
 function flowNodeOrder(flow: DashboardFlowGraph) {
   const order = new Map(flow.nodes.map((node, index) => [node.id, index]))
   const models = flow.nodes.filter((node) => node.kind === 'model')
-  if (models.length < 3) return order
+  if (models.length < 2) return order
 
-  const mainRoute = new Map<string, DashboardFlowLink>()
+  const incoming = new Map<string, DashboardFlowLink>()
+  const outgoing = new Map<string, DashboardFlowLink>()
   for (const link of flow.links) {
-    const current = mainRoute.get(link.source)
-    if (!current || link.value > current.value) mainRoute.set(link.source, link)
+    if (link.value > (outgoing.get(link.source)?.value ?? 0)) {
+      outgoing.set(link.source, link)
+    }
+    if (link.value > (incoming.get(link.target)?.value ?? 0)) {
+      incoming.set(link.target, link)
+    }
   }
-  const channelPosition = (model: DashboardFlowNode) => {
-    const channel = mainRoute.get(model.id)?.target
-    return channel ? (order.get(channel) ?? 0) : 0
+  const routeOrder = (a: DashboardFlowNode, b: DashboardFlowNode) => {
+    const targetA = outgoing.get(a.id)?.target
+    const targetB = outgoing.get(b.id)?.target
+    const sourceA = incoming.get(a.id)?.source
+    const sourceB = incoming.get(b.id)?.source
+    return (
+      (order.get(targetA ?? '') ?? 0) - (order.get(targetB ?? '') ?? 0) ||
+      (order.get(sourceA ?? '') ?? 0) - (order.get(sourceB ?? '') ?? 0)
+    )
   }
 
   const leader = models[0]
-  models.sort((a, b) => channelPosition(a) - channelPosition(b))
-  if (leader.share > 0.5) {
+  models.sort(routeOrder)
+  if (models.length > 2 && leader.share > 0.5) {
     const start = models.indexOf(leader)
     let end = start
     while (
       end < Math.floor(models.length / 2) &&
-      channelPosition(models[end + 1]) === channelPosition(leader)
+      routeOrder(models[end + 1], leader) === 0
     ) {
       end++
     }
@@ -1276,7 +1321,8 @@ export function buildFlowSankeySpec(
   textColor?: string,
   // The theme's hairline color, outlining nodes at rest.
   outlineColor?: string,
-  surfaceColor?: string
+  surfaceColor?: string,
+  labelWidth = FLOW_LABEL_WIDTH
 ): VChartSpec {
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
@@ -1291,7 +1337,7 @@ export function buildFlowSankeySpec(
     )
   return {
     type: 'sankey',
-    padding: { ...FLOW_PADDING },
+    padding: { ...FLOW_PADDING, right: labelWidth + FLOW_LABEL_PADDING },
     data: [
       {
         id: 'flow',
@@ -1362,7 +1408,7 @@ export function buildFlowSankeySpec(
     linkSortBy: (a: FlowLinkSelection, b: FlowLinkSelection) =>
       position(a.source) - position(b.source) ||
       position(a.target) - position(b.target),
-    nodeGap: FLOW_NODE_GAP,
+    nodeGap: flowNodeGap(flow.nodes, labelWidth),
     nodeWidth: FLOW_NODE_WIDTH,
     minLinkHeight: 0,
     minNodeHeight: FLOW_MIN_NODE_HEIGHT,
@@ -1376,11 +1422,14 @@ export function buildFlowSankeySpec(
       position: 'right',
       offset: 6,
       overlap: false,
-      limit: FLOW_LABEL_WIDTH,
+      limit: labelWidth,
       interactive: false,
+      formatMethod: (text: string, node: DashboardFlowNode) =>
+        node.kind === 'model' ? flowModelLabel(text, labelWidth) : text,
       style: {
         fill: labelColor,
         fontSize: 12,
+        lineHeight: 12,
         fontWeight: 500,
         suffixPosition: 'middle',
         ellipsis: '…',
@@ -1426,13 +1475,22 @@ export function buildFlowSankeySpec(
       interactive: true,
       style: {
         round: false,
+        curvature: flow.nodes.length > 12 ? 0.28 : 0.5,
+        ratio: surfaceColor ? 1 : undefined,
+        backgroundStyle: (datum: Record<string, unknown>) => ({
+          pickable: false,
+          fill: false,
+          stroke: Number(datum.thickness) < 3 ? surfaceColor : false,
+          strokeOpacity: sankeyDatumFlag(datum, 'dimmed') ? 0 : 1,
+          lineWidth: 2.5,
+        }),
         fill: linkColor,
         stroke: (datum: Record<string, unknown>) =>
           Number(datum.thickness) < 1 ? linkColor(datum) : false,
         lineWidth: 0.8,
         strokeOpacity: (datum: Record<string, unknown>) => {
           if (sankeyDatumFlag(datum, 'dimmed')) return 0.08
-          return sankeyDatumFlag(datum, 'highlighted') ? 1 : 0.38
+          return sankeyDatumFlag(datum, 'highlighted') ? 1 : 0.6
         },
         fillOpacity: (datum: Record<string, unknown>) => {
           if (sankeyDatumFlag(datum, 'dimmed')) return 0.08
@@ -1458,6 +1516,7 @@ export function buildFlowSankeySpec(
             ),
           fillOpacity: 0.9,
           strokeOpacity: 1,
+          zIndex: 2_000_000,
         },
         selected: {
           fill: (datum: Record<string, unknown>) =>
@@ -1480,7 +1539,11 @@ export function buildFlowSankeySpec(
     // (_handleLinkRelatedClick) and would otherwise fight our full-path
     // highlight.
     emphasis: { enable: false },
+    select: false,
     tooltip: {
+      className: 'dashboard-flow-tooltip',
+      style: { titleLabel: { multiLine: true } },
+      throttleInterval: 0,
       trigger: 'hover',
       activeType: 'mark',
       dimension: { visible: false },

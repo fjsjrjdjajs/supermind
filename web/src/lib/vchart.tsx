@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { VChartSimple } from '@visactor/react-vchart'
 import {
   VChart as VChartCore,
+  type IVChart,
   registerAllMarks,
   registerAnimate,
   registerAreaChart,
@@ -36,6 +37,7 @@ import {
   registerSankeyChart,
   registerTooltip,
 } from '@visactor/vchart'
+import { useEffect, useRef } from 'react'
 
 // The one place that loads VChart. The package's default export and the
 // `VChart` component of @visactor/react-vchart register every chart type the
@@ -72,5 +74,14 @@ export { ThemeManager } from '@visactor/vchart'
 
 /** A VChart chart; takes the props of the react-vchart `VChart` component. */
 export function VChart(props: Record<string, unknown>) {
-  return <VChartSimple {...props} vchartConstructor={VChartCore} />
+  const chart = useRef<IVChart | null>(null)
+  useEffect(() => {
+    // The tooltip is attached to the document, and the canvas need not have focus.
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') chart.current?.hideTooltip()
+    }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [])
+  return <VChartSimple ref={chart} {...props} vchartConstructor={VChartCore} />
 }

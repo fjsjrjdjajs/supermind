@@ -15,12 +15,20 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import { ThemeProvider, useTheme } from '@/context/theme-provider'
 
+import { ChartHelp } from '../../ui/chart-help'
 import { ConsumptionDistributionChart } from '../consumption-distribution-chart'
 import { ModelCharts } from '../model-charts'
 
@@ -33,7 +41,9 @@ vi.mock('@/lib/vchart', () => ({
     onPointerOver?: (event: { datum: { Model: string } | undefined }) => void
     onPointerOut?: () => void
     spec: {
-      data: Array<{ values: Array<{ Model: string }> }>
+      data: Array<{
+        values: Array<{ Model: string; Time?: string; rawQuota?: number }>
+      }>
       axes?: Array<{ label?: { formatMethod?: (value: number) => string } }>
     }
   }) => (
@@ -42,6 +52,11 @@ vi.mock('@/lib/vchart', () => ({
         onPointerOver?.({ datum: spec.data[0].values.at(-1) })
       }
       onPointerOut={() => onPointerOut?.()}
+      data-periods={new Set(spec.data[0].values.map((p) => p.Time)).size}
+      data-spend={spec.data[0].values.reduce(
+        (sum, p) => sum + (p.rawQuota ?? 0),
+        0
+      )}
       data-ticks={[0, 0.0005, 0.001, 0.0015, 0.002]
         .map((value) => spec.axes?.[1].label?.formatMethod?.(value))
         .join('|')}
@@ -268,7 +283,7 @@ it.each(['bar', 'area'] as const)(
       'aria-pressed',
       'false'
     )
-    await user.click(tiny)
+    await user.click(screen.getByRole('button', { name: 'tiny' }))
     expect(
       screen.getByLabelText('tiny', { selector: 'canvas' })
     ).toBeInTheDocument()
@@ -298,13 +313,285 @@ it('distinguishes overlapping call counts and keeps the selected name when a per
     screen.getByLabelText('tiny', { selector: 'canvas' })
   ).toBeInTheDocument()
   rerender(<ModelCharts data={sparseWeek.slice(1)} timeGranularity='day' />)
-  expect(tiny).toHaveAttribute('aria-pressed', 'true')
-  await user.click(tiny)
+  const selected = screen.getByRole('button', { name: 'tiny' })
+  expect(selected).toHaveAttribute('aria-pressed', 'true')
+  await user.click(selected)
   expect(
     screen.getByLabelText('second, tiny, free', { selector: 'canvas' })
   ).toBeInTheDocument()
   expect(screen.getByText('Tied for first')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Without leader' })).toBeNull()
+})
+
+it.each(['spend', 'calls'])(
+  'scrolls only the %s legend to the search result and resets after including the leader again',
+  async (metric) => {
+    const user = userEvent.setup()
+    const model = 'provider/assistant-with-a-long-prefix-series-23'
+    const data = Array.from({ length: 42 }, (_, i) => ({
+      created_at: 1700000000,
+      model_name: i === 23 ? model : `series-${i}`,
+      count: 100 - i,
+      quota: 1000 - i,
+    }))
+    const Chart =
+      metric === 'spend' ? ConsumptionDistributionChart : ModelCharts
+    const { rerender } = render(<Chart data={data} />)
+    const target = await screen.findByRole('button', { name: model })
+    expect(target).toHaveTextContent(model)
+    const list = target.closest<HTMLElement>('[data-slot=toggle-group]')
+    if (!list) throw new Error('Missing model list')
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 100, 440, 200)
+    )
+    vi.spyOn(target, 'getBoundingClientRect').mockImplementation(() => {
+      const index = [...list.querySelectorAll<HTMLElement>('button')].indexOf(
+        target
+      )
+      return new DOMRect(0, 100 + index * 40 - list.scrollTop, 440, 40)
+    })
+    list.scrollTop = 80
+    await user.click(screen.getByRole('button', { name: 'Search models' }))
+    await user.type(await screen.findByRole('combobox'), 'series-23')
+    await user.keyboard('{Enter}')
+    expect(target).toHaveAttribute('aria-pressed', 'true')
+    expect(list.scrollTop).toBe(21 * 40)
+    expect(screen.getByRole('status')).toHaveTextContent(model)
+
+    const reordered = data.map((item, index) => {
+      if (index === 23) return { ...item, count: 97, quota: 997 }
+      if (index === 3) return { ...item, count: 77, quota: 977 }
+      return item
+    })
+    rerender(<Chart data={reordered} />)
+    expect(target).toHaveAttribute('aria-pressed', 'true')
+    expect(list.scrollTop).toBe(40)
+    await user.click(screen.getByRole('button', { name: 'Without leader' }))
+    const remaining = screen.getByRole('group', { name: 'Models' })
+    expect(remaining.scrollTop).toBe(0)
+    expect(screen.queryByRole('button', { name: 'series-0' })).toBeNull()
+    remaining.scrollTop = 280
+    await user.click(screen.getByRole('button', { name: 'All models' }))
+    const all = screen.getByRole('group', { name: 'Models' })
+    expect(all.scrollTop).toBe(0)
+    expect(all.querySelector('button')).toHaveAccessibleName('series-0')
+    all.scrollTop = 400
+    await user.click(screen.getByRole('button', { name: 'All models' }))
+    expect(all.scrollTop).toBe(0)
+  }
+)
+
+it('retains the timeline and exact spend across a dense bar chart, exclusion and drill-down', async () => {
+  const user = userEvent.setup()
+  const data = Array.from({ length: 101 }, (_, index) => ({
+    created_at: 1700000000 + 3600 * index,
+    model_name: `series-${index % 100}`,
+    count: 1,
+    quota: index,
+  }))
+  const { container } = render(
+    <ConsumptionDistributionChart
+      data={data}
+      autoCompare={false}
+      timeGranularity='hour'
+    />
+  )
+  const without = await screen.findByRole('button', { name: 'Without leader' })
+  const checkPlot = (quota: number) => {
+    const plot = container.querySelector('canvas')
+    expect(plot).toHaveAttribute('data-periods', '101')
+    expect(plot).toHaveAttribute('data-spend', String(quota))
+  }
+  checkPlot(5050)
+  await user.click(without)
+  checkPlot(4950)
+  await user.click(screen.getByRole('button', { name: 'series-1' }))
+  checkPlot(1)
+  await user.click(screen.getByRole('button', { name: 'All models' }))
+  checkPlot(5050)
+})
+
+it('keeps the legend reachable by Tab when a smaller report removes its last focused row', async () => {
+  const user = userEvent.setup()
+  const data = Array.from({ length: 42 }, (_, i) => ({
+    created_at: 1700000000,
+    model_name: `series-${i}`,
+    count: 100 - i,
+  }))
+  const { rerender } = render(<ModelCharts data={data} autoCompare={false} />)
+  const first = await screen.findByRole('button', { name: 'series-0' })
+  first.focus()
+  await user.keyboard('{End}')
+  expect(screen.getByRole('button', { name: 'series-41' })).toHaveFocus()
+  const without = screen.getByRole('button', { name: 'Without leader' })
+  without.focus()
+  rerender(<ModelCharts data={data.slice(0, 6)} autoCompare={false} />)
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'series-0' })).toHaveFocus()
+})
+
+it('pins chart help on the first click even after a long hover', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    render(<ChartHelp>Read the chart</ChartHelp>)
+    const trigger = screen.getByRole('button', {
+      name: 'How to read this chart',
+    })
+    fireEvent.pointerOver(trigger, { pointerType: 'mouse' })
+    fireEvent.mouseEnter(trigger)
+    fireEvent.mouseMove(trigger)
+    act(() => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(trigger, { detail: 1 })
+    fireEvent.mouseLeave(trigger)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(trigger, { detail: 1 })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('opens help for each model chart with a click or keyboard and dismisses it with Escape', async () => {
+  const user = userEvent.setup()
+  render(
+    <>
+      <ConsumptionDistributionChart data={sparseWeek} />
+      <ModelCharts data={sparseWeek} />
+    </>
+  )
+  const [spend, calls] = await screen.findAllByRole('button', {
+    name: 'How to read this chart',
+  })
+  for (const [tab, trigger, description] of [
+    ['Bar Chart', spend, /Each column shows/],
+    ['Area Chart', spend, /thickness of each band/i],
+    ['Trend', calls, /Each line shows/],
+    ['Share', calls, /Each slice shows/],
+    ['Ranking', calls, /Models are ranked/],
+  ] as const) {
+    await user.click(screen.getByRole('tab', { name: tab }))
+    if (trigger === spend) {
+      await user.click(trigger)
+    } else {
+      trigger.focus()
+      await user.keyboard('{Enter}')
+    }
+    const dialog = await screen.findByRole('dialog', {
+      name: 'How to read this chart',
+    })
+    expect(dialog).toHaveAccessibleDescription(description)
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await waitFor(() => expect(trigger).toHaveFocus())
+  }
+})
+
+it('compares many models without changing the share denominator or dropping a model on drill-down', async () => {
+  const user = userEvent.setup()
+  const day = new Date(2025, 11, 9).getTime() / 1000
+  const report = { start: day, end: day + 13 * 86400 }
+  const data = [955, 20, 10, 7, 5, 2, 1].map((count, i) => ({
+    created_at: day + 10 * 86400,
+    model_name: `series-${i}`,
+    count,
+    quota: count,
+  }))
+  const { rerender } = render(
+    <ModelCharts data={data} window={report} timeGranularity='week' />
+  )
+  const tab = await screen.findByRole('tab', {
+    name: 'Comparison',
+    selected: true,
+  })
+  const list = await screen.findByRole('group', { name: 'Models' })
+  expect(within(list).getAllByRole('button')).toHaveLength(7)
+  const before = screen.getByRole('button', { name: 'series-1' })
+  expect(before).toHaveAccessibleDescription(/0, .*20\. 20 · 2%/)
+  expect(before).toHaveTextContent('20')
+  expect(before).toHaveTextContent('2%')
+  await user.click(screen.getByRole('button', { name: 'Without leader' }))
+  const second = screen.getByRole('button', { name: 'series-1' })
+  expect(second).toHaveTextContent('2%')
+  expect(screen.getByRole('status')).toHaveTextContent('45 · 4.5%')
+  expect(screen.queryByRole('button', { name: 'series-0' })).toBeNull()
+  second.focus()
+  await user.keyboard('{ArrowDown}')
+  expect(screen.getByRole('button', { name: 'series-2' })).toHaveFocus()
+  await user.click(second)
+  expect(
+    screen.getByLabelText('series-1', { selector: 'canvas' })
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+  expect(second).toHaveFocus()
+  expect(screen.queryByRole('button', { name: 'series-0' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'All models' }))
+  await user.click(screen.getByRole('tab', { name: 'Trend' }))
+  expect(
+    screen.getByLabelText(/series-0, series-1, series-2/, {
+      selector: 'canvas',
+    })
+  ).toBeVisible()
+  await user.click(tab)
+  expect(
+    screen.queryByLabelText(/series-0, series-1/, { selector: 'canvas' })
+  ).toBeNull()
+  rerender(
+    <ModelCharts
+      data={data.slice(0, 6)}
+      window={report}
+      timeGranularity='week'
+    />
+  )
+  expect(screen.queryByRole('tab', { name: 'Comparison' })).toBeNull()
+  expect(
+    screen.getByRole('tab', { name: 'Trend', selected: true })
+  ).toBeVisible()
+})
+
+it('allows a saved chart to open directly and compares both measured weeks on demand', async () => {
+  const user = userEvent.setup()
+  const start = new Date(2025, 11, 9).getTime() / 1000
+  const data = Array.from({ length: 8 }, (_, i) => [
+    { created_at: start, model_name: `item-${i}`, quota: 2500, count: 1 },
+    {
+      created_at: start + 7 * 86400,
+      model_name: `item-${i}`,
+      quota: 7500,
+      count: 3,
+    },
+  ]).flat()
+  render(
+    <ConsumptionDistributionChart
+      data={data}
+      autoCompare={false}
+      defaultChartType='area'
+      window={{ start, end: start + 13 * 86400 }}
+      timeGranularity='week'
+    />
+  )
+  expect(
+    await screen.findByRole('tab', { name: 'Area Chart', selected: true })
+  ).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Comparison' }))
+  const row = await screen.findByRole('button', { name: 'item-3' })
+  expect(row).toHaveTextContent('$0.005')
+  expect(row).toHaveTextContent('$0.015')
+  expect(row).toHaveTextContent('$0.02')
+  expect(row).toHaveTextContent('12.5%')
+  expect(screen.queryByRole('button', { name: 'Without leader' })).toBeNull()
+  await user.click(
+    screen.getByRole('button', { name: 'How to read this chart' })
+  )
+  expect(await screen.findByRole('dialog')).toHaveAccessibleDescription(
+    /Compare model totals/
+  )
 })
 
 it('finds a thin band by name and clears a keyboard selection', async () => {

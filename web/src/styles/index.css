@@ -65,6 +65,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     overflow-x: clip;
   }
 
+  .dashboard-flow-tooltip .vchart-tooltip-title {
+    max-width: min(calc(100vw - 3rem), 24rem);
+    overflow-wrap: anywhere;
+  }
+
   .dashboard-model-tooltip .vchart-tooltip-key-column {
     max-width: min(44vw, 22rem);
     overflow-wrap: anywhere;

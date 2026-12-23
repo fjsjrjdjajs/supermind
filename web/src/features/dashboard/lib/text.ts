@@ -37,7 +37,14 @@ export function missingModelLabel(
   label: string
 ) {
   if (!rows.some((row) => row.model_name === label)) return label
-  const names = new Set(rows.map((row) => row.model_name))
+  return uniqueSeriesLabel(label, new Set(rows.map((row) => row.model_name)))
+}
+
+export function uniqueSeriesLabel(
+  label: string,
+  names: ReadonlySet<string | undefined>
+) {
+  if (!names.has(label)) return label
   let suffix = 2
   while (names.has(`${label} (${suffix})`)) suffix++
   return `${label} (${suffix})`
