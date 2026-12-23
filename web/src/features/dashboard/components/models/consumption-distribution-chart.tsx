@@ -16,26 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
+  RowsIcon,
   ChartLineIcon,
   ChartBarIcon,
-  InfoIcon,
   CardholderIcon,
 } from '@phosphor-icons/react'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import {
   CONSUMPTION_DISTRIBUTION_CHART_OPTIONS,
   DEFAULT_TIME_GRANULARITY,
+  MODEL_COMPARISON_THRESHOLD,
 } from '@/features/dashboard/constants'
 import { processChartData } from '@/features/dashboard/lib'
 import type { ChartWindow } from '@/features/dashboard/lib/charts'
@@ -48,11 +42,13 @@ import { useThemeRadiusPx } from '@/lib/theme-radius'
 import type { TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
 
+import { ChartHelp } from '../ui/chart-help'
 import { ChartViewport } from '../ui/chart-viewport'
 import { SeriesChart } from '../ui/series-chart'
 
 interface ConsumptionDistributionChartProps {
   data: QuotaDataItem[]
+  autoCompare?: boolean
   loading?: boolean
   error?: boolean
   timeGranularity?: TimeGranularity
@@ -75,14 +71,14 @@ export function ConsumptionDistributionChart(
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { themeName, themeReady, colors } = useChartTheme()
   const chartRadius = useThemeRadiusPx('--radius-md')
-  const [chartType, setChartType] = useState<ConsumptionDistributionChartType>(
-    props.defaultChartType ?? 'bar'
-  )
+  const [choice, setChoice] = useState<
+    ConsumptionDistributionChartType | 'comparison'
+  >()
   const timeGranularity = props.timeGranularity ?? DEFAULT_TIME_GRANULARITY
 
   useEffect(() => {
-    if (props.defaultChartType) setChartType(props.defaultChartType)
-  }, [props.defaultChartType])
+    setChoice(undefined)
+  }, [props.defaultChartType, props.autoCompare])
 
   const chartData = useMemo(
     () =>
@@ -106,11 +102,34 @@ export function ConsumptionDistributionChart(
       locale,
     ]
   )
-  const spec = chartType === 'bar' ? chartData.spec_line : chartData.spec_area
+  const canCompare =
+    chartData.modelCalls.ranking.length > MODEL_COMPARISON_THRESHOLD
+  const preferred = props.defaultChartType ?? 'bar'
+  const autoCompare = canCompare && props.autoCompare !== false
+  const requested = choice ?? (autoCompare ? 'comparison' : preferred)
+  const chartType =
+    requested === 'comparison' && !canCompare ? preferred : requested
+  const comparing = canCompare && chartType === 'comparison'
+  const spec =
+    chartType === 'area' || (comparing && chartData.periodLabels?.length !== 2)
+      ? chartData.spec_area
+      : chartData.spec_line
+  let help = t(
+    'The thickness of each band shows spend for one model. The total height shows spend for all visible models.'
+  )
+  if (chartType === 'bar') {
+    help = t(
+      'Each column shows total spend for the interval. Its segments show individual models. Select a model to see it on its own.'
+    )
+  } else if (spec.type === 'bar') {
+    help = t(
+      'There is spend in only one interval. Columns show the actual amounts without implying a trend.'
+    )
+  }
 
   return (
-    <section className='bg-card min-w-0 overflow-hidden rounded-lg border'>
-      <header className='flex flex-wrap items-center justify-between gap-3 border-b p-4 sm:px-5'>
+    <section className='bg-card @container/chart min-w-0 overflow-hidden rounded-lg border'>
+      <header className='flex flex-col items-start justify-between gap-3 border-b p-4 sm:px-5 @min-[36rem]/chart:flex-row @min-[36rem]/chart:items-center'>
         <div className='flex items-center gap-2'>
           <IconBadge tone='neutral' size='sm'>
             <CardholderIcon />
@@ -118,37 +137,7 @@ export function ConsumptionDistributionChart(
           <div>
             <div className='flex items-center gap-1'>
               <h3 className='text-ui font-semibold'>{t('Spend by model')}</h3>
-              {chartType === 'area' &&
-                !props.loading &&
-                !props.error &&
-                props.data.length > 0 && (
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='icon-xs'
-                            className='text-muted-foreground size-4'
-                            aria-label={t('How to read this chart')}
-                          />
-                        }
-                      >
-                        <InfoIcon className='size-3.5' />
-                      </TooltipTrigger>
-                      <TooltipContent className='max-w-60'>
-                        {spec.type === 'bar'
-                          ? t(
-                              'Only one interval is available. The column shows how much each model spent.'
-                            )
-                          : t(
-                              'The thickness of each band shows spend for one model. The total height shows spend for all visible models.'
-                            )}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                )}
+              <ChartHelp comparison={comparing}>{help}</ChartHelp>
             </div>
             {!props.loading && !props.error && (
               <span className='text-muted-foreground font-mono text-xs tabular-nums'>
@@ -159,25 +148,40 @@ export function ConsumptionDistributionChart(
         </div>
 
         <Tabs
-          className='max-w-full'
+          className='w-full max-w-full @min-[36rem]/chart:w-auto'
           value={chartType}
           onValueChange={(value) =>
-            setChartType(value as ConsumptionDistributionChartType)
+            setChoice(value as ConsumptionDistributionChartType | 'comparison')
           }
         >
           <TabsList
             aria-label={t('Spend by model')}
-            className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto'
+            className='w-full max-w-full flex-wrap group-data-horizontal/tabs:h-auto'
           >
+            {canCompare && (
+              <TabsTrigger
+                value='comparison'
+                className='min-h-8 px-1 text-xs @sm/chart:px-2'
+              >
+                <RowsIcon
+                  aria-hidden='true'
+                  className='hidden size-3.5 @min-[41rem]/chart:block'
+                />
+                {t('Comparison')}
+              </TabsTrigger>
+            )}
             {CONSUMPTION_DISTRIBUTION_CHART_OPTIONS.map((item) => {
               const Icon = CHART_TYPE_ICONS[item.value]
               return (
                 <TabsTrigger
                   key={item.value}
                   value={item.value}
-                  className='min-h-8 px-2.5 text-xs'
+                  className='min-h-8 px-1 text-xs @sm/chart:px-2'
                 >
-                  <Icon aria-hidden='true' className='size-3.5' />
+                  <Icon
+                    aria-hidden='true'
+                    className='hidden size-3.5 @min-[41rem]/chart:block'
+                  />
                   {t(item.labelKey)}
                 </TabsTrigger>
               )
@@ -201,6 +205,10 @@ export function ConsumptionDistributionChart(
           <SeriesChart
             spec={spec}
             field='Model'
+            comparison={comparing}
+            openPeriod={chartData.openPeriod}
+            periodLabels={chartData.periodLabels}
+            periodOffsets={chartData.periodOffsets}
             theme={themeName}
             accent={colors.series[0]}
           />

@@ -35,6 +35,36 @@ const ROW = {
   token_used: 5678,
 }
 
+it('shows the same single quota unit as the spend chart', async () => {
+  vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: { success: true, data: [{ ...ROW, quota: 1 }] },
+  })
+  render(
+    <LogStatCards
+      filters={{ time_granularity: 'day' }}
+      onDataUpdate={vi.fn()}
+    />
+  )
+  expect(await screen.findByText('$0.000002')).toBeVisible()
+})
+
+it('rounds rates only for display and never reports a positive rate as zero', async () => {
+  vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: { success: true, data: [{ ...ROW, count: 1, token_used: 146 }] },
+  })
+  const start = new Date(2025, 5, 1)
+  render(
+    <LogStatCards
+      filters={{
+        start_timestamp: start,
+        end_timestamp: new Date(start.getTime() + 10_000 * 60_000),
+      }}
+    />
+  )
+  expect(await screen.findByText('<0.01')).toBeVisible()
+  expect(screen.getByText('0.01')).toBeVisible()
+})
+
 it('keeps the figures on screen while new filters load', async () => {
   vi.spyOn(api, 'get')
     .mockResolvedValueOnce({ data: { success: true, data: [ROW] } })

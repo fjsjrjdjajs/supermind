@@ -18,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { afterEach, expect, it } from 'vitest'
 
 import { DASHBOARD_CHART_PREFERENCES_STORAGE_KEY } from '../../constants'
-import { getSavedChartPreferences } from '../filters'
+import { getSavedChartPreferences, saveChartPreferences } from '../filters'
 
 afterEach(() => localStorage.clear())
 
@@ -50,4 +50,15 @@ it('opens an unknown saved range on the default period', () => {
   savePreferences(45)
 
   expect(getSavedChartPreferences().defaultTimeRangeDays).toBe(1)
+})
+
+it('keeps the existing chart preferences when automatic comparison is switched off', () => {
+  savePreferences(14)
+  const prefs = getSavedChartPreferences()
+  expect(prefs.autoCompareModels).toBe(true)
+  saveChartPreferences({ ...prefs, autoCompareModels: false })
+  expect(getSavedChartPreferences()).toEqual({
+    ...prefs,
+    autoCompareModels: false,
+  })
 })

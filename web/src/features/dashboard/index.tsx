@@ -401,6 +401,7 @@ export function Dashboard() {
                 <FadeIn delay={0.1} className='min-w-0'>
                   <Suspense fallback={<ModelChartsFallback />}>
                     <LazyConsumptionDistributionChart
+                      autoCompare={chartPreferences.autoCompareModels}
                       {...modelReport}
                       defaultChartType={
                         chartPreferences.consumptionDistributionChart
@@ -411,6 +412,7 @@ export function Dashboard() {
                 <FadeIn delay={0.15} className='min-w-0'>
                   <Suspense fallback={<ModelChartsFallback />}>
                     <LazyModelCharts
+                      autoCompare={chartPreferences.autoCompareModels}
                       {...modelReport}
                       defaultChartTab={chartPreferences.modelAnalyticsChart}
                     />

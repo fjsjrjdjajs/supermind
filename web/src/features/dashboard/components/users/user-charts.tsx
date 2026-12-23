@@ -39,6 +39,7 @@ import { getPeriodRange, type TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { VChart } from '@/lib/vchart'
 
+import { ChartHelp } from '../ui/chart-help'
 import { ChartViewport } from '../ui/chart-viewport'
 import { SeriesChart } from '../ui/series-chart'
 
@@ -149,14 +150,17 @@ export function UserCharts(props: UserChartsProps) {
   )
 
   return (
-    <div className='space-y-3'>
+    <div className='@container/users space-y-3'>
       <div className='flex flex-wrap items-center gap-2'>
         <Tabs
           value={String(selectedRange)}
           onValueChange={(value) => handleRangeChange(Number(value))}
-          className='shrink-0'
+          className='shrink-0 @max-sm/users:w-full'
         >
-          <TabsList aria-label={t('Time range')}>
+          <TabsList
+            className='@max-sm/users:w-full'
+            aria-label={t('Time range')}
+          >
             {TIME_RANGE_PRESETS.map((preset) => (
               <TabsTrigger
                 key={preset.days}
@@ -174,9 +178,12 @@ export function UserCharts(props: UserChartsProps) {
           onValueChange={(value) =>
             handleGranularityChange(value as TimeGranularity)
           }
-          className='shrink-0'
+          className='shrink-0 @max-sm/users:w-full'
         >
-          <TabsList aria-label={t('Time Granularity')}>
+          <TabsList
+            className='@max-sm/users:w-full'
+            aria-label={t('Time Granularity')}
+          >
             {TIME_GRANULARITY_OPTIONS.map((opt) => (
               <TabsTrigger
                 key={opt.value}
@@ -192,13 +199,13 @@ export function UserCharts(props: UserChartsProps) {
         <Tabs
           value={String(topUserLimit)}
           onValueChange={(value) => handleTopUserLimitChange(Number(value))}
-          className='max-w-full'
+          className='max-w-full @max-sm/users:w-full'
         >
           <TabsList
             aria-label={t('Top Users')}
-            className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto'
+            className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto @max-sm/users:w-full @max-sm/users:gap-y-1'
           >
-            <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap'>
+            <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap @max-sm/users:basis-full @max-sm/users:py-1 @max-sm/users:text-center'>
               {t('Top Users')}
             </span>
             {TOP_USER_LIMIT_OPTIONS.map((limit) => (
@@ -232,7 +239,20 @@ export function UserCharts(props: UserChartsProps) {
                   <UsersIcon />
                 </IconBadge>
                 <div>
-                  <h3 className='text-ui font-semibold'>{t(chart.labelKey)}</h3>
+                  <div className='flex items-center gap-1'>
+                    <h3 className='text-ui font-semibold'>
+                      {t(chart.labelKey)}
+                    </h3>
+                    <ChartHelp>
+                      {chart.value === 'rank'
+                        ? t(
+                            'Bars compare total spend per user for the selected period.'
+                          )
+                        : t(
+                            'Each line tracks one user’s spend. Select a name to isolate that user, or choose All to reset.'
+                          )}
+                    </ChartHelp>
+                  </div>
                   {!isPending && !isError && (
                     <span className='text-muted-foreground font-mono text-xs tabular-nums'>
                       {t('Total:')} {chartData.totalQuotaDisplay}

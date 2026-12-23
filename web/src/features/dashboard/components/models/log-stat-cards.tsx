@@ -28,13 +28,16 @@ import {
   getDefaultDays,
   getSavedGranularity,
 } from '@/features/dashboard/lib'
-import type { ChartWindow } from '@/features/dashboard/lib/charts'
+import {
+  formatChartSpend,
+  type ChartWindow,
+} from '@/features/dashboard/lib/charts'
 import type {
   QuotaDataItem,
   DashboardFilters,
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
+import { formatCompactNumber, formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { computeTimeRange, type TimeGranularity } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -56,7 +59,10 @@ interface LogStatCardsProps {
 const MAX_INLINE_STAT_CHARS = 7
 
 function formatStatNumber(value: number, locale: Intl.LocalesArgument) {
-  const fullValue = formatNumber(value, locale)
+  const fullValue =
+    value > 0 && value < 0.005
+      ? `<${formatNumber(0.01, locale)}`
+      : formatNumber(value, locale)
   const displayValue =
     fullValue.length > MAX_INLINE_STAT_CHARS
       ? formatCompactNumber(value, locale)
@@ -151,16 +157,15 @@ export function LogStatCards(props: LogStatCardsProps) {
     cacheCreation: stats?.totalCacheCreationTokens ?? 0,
   }
 
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const items = statCardsConfig.map((config) => {
     const rawValue = config.getValue(adaptedStats, timeRangeMinutes)
-    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    const spend =
+      config.key === 'quota' ? formatChartSpend(rawValue, locale) : null
     const formatted =
-      config.key === 'quota'
-        ? {
-            displayValue: formatQuota(rawValue),
-            fullValue: formatQuota(rawValue),
-          }
-        : formatStatNumber(rawValue, locale)
+      spend === null
+        ? formatStatNumber(rawValue, locale)
+        : { displayValue: spend, fullValue: spend }
 
     return {
       key: config.key,
@@ -172,6 +177,10 @@ export function LogStatCards(props: LogStatCardsProps) {
       iconTone: config.iconTone,
     }
   })
+
+  // Keep the entire row at one size, including a long localized amount and its unit.
+  const longestValue = Math.max(...items.map((item) => item.value.length))
+  const valueSize = Math.min(14, 160 / longestValue)
 
   return (
     <div className='bg-border overflow-hidden rounded-lg border'>
@@ -203,7 +212,10 @@ export function LogStatCards(props: LogStatCardsProps) {
             valueContent = (
               <>
                 <div
-                  className='text-foreground mt-1 max-w-full truncate font-mono text-base leading-tight font-bold tracking-tight tabular-nums sm:mt-2 sm:text-2xl sm:leading-normal'
+                  className='text-foreground mt-1 max-w-full font-mono leading-tight font-bold tracking-tight wrap-anywhere tabular-nums [--stat-max:1rem] sm:mt-2 sm:leading-normal sm:[--stat-max:1.5rem]'
+                  style={{
+                    fontSize: `clamp(0.75rem, ${valueSize}cqi, var(--stat-max))`,
+                  }}
                   title={it.fullValue}
                 >
                   {it.value}
@@ -224,10 +236,10 @@ export function LogStatCards(props: LogStatCardsProps) {
               aria-label={it.title}
               aria-busy={loading}
               className={cn(
-                'bg-card min-w-0 p-3 sm:py-4 xl:px-4',
+                'bg-card row-span-2 grid min-w-0 grid-rows-subgrid gap-y-0 p-3 sm:py-4 xl:px-2.5 2xl:px-4',
                 idx === items.length - 1 &&
                   items.length % 2 !== 0 &&
-                  'col-span-2 sm:col-span-1'
+                  'col-span-full xl:col-span-1'
               )}
             >
               <div className='flex min-w-0 items-center gap-1.5 sm:gap-2'>
@@ -246,7 +258,7 @@ export function LogStatCards(props: LogStatCardsProps) {
                 </div>
               </div>
 
-              {valueContent}
+              <div className='@container/stat min-w-0'>{valueContent}</div>
             </div>
           )
         })}
