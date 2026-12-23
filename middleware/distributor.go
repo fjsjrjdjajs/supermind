@@ -106,6 +106,11 @@ func Distribute() func(c *gin.Context) {
 					// Retries and the group rate limit read the token group: it must be the group
 					// just checked, not another "group" key of the same body.
 					common.SetContextKey(c, constant.ContextKeyTokenGroup, usingGroup)
+					constraints.AddFilter(taskdto.ChannelFilter{
+						Kind:             taskdto.FilterPlaygroundAvailability,
+						PlaygroundUserID: c.GetInt("id"),
+						PlaygroundGroup:  usingGroup,
+					})
 				}
 			}
 		}

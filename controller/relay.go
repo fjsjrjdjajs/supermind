@@ -254,6 +254,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
+			if relayInfo.IsPlayground && perfmetrics.ClassifyRelayOutcome(c.Request.Context(), relayInfo, nil) == perfmetrics.OutcomeSuccess {
+				model.RecordPlaygroundRouteResult(relayInfo.UserId, retryParam.TokenGroup, channel.Id, retryParam.ModelName, nil)
+			}
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
@@ -367,6 +370,12 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryGetChannelFailed, map[string]any{"Group": selectGroup, "Model": info.OriginModelName, "Error": err.Error()})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
+		// When the previous attempt ruled out the last chat route, keep
+		// the provider's error instead of reporting a channel lookup failure.
+		if info.IsPlayground && info.LastError.GetErrorCode() == types.ErrorCodeModelNotFound &&
+			!model.PlaygroundRouteAvailable(info.UserId, retryParam.TokenGroup, c.GetInt("channel_id"), retryParam.ModelName) {
+			return nil, info.LastError
+		}
 		return nil, types.NewError(errors.New(i18n.T(c, i18n.MsgRelayRetryNoAvailableChannel, map[string]any{"Group": selectGroup, "Model": info.OriginModelName})), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 

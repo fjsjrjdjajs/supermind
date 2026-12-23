@@ -1,6 +1,8 @@
 package service
 
 import (
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
@@ -14,6 +16,31 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 )
+
+// ChatUpstreamError observes the provider's original HTTP rejection, before
+// any status remapping. Local request rules can emit the same error code.
+func ChatUpstreamError(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) *types.SuperMindError {
+	err := RelayErrorHandler(c.Request.Context(), resp, false)
+	if !info.IsPlayground || info.ChannelMeta == nil ||
+		(resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound) {
+		return err
+	}
+	// Some compatible servers omit the code. Match only a complete refusal
+	// naming the exact ID sent to this provider, including a mapped alias.
+	if upstream, ok := err.RelayError.(types.OpenAIError); ok && info.UpstreamModelName != "" &&
+		(upstream.Code == nil || upstream.Code == "" || upstream.Code == types.ErrorCodeBadResponseStatusCode) {
+		message := strings.TrimSpace(upstream.Message)
+		expected := "Unknown model: " + info.UpstreamModelName
+		if message == expected || message == expected+"." {
+			upstream.Code = string(types.ErrorCodeModelNotFound)
+			err = types.WithOpenAIError(upstream, resp.StatusCode)
+		}
+	}
+	if !info.ChannelIsMultiKey {
+		model.RecordPlaygroundRouteResult(info.UserId, info.TokenGroup, info.ChannelId, info.OriginModelName, err)
+	}
+	return err
+}
 
 // DecideRelayRetry is the single retry decision for relay attempts. The reason
 // is recorded in the request policy decision events of the log details.

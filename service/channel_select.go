@@ -110,7 +110,16 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	selectGroup := param.TokenGroup
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 	filters := GetChannelConstraints(param.Ctx).Filters
-	affinityRetryOffset := param.Ctx.GetInt(ginKeyChannelAffinityRetryOffset)
+	priorityOffset := param.Ctx.GetInt(ginKeyChannelPriorityRetryOffset)
+	// A rejected chat route has already left the candidate list. Keep the
+	// priority cursor in its slot without refunding a retry or counting an
+	// affinity attempt twice. The offset resets on each Auto group change.
+	rejectedChatRoute := param.RequestPath == "/pg/chat/completions" && param.GetRetry() > 0 &&
+		!model.PlaygroundRouteAvailable(param.Ctx.GetInt("id"), param.TokenGroup, param.Ctx.GetInt("channel_id"), param.ModelName)
+	if rejectedChatRoute && param.GetRetry() > priorityOffset {
+		priorityOffset++
+		param.Ctx.Set(ginKeyChannelPriorityRetryOffset, priorityOffset)
+	}
 
 	if param.TokenGroup == "auto" {
 		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
@@ -137,7 +146,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			if i > startGroupIndex {
 				groupRetry = 0
 			}
-			priorityRetry := max(groupRetry-affinityRetryOffset, 0)
+			priorityRetry := max(groupRetry-priorityOffset, 0)
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
 			channel, _ = model.GetRandomSatisfiedChannel(
@@ -147,6 +156,11 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				filters,
 			)
 			if channel == nil {
+				if rejectedChatRoute && !crossGroupRetry {
+					// The first attempt already selected this group. A rejection
+					// cannot grant permission or a fresh budget in a different one.
+					return nil, autoGroup, nil
+				}
 				// Current group has no available channel for this model, try next group
 				logger.LogDebug(param.Ctx, "No available channel in group %s for model %s at priorityRetry %d, trying next group", autoGroup, param.ModelName, priorityRetry)
 				// Reset the group state before trying the next group.
@@ -154,8 +168,8 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, 0)
 				// Reset retry counter so outer loop can continue for next group
 				param.SetRetry(0)
-				affinityRetryOffset = 0
-				param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+				priorityOffset = 0
+				param.Ctx.Set(ginKeyChannelPriorityRetryOffset, 0)
 				continue
 			}
 			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, autoGroup)
@@ -171,7 +185,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				// Reset retry counter so outer loop can continue for next group
 				param.SetRetry(0)
 				param.ResetRetryNextTry()
-				param.Ctx.Set(ginKeyChannelAffinityRetryOffset, 0)
+				param.Ctx.Set(ginKeyChannelPriorityRetryOffset, 0)
 			} else {
 				// Stay in current group, save current state
 				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i)
@@ -182,7 +196,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		channel, err = model.GetRandomSatisfiedChannel(
 			param.TokenGroup,
 			param.ModelName,
-			max(param.GetRetry()-affinityRetryOffset, 0),
+			max(param.GetRetry()-priorityOffset, 0),
 			filters,
 		)
 		if err != nil {

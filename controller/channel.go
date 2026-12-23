@@ -55,8 +55,10 @@ type OpenAIModel struct {
 }
 
 type OpenAIModelsResponse struct {
-	Data    []OpenAIModel `json:"data"`
-	Success bool          `json:"success"`
+	Data          []OpenAIModel `json:"data"`
+	Success       bool          `json:"success"`
+	HasMore       bool          `json:"has_more,omitempty"`
+	NextPageToken string        `json:"next_page_token,omitempty"`
 }
 
 func parseStatusFilter(statusParam string) int {
@@ -366,11 +368,18 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	ids, err := fetchChannelUpstreamModelIDs(channel)
-	if err != nil {
+	ids, err := fetchChannelModelPage(channel)
+	if err != nil && !errors.Is(err, errPartialModelList) {
 		common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
+	// This is the saved channel. A form preview may use a different upstream.
+	local := channel.GetModels()
+	var removed []string
+	if err == nil {
+		_, removed = collectPendingUpstreamModelChangesFromModels(local, ids, nil, normalizeChannelModelMapping(channel))
+	}
+	model.RecordPlaygroundCatalog(channel, local, ids, removed)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

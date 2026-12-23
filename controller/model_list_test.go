@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,11 +13,16 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	gatewaydto "github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/model"
 	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
+	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/dto"
+	"github.com/SuperMind/supermind/relaykit/types"
+	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/config"
+	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -31,8 +38,9 @@ type listModelsResponse struct {
 }
 
 type userModelsResponse struct {
-	Success bool     `json:"success"`
-	Data    []string `json:"data"`
+	UnavailableModels []string `json:"unavailable_models"`
+	Success           bool     `json:"success"`
+	Data              []string `json:"data"`
 }
 
 func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
@@ -252,6 +260,257 @@ func decodeUserModelsResponse(t *testing.T, recorder *httptest.ResponseRecorder)
 	return payload.Data
 }
 
+func TestPlaygroundRouteRejectionIsScopedAndReversible(t *testing.T) {
+	const userID, channelID = 1008, 8201
+	const group, name = "default", "claude-opus-4-8"
+	record := func(err *types.SuperMindError) {
+		model.RecordPlaygroundRouteResult(userID, group, channelID, name, err)
+	}
+	t.Cleanup(func() { record(nil) })
+	rejection := types.OpenAIError{Code: "model_not_found", Message: "Unknown model: " + name}
+	for _, ignored := range []*types.SuperMindError{
+		types.NewErrorWithStatusCode(errors.New("no route"), types.ErrorCodeModelNotFound, http.StatusNotFound),
+		types.WithOpenAIError(types.OpenAIError{Code: "invalid_request_error", Message: rejection.Message}, http.StatusBadRequest),
+		types.WithOpenAIError(rejection, http.StatusTooManyRequests),
+		types.WithOpenAIError(rejection, http.StatusBadGateway),
+	} {
+		record(ignored)
+		assert.True(t, model.PlaygroundRouteAvailable(userID, group, channelID, name))
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound} {
+		record(types.WithOpenAIError(rejection, status))
+		require.False(t, model.PlaygroundRouteAvailable(userID, group, channelID, name))
+		assert.True(t, model.PlaygroundRouteAvailable(userID, group, channelID+1, name))
+		assert.True(t, model.PlaygroundRouteAvailable(userID, group, channelID, "claude-opus-4.8"))
+		assert.True(t, model.PlaygroundRouteAvailable(userID, "vip", channelID, name))
+		assert.True(t, model.PlaygroundRouteAvailable(userID+1, group, channelID, name))
+		record(nil)
+		assert.True(t, model.PlaygroundRouteAvailable(userID, group, channelID, name))
+	}
+}
+
+func TestPlaygroundUpstreamErrors(t *testing.T) {
+	const owner, group, name = 711, "default", "my-alias"
+	for i, tc := range []struct {
+		body                     string
+		chat, multiKey, rejected bool
+	}{
+		{`{"error":{"message":"Unknown model: claude-opus-4-8."}}`, true, false, true},
+		{`{"message":"Unknown model: claude-opus-4-8"}`, true, false, true},
+		{`{"error":"Unknown model: claude-opus-4-8"}`, true, false, true},
+		{`{"error":{"message":"Unknown model: different"}}`, true, false, false},
+		{`{"error":{"message":"Unknown model: claude-opus-4-8","code":"invalid_parameter"}}`, true, false, false},
+		{`{"error":{"message":"Unknown model: claude-opus-4-8"}}`, false, false, false},
+		{`{"error":{"message":"Unknown model","code":"model_not_found"}}`, true, true, false},
+	} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/pg/chat/completions", nil)
+		info := &relaycommon.RelayInfo{UserId: owner, TokenGroup: group, OriginModelName: name, IsPlayground: tc.chat,
+			ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 6734 + i, UpstreamModelName: "claude-opus-4-8", ChannelIsMultiKey: tc.multiKey}}
+		resp := &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(tc.body))}
+		err := service.ChatUpstreamError(ctx, info, resp)
+		require.NotNil(t, err)
+		assert.Equal(t, tc.rejected, !model.PlaygroundRouteAvailable(owner, group, info.ChannelId, name), tc.body)
+		if tc.rejected {
+			assert.Equal(t, types.ErrorCodeModelNotFound, err.GetErrorCode())
+		}
+		model.RecordPlaygroundRouteResult(owner, group, info.ChannelId, name, nil)
+	}
+}
+
+func TestPlaygroundRetryPrefersRemainingChannel(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	const user, name, group = 8033, "claude-fable-5-2", "default"
+	// A stale enabled ability must not outrank a usable route.
+	stale := &model.Channel{Id: 50, Type: constant.ChannelTypeOpenAI, Name: "offline", Status: common.ChannelStatusManuallyDisabled,
+		Group: group, Models: name, Priority: common.GetPointer(int64(40))}
+	require.NoError(t, db.Create(stale).Error)
+	require.NoError(t, db.Create(&model.Ability{Group: group, Model: name, ChannelId: stale.Id, Enabled: true, Priority: stale.Priority}).Error)
+	for i, priority := range []int64{30, 20, 10} {
+		ch := &model.Channel{Id: 51 + i, Type: constant.ChannelTypeOpenAI, Name: fmt.Sprintf("chat-%d", i), Status: common.ChannelStatusEnabled,
+			Group: group, Models: name, Priority: &priority}
+		require.NoError(t, db.Create(ch).Error)
+		require.NoError(t, ch.AddAbilities(nil))
+	}
+	memory := common.MemoryCacheEnabled
+	t.Cleanup(func() { common.MemoryCacheEnabled = memory })
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cached=%t", cached), func(t *testing.T) {
+			common.MemoryCacheEnabled = cached
+			model.InitChannelCache()
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Set("id", user)
+			service.GetChannelConstraints(ctx).AddFilter(gatewaydto.ChannelFilter{
+				Kind: gatewaydto.FilterPlaygroundAvailability, PlaygroundUserID: user, PlaygroundGroup: group,
+			})
+			param := &service.RetryParam{Ctx: ctx, TokenGroup: group, ModelName: name, RequestPath: "/pg/chat/completions"}
+			ch, _, err := service.CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			require.NotNil(t, ch)
+			require.Equal(t, 51, ch.Id)
+			ctx.Set("channel_id", ch.Id)
+			model.RecordPlaygroundRouteResult(user, group, 51, name, types.WithOpenAIError(types.OpenAIError{Code: "model_not_found"}, http.StatusNotFound))
+			t.Cleanup(func() { model.RecordPlaygroundRouteResult(user, group, 51, name, nil) })
+			param.IncreaseRetry()
+			next, _, err := service.CacheGetRandomSatisfiedChannel(param)
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, 52, next.Id)
+			assert.Equal(t, 1, param.GetRetry(), "the retry still counts towards the request limit")
+		})
+	}
+}
+
+func TestPlaygroundFormatsMatchSelection(t *testing.T) {
+	settings := model_setting.GetGlobalSettings()
+	original := *settings
+	t.Cleanup(func() { *settings = original })
+	settings.PassThroughRequestEnabled = false
+	settings.ChatCompletionsToResponsesPolicy = model_setting.ChatCompletionsToResponsesPolicy{
+		Enabled: true, ChannelIDs: []int{100}, ModelPatterns: []string{"^chat-ready$"},
+	}
+	filters := []gatewaydto.ChannelFilter{{Kind: gatewaydto.FilterRequestPath, RequestPath: "/pg/chat/completions"}}
+	ch := &model.Channel{Id: 100, Type: constant.ChannelTypeCodex}
+	matches := func(modelName string) bool {
+		ok, _ := model.ChannelSatisfiesFilters(ch, modelName, filters)
+		return ok
+	}
+	assert.True(t, matches("chat-ready"))
+	assert.False(t, matches("responses-only"))
+	ch.SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true})
+	assert.False(t, matches("chat-ready"))
+	ch.Setting = nil
+	settings.PassThroughRequestEnabled = true
+	assert.False(t, matches("chat-ready"))
+	ch.Type = constant.ChannelTypeOpenAI
+	assert.True(t, matches("chat-ready"))
+	assert.False(t, matches("text-embedding-test"))
+	filters[0].RequestPath = "/v1/embeddings"
+	assert.True(t, matches("text-embedding-test"))
+}
+
+func TestChatModelListUsesAvailableRoutes(t *testing.T) {
+	const owner, primary, backup = 8911, 8361, 8362
+	const group = "default"
+	const missing, shared = "claude-opus-4-8", "claude-fable-5-2"
+	const healthy, embedding, disabled, alias = "claude-opus-4.8", "text-embedding-test", "disabled-model", "public-alias"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			modes, exprs := map[string]string{}, map[string]string{}
+			for _, name := range []string{missing, shared, healthy, embedding, disabled, alias} {
+				modes[name] = "tiered_expr"
+				exprs[name] = `tier("base", p * 1)`
+			}
+			withTieredBillingConfig(t, modes, exprs)
+			require.NoError(t, db.Create(&model.User{Id: owner, Username: "chat-route-owner", Group: group, Status: common.UserStatusEnabled}).Error)
+			require.NoError(t, db.Create(&[]model.Channel{
+				{Id: primary, Type: constant.ChannelTypeOpenAI, Name: "first", Status: common.ChannelStatusEnabled, ModelMapping: common.GetPointer(`{"public-alias":"real-upstream"}`)},
+				{Id: backup, Type: constant.ChannelTypeAnthropic, Name: "second", Status: common.ChannelStatusEnabled},
+				{Id: backup + 1, Type: constant.ChannelTypeOpenAI, Name: "disabled", Status: common.ChannelStatusManuallyDisabled},
+				{Id: backup + 2, Type: constant.ChannelTypeAdvancedCustom, Name: "invalid", Status: common.ChannelStatusEnabled, OtherSettings: "not-settings"},
+			}).Error)
+			require.NoError(t, db.Create(&[]model.Ability{
+				{Group: group, Model: missing, ChannelId: primary, Enabled: true},
+				{Group: group, Model: shared, ChannelId: primary, Enabled: true},
+				{Group: group, Model: shared, ChannelId: backup, Enabled: true},
+				{Group: group, Model: healthy, ChannelId: backup, Enabled: true},
+				{Group: group, Model: alias, ChannelId: primary, Enabled: true},
+				{Group: group, Model: embedding, ChannelId: primary, Enabled: true},
+				{Group: group, Model: "zz-unpriced-model", ChannelId: primary, Enabled: true},
+				{Group: group, Model: disabled, ChannelId: backup + 1, Enabled: true},
+				{Group: group, Model: disabled, ChannelId: backup + 2, Enabled: true},
+				{Group: "private", Model: missing, ChannelId: backup, Enabled: true},
+			}).Error)
+			list := func(query string) userModelsResponse {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?"+query, nil)
+				ctx.Set("id", owner)
+				GetUserModels(ctx)
+				require.Equal(t, http.StatusOK, recorder.Code)
+				var result userModelsResponse
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+				require.True(t, result.Success)
+				return result
+			}
+			const query = "group=default&for_chat=true"
+			assert.ElementsMatch(t, []string{missing, shared, healthy, alias}, list(query).Data)
+			err := types.WithOpenAIError(types.OpenAIError{Code: "model_not_found", Message: "Unknown model"}, http.StatusNotFound)
+			for _, name := range []string{missing, shared} {
+				model.RecordPlaygroundRouteResult(owner, group, primary, name, err)
+				t.Cleanup(func() { model.RecordPlaygroundRouteResult(owner, group, primary, name, nil) })
+			}
+			got := list(query)
+			assert.ElementsMatch(t, []string{shared, healthy, alias}, got.Data)
+			assert.Equal(t, []string{missing}, got.UnavailableModels)
+			assert.Empty(t, list("group=private&for_chat=true").Data)
+			assert.Empty(t, list("group=private&for_chat=true").UnavailableModels)
+			general := list("group=default")
+			assert.Contains(t, general.Data, missing)
+			assert.Contains(t, general.Data, embedding)
+			assert.Empty(t, general.UnavailableModels)
+			model.RecordPlaygroundRouteResult(owner, group, primary, missing, nil)
+			assert.Contains(t, list(query).Data, missing)
+			var invalid model.Channel
+			require.NoError(t, db.Select("settings").First(&invalid, backup+2).Error)
+			assert.Equal(t, "not-settings", invalid.OtherSettings, "reading the model list must never rewrite channel settings")
+
+			// Only the administrator's existing discovery operation may contact the provider.
+			responses := make(chan string, 5)
+			responses <- `{"data":[]}`
+			responses <- `{"data":[{"id":"claude-fable-5-2"}],"has_more":true}`
+			responses <- `{"data":[{"id":"claude-fable-5-2"}]}`
+			responses <- `{"data":[{"id":"claude-opus-4-8"}],"has_more":true}`
+			responses <- `{"data":[{"id":"claude-opus-4-8"},{"id":"claude-fable-5-2"}]}`
+			close(responses)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/v1/models", r.URL.Path)
+				_, _ = w.Write([]byte(<-responses))
+			}))
+			t.Cleanup(server.Close)
+			var ch model.Channel
+			require.NoError(t, db.First(&ch, primary).Error)
+			ch.Models = strings.Join([]string{missing, shared, alias}, ",")
+			ch.Key, ch.BaseURL = "local-fixture", &server.URL
+			settings := dto.ChannelOtherSettings{UpstreamModelUpdateCheckEnabled: true}
+			check := func() userModelsResponse {
+				_, _, err := checkAndPersistChannelUpstreamModelUpdates(&ch, &settings, true, false)
+				require.NoError(t, err)
+				return list(query)
+			}
+			_, _, fetchErr := checkAndPersistChannelUpstreamModelUpdates(&ch, &settings, true, false)
+			var notice *common.Message
+			require.ErrorAs(t, fetchErr, &notice)
+			assert.Equal(t, "The provider returned no valid model IDs.", notice.Key)
+			assert.Contains(t, list(query).Data, missing, "an empty discovery result cannot disable every model")
+			assert.Contains(t, check().Data, missing, "a partial page must not be used for removals")
+			assert.Empty(t, settings.UpstreamModelUpdateLastRemovedModels)
+			got = check()
+			assert.ElementsMatch(t, []string{shared, healthy, alias}, got.Data)
+			assert.Equal(t, []string{missing}, got.UnavailableModels)
+			assert.Contains(t, list("group=default").Data, missing)
+			assert.Contains(t, check().Data, missing, "a partial page can confirm that a missing ID is back")
+			assert.Contains(t, check().Data, missing, "a corrected catalog restores the route immediately")
+
+			model.RecordPlaygroundRouteResult(owner, group, primary, missing, err)
+			ch.Group = group
+			ch.Tag = common.GetPointer("chat-group-edit")
+			ch.ModelMapping = common.GetPointer(`{"public-alias":"real-upstream","claude-opus-4-8":"replacement"}`)
+			require.NoError(t, ch.Update())
+			assert.Contains(t, list(query).Data, missing, "a saved edit can repair the route before the timeout")
+
+			model.RecordPlaygroundRouteResult(owner, group, primary, missing, err)
+			fixed := `{"claude-opus-4-8":"fixed-in-bulk"}`
+			require.NoError(t, model.EditChannelByTag(*ch.Tag, nil, nil, &fixed, nil, nil, nil, nil, nil, nil))
+			assert.Contains(t, list(query).Data, missing, "a tag edit must also release the repaired route")
+		})
+	}
+}
+
 func TestGetUserModelsFiltersByRequestedGroupAndPrice(t *testing.T) {
 	withTieredBillingConfig(t, map[string]string{
 		"zz-default-only-model": "tiered_expr",
@@ -321,7 +580,8 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 		"-:unavailable": "",
 	})
 
-	pricedModels := []string{"zz-vip-model", "zz-shared-model", "zz-default-model", "zz-unavailable-model"}
+	const variant = "zz-default-model@effort:max"
+	pricedModels := []string{"zz-vip-model", "zz-shared-model", "zz-default-model", "zz-unavailable-model", variant}
 	modes, exprs := map[string]string{}, map[string]string{}
 	for _, name := range pricedModels {
 		modes[name] = "tiered_expr"
@@ -356,6 +616,62 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	require.Len(t, models, 3)
 	assert.ElementsMatch(t, []string{"zz-vip-model", "zz-shared-model"}, models[:2])
 	assert.Equal(t, "zz-default-model", models[2])
+
+	// The empty-group query drives the group selector. A direct failure
+	// must not block switching to a working automatic route.
+	require.NoError(t, db.Create(&[]model.Channel{
+		{Id: 1, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled},
+		{Id: 2, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled},
+	}).Error)
+	denied := types.WithOpenAIError(types.OpenAIError{Code: "model_not_found"}, http.StatusNotFound)
+	model.RecordPlaygroundRouteResult(1003, "default", 1, "zz-default-model", denied)
+	t.Cleanup(func() { model.RecordPlaygroundRouteResult(1003, "default", 1, "zz-default-model", nil) })
+	for _, group := range []string{"", "auto", "default"} {
+		r := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(r)
+		c.Set("id", 1003)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?for_chat=true&group="+group, nil)
+		GetUserModels(c)
+		names := decodeUserModelsResponse(t, r)
+		if group == "default" {
+			assert.NotContains(t, names, "zz-default-model")
+		} else {
+			assert.Contains(t, names, "zz-default-model", group)
+		}
+	}
+
+	// A subsequent Auto request can use the base ID in a different group.
+	// An in-flight retry must not silently switch groups when that is disabled.
+	memory := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = memory })
+	require.NoError(t, db.Create(&model.Ability{Group: "vip", Model: variant, ChannelId: 2, Enabled: true}).Error)
+	model.RecordPlaygroundRouteResult(1003, "auto", 2, variant, denied)
+	t.Cleanup(func() { model.RecordPlaygroundRouteResult(1003, "auto", 2, variant, nil) })
+	r := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(r)
+	ctx.Set("id", 1003)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/models?for_chat=true&group=auto", nil)
+	GetUserModels(ctx)
+	assert.Contains(t, decodeUserModelsResponse(t, r), variant)
+
+	ctx.Set("channel_id", 2)
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, false)
+	service.GetChannelConstraints(ctx).AddFilter(gatewaydto.ChannelFilter{Kind: gatewaydto.FilterPlaygroundAvailability, PlaygroundUserID: 1003, PlaygroundGroup: "auto"})
+	param := &service.RetryParam{Ctx: ctx, ModelName: variant, TokenGroup: "auto", RequestPath: "/pg/chat/completions"}
+	param.SetRetry(1)
+	ch, _, err := service.CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	assert.Nil(t, ch)
+	assert.Equal(t, 1, param.GetRetry())
+	param.SetRetry(0)
+	ch, group, err := service.CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, ch)
+	assert.Equal(t, 1, ch.Id)
+	assert.Equal(t, "default", group)
 }
 
 func TestListModelsIncludesTieredBillingModel(t *testing.T) {
