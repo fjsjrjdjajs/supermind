@@ -22,7 +22,6 @@ import {
   EyeSlashIcon,
   GitBranchIcon,
   HashIcon,
-  InfoIcon,
   CircleNotchIcon,
   PathIcon,
   CardholderIcon,
@@ -33,6 +32,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -42,7 +42,6 @@ import { useTranslation } from 'react-i18next'
 import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import {
   Empty,
   EmptyDescription,
@@ -69,7 +68,9 @@ import {
   getDefaultDays,
   getFlowStages,
 } from '@/features/dashboard/lib'
+import { formatChartSpend } from '@/features/dashboard/lib/charts'
 import {
+  flowLabelWidth,
   getFlowChartSize,
   resolveVisibleStages,
 } from '@/features/dashboard/lib/flow'
@@ -89,7 +90,7 @@ import type {
   FlowRole,
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatLogQuota, formatNumber } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -99,6 +100,7 @@ import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { ChartHelp } from '../ui/chart-help'
 import { FlowNodeFilterControl } from './flow-node-filter'
 
 interface FlowChartsProps {
@@ -180,7 +182,7 @@ const FLOW_OTHER_NODE_LABEL_KEYS: Record<FlowNodeKind, string> = {
   channel: 'Other channels',
 }
 
-type FlowChartPointerEvent = EventParamsDefinition['pointerdown']
+type FlowChartPointerEvent = EventParamsDefinition['pointertap']
 
 function chartRecordValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object'
@@ -258,11 +260,30 @@ export function FlowCharts(props: FlowChartsProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const formatSpend = useCallback(
-    (value: number) => formatLogQuota(value, locale),
+    (value: number) => formatChartSpend(value, locale),
     [locale]
   )
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
   const chartInstanceRef = useRef<IVChart | null>(null)
+  const cancelledTap = useRef(false)
+  const clearFlowHover = () => {
+    cancelledTap.current = true
+    chartInstanceRef.current?.hideTooltip()
+    chartInstanceRef.current?.clearHovered()
+  }
+  const pane = useRef<HTMLDivElement>(null)
+  const [paneWidth, setPaneWidth] = useState<number>()
+  const previousWidth = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!pane.current || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width > 0) {
+        setPaneWidth(entry.contentRect.width)
+      }
+    })
+    observer.observe(pane.current)
+    return () => observer.disconnect()
+  }, [])
   const user = useAuthStore((state) => state.auth.user)
   const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
@@ -464,7 +485,8 @@ export function FlowCharts(props: FlowChartsProps) {
   // Clicking a node only drives the highlight: keep every node/link on screen
   // but emphasize the full paths through the clicked node and dim the rest.
   // Clicking the active node again, or clicking empty space, clears it.
-  const handleChartPointerDown = useCallback((event: FlowChartPointerEvent) => {
+  const handleChartTap = useCallback((event: FlowChartPointerEvent) => {
+    if (cancelledTap.current) return
     const datum = flowChartEventDatum(event)
     const filter = flowNodeFilterFromSankeyDatum(datum)
     if (filter) {
@@ -489,9 +511,33 @@ export function FlowCharts(props: FlowChartsProps) {
 
     setActiveFlowNode(undefined)
     setActiveFlowLink(undefined)
-    chartInstanceRef.current?.clearState('selected')
-    chartInstanceRef.current?.clearState('blur')
   }, [])
+  const labelWidth = paneWidth
+    ? flowLabelWidth(paneWidth, visibleStages.length)
+    : undefined
+  useLayoutEffect(() => {
+    // Restore the selected column after rotation, without fighting a manual swipe.
+    if (previousWidth.current === paneWidth) return
+    previousWidth.current = paneWidth
+    const container = pane.current
+    if (!container || container.scrollWidth <= container.clientWidth) return
+    const kind =
+      activeFlowNode?.kind ??
+      flowData.flow.nodes.find((node) => node.id === activeFlowLink?.target)
+        ?.kind
+    if (!kind) return
+    const index = visibleStages.indexOf(kind)
+    if (index < 0) return
+    const columnWidth = container.scrollWidth / visibleStages.length
+    const center = (index + (activeFlowLink ? 0 : 0.5)) * columnWidth
+    container.scrollLeft = center - container.clientWidth / 2
+  }, [
+    paneWidth,
+    activeFlowNode,
+    activeFlowLink,
+    visibleStages,
+    flowData.flow.nodes,
+  ])
   const chartTitle = t('Flow')
   const flowSpec = useMemo(
     () =>
@@ -508,9 +554,10 @@ export function FlowCharts(props: FlowChartsProps) {
         },
         colors.text,
         colors.grid,
-        colors.surface
+        colors.surface,
+        labelWidth
       ),
-    [chartTitle, flowData.flow, t, colors, formatSpend, locale]
+    [chartTitle, flowData.flow, t, colors, formatSpend, locale, labelWidth]
   )
   const chartKey = [
     metric,
@@ -541,7 +588,7 @@ export function FlowCharts(props: FlowChartsProps) {
   let chartContent = (
     <VChart
       key={`flow-${chartKey}`}
-      style={getFlowChartSize(flowData.flow.nodes)}
+      style={getFlowChartSize(flowData.flow.nodes, labelWidth)}
       spec={{
         ...flowSpec,
         theme: themeName,
@@ -550,7 +597,7 @@ export function FlowCharts(props: FlowChartsProps) {
       onReady={(instance: IVChart) => {
         chartInstanceRef.current = instance
       }}
-      onPointerDown={handleChartPointerDown}
+      onPointerTap={handleChartTap}
     />
   )
   if (displayState === 'loading') {
@@ -591,48 +638,40 @@ export function FlowCharts(props: FlowChartsProps) {
   }
 
   return (
-    <div className='flex flex-col gap-3'>
+    <div className='@container/flow flex flex-col gap-3'>
       <div className='flex flex-col gap-2 xl:flex-row xl:items-end xl:justify-between'>
         <div className='flex min-w-0 flex-wrap items-end gap-2'>
-          <div className='flex min-w-0 flex-col gap-1.5'>
+          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
             <div className='flex items-center gap-1.5'>
               <span className='text-muted-foreground text-xs font-medium'>
                 {t('Flow width metric')}
               </span>
-              <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant='ghost'
-                        size='icon-sm'
-                        aria-label={t('Flow width metric')}
-                      />
-                    }
-                  >
-                    <InfoIcon className='size-3.5' />
-                  </TooltipTrigger>
-                  <TooltipContent className='max-w-[14rem]'>
-                    {t('Choose how flow widths are calculated.')}
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <ChartHelp label={t('Flow width metric')}>
+                {t('Choose how flow widths are calculated.')}
+              </ChartHelp>
             </div>
             <Tabs
               value={metric}
               onValueChange={(value) => setMetric(value as FlowMetric)}
               className='shrink-0'
             >
-              <TabsList aria-label={t('Flow width metric')}>
+              <TabsList
+                className='@max-sm/flow:w-full'
+                aria-label={t('Flow width metric')}
+              >
                 {FLOW_METRIC_OPTIONS.map((option) => {
                   const Icon = option.icon
                   return (
                     <TabsTrigger
                       key={option.value}
                       value={option.value}
-                      className='gap-1.5 px-2.5 text-xs'
+                      className='gap-1.5 px-2.5 text-xs @max-xs/flow:px-1'
                     >
-                      <Icon data-icon='inline-start' aria-hidden='true' />
+                      <Icon
+                        data-icon='inline-start'
+                        aria-hidden='true'
+                        className='@max-[22rem]/flow:hidden'
+                      />
                       {t(option.labelKey)}
                     </TabsTrigger>
                   )
@@ -641,7 +680,7 @@ export function FlowCharts(props: FlowChartsProps) {
             </Tabs>
           </div>
 
-          <div className='flex min-w-0 flex-col gap-1.5'>
+          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
             <span className='text-muted-foreground text-xs font-medium'>
               {t('Display limit')}
             </span>
@@ -650,7 +689,10 @@ export function FlowCharts(props: FlowChartsProps) {
               onValueChange={(value) => setTopNodeLimit(Number(value))}
               className='shrink-0'
             >
-              <TabsList aria-label={t('Display limit')}>
+              <TabsList
+                className='@max-sm/flow:w-full'
+                aria-label={t('Display limit')}
+              >
                 {FLOW_TOP_LIMIT_OPTIONS.map((limit) => (
                   <TabsTrigger
                     key={limit}
@@ -664,7 +706,7 @@ export function FlowCharts(props: FlowChartsProps) {
             </Tabs>
           </div>
 
-          <div className='flex min-w-0 flex-col gap-1.5'>
+          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
             <span className='text-muted-foreground text-xs font-medium'>
               {t('Overflow items')}
             </span>
@@ -675,7 +717,10 @@ export function FlowCharts(props: FlowChartsProps) {
               }
               className='shrink-0'
             >
-              <TabsList aria-label={t('Overflow items')}>
+              <TabsList
+                className='@max-sm/flow:w-full'
+                aria-label={t('Overflow items')}
+              >
                 {FLOW_OVERFLOW_MODE_OPTIONS.map((option) => (
                   <TabsTrigger
                     key={option.value}
@@ -736,25 +781,14 @@ export function FlowCharts(props: FlowChartsProps) {
               <GitBranchIcon />
             </IconBadge>
             <h3 className='text-ui font-semibold'>{chartTitle}</h3>
+            <ChartHelp label={t('Show or hide flow columns')}>
+              {t(
+                'The wider the band, the greater the flow. Select a node or link to trace its path. Click a stage to show or hide that column.'
+              )}
+            </ChartHelp>
           </div>
           <TooltipProvider>
             <div className='flex min-w-0 items-center gap-1 overflow-x-auto pb-1 lg:justify-end lg:pb-0'>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant='ghost'
-                      size='icon-sm'
-                      aria-label={t('Show or hide flow columns')}
-                    />
-                  }
-                >
-                  <InfoIcon className='size-3.5' />
-                </TooltipTrigger>
-                <TooltipContent className='max-w-[16rem]'>
-                  {t('Click a stage to show or hide that column')}
-                </TooltipContent>
-              </Tooltip>
               {stages.map((stage, index) => {
                 const meta = FLOW_STAGE_META[stage]
                 const visible = visibleStages.includes(stage)
@@ -795,6 +829,17 @@ export function FlowCharts(props: FlowChartsProps) {
           </TooltipProvider>
         </div>
         <div
+          ref={pane}
+          onPointerDownCapture={() => {
+            cancelledTap.current = false
+          }}
+          onPointerCancelCapture={clearFlowHover}
+          onScroll={clearFlowHover}
+          onTouchEnd={() => {
+            // Touch events can still reach the canvas after the last scroll.
+            if (cancelledTap.current) clearFlowHover()
+          }}
+          onTouchCancel={clearFlowHover}
           role='group'
           aria-label={chartTitle}
           className={cn(

@@ -25,6 +25,7 @@ import {
   buildDashboardFlowData,
   buildFlowFilterOptions,
   buildFlowSankeySpec,
+  flowLabelWidth,
   getFlowChartSize,
   getFlowStages,
   resolveVisibleStages,
@@ -1095,9 +1096,62 @@ describe('dashboard flow data', () => {
       role: 'root',
       visibleStages: ['user', 'model'],
     })
+    const phone = getFlowChartSize(small.flow.nodes, flowLabelWidth(270))
+    expect(phone.minWidth).toBeLessThanOrEqual(270)
+    expect(flowLabelWidth(270)).toBeGreaterThanOrEqual(90)
     const compact = getFlowChartSize(small.flow.nodes)
     expect(compact.minWidth).toBeLessThan(minWidth / 2)
     expect(compact.height).toBeLessThan(height / 2)
+  })
+
+  test('keeps versions in the middle of long model names visible and the tooltip exact', () => {
+    const versions = ['1017', '1214']
+    const data = versions.map((version) => ({
+      ...rows[0],
+      model_name: `provider-family-flash-${version}-uncensored-thinking`,
+    }))
+    const { flow } = buildDashboardFlowData(data, 'quota', { role: 'root' })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const { nodes } = spec.data[0].values[0]
+    for (const { model_name } of data) {
+      const node = nodes.find(
+        (row: { name: string }) => row.name === model_name
+      )
+      const lines = spec.label.formatMethod(model_name, node)
+      expect(lines).toHaveLength(2)
+      expect(lines.join('')).toBe(model_name)
+      expect(spec.tooltip.mark.title.value({ datum: node })).toBe(model_name)
+    }
+  })
+
+  test('keeps models from the same source together within a destination to avoid crossed branches', () => {
+    const data = ['main', 'second', 'main', 'second', 'main', 'second'].map(
+      (use_group, i) => ({
+        ...rows[0],
+        use_group,
+        model_name: `model-${i}`,
+        quota: 20 - i,
+      })
+    )
+    const { flow } = buildDashboardFlowData(data, 'quota', {
+      role: 'root',
+      visibleStages: ['group', 'model', 'channel'],
+    })
+    const spec = buildFlowSankeySpec(flow, 'Flow')
+    const [layout] = sankeyLayout(spec.data[0].values, {
+      ...spec,
+      sourceField: spec.sourceField,
+      targetField: spec.targetField,
+      valueField: spec.valueField,
+      view: () => ({ x0: 0, x1: 720, y0: 0, y1: 280 }),
+    })
+    const sourceKeys = new Set(layout.columns[0].map((node) => node.key))
+    const links = layout.links
+      .filter((link) => sourceKeys.has(link.source))
+      .sort((a, b) => Number(a.y0) - Number(b.y0))
+    expect(links).toHaveLength(6)
+    const ends = links.map((link) => Number(link.y1))
+    expect(ends).toEqual([...ends].sort((a, b) => a - b))
   })
 
   test('centers a single source and separates 42 models when one accounts for 95% of spend', () => {
