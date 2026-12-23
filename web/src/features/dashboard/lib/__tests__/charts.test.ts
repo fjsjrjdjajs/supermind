@@ -679,7 +679,7 @@ describe('dashboard chart colours', () => {
   })
 
   test.each(['Model', 'User'] as const)(
-    'leaves a shared %s point neutral when a single interval has tied values',
+    'highlights every %s sharing a point in a single interval',
     (field) => {
       const start = Number(data[0].created_at)
       const window = { start, end: start + 1 }
@@ -697,7 +697,7 @@ describe('dashboard chart colours', () => {
         datum: { [field]: key, [measure]: i === 0 ? 3 : 7 },
       }))
       const showTooltip = vi.fn()
-      const point = (index: number) => {
+      const point = (index: number, viewY?: number) => {
         tooltip.updateElement(
           undefined,
           { content: [{ key: 'Total:', value: '17' }, ...rows], data: [] },
@@ -706,6 +706,17 @@ describe('dashboard chart colours', () => {
             tooltip: { tooltipHandler: { showTooltip } },
             mark: { name: 'point' },
             datum: rows[index].datum,
+            event: viewY === undefined ? undefined : { viewY },
+            chart: {
+              getAllSeries: () => [
+                {
+                  type: 'line',
+                  getRegion: () => ({ getLayoutStartPoint: () => ({ y: 10 }) }),
+                  dataToPositionY: (datum: Record<string, number>) =>
+                    20 - datum[measure],
+                },
+              ],
+            },
             changePositionOnly: true,
           }
         )
@@ -717,8 +728,11 @@ describe('dashboard chart colours', () => {
           .map((row: { key: string }) => row.key)
       }
       expect(point(0)).toEqual(['one'])
-      expect(point(1)).toEqual([])
-      expect(point(2)).toEqual([])
+      expect(point(1)).toEqual(['two', 'three'])
+      expect(point(2)).toEqual(['two', 'three'])
+      expect(point(0)).toEqual(['one'])
+      expect(point(0, 23)).toEqual(['two', 'three'])
+      expect(point(2, 27)).toEqual(['one'])
     }
   )
 
@@ -774,9 +788,16 @@ describe('dashboard chart colours', () => {
       expect(move(25, 60)).toEqual(['small'])
       expect(move(75, 38)).toEqual(['small'])
       expect(move(75, 55)).toEqual(['large'])
-      expect(move(50, 45)).toEqual([])
+      expect(move(50, 45)).toEqual(['large', 'small'])
       expect(move(25, 55)).toEqual(['small'])
       expect(move(25, 5)).toEqual([])
+
+      // Interpolating a steep segment can slightly change the last bit
+      // of the end point shared with a horizontal segment.
+      graphics[0].context.data[0].y = 280 * (1 - 19 / 30)
+      graphics[0].context.data[1].y = 280 * (1 - 5 / 30)
+      for (const point of graphics[1].context.data) point.y = 280 * (1 - 5 / 30)
+      expect(move(100, 234)).toEqual(['large', 'small'])
 
       content.push({ key: 'third', value: '0' })
       const cluster = ['large', 'small', 'third'].map((name, index) => ({
@@ -794,6 +815,107 @@ describe('dashboard chart colours', () => {
       expect(move(50, 50)).toEqual([])
     }
   )
+
+  test('follows coincident lower lines and accounts for every call within the tooltip limit', () => {
+    const counts = [
+      21,
+      11,
+      10,
+      5,
+      4,
+      4,
+      ...Array(24).fill(3),
+      ...Array(6).fill(2),
+      ...Array(6).fill(1),
+    ]
+    const rows = counts.map((count, i) => ({
+      ...usage(`m-${i}`, 'user', 20),
+      count,
+    }))
+    const tooltip = processChartData(rows, 'week').spec_model_line.tooltip
+    const points = rows.map(({ model_name: Model, count: Count }) => ({
+      Model,
+      Count,
+    }))
+    const content = tooltip.dimension.updateContent(
+      points.map((datum) => ({
+        key: datum.Model,
+        value: datum.Count,
+        datum,
+      }))
+    )
+    const cached = structuredClone(content)
+    const graphics = points.map(({ Model, Count }) => ({
+      context: {
+        data: [
+          { Model, x: 0, y: 130 },
+          { Model, x: 100, y: 130 - 5 * Count },
+        ],
+      },
+    }))
+    const series = {
+      type: 'line',
+      getMarkInName: () => ({ getGraphics: () => graphics }),
+      getRegion: () => ({ getLayoutStartPoint: () => ({ x: 0, y: 0 }) }),
+      dataToPositionX: (p: { x: number }) => p.x,
+      dataToPositionY: (p: { y: number }) => p.y,
+    }
+    const showTooltip = vi.fn()
+    const move = (viewY: number) => {
+      tooltip.updateElement(
+        undefined,
+        { content, data: [] },
+        {
+          chart: { getAllSeries: () => [series] },
+          event: { viewX: 80, viewY },
+          tooltipSpec: tooltip,
+          tooltip: { tooltipHandler: { showTooltip } },
+          changePositionOnly: true,
+        }
+      )
+      const shown = showTooltip.mock.lastCall?.[2].activeTooltipSpec.content
+      expect(shown[0]).toMatchObject({ key: 'Total:', value: '145' })
+      expect(shown.length).toBeLessThanOrEqual(8)
+      expect(
+        shown
+          .slice(1)
+          .reduce(
+            (sum: number, row: { value: string }) => sum + Number(row.value),
+            0
+          )
+      ).toBe(145)
+      return shown
+    }
+    const highlight = {
+      keyStyle: { fontWeight: 700 },
+      valueStyle: { fontWeight: 700 },
+    }
+    expect(move(111)[1]).toMatchObject({ key: 'm-3', ...highlight })
+    expect(move(114).slice(1, 3)).toMatchObject([
+      { key: 'm-4', value: '4', ...highlight },
+      { key: 'm-5', value: '4', ...highlight },
+    ])
+    move(115)
+    expect(showTooltip).toHaveBeenCalledTimes(2)
+    const group = move(119)
+    expect(group[1]).toMatchObject({ key: 'm-6', value: '3', ...highlight })
+    expect(group[5]).toMatchObject({ key: 'm-10', value: '3', ...highlight })
+    expect(group[6]).toMatchObject({
+      key: 'More on this line (19)',
+      value: '57',
+    })
+    expect(group[7]).toMatchObject({ key: 'Remaining series', value: '73' })
+    expect(move(126)[1]).toMatchObject({
+      key: 'm-36',
+      value: '1',
+      ...highlight,
+    })
+    expect(move(1)[1]).toMatchObject({
+      key: 'm-0',
+      keyStyle: { fontWeight: 'inherit' },
+    })
+    expect(content).toEqual(cached)
+  })
 
   test('keeps dense tooltips short, with the selected model and an exact remainder', () => {
     const rows = Array.from({ length: 42 }, (_, i) => ({
