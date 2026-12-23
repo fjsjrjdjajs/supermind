@@ -20,8 +20,9 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { getUserGroups, getUserModels } from '../api'
+import { chatModelsKey, getUserGroups, getUserModels } from '../api'
 import {
   getGroupFallback,
   getModelFallback,
@@ -47,16 +48,22 @@ export function usePlaygroundOptions({
   updateConfig,
 }: UsePlaygroundOptionsParams) {
   const { t } = useTranslation()
+  const userId = useAuthStore((s) => s.auth.user?.id)
 
   const {
-    data: modelsData,
+    data: catalog,
     error: modelsError,
     isError: isModelsError,
     isLoading: isLoadingModels,
   } = useQuery({
-    queryKey: ['playground-models', currentGroup],
+    queryKey: chatModelsKey(userId, currentGroup),
     queryFn: () => getUserModels(currentGroup),
     enabled: currentGroup !== '',
+    // The operator may have just checked the provider on the Channels page.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      query.state.data?.unavailableModels.length ? 60_000 : false,
     meta: { errorToast: false, redirectOn500: false },
   })
 
@@ -65,19 +72,22 @@ export function usePlaygroundOptions({
     error: groupsError,
     isError: isGroupsError,
   } = useQuery({
-    queryKey: ['playground-groups'],
+    queryKey: ['playground-groups', userId],
     queryFn: getUserGroups,
   })
 
   // Without a group, the server lists the models of every group the account
   // can use. Asked only when the chosen group has none and there are others,
   // so the chat suggests another group only when one has models.
+  const modelsData = catalog?.models
+  const awaitingModel = catalog?.unavailableModels.includes(currentModel)
   const hasOtherGroups = (groupsData?.length ?? 0) > 1
   const { data: anyGroupModelsData, isError: isAnyGroupError } = useQuery({
     // Group names are arbitrary strings, including "any-group".
-    queryKey: ['playground-models', null],
+    queryKey: chatModelsKey(userId, null),
     queryFn: () => getUserModels(''),
     enabled: modelsData?.length === 0 && hasOtherGroups,
+    refetchOnMount: 'always',
     meta: { errorToast: false, redirectOn500: false },
   })
 
@@ -106,7 +116,9 @@ export function usePlaygroundOptions({
   }, [isGroupsError, groupsError, t])
 
   useEffect(() => {
-    if (!modelsData) return
+    // Do not turn Retry into a request to a different model after a
+    // provider rejects the selected ID. The user can choose a replacement.
+    if (!modelsData || awaitingModel) return
 
     const fallback = getModelFallback(modelsData, currentModel)
 
@@ -118,7 +130,7 @@ export function usePlaygroundOptions({
     if (shouldClearModelForGroup(modelsData, currentModel)) {
       updateConfig('model', '')
     }
-  }, [modelsData, currentModel, updateConfig])
+  }, [modelsData, currentModel, awaitingModel, updateConfig])
 
   useEffect(() => {
     if (!groupsData) return
@@ -132,10 +144,13 @@ export function usePlaygroundOptions({
   }, [groupsData, currentGroup, setGroups, updateConfig])
 
   const hasModelsInOtherGroups =
-    hasOtherGroups && !isAnyGroupError && (anyGroupModelsData?.length ?? 0) > 0
+    hasOtherGroups &&
+    !isAnyGroupError &&
+    (anyGroupModelsData?.models.length ?? 0) > 0
   return {
     // Only the chosen group's query can supply models for selection and sending.
     models: modelsData ?? [],
+    hasUnavailableModels: Boolean(catalog?.unavailableModels.length),
     isLoadingModels,
     // The server answered with no group, or with no model for the chosen one.
     // Undefined data (loading, failed) is not an empty answer.

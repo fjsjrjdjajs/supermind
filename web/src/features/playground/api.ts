@@ -69,24 +69,35 @@ export async function getRequestQuota(
   return typeof quota === 'number' ? quota : undefined
 }
 
-/**
- * Get user available models
- */
-export async function getUserModels(group: string): Promise<ModelOption[]> {
+export interface ChatModelList {
+  models: ModelOption[]
+  unavailableModels: string[]
+}
+
+export function chatModelsKey(
+  userId: number | undefined,
+  group: string | null
+) {
+  return ['playground-models', userId, group] as const
+}
+
+export async function getUserModels(group: string): Promise<ChatModelList> {
   const res = await api.get(API_ENDPOINTS.USER_MODELS, {
-    params: { group },
+    params: { group, for_chat: true },
   })
   const { data } = res
   requireServerSuccess(data)
 
   if (!data.success || !Array.isArray(data.data)) {
-    return []
+    return { models: [], unavailableModels: [] }
   }
 
-  return data.data.map((model: string) => ({
-    label: model,
-    value: model,
-  }))
+  return {
+    models: data.data.map((model: string) => ({ label: model, value: model })),
+    unavailableModels: Array.isArray(data.unavailable_models)
+      ? data.unavailable_models
+      : [],
+  }
 }
 
 /**

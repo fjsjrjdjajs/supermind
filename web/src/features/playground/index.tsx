@@ -15,12 +15,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useContext, useLayoutEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { chatModelsKey, type ChatModelList } from './api'
 import { NoModelsNotice } from './components/chat/no-models-notice'
 import { PlaygroundChat } from './components/chat/playground-chat'
 import { ConversationList } from './components/conversations/conversation-list'
@@ -53,10 +56,28 @@ export function Playground() {
 
 function RuntimeOwner() {
   const state = usePlaygroundState()
+  const queryClient = useQueryClient()
+  const userId = useAuthStore((s) => s.auth.user?.id)
   const chat = useChatHandler({
     config: state.config,
     parameterEnabled: state.parameterEnabled,
     onMessageUpdate: state.updateMessages,
+    onModelUnavailable(group, model) {
+      // The request can finish after the user has left the chat. Keep its
+      // exact selection pending until the server checks alternate channels.
+      const queryKey = chatModelsKey(userId, group)
+      queryClient.setQueryData<ChatModelList>(queryKey, (list) => {
+        if (!list?.models.some((item) => item.value === model)) return list
+        return {
+          models: list.models.filter((item) => item.value !== model),
+          unavailableModels: [...list.unavailableModels, model],
+        }
+      })
+      void queryClient.invalidateQueries({
+        queryKey: chatModelsKey(userId, null),
+      })
+      void queryClient.invalidateQueries({ queryKey })
+    },
   })
   const dispatch = useContext(ChatRuntimeDispatch)
   useLayoutEffect(() => {
@@ -104,6 +125,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     models,
     isLoadingModels,
     areModelsUnavailable,
+    hasUnavailableModels,
     hasModelsInOtherGroups,
     canSwitchGroups,
   } = usePlaygroundOptions({
@@ -116,7 +138,10 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   // chat sends nothing until one is chosen.
   const canSend = isModelAvailable(models, config.model, isLoadingModels)
   const noModelsNotice = areModelsUnavailable ? (
-    <NoModelsNotice hasModelsInOtherGroups={hasModelsInOtherGroups} />
+    <NoModelsNotice
+      hasModelsInOtherGroups={hasModelsInOtherGroups}
+      temporarilyUnavailable={hasUnavailableModels}
+    />
   ) : null
 
   const {
@@ -133,6 +158,12 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     sendChat,
     canSend,
   })
+
+  const requestRegeneration = (message: Message) =>
+    handleRegenerateMessage(
+      message,
+      dirtyEditor ? () => setPendingAction({ regenerate: message }) : undefined
+    )
 
   const switchConversation = (id: number | null) => {
     handleEditOpenChange(false)
@@ -181,14 +212,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
           <PlaygroundChat
             messages={messages}
             isLoadingMessages={isLoadingMessages}
-            onRegenerateMessage={(message) =>
-              handleRegenerateMessage(
-                message,
-                dirtyEditor
-                  ? () => setPendingAction({ regenerate: message })
-                  : undefined
-              )
-            }
+            onRegenerateMessage={canSend ? requestRegeneration : undefined}
             onEditDirtyChange={setDirtyEditor}
             onEditMessage={(message) => {
               if (dirtyEditor && message.key !== editingMessageKey) {
@@ -245,6 +269,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             onSubmit={handleSendMessage}
             parameterEnabled={parameterEnabled}
             modelsUnavailable={areModelsUnavailable}
+            temporarilyUnavailable={hasUnavailableModels}
             canSwitchGroups={canSwitchGroups}
             leadingTools={<ConversationTools {...conversationListProps} />}
           />

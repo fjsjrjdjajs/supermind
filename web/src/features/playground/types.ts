@@ -71,6 +71,7 @@ export interface Message {
   interrupted?: boolean
   errorMessage?: string
   errorCode?: string | null
+  requestedModel?: string
   usage?: MessageUsage
   // The relay's id for the request, which names the answer's usage log.
   requestId?: string

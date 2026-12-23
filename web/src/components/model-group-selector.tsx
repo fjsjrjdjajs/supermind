@@ -188,7 +188,8 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     >
       <CpuIcon className='text-muted-foreground size-4 shrink-0' />
       <span className='min-w-0 truncate text-xs'>
-        {currentModel?.label || t('Model')}
+        {currentModel?.label ||
+          (models.length > 0 ? t('Select model') : t('Model'))}
       </span>
       {showGroups && (
         <span className='bg-muted text-muted-foreground text-2xs hidden max-w-32 shrink-0 truncate rounded px-1.5 py-0.5 sm:block'>

@@ -142,3 +142,15 @@ test('another failure still shows the server text', async () => {
   expect(await screen.findByText(serverText)).toBeVisible()
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
 })
+
+test('explains an unavailable model in Russian and keeps the original response in Details', async () => {
+  const user = userEvent.setup()
+  const msg = errorMessage('model_not_found')
+  const detail = 'Unknown model: claude-opus-4-8.'
+  msg.versions[0].content = detail
+  await renderError(msg, 'ru')
+  expect(await screen.findByText('Модель недоступна')).toBeVisible()
+  expect(screen.queryByText(detail)).toBeNull()
+  await user.click(screen.getByRole('button', { name: ru.translation.Details }))
+  expect(screen.getByText(detail)).toBeVisible()
+})

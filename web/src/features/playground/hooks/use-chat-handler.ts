@@ -39,6 +39,7 @@ import { useStreamRequest } from './use-stream-request'
 interface UseChatHandlerOptions {
   config: PlaygroundConfig
   parameterEnabled: ParameterEnabled
+  onModelUnavailable?: (group: string, model: string) => void
   onMessageUpdate: (updater: (prev: Message[]) => Message[]) => void
 }
 
@@ -61,6 +62,7 @@ export function useChatHandler({
   config,
   parameterEnabled,
   onMessageUpdate,
+  onModelUnavailable,
 }: UseChatHandlerOptions) {
   const { t } = useTranslation()
   const { sendStreamRequest, stopStream, isStreaming } = useStreamRequest()
@@ -190,16 +192,36 @@ export function useChatHandler({
 
   const failRequest = useCallback(
     (request: ActiveRequest, error: string, errorCode?: string) => {
+      if (request !== activeRequest.current) return
+      if (errorCode === 'model_not_found') {
+        onModelUnavailable?.(config.group, config.model)
+      }
       const description = getDisplayError(error)
       const title = t(ERROR_MESSAGES.API_REQUEST_ERROR)
       finishAnswer(
         request,
-        (message) =>
-          failAssistantMessage(message, description, errorCode, title),
+        (message) => {
+          const failed = failAssistantMessage(
+            message,
+            description,
+            errorCode,
+            title
+          )
+          return errorCode === 'model_not_found'
+            ? { ...failed, requestedModel: config.model }
+            : failed
+        },
         'failed'
       )
     },
-    [finishAnswer, getDisplayError, t]
+    [
+      finishAnswer,
+      getDisplayError,
+      t,
+      config.group,
+      config.model,
+      onModelUnavailable,
+    ]
   )
 
   const sendChat = useCallback(
