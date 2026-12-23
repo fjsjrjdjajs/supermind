@@ -78,9 +78,9 @@ export function Pricing() {
     setViewMode,
     setShowRechargePrice,
     filteredModels,
+    filterCounts,
     hasActiveFilters,
     activeFilterCount,
-    availableTags,
     clearFilters,
     clearSearch,
   } = useFilters(models, vendors)
@@ -208,8 +208,7 @@ export function Pricing() {
                 vendors={vendors || []}
                 groups={availableGroups}
                 groupRatios={groupRatio}
-                tags={availableTags}
-                models={models || []}
+                filterCounts={filterCounts}
                 hasActiveFilters={hasActiveFilters}
                 onClearFilters={clearFilters}
                 className='hover-scrollbar sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto border-e pe-6 xl:block'
@@ -240,8 +239,7 @@ export function Pricing() {
                   vendors={vendors || []}
                   groups={availableGroups}
                   groupRatios={groupRatio}
-                  tags={availableTags}
-                  models={models || []}
+                  filterCounts={filterCounts}
                   hasActiveFilters={hasActiveFilters}
                   activeFilterCount={activeFilterCount}
                   onClearFilters={clearFilters}

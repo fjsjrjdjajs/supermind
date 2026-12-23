@@ -69,30 +69,6 @@ export function filterBySearch(
   )
 }
 
-/**
- * Filter models by vendor
- */
-export function filterByVendor(
-  models: PricingModel[],
-  vendorIds: readonly number[] | undefined
-): PricingModel[] {
-  if (!vendorIds) return models
-  return models.filter(
-    (m) => m.vendor_id !== undefined && vendorIds.includes(m.vendor_id)
-  )
-}
-
-/**
- * Filter models by group
- */
-export function filterByGroup(
-  models: PricingModel[],
-  group: string
-): PricingModel[] {
-  if (group === FILTER_ALL) return models
-  return models.filter((m) => m.enable_groups?.includes(group))
-}
-
 /** Pricing category of the active configuration, shared by filters and counts. */
 export function getModelQuotaType(
   listedModel: PricingModel
@@ -150,30 +126,6 @@ export function getModelQuotaType(
     if (price.kind !== 'call' || price.name !== 'fixed') mixed = true
   })
   return mixed ? QUOTA_TYPES.MIXED : QUOTA_TYPES.REQUEST
-}
-
-/**
- * Filter models by quota type
- */
-export function filterByQuotaType(
-  models: PricingModel[],
-  quotaType: string
-): PricingModel[] {
-  if (quotaType === QUOTA_TYPES.ALL) return models
-  return models.filter((model) => getModelQuotaType(model) === quotaType)
-}
-
-/**
- * Filter models by endpoint type
- */
-export function filterByEndpointType(
-  models: PricingModel[],
-  endpointType: string
-): PricingModel[] {
-  if (endpointType === ENDPOINT_TYPES.ALL) return models
-  return models.filter((m) =>
-    m.supported_endpoint_types?.includes(endpointType)
-  )
 }
 
 type SortPriceKind = 'input' | 'output' | 'request'
@@ -253,33 +205,6 @@ export function sortModels(
 }
 
 /**
- * Apply all filters and sorting to models
- */
-export function filterAndSortModels(
-  models: PricingModel[],
-  filters: {
-    search: string
-    vendor: readonly number[] | undefined
-    group: string
-    quotaType: string
-    endpointType: string
-    tag: string
-    sortBy: string
-  },
-  t: TFunction
-): PricingModel[] {
-  let result = filterBySearch(models, filters.search, t)
-  result = filterByVendor(result, filters.vendor)
-  result = filterByGroup(result, filters.group)
-  result = filterByQuotaType(result, filters.quotaType)
-  result = filterByEndpointType(result, filters.endpointType)
-  result = filterByTag(result, filters.tag)
-  result = sortModels(result, filters.sortBy)
-
-  return result
-}
-
-/**
  * Parse tags from comma-separated string
  */
 export function parseTags(tagsString?: string): string[] {
@@ -290,37 +215,79 @@ export function parseTags(tagsString?: string): string[] {
     .filter(Boolean)
 }
 
-/**
- * Extract all unique tags from models
- */
-export function extractAllTags(models: PricingModel[]): string[] {
-  const tagSet = new Set<string>()
+// A model may advertise the same tag or API format more than once.
+export function indexPricingModels(models: PricingModel[]) {
+  return models.map((model) => ({
+    model,
+    vendors: model.vendor_id == null ? [] : [String(model.vendor_id)],
+    groups: [...new Set(model.enable_groups)],
+    quotas: [getModelQuotaType(model)],
+    tags: [...new Set(parseTags(model.tags).map((tag) => tag.toLowerCase()))],
+    endpoints: [...new Set(model.supported_endpoint_types)],
+  }))
+}
 
-  models.forEach((model) => {
-    if (model.tags) {
-      const tags = parseTags(model.tags)
-      tags.forEach((tag) => {
-        tagSet.add(tag.toLowerCase())
-      })
+const filterKeys = ['vendors', 'groups', 'quotas', 'tags', 'endpoints'] as const
+type FilterKey = (typeof filterKeys)[number]
+
+export function filterPricingCatalog(
+  catalog: ReturnType<typeof indexPricingModels>,
+  filters: {
+    vendor?: readonly number[]
+    group?: string
+    quotaType?: string
+    tag?: string
+    endpointType?: string
+  } = {},
+  searchResults?: ReadonlySet<PricingModel>
+) {
+  const selected: Record<FilterKey, readonly string[] | undefined> = {
+    vendors: filters.vendor?.map(String),
+    groups:
+      filters.group && filters.group !== FILTER_ALL
+        ? [filters.group]
+        : undefined,
+    quotas:
+      filters.quotaType && filters.quotaType !== QUOTA_TYPES.ALL
+        ? [filters.quotaType]
+        : undefined,
+    tags: filters.tag ? [filters.tag.toLowerCase()] : undefined,
+    endpoints:
+      filters.endpointType && filters.endpointType !== ENDPOINT_TYPES.ALL
+        ? [filters.endpointType]
+        : undefined,
+  }
+  const counts = {
+    vendors: new Map<string, number>(),
+    groups: new Map<string, number>(),
+    quotas: new Map<string, number>(),
+    tags: new Map<string, number>(),
+    endpoints: new Map<string, number>(),
+    totals: { vendors: 0, groups: 0, quotas: 0, tags: 0, endpoints: 0 },
+  }
+  const matches: PricingModel[] = []
+  for (const item of catalog) {
+    // Replacing a chip can fix exactly one mismatch. With no mismatches,
+    // the model contributes to every section and the visible results.
+    const missed = filterKeys.filter((key) => {
+      const values = selected[key]
+      return values && !item[key].some((value) => values.includes(value))
+    })
+    const found = !searchResults || searchResults.has(item.model)
+    if (found && !missed.length) matches.push(item.model)
+    for (const key of filterKeys) {
+      const eligible =
+        found && (!missed.length || (missed.length === 1 && missed[0] === key))
+      if (eligible) counts.totals[key]++
+      const options = counts[key]
+      for (const value of item[key]) {
+        options.set(value, (options.get(value) ?? 0) + Number(eligible))
+      }
     }
-  })
-
-  return [...tagSet].sort((a, b) => a.localeCompare(b))
+  }
+  return { matches, counts }
 }
 
-/**
- * Filter models by tag
- */
-export function filterByTag(
-  models: PricingModel[],
-  tag: string
-): PricingModel[] {
-  if (tag === FILTER_ALL) return models
-
-  const tagLower = tag.toLowerCase()
-  return models.filter((m) => {
-    if (!m.tags) return false
-    const modelTags = parseTags(m.tags).map((t) => t.toLowerCase())
-    return modelTags.includes(tagLower)
-  })
-}
+export type PricingFilterCounts = ReturnType<
+  typeof filterPricingCatalog
+>['counts']

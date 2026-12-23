@@ -770,38 +770,48 @@ describe('model cards', () => {
     expect(onModelClick).toHaveBeenCalledWith('example-model')
   })
 
-  it('paginates the model cards and disables navigation at both boundaries', async () => {
+  it('fills rows of two or three cards and fetches metrics for exactly the visible models', async () => {
     const request = vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: { models: [] } },
     })
-    const models = Array.from({ length: 21 }, (_, index) =>
+    const models = Array.from({ length: 49 }, (_, index) =>
       pricingModel({ id: index + 1, model_name: `model-${index + 1}` })
     )
     const user = userEvent.setup()
-    render(
+    const grid = (items: typeof models) => (
       <QueryClientProvider client={queryClient}>
-        <ModelCardGrid models={models} onModelClick={vi.fn()} />
+        <ModelCardGrid models={items} onModelClick={vi.fn()} />
       </QueryClientProvider>
     )
-    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled()
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(20)
-    expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
-      params: {
-        hours: 24,
-        recent_model: models.slice(0, 20).map((model) => model.model_name),
-      },
-      paramsSerializer: { indexes: null },
-    })
-    await user.click(screen.getByRole('button', { name: 'Next page' }))
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(1)
-    expect(screen.getByRole('heading', { name: 'model-21' })).toBeVisible()
-    expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
-      params: { hours: 24, recent_model: ['model-21'] },
-      paramsSerializer: { indexes: null },
-    })
-    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
-    await user.click(screen.getByRole('button', { name: 'Previous page' }))
+    const { rerender } = render(grid(models))
+    const previous = screen.getByRole('button', { name: 'Previous page' })
+    const next = screen.getByRole('button', { name: 'Next page' })
+    expect(previous).toBeDisabled()
+    for (const [start, end] of [
+      [0, 24],
+      [24, 48],
+      [48, 49],
+    ]) {
+      if (start) await user.click(next)
+      const names = models.slice(start, end).map((model) => model.model_name)
+      expect(
+        screen
+          .getAllByRole('heading', { level: 3 })
+          .map((node) => node.textContent)
+      ).toEqual(names)
+      expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
+        params: { hours: 24, recent_model: names },
+        paramsSerializer: { indexes: null },
+      })
+    }
+    expect(next).toBeDisabled()
+    rerender(grid(models.slice(0, 47)))
+    expect(screen.getByRole('heading', { name: 'model-47' })).toBeVisible()
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(23)
+    expect(next).toBeDisabled()
+    await user.click(previous)
     expect(screen.getByRole('heading', { name: 'model-1' })).toBeVisible()
+    expect(previous).toBeDisabled()
   })
 
   // The filter rail takes part of the window, so a window breakpoint gave

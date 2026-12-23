@@ -111,63 +111,63 @@ function ModelCallBreakdown({
           </li>
         ))}
       </ol>
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) setQuery('')
-        }}
-      >
-        <DialogTrigger
-          render={<Button type='button' variant='outline' size='sm' />}
-        >
-          {t('Show all models')} ({formatNumber(calls.shares.length, locale)})
-        </DialogTrigger>
-        <DialogContent className='min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-xl'>
-          <DialogHeader>
-            <DialogTitle>{t('Model Call Analytics')}</DialogTitle>
-            <DialogDescription>
-              {t('Total:')} {formatNumber(calls.total, locale)}
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            type='search'
-            aria-label={t('Search models')}
-            placeholder={t('Search models')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <div className='visible-scrollbar max-h-[55dvh] overflow-auto rounded-lg border'>
-            <Table withContainer={false} className='table-fixed'>
-              <TableHeader className='sticky top-0'>
-                <TableRow>
-                  <TableHead>{t('Model')}</TableHead>
-                  <TableHead className='w-20 sm:w-28'>
-                    {t('Requests')}
-                  </TableHead>
-                  <TableHead className='w-20 sm:w-24'>{t('Share')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {matches.map((row) => (
-                  <TableRow key={row.Model}>
-                    <TableCell className='wrap-anywhere'>{row.Model}</TableCell>
-                    <TableCell className='font-mono wrap-anywhere'>
-                      {formatNumber(row.Count, locale)}
-                    </TableCell>
-                    <TableCell className='font-mono'>
-                      {share(row.Count)}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {!matches.length && (
+      {calls.shares.length > 1 && (
+        <Dialog onOpenChange={() => setQuery('')}>
+          <DialogTrigger
+            render={<Button type='button' variant='outline' size='sm' />}
+          >
+            {t('Show all models')} ({formatNumber(calls.shares.length, locale)})
+          </DialogTrigger>
+          <DialogContent className='min-w-0 grid-cols-[minmax(0,1fr)] sm:max-w-xl'>
+            <DialogHeader>
+              <DialogTitle>{t('Model Call Analytics')}</DialogTitle>
+              <DialogDescription>
+                {t('Total:')} {formatNumber(calls.total, locale)}
+              </DialogDescription>
+            </DialogHeader>
+            <Input
+              type='search'
+              aria-label={t('Search models')}
+              placeholder={t('Search models')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <div className='visible-scrollbar max-h-[55dvh] overflow-auto rounded-lg border'>
+              <Table withContainer={false} className='table-fixed'>
+                <TableHeader className='sticky top-0'>
                   <TableRow>
-                    <TableCell colSpan={3}>{t('No models found')}</TableCell>
+                    <TableHead>{t('Model')}</TableHead>
+                    <TableHead className='w-20 sm:w-28'>
+                      {t('Requests')}
+                    </TableHead>
+                    <TableHead className='w-20 sm:w-24'>{t('Share')}</TableHead>
                   </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </DialogContent>
-      </Dialog>
+                </TableHeader>
+                <TableBody>
+                  {matches.map((row) => (
+                    <TableRow key={row.Model}>
+                      <TableCell className='wrap-anywhere'>
+                        {row.Model}
+                      </TableCell>
+                      <TableCell className='font-mono wrap-anywhere'>
+                        {formatNumber(row.Count, locale)}
+                      </TableCell>
+                      <TableCell className='font-mono'>
+                        {share(row.Count)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {!matches.length && (
+                    <TableRow>
+                      <TableCell colSpan={3}>{t('No models found')}</TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   )
 }
@@ -181,6 +181,13 @@ export function ModelCallShare({
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const count = chartData.modelCalls.shares.length
+  const modelLabel = useMemo(() => {
+    const form = new Intl.PluralRules(locale).select(count)
+    if (form === 'one') return t('Model')
+    if (form === 'few') return t('Models')
+    return t('Models used')
+  }, [count, locale, t])
   const shareChart = useRef<IVChart | null>(null)
   const [activeModel, setActiveModel] = useState<string | null>(null)
   const spec = useMemo(
@@ -215,11 +222,9 @@ export function ModelCallShare({
           className='pointer-events-none absolute inset-0 flex flex-col items-center justify-center'
         >
           <span className='text-lg font-semibold tabular-nums @lg:text-xl'>
-            {formatNumber(chartData.modelCalls.shares.length, locale)}
+            {formatNumber(count, locale)}
           </span>
-          <span className='text-muted-foreground text-xs'>
-            {t('Models used')}
-          </span>
+          <span className='text-muted-foreground text-xs'>{modelLabel}</span>
         </div>
       </div>
       <ModelCallBreakdown

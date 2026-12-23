@@ -30,7 +30,12 @@ import {
   VIEW_MODES,
   type ViewMode,
 } from '../constants'
-import { filterAndSortModels, extractAllTags } from '../lib/filters'
+import {
+  filterBySearch,
+  filterPricingCatalog,
+  indexPricingModels,
+  sortModels,
+} from '../lib/filters'
 import type { PricingModel, PricingVendor, TokenUnit } from '../types'
 
 type FilterState = {
@@ -63,7 +68,9 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     group: search.group,
     quotaType: search.quotaType,
     endpointType: search.endpointType,
-    tag: search.tag,
+    // Legacy links use "all" for no tag. An actual tag named "all" can
+    // still be selected in the catalog.
+    tag: search.tag === FILTER_ALL ? undefined : search.tag,
     tokenUnit: search.tokenUnit,
     view: search.view,
     rechargePrice: search.rechargePrice,
@@ -85,7 +92,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   const groupFilter = filterState.group || FILTER_ALL
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
   const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
-  const tagFilter = filterState.tag || FILTER_ALL
+  const tagFilter = filterState.tag?.toLowerCase() ?? ''
   const tokenUnit: TokenUnit =
     filterState.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
   const viewMode = normalizeViewMode(filterState.view)
@@ -133,7 +140,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     [updateFilters]
   )
   const setTagFilter = useCallback(
-    (v: string) => updateFilters({ tag: v === FILTER_ALL ? undefined : v }),
+    (v: string) => updateFilters({ tag: v || undefined }),
     [updateFilters]
   )
   const setTokenUnit = useCallback(
@@ -151,47 +158,40 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     [updateFilters]
   )
 
-  const availableTags = useMemo(() => {
-    if (!models || models.length === 0) return []
-    return extractAllTags(models)
-  }, [models])
-
-  const filteredModels = useMemo(() => {
-    if (!models || models.length === 0) return []
-
-    return filterAndSortModels(
-      models,
-      {
-        search: debouncedSearchInput,
-        vendor: vendorFilter,
-        group: groupFilter,
-        quotaType: quotaTypeFilter,
-        endpointType: endpointTypeFilter,
-        tag: tagFilter,
-        sortBy,
-      },
-      t
-    )
-  }, [
-    models,
-    t,
-    debouncedSearchInput,
-    vendorFilter,
-    groupFilter,
-    quotaTypeFilter,
-    endpointTypeFilter,
-    tagFilter,
-    sortBy,
-  ])
-
-  const hasActiveFilters = useMemo(
+  const catalog = useMemo(() => indexPricingModels(models), [models])
+  const searchResults = useMemo(
     () =>
-      vendorFilter !== undefined ||
-      groupFilter !== FILTER_ALL ||
-      quotaTypeFilter !== QUOTA_TYPES.ALL ||
-      endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
-      tagFilter !== FILTER_ALL,
-    [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
+      debouncedSearchInput
+        ? new Set(filterBySearch(models, debouncedSearchInput, t))
+        : undefined,
+    [models, debouncedSearchInput, t]
+  )
+  const { matches, counts } = useMemo(
+    () =>
+      filterPricingCatalog(
+        catalog,
+        {
+          vendor: vendorFilter,
+          group: groupFilter,
+          quotaType: quotaTypeFilter,
+          endpointType: endpointTypeFilter,
+          tag: tagFilter,
+        },
+        searchResults
+      ),
+    [
+      catalog,
+      searchResults,
+      vendorFilter,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]
+  )
+  const filteredModels = useMemo(
+    () => sortModels(matches, sortBy),
+    [matches, sortBy]
   )
 
   const activeFilterCount = useMemo(
@@ -200,7 +200,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
       (groupFilter !== FILTER_ALL ? 1 : 0) +
       (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
       (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +
-      (tagFilter !== FILTER_ALL ? 1 : 0),
+      (tagFilter !== '' ? 1 : 0),
     [vendorFilter, groupFilter, quotaTypeFilter, endpointTypeFilter, tagFilter]
   )
 
@@ -240,9 +240,9 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     setViewMode,
     setShowRechargePrice,
     filteredModels,
-    hasActiveFilters,
+    filterCounts: counts,
+    hasActiveFilters: activeFilterCount > 0,
     activeFilterCount,
-    availableTags,
     clearFilters,
     clearSearch,
   }

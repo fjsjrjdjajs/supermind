@@ -23,7 +23,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -404,4 +410,96 @@ test('model search matches an API format by name or by its wire ID', async () =>
     await waitFor(() => expect(screen.queryByText('second')).toBeNull())
     expect(screen.getByText('first')).toBeVisible()
   }
+})
+
+test('counts possible replacements and blocks empty combinations across both filter panels', async () => {
+  const user = userEvent.setup()
+  const token = {
+    billing_mode: 'tiered_expr',
+    billing_expr: 'tier("base", p * 1)',
+  }
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: 'flash-a',
+          vendor_id: 1,
+          tags: 'chat,Chat,All',
+          supported_endpoint_types: ['openai', 'anthropic', 'anthropic'],
+        },
+        {
+          id: 2,
+          model_name: 'flash-b',
+          vendor_id: 1,
+          tags: 'fast',
+          supported_endpoint_types: ['openai'],
+        },
+        {
+          id: 3,
+          model_name: 'reasoner',
+          vendor_id: 1,
+          tags: 'fast',
+          supported_endpoint_types: ['openai'],
+          ...token,
+        },
+        {
+          id: 4,
+          model_name: 'gpt',
+          vendor_id: 2,
+          tags: 'vision',
+          supported_endpoint_types: ['openai-response'],
+          ...token,
+        },
+      ],
+      vendors: [
+        { id: 1, name: 'DeepSeek' },
+        { id: 2, name: 'OpenAI' },
+      ],
+    },
+  })
+  const panel = within(await screen.findByRole('complementary'))
+  const chip = (name: RegExp) => panel.getByRole('button', { name })
+  await user.click(chip(/^all\s*1$/))
+  expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+  await user.click(chip(/^All Tags\s*4$/))
+  await user.click(chip(/^Unset price\s*2$/))
+  expect(chip(/^All Vendors\s*2$/)).toBeEnabled()
+  expect(chip(/^DeepSeek\s*2$/)).toBeEnabled()
+  expect(chip(/^OpenAI\s*0$/)).toBeDisabled()
+  expect(chip(/^OpenAI Responses\s*0$/)).toBeDisabled()
+  expect(chip(/^vision\s*0$/)).toBeDisabled()
+  expect(chip(/^Token-based\s*2$/)).toBeEnabled()
+  expect(chip(/^All Models\s*4$/)).toBeEnabled()
+  await user.click(chip(/^chat\s*1$/i))
+  expect(chip(/^DeepSeek\s*1$/)).toBeEnabled()
+  expect(chip(/^Anthropic Messages\s*1$/)).toBeEnabled()
+  expect(chip(/^fast\s*1$/)).toBeEnabled()
+  expect(chip(/^Token-based\s*0$/)).toBeDisabled()
+  expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+  await user.click(chip(/^Reset$/))
+  await user.click(chip(/^OpenAI\s*1$/))
+  expect(chip(/^Unset price\s*0$/)).toBeDisabled()
+  expect(chip(/^Token-based\s*1$/)).toBeEnabled()
+  expect(chip(/^DeepSeek\s*3$/)).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: /^Filter\s*1$/ }))
+  const mobile = within(await screen.findByRole('dialog', { name: 'Filter' }))
+  expect(
+    mobile.getByRole('button', { name: /^Unset price\s*0$/ })
+  ).toBeDisabled()
+  await user.click(mobile.getByRole('button', { name: /^DeepSeek\s*3$/ }))
+  expect(
+    mobile.getByRole('button', { name: /^Unset price\s*2$/ })
+  ).toBeEnabled()
+  await user.keyboard('{Escape}')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Search models' }),
+    'flash-a'
+  )
+  await waitFor(() => expect(chip(/^All Models\s*1$/)).toBeEnabled())
+  expect(chip(/^Unset price\s*1$/)).toBeEnabled()
+  expect(chip(/^Token-based\s*0$/)).toBeDisabled()
+  expect(chip(/^OpenAI\s*0$/)).toBeDisabled()
+  expect(screen.getByText('flash-a')).toBeVisible()
 })

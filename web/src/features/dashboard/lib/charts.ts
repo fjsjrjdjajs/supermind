@@ -199,20 +199,40 @@ function hoveredTrendSeries(
   params: TooltipParams,
   field: 'Model' | 'User',
   content: NonNullable<Parameters<TooltipUpdate>[1]['content']>
-): string | undefined {
+): string[] {
   const datum = Array.isArray(params.datum) ? params.datum[0] : params.datum
   const markName = params.mark?.name
+  const series = params.chart?.getAllSeries()[0]
+  const direct =
+    (markName === 'point' || markName === 'area' || markName === 'line') &&
+    typeof datum?.[field] === 'string'
+      ? [datum[field]]
+      : []
   if (markName === 'point') {
     const value = field === 'User' ? 'rawQuota' : 'Count'
-    const tied = content.some(
-      (row) =>
-        row.key !== datum?.[field] && row.datum?.[value] === datum?.[value]
-    )
-    return tied ? undefined : datum?.[field]
+    let level = datum?.[value]
+    // Hit areas for adjacent points overlap. The topmost circle is not
+    // necessarily the one whose centre the pointer is closest to.
+    if (params.event && series?.type === 'line') {
+      const y = params.event.viewY - series.getRegion().getLayoutStartPoint().y
+      let nearest = Infinity
+      for (const row of content) {
+        if (row.datum?.[value] == null) continue
+        const center = series.dataToPositionY(row.datum)
+        if (center == null) continue
+        const distance = Math.abs(center - y)
+        if (distance < nearest) {
+          nearest = distance
+          level = row.datum[value]
+        }
+      }
+    }
+    if (level == null) return direct
+    const names = content
+      .filter((row) => row.datum?.[value] === level)
+      .map((row) => String(row.key))
+    return names.length ? names : direct
   }
-  const direct =
-    markName === 'area' || markName === 'line' ? datum?.[field] : undefined
-  const series = params.chart?.getAllSeries()[0]
   if (!params.event || (series?.type !== 'line' && series?.type !== 'area')) {
     return direct
   }
@@ -225,15 +245,16 @@ function hoveredTrendSeries(
   const y = params.event.viewY - offset.y
   const start = series.dataToPositionX(points[0])
   const end = series.dataToPositionX(points.at(-1) ?? points[0])
-  if (start == null || end == null || end <= start) return
-  if (x < start - 1 || x > end + 1) return
+  if (start == null || end == null || end <= start) return []
+  if (x < start - 1 || x > end + 1) return []
   const cursor =
     ((Math.min(end, Math.max(x, start)) - start) * (points.length - 1)) /
     (end - start)
   const left = Math.min(points.length - 2, Math.floor(cursor))
   const fraction = cursor - left
   let nearest = Infinity
-  let focused: string | undefined
+  let hitOffset = 0
+  const focused: string[] = []
   for (const mark of marks) {
     const a = mark.context?.data?.[left]
     const b = mark.context?.data?.[left + 1]
@@ -252,10 +273,22 @@ function hoveredTrendSeries(
     const distance = Math.abs(delta)
     if (distance < nearest - 0.001) {
       nearest = distance
-      focused = a[field]
+      hitOffset = delta
+      focused.length = 0
+      focused.push(a[field])
     } else if (Math.abs(distance - nearest) <= 0.001) {
       nearest = Math.min(nearest, distance)
-      focused = undefined
+      // Coincident lines share the same signed offset. Two different lines
+      // equally far above and below the pointer do not share a hit.
+      if (
+        series.type === 'line' &&
+        focused.length &&
+        Math.abs(delta - hitOffset) < 1e-9
+      ) {
+        focused.push(a[field])
+      } else {
+        focused.length = 0
+      }
     }
   }
   return focused
@@ -272,24 +305,34 @@ export function periodTooltip(
   measure: 'rawQuota' | 'Count' | 'tokens' | 'share',
   format: (value: number) => string,
   remainder: string,
-  maxRows = 6
+  maxRows = 6,
+  moreOnLine?: (count: number) => string
 ): TooltipUpdate {
-  let previous: string | undefined
+  let previous: string[] = []
   let limit = maxRows
   return (element, spec, params) => {
     if (!spec.content?.length || !spec.data || !params.tooltipSpec) return
-    const active =
-      typeof focus === 'function'
-        ? focus(params)
-        : focus && hoveredTrendSeries(params, focus, spec.content)
-    if (previous === active && params.changePositionOnly) return
+    let active: string[] = []
+    if (typeof focus === 'function') {
+      const name = focus(params)
+      if (name !== undefined) active.push(name)
+    } else if (focus) {
+      active = hoveredTrendSeries(params, focus, spec.content)
+    }
+    if (
+      params.changePositionOnly &&
+      previous.length === active.length &&
+      active.every((name, i) => previous[i] === name)
+    ) {
+      return
+    }
     if (!params.changePositionOnly) limit = maxRows
     const clipped = () =>
       element?.clientHeight > 0 &&
       element.scrollHeight > element.clientHeight + 1
     if (
-      previous === undefined &&
-      active === undefined &&
+      !previous.length &&
+      !active.length &&
       spec.content.length <= limit + 1 &&
       !clipped()
     ) {
@@ -298,15 +341,16 @@ export function periodTooltip(
     previous = active
 
     const [total, ...entries] = spec.content
-    const rows =
-      entries.length > limit
-        ? entries.filter(
-            (row) => row.key === active || Number(row.datum?.[measure]) !== 0
-          )
-        : entries
-    if (active !== undefined) {
-      rows.sort((a, b) => Number(b.key === active) - Number(a.key === active))
+    const names = new Set(active)
+    const matched: typeof entries = []
+    const others: typeof entries = []
+    for (const row of entries) {
+      if (names.has(String(row.key))) matched.push(row)
+      else if (entries.length <= limit || Number(row.datum?.[measure]) !== 0) {
+        others.push(row)
+      }
     }
+    const rows = [...matched, ...others]
     if (clipped()) {
       limit = Math.max(
         1,
@@ -318,13 +362,13 @@ export function periodTooltip(
         )
       )
     }
-    const styled = rows.map((row) => {
+    const styled = rows.slice(0, limit).map((row, i) => {
       if (!focus) return row
       const style =
-        row.key === active
+        i < matched.length
           ? { fontWeight: 700, fill: 'var(--chart-1-text)' }
           : {
-              fontWeight: active === undefined ? 'inherit' : 400,
+              fontWeight: active.length ? 400 : 'inherit',
               fill: 'inherit',
             }
       return {
@@ -333,17 +377,27 @@ export function periodTooltip(
         valueStyle: { ...row.valueStyle, ...style },
       }
     })
+    const subtotal = (label: string, hidden: typeof entries) => {
+      const key = uniqueSeriesLabel(
+        label,
+        new Set(rows.map((row) => String(row.key)))
+      )
+      const sum = hidden.reduce(
+        (n, row) => n + Number(row.datum?.[measure] ?? 0),
+        0
+      )
+      return { key, value: format(sum), hasShape: false }
+    }
     for (;;) {
       const content = [total, ...styled.slice(0, limit)]
-      if (limit < rows.length) {
-        let label = remainder
-        for (let i = 2; rows.some((row) => row.key === label); i++) {
-          label = `${remainder} (${i})`
-        }
-        const sum = rows
-          .slice(limit)
-          .reduce((n, row) => n + Number(row.datum?.[measure] ?? 0), 0)
-        content.push({ key: label, value: format(sum), hasShape: false })
+      if (moreOnLine && matched.length > limit && limit > 1) {
+        // Reserve a row for the hidden matches. They must not be counted
+        // a second time in the remainder of the period.
+        const hidden = matched.slice(limit - 1)
+        content[limit] = subtotal(moreOnLine(hidden.length), hidden)
+        if (others.length) content.push(subtotal(remainder, others))
+      } else if (limit < rows.length) {
+        content.push(subtotal(remainder, rows.slice(limit)))
       }
       params.tooltip.tooltipHandler?.showTooltip(
         spec.activeType ?? 'dimension',
@@ -1108,7 +1162,9 @@ export function processChartData(
           'Model',
           'Count',
           formatInt,
-          tt('Remaining series')
+          tt('Remaining series'),
+          6,
+          (count) => `${tt('More on this line')} (${formatInt(count)})`
         ),
         ...modelTooltip,
         // The breakdown of the period under the pointer, not one segment.
@@ -1387,7 +1443,10 @@ export function processUserChartData(
           'User',
           'rawQuota',
           formatVal,
-          tt('Remaining series')
+          tt('Remaining series'),
+          6,
+          (count) =>
+            `${tt('More on this line')} (${formatNumber(count, locale)})`
         ),
         // The breakdown of the period under the pointer, not one segment.
         mark: { visible: false },
