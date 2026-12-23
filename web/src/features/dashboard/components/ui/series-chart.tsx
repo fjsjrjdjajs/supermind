@@ -221,6 +221,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
       axes = moneyAxes(
         maxQuota / quotaPerUnit,
         field === 'User' ? 1 : quotaPerUnit,
+        totals.size,
         locale
       )
     }

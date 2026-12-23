@@ -1319,6 +1319,32 @@ describe('a fixed window', () => {
     count: 1,
   })
 
+  test('keeps both weekly labels available when the first week is empty', () => {
+    const charts = processChartData(
+      [row('2025-12-22T13:00:00', 42)],
+      'week',
+      undefined,
+      undefined,
+      undefined,
+      { start: at('2025-12-10T00:00:00'), end: at('2025-12-23T23:59:59') }
+    )
+    for (const spec of [
+      charts.spec_line,
+      charts.spec_area,
+      charts.spec_model_line,
+    ]) {
+      expect(spec.axes[0]).toMatchObject({
+        sampling: false,
+        label: { autoHide: true, lastVisible: true },
+      })
+      const points: { Time: string }[] = spec.data[0].values
+      expect(points.map((point) => point.Time)).toEqual([
+        '12-10 - 12-16',
+        '12-17 - 12-23',
+      ])
+    }
+  })
+
   test('anchors five weekly buckets to the 30-day query across New Year and clips the final week', () => {
     const window = {
       start: at('2025-12-12T00:00:00'),
