@@ -680,26 +680,46 @@ test('a failed group switch keeps the draft but cannot send with the previous mo
 test.each([
   { route: 'the last one in the group', available: false, last: true },
   { route: 'gone', available: false },
+  {
+    route: 'removed from the channel while sending',
+    available: false,
+    removed: true,
+  },
+  {
+    route: 'removed before returning to an active stream',
+    available: false,
+    removed: true,
+    revisit: true,
+  },
   { route: 'still available on another channel', available: true },
 ])(
   'model_not_found refreshes the group when the model is $route',
-  async ({ available, last }) => {
+  async ({ available, last, removed, revisit }) => {
     const user = userEvent.setup()
     const options = {
       role: ROLE.USER,
       models: ['claude-opus-4-8'],
       unavailableModels: [] as string[],
     }
-    await renderChat(options)
+    const { router } = await renderChat(options)
     const prompt = await screen.findByRole('button', { name: 'Code' })
     await vi.waitFor(() => expect(prompt).toBeEnabled())
     await user.click(prompt)
     await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
 
-    vi.mocked(api.get).mockClear()
     options.models = last ? [] : ['gpt-b']
     if (available) options.models.push('claude-opus-4-8')
-    options.unavailableModels = available ? [] : ['claude-opus-4-8']
+    options.unavailableModels = available || removed ? [] : ['claude-opus-4-8']
+    if (revisit) {
+      await act(() => router.navigate({ to: '/channels' }))
+      await act(() => router.navigate({ to: '/chat' }))
+      await vi.waitFor(() =>
+        expect(
+          screen.getAllByRole('combobox', { name: 'Select model' })[0]
+        ).not.toHaveTextContent('claude-opus-4-8')
+      )
+    }
+    vi.mocked(api.get).mockClear()
     const error = {
       code: 'model_not_found',
       message: 'Unknown model: claude-opus-4-8',

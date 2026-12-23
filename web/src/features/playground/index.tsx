@@ -63,6 +63,7 @@ function RuntimeOwner() {
     parameterEnabled: state.parameterEnabled,
     onMessageUpdate: state.updateMessages,
     onModelUnavailable(group, model) {
+      state.updateConfig('keepRejectedModel', true)
       // The request can finish after the user has left the chat. Keep its
       // exact selection pending until the server checks alternate channels.
       const queryKey = chatModelsKey(userId, group)
@@ -131,6 +132,8 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   } = usePlaygroundOptions({
     currentGroup: config.group,
     currentModel: config.model,
+    keepRejectedModel: config.keepRejectedModel,
+    isGenerating,
     setGroups,
     updateConfig,
   })

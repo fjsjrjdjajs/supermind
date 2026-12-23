@@ -224,10 +224,14 @@ function RequestDetails({
           <Link
             to='/channels'
             search={{ model: channelModel }}
-            className='mt-2 inline-flex items-center gap-1'
+            className={buttonVariants({
+              variant: 'link',
+              size: 'sm',
+              className: 'mt-2 h-auto px-0',
+            })}
           >
             {t('Open Channels')}
-            <ArrowRightIcon aria-hidden='true' className='size-4' />
+            <ArrowRightIcon aria-hidden='true' data-icon='inline-end' />
           </Link>
         )}
       </CollapsibleContent>
