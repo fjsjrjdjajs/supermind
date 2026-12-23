@@ -63,11 +63,28 @@ func RecordPlaygroundCatalog(ch *Channel, local, upstream, removed []string) {
 		return
 	}
 	for _, name := range removed {
-		// Local modifiers and wildcard routes are not literal upstream IDs.
-		if !strings.Contains(name, "*") && ratio_setting.RoutingMatchModelName(name) == name {
+		if !ch.usesLocalModelVariant(name) {
 			missingPlaygroundModels.Set(playgroundCatalogEntry{ch.Id, name}, struct{}{})
 		}
 	}
+}
+
+// Providers list base IDs. Some adaptors additionally encode search and
+// reasoning settings in local names after the common routing step.
+func (ch *Channel) usesLocalModelVariant(name string) bool {
+	if strings.Contains(name, "*") || ratio_setting.RoutingMatchModelName(name) != name {
+		return true
+	}
+	switch ch.Type {
+	case constant.ChannelTypeXai:
+		return strings.HasSuffix(name, "-search") || (strings.HasPrefix(name, "grok-3-mini") &&
+			(strings.HasSuffix(name, "-high") || strings.HasSuffix(name, "-low")))
+	case constant.ChannelTypeBaiduV2:
+		return strings.HasSuffix(name, "-search")
+	case constant.ChannelTypeVolcEngine:
+		return strings.HasPrefix(name, "deepseek") && strings.HasSuffix(name, "-thinking")
+	}
+	return false
 }
 
 func (ch *Channel) playgroundModelAvailable(userID int, group, name string) bool {

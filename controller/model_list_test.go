@@ -389,6 +389,30 @@ func TestPlaygroundFormatsMatchSelection(t *testing.T) {
 	assert.True(t, matches("text-embedding-test"))
 }
 
+func TestPlaygroundCatalogPreservesProviderVariants(t *testing.T) {
+	for i, tc := range []struct {
+		kind    int
+		base    string
+		variant string
+	}{
+		{constant.ChannelTypeXai, "grok-3", "grok-3-search"},
+		{constant.ChannelTypeXai, "grok-3-mini", "grok-3-mini-high"},
+		{constant.ChannelTypeXai, "grok-3-mini", "grok-3-mini-low"},
+		{constant.ChannelTypeBaiduV2, "ernie-4.5", "ernie-4.5-search"},
+		{constant.ChannelTypeVolcEngine, "deepseek-v3", "deepseek-v3-thinking"},
+	} {
+		ch := &model.Channel{Id: 9650 + i, Type: tc.kind, Status: common.ChannelStatusEnabled}
+		local := []string{tc.base, tc.variant, "retired"}
+		model.RecordPlaygroundCatalog(ch, local, []string{tc.base}, local[1:])
+		t.Cleanup(func() { model.RecordPlaygroundCatalog(ch, local, local, nil) })
+		filters := []gatewaydto.ChannelFilter{{Kind: gatewaydto.FilterPlaygroundAvailability, PlaygroundUserID: 10, PlaygroundGroup: "default"}}
+		ok, _ := model.ChannelSatisfiesFilters(ch, tc.variant, filters)
+		assert.True(t, ok, tc.variant)
+		ok, _ = model.ChannelSatisfiesFilters(ch, "retired", filters)
+		assert.False(t, ok, tc.variant)
+	}
+}
+
 func TestChatModelListUsesAvailableRoutes(t *testing.T) {
 	const owner, primary, backup = 8911, 8361, 8362
 	const group = "default"
@@ -665,6 +689,15 @@ func TestGetUserModelsExpandsAutoGroupsInConfiguredOrder(t *testing.T) {
 	ch, _, err := service.CacheGetRandomSatisfiedChannel(param)
 	require.NoError(t, err)
 	assert.Nil(t, ch)
+	assert.Equal(t, 1, param.GetRetry())
+	// Affinity can pick a later group without setting a group index.
+	// In that case the backup must come from the group actually used.
+	common.SetContextKey(ctx, constant.ContextKeyAutoGroup, "default")
+	backup, selectedGroup, err := service.CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, backup)
+	assert.Equal(t, 1, backup.Id)
+	assert.Equal(t, "default", selectedGroup)
 	assert.Equal(t, 1, param.GetRetry())
 	param.SetRetry(0)
 	ch, group, err := service.CacheGetRandomSatisfiedChannel(param)

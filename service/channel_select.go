@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -135,6 +136,15 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
 			if idx, ok := lastGroupIndex.(int); ok {
 				startGroupIndex = idx
+			}
+		}
+		if rejectedChatRoute && !crossGroupRetry {
+			// Affinity can select a later group without setting an index.
+			if used := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup); used != "" {
+				startGroupIndex = slices.Index(autoGroups, used)
+				if startGroupIndex < 0 {
+					return nil, used, nil
+				}
 			}
 		}
 
