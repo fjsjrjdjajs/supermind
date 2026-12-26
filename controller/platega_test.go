@@ -254,6 +254,11 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			info := call(GetTopUpInfo, nil, user.Id, "").Body.String()
 			require.Contains(t, info, `"usd_checkout":true`)
 			require.Contains(t, info, `"rate":"83.4818"`)
+			assert.Contains(t, info, `"maximum":834818`)
+			tooHigh := cfg
+			tooHigh.Minimum = 834_819
+			request(SavePlatega, tooHigh, user.Id, false)
+			assert.Equal(t, cfg.Minimum, plategaSettings().Minimum)
 			link, payment = uuid.NewString(), uuid.NewString()
 			attempts, expectedAmount, remoteAmount = 0, "834.82", 834.82
 			usd := gin.H{"request_id": uuid.NewString(), "rate": "83.4818", "usd_cents": 1000}

@@ -48,7 +48,11 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
+import {
+  getPaymentErrorTranslation,
+  getTopupAmountLimit,
+  topupUnitsUSD,
+} from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -60,6 +64,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import { validateWalletSetting } from '../utils/wallet-setting'
 import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
 import { CreemProductsVisualEditor } from './creem-products-visual-editor'
@@ -109,7 +114,7 @@ const paymentSchema = z.object({
   EpayMerchantPrivateKey: z.string(),
   EpayPlatformPublicKey: z.string(),
   Price: z.coerce.number().min(0),
-  MinTopUp: z.coerce.number().min(0),
+  MinTopUp: z.coerce.number(),
   CustomCallbackAddress: z
     .string()
     .refine(
@@ -151,7 +156,7 @@ const paymentSchema = z.object({
   StripeWebhookSecret: z.string(),
   StripePriceId: z.string(),
   StripeUnitPrice: z.coerce.number().min(0),
-  StripeMinTopUp: z.coerce.number().min(0),
+  StripeMinTopUp: z.coerce.number(),
   StripePromotionCodesEnabled: z.boolean(),
   CreemApiKey: z.string(),
   CreemWebhookSecret: z.string(),
@@ -176,7 +181,7 @@ const paymentSchema = z.object({
   WaffoMerchantId: z.string(),
   WaffoCurrency: z.string(),
   WaffoUnitPrice: z.coerce.number().min(0),
-  WaffoMinTopUp: z.coerce.number().min(1),
+  WaffoMinTopUp: z.coerce.number(),
   WaffoNotifyUrl: z.string(),
   WaffoReturnUrl: z.string(),
   WaffoPancakeMerchantID: z.string(),
@@ -269,8 +274,27 @@ export function PaymentSettingsSection({
     setWaffoPancakeSavedBinding(nextBinding)
   }, [waffoPancakeProvisionedProductID, waffoPancakeProvisionedStoreID])
 
+  const schema = paymentSchema.superRefine((values, ctx) => {
+    for (const key of [
+      'MinTopUp',
+      'StripeMinTopUp',
+      'WaffoMinTopUp',
+    ] as const) {
+      if (values[key] !== initialFormValues[key]) {
+        validateWalletSetting(
+          ctx,
+          key,
+          values[key],
+          key === 'WaffoMinTopUp'
+            ? getTopupAmountLimit()
+            : topupUnitsUSD(getTopupAmountLimit()),
+          key === 'WaffoMinTopUp' ? 1 : 0
+        )
+      }
+    }
+  })
   const form = useForm<PaymentFormValues>({
-    resolver: zodResolver(paymentSchema) as Resolver<PaymentFormValues>,
+    resolver: zodResolver(schema) as Resolver<PaymentFormValues>,
     mode: 'onChange', // Enable real-time validation
     defaultValues: {
       ...initialFormValues,
@@ -864,7 +888,7 @@ export function PaymentSettingsSection({
                         <FormControl>
                           <Input
                             type='number'
-                            step='0.01'
+                            step={1}
                             min={0}
                             {...safeNumberFieldProps(field)}
                           />
@@ -1429,7 +1453,7 @@ export function PaymentSettingsSection({
                         <FormControl>
                           <Input
                             type='number'
-                            step='0.01'
+                            step={1}
                             min={0}
                             {...safeNumberFieldProps(field)}
                           />
@@ -1644,6 +1668,7 @@ export function PaymentSettingsSection({
             <TabsContent value='waffo' className={paymentTabContentClassName}>
               <WaffoSettingsSection
                 values={waffoValues}
+                minimumError={form.formState.errors.WaffoMinTopUp?.message}
                 onValueChange={setWaffoValue}
                 payMethods={waffoPayMethods}
                 onPayMethodsChange={setWaffoPayMethods}

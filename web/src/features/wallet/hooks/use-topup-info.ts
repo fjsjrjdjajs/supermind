@@ -187,6 +187,7 @@ export function useTopupInfo() {
       return processedData
     },
   })
+  const minimum = getMinTopupAmount(query.data ?? null)
   const presetAmounts = useMemo(() => {
     const topupInfo = query.data
     if (!topupInfo) return []
@@ -196,8 +197,8 @@ export function useTopupInfo() {
         topupInfo.discount || {}
       )
     }
-    return generatePresetAmounts(getMinTopupAmount(topupInfo))
-  }, [query.data])
+    return generatePresetAmounts(minimum)
+  }, [query.data, minimum])
 
   return {
     topupInfo: query.data ?? null,

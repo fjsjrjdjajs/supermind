@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -66,7 +66,7 @@ function renderWallet(
   besideWallet: ReactNode = null
 ) {
   const responses: Record<string, unknown> = {
-    '/api/status': { show_wallet_referrals: true },
+    '/api/status': { show_wallet_referrals: true, price: 1 },
     '/api/user/self': { quota: BALANCE, used_quota: 0, request_count: 0 },
     '/api/user/aff': 'invite',
     '/api/user/topup/info': { min_topup: 1 },
@@ -345,6 +345,161 @@ test('the wallet and the sidebar share one balance read, before and after a rede
   )
   expect(screen.getByText(formatQuota(BALANCE_AFTER_REDEMPTION))).toBeVisible()
   expect(balanceReads()).toBe(2)
+})
+
+test('only valid whole top-ups can request a quote or open confirmation', async () => {
+  renderWallet({
+    '/api/user/topup/info': {
+      enable_online_topup: true,
+      enable_waffo_topup: true,
+      enable_creem_topup: true,
+      min_topup: 1,
+      pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+      waffo_pay_methods: [{ name: 'Waffo card' }],
+      amount_options: [10_000, 10_001],
+      creem_products: [
+        { name: 'Included', productId: 'ok', quota: 5_000_000_000, price: 2 },
+        { name: 'Oversized', productId: 'bad', quota: 5_000_000_001, price: 1 },
+      ],
+    },
+  })
+  const amount = await screen.findByLabelText('Custom Amount')
+  expect(screen.getByText('Included')).toBeVisible()
+  expect(screen.queryByText('Oversized')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^10,000 / })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /^10,001 / })).toBeNull()
+  const post = vi.mocked(api.post)
+  post.mockClear()
+  for (const value of ['-2', '1.5', '1e6', '10001']) {
+    fireEvent.change(amount, { target: { value } })
+    expect(amount).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: /^Alipay/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Waffo card/ })).toBeDisabled()
+  }
+  expect(amount).toHaveAccessibleDescription(/maximum amount per operation/i)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(amount, { target: { value: '10000' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Alipay' }))
+  expect(await screen.findByRole('alertdialog')).toBeVisible()
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/amount',
+    { amount: 10_000 },
+    expect.anything()
+  )
+})
+
+test.each([
+  ['TOKENS', 500_000, 5_000_000_000, /5,000,000,000/],
+  ['CUSTOM', 1, 10_000, /¥\s*30,000/],
+] as const)(
+  'quotes and confirms the credited units in %s',
+  async (quotaDisplayType, minimum, limit, credit) => {
+    renderWallet({
+      '/api/status': {
+        quota_display_type: quotaDisplayType,
+        price: 1,
+        quota_per_unit: 500_000,
+        usd_exchange_rate: 7.3,
+        custom_currency_exchange_rate: 3,
+        custom_currency_symbol: '¥',
+      },
+      '/api/user/topup/info': {
+        enable_online_topup: true,
+        min_topup: 1,
+        pay_methods: [{ name: 'Alipay', type: 'alipay' }],
+        amount_options: [limit],
+      },
+    })
+    const amount = await screen.findByLabelText(/Custom Amount/)
+    expect(amount).toHaveValue(minimum)
+    expect(screen.getByText(/Pay .*10,000/)).toBeVisible()
+    fireEvent.change(amount, { target: { value: String(limit + 1) } })
+    expect(amount).toHaveAccessibleDescription(
+      quotaDisplayType === 'TOKENS' ? /5,000,000,000/ : /10,000\s*USD/
+    )
+    fireEvent.change(amount, { target: { value: String(limit) } })
+    await userEvent.click(screen.getByRole('button', { name: 'Alipay' }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    expect(dialog.getByText(credit)).toBeVisible()
+    expect(api.post).toHaveBeenLastCalledWith(
+      '/api/user/amount',
+      { amount: limit },
+      expect.anything()
+    )
+  }
+)
+
+test('unavailable methods display their complete minimum in the input units', async () => {
+  renderWallet({
+    '/api/status': { quota_display_type: 'TOKENS', quota_per_unit: 500_000 },
+    '/api/user/topup/info': {
+      enable_online_topup: true,
+      min_topup: 1,
+      enable_stripe_topup: true,
+      stripe_min_topup: 2,
+      pay_methods: [
+        { name: 'Alipay', type: 'alipay' },
+        { name: 'Stripe', type: 'stripe' },
+      ],
+      enable_waffo_topup: true,
+      waffo_min_topup: 1_250_000,
+      waffo_pay_methods: [{ name: 'Waffo card' }],
+    },
+  })
+  expect(await screen.findByLabelText('Custom Amount')).toHaveValue(500_000)
+  for (const [name, minimum] of [
+    [/^Stripe/, '1,000,000'],
+    [/^Waffo card/, '1,250,000'],
+  ] as const) {
+    const button = screen.getByRole('button', { name })
+    expect(button).toBeDisabled()
+    const limit = within(button).getByText(`Minimum ${minimum}`)
+    expect(limit).not.toHaveClass('truncate')
+    expect(limit).toHaveClass('whitespace-normal')
+  }
+})
+
+test('a Stripe preset uses its own price and never promises the Epay discount', async () => {
+  renderWallet({
+    '/api/status': { price: 7.3, stripe_unit_price: 1.5 },
+    '/api/user/topup/info': {
+      enable_stripe_topup: true,
+      stripe_min_topup: 1,
+      pay_methods: [{ name: 'Stripe', type: 'stripe' }],
+      amount_options: [10],
+      discount: { 10: 0.8 },
+    },
+  })
+  const method = await screen.findByRole('button', { name: 'Stripe' })
+  expect(screen.getByText(/Pay .*15$/)).toBeVisible()
+  expect(screen.queryByText(/20% OFF/)).toBeNull()
+  vi.mocked(api.post).mockResolvedValue({
+    data: { message: 'success', data: '15.00' },
+  })
+  await userEvent.click(screen.getByRole('button', { name: /^10 / }))
+  await userEvent.click(method)
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText('15')).toBeVisible()
+  expect(dialog.queryByText('You save')).toBeNull()
+})
+
+test('one gateway minimum above the cap cannot disable another gateway', async () => {
+  renderWallet({
+    '/api/user/topup/info': {
+      enable_online_topup: true,
+      enable_stripe_topup: true,
+      min_topup: 10001,
+      stripe_min_topup: 2,
+      pay_methods: [
+        { name: 'Alipay', type: 'alipay' },
+        { name: 'Stripe', type: 'stripe' },
+      ],
+    },
+  })
+  expect(await screen.findByLabelText('Custom Amount')).toHaveValue(2)
+  expect(screen.getByRole('button', { name: /Alipay/ })).toBeDisabled()
+  await userEvent.click(screen.getByRole('button', { name: 'Stripe' }))
+  expect(await screen.findByRole('alertdialog')).toBeVisible()
 })
 
 test.each(['success', 'failure'])(

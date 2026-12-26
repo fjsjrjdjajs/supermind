@@ -124,6 +124,7 @@ export interface TopupInfo {
     rate: string
     minimum: number
     maximum: number
+    maximum_kopecks?: number
   }
   /** Whether online topup is enabled */
   enable_online_topup: boolean

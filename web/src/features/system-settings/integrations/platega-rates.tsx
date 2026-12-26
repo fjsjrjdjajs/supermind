@@ -37,7 +37,10 @@ import {
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { quotePlategaUSD } from '@/features/wallet/lib/payment'
+import {
+  getPlategaKopeckLimit,
+  quotePlategaUSD,
+} from '@/features/wallet/lib/payment'
 import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
@@ -221,12 +224,13 @@ export function PlategaCalculator(props: {
     props.rate ?? '',
     getCurrencyDisplay().config.quotaPerUnit
   )
+  const maximum = getPlategaKopeckLimit(props.rate ?? '')
   const valid =
     quote &&
     Number.isInteger(props.minimum) &&
     props.minimum >= 1 &&
     quote.kopecks >= props.minimum * 100 &&
-    quote.kopecks <= 100000000
+    quote.kopecks <= maximum
   const difference =
     props.rate && props.reference
       ? Number(props.rate) / Number(props.reference) - 1
@@ -239,11 +243,13 @@ export function PlategaCalculator(props: {
   if (props.previewOnly) source = t('CBR estimate')
   else if (props.edited) source = t('Draft rate')
   let message = t('Enter a valid exchange rate')
-  if (props.rate) {
+  if (props.rate && props.minimum * 100 > maximum) {
+    message = t('Invalid Platega rate or minimum')
+  } else if (props.rate) {
     message = quote
       ? t('Payment must be between {{min}} and {{max}} RUB', {
           min: formatNumber(props.minimum, locale),
-          max: formatNumber(1000000, locale),
+          max: formatNumber(maximum / 100, locale),
         })
       : t('Invalid top-up amount')
   }

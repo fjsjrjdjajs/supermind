@@ -32,6 +32,7 @@ import {
 } from '../api'
 import {
   getPaymentErrorTranslation,
+  isValidTopupAmount,
   isStripePayment,
   isWaffoPayment,
   isWaffoPancakePayment,
@@ -108,6 +109,12 @@ export function usePayment() {
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string, confirming = false) => {
       const request = ++latestQuote.current
+      if (!isValidTopupAmount(topupAmount)) {
+        setQuote({ amount: 0 })
+        setCalculating(false)
+        setConfirmDialogOpen(false)
+        return
+      }
       setCalculating(true)
       try {
         const next = await requestPaymentAmount(topupAmount, paymentType)

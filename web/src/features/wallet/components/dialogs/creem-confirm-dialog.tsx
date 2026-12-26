@@ -20,9 +20,11 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatWalletAmount } from '@/lib/format'
 
 import { formatCreemPrice } from '../../lib/format'
+import { isEligibleCreemProduct } from '../../lib/payment'
 import type { CreemProduct } from '../../types'
 
 interface CreemConfirmDialogProps {
@@ -40,7 +42,8 @@ export function CreemConfirmDialog({
   product,
   processing,
 }: CreemConfirmDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   if (!product) return null
 
@@ -51,7 +54,7 @@ export function CreemConfirmDialog({
       title={t('Confirm Creem Purchase')}
       description={t('Review your purchase details before proceeding.')}
       contentClassName='max-sm:w-[calc(100vw-1.5rem)] sm:max-w-[425px]'
-      footerClassName='grid grid-cols-2 gap-2 sm:flex'
+      footerClassName='grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex'
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
@@ -63,19 +66,23 @@ export function CreemConfirmDialog({
           >
             {t('Cancel')}
           </Button>
-          <Button onClick={onConfirm} disabled={processing}>
-            {processing && (
-              <CircleNotchIcon className='mr-2 size-4 animate-spin' />
-            )}
+          <Button
+            className='h-auto min-h-8 whitespace-normal'
+            onClick={onConfirm}
+            disabled={processing || !isEligibleCreemProduct(product)}
+          >
+            {processing && <CircleNotchIcon className='size-4 animate-spin' />}
             {t('Confirm Payment')}
           </Button>
         </>
       }
     >
       <div className='space-y-3 py-3 sm:space-y-4 sm:py-4'>
-        <div className='flex items-center justify-between'>
+        <div className='flex items-center justify-between gap-3'>
           <span className='text-muted-foreground'>{t('Product')}</span>
-          <span className='font-medium'>{product.name}</span>
+          <span className='min-w-0 text-right font-medium wrap-anywhere'>
+            {product.name}
+          </span>
         </div>
         <div className='flex items-center justify-between'>
           <span className='text-muted-foreground'>{t('Price')}</span>
@@ -83,9 +90,11 @@ export function CreemConfirmDialog({
             {formatCreemPrice(product.price, product.currency)}
           </span>
         </div>
-        <div className='flex items-center justify-between'>
+        <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
           <span className='text-muted-foreground'>{t('Added to balance')}</span>
-          <span className='font-medium'>{formatQuota(product.quota)}</span>
+          <span className='font-medium tabular-nums'>
+            {formatWalletAmount(product.quota, locale)}
+          </span>
         </div>
       </div>
     </Dialog>

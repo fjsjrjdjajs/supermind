@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -81,15 +82,35 @@ func validPlategaID(s string) bool {
 	return err == nil && id != uuid.Nil && id.String() == s
 }
 
-func (cfg plategaConfig) quota(rubles int64) (int, error) {
-	if cfg.Minimum < 1 || rubles < cfg.Minimum || rubles > plategaMaxRUB || !plategaRate.MatchString(cfg.Rate) || common.QuotaPerUnit <= 0 {
-		return 0, model.ErrInvalidTopUpQuota
+// A USD order may use the last few kopecks even when the RUB field
+// accepts only whole rubles. The configured rate has at most six decimals.
+func (cfg plategaConfig) checkoutRate() (decimal.Decimal, int64) {
+	if !plategaRate.MatchString(cfg.Rate) {
+		return decimal.Zero, 0
 	}
 	rate, err := decimal.NewFromString(cfg.Rate)
 	if err != nil || !rate.IsPositive() {
+		return decimal.Zero, 0
+	}
+	maxKopecks := rate.Mul(decimal.NewFromInt(common.MaxWalletOperationUSD * 100)).IntPart()
+	return rate, min(maxKopecks, plategaMaxRUB*100)
+}
+
+func (cfg plategaConfig) quota(rubles int64) (int, error) {
+	rate, maxKopecks := cfg.checkoutRate()
+	if cfg.Minimum < 1 || rubles < cfg.Minimum || maxKopecks == 0 {
 		return 0, model.ErrInvalidTopUpQuota
 	}
-	return validateCreditedQuota(decimal.NewFromInt(rubles).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).DivRound(rate, 0))
+	if rubles > maxKopecks/100 {
+		return 0, common.NewMessage("Payment must be between {{min}} and {{max}} RUB", map[string]any{"min": cfg.Minimum, "max": maxKopecks / 100})
+	}
+	common.OptionMapRWMutex.RLock()
+	units := common.QuotaPerUnit
+	common.OptionMapRWMutex.RUnlock()
+	if units <= 0 {
+		return 0, model.ErrInvalidTopUpQuota
+	}
+	return topUpCredit(decimal.NewFromInt(rubles).Mul(decimal.NewFromFloat(units)).DivRound(rate, 0))
 }
 
 func (cfg plategaConfig) ready() bool {
@@ -147,17 +168,25 @@ func SavePlatega(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid Platega rate or minimum")
 		return
 	}
+	checkout := cfg
 	if cfg.AutoRate && cfg.Enabled {
-		if err := refreshPlategaCBR(c.Request.Context()); err != nil && !storedPlategaQuote().valid(time.Now()) {
+		// A temporary refresh failure may still leave a valid cached quote.
+		_ = refreshPlategaCBR(c.Request.Context())
+		q := storedPlategaQuote()
+		if !q.valid(time.Now()) {
 			common.ApiErrorT(c, "Bank of Russia rate unavailable. Try again or select a manual rate")
+			return
+		}
+		checkout.Rate = q.Rate
+	}
+	if !cfg.AutoRate || cfg.Enabled {
+		if _, err := checkout.quota(cfg.Minimum); err != nil {
+			common.ApiErrorT(c, "Invalid Platega rate or minimum")
 			return
 		}
 	}
 	if cfg.AutoRate {
 		cfg.Rate = old.Rate
-	} else if _, err := cfg.quota(cfg.Minimum); err != nil {
-		common.ApiErrorT(c, "Invalid Platega rate or minimum")
-		return
 	}
 	aead, err := plategaCipher()
 	if err != nil {
@@ -249,23 +278,27 @@ func (cfg plategaConfig) create(ctx context.Context, o *model.PlategaOrder) (str
 // Amounts in USD are specified in cents. Compute the wallet credit directly
 // from that amount, never by converting a rounded RUB charge back into USD.
 func (cfg plategaConfig) dollarCheckout(cents int64) (int64, int, error) {
-	const maxCents = plategaMaxRUB * 100 * 1000000 // smallest accepted rate is 0.000001
-	if cents <= 0 || cents > maxCents || cfg.Minimum < 1 || !plategaRate.MatchString(cfg.Rate) || common.QuotaPerUnit <= 0 {
-		return 0, 0, model.ErrInvalidTopUpQuota
+	common.OptionMapRWMutex.RLock()
+	perUnit := common.QuotaPerUnit
+	common.OptionMapRWMutex.RUnlock()
+	if cents > common.MaxWalletOperationUSD*100 {
+		return 0, 0, logger.WalletOrderLimitMessage(perUnit)
 	}
-	rate, err := decimal.NewFromString(cfg.Rate)
-	if err != nil || !rate.IsPositive() {
+	rate, maxKopecks := cfg.checkoutRate()
+	if cents <= 0 || cfg.Minimum < 1 || maxKopecks == 0 || perUnit <= 0 {
 		return 0, 0, model.ErrInvalidTopUpQuota
 	}
 	kopecks := decimal.NewFromInt(cents).Mul(rate).Round(0)
-	if kopecks.LessThan(decimal.NewFromInt(cfg.Minimum).Shift(2)) || kopecks.GreaterThan(decimal.NewFromInt(plategaMaxRUB*100)) {
-		return 0, 0, model.ErrInvalidTopUpQuota
+	if kopecks.LessThan(decimal.NewFromInt(cfg.Minimum).Shift(2)) || kopecks.GreaterThan(decimal.NewFromInt(maxKopecks)) {
+		return 0, 0, common.NewMessage("Payment must be between {{min}} and {{max}} RUB", map[string]any{
+			"min": cfg.Minimum, "max": decimal.New(maxKopecks, -2).String(),
+		})
 	}
-	units := decimal.New(cents, -2).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	units := decimal.New(cents, -2).Mul(decimal.NewFromFloat(perUnit))
 	if !units.IsInteger() {
 		return 0, 0, model.ErrInvalidTopUpQuota
 	}
-	quota, err := validateCreditedQuota(units)
+	quota, err := topUpCredit(units)
 	return kopecks.IntPart(), quota, err
 }
 
@@ -305,7 +338,11 @@ func RequestPlategaPay(c *gin.Context) {
 		err = model.ErrInvalidTopUpQuota
 	}
 	if err != nil {
-		common.ApiErrorT(c, "Invalid top-up amount")
+		if errors.Is(err, model.ErrInvalidTopUpQuota) {
+			common.ApiErrorT(c, "Invalid top-up amount")
+		} else {
+			common.ApiError(c, err)
+		}
 		return
 	}
 	if err = model.ValidateTopUpQuotaCapacity(id, quota); err != nil {
