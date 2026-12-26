@@ -24,25 +24,43 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { selfQueryOptions } from '@/hooks/use-self-query'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
-import { formatQuotaWithCurrency, getCurrencyDisplay } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
+import { getCurrencyDisplay } from '@/lib/currency'
+import {
+  formatNumber,
+  formatWalletAmount,
+  MAX_WALLET_OPERATION_USD,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getStatusConfig } from '../lib/billing'
-import { estimatePlategaQuota, quotePlategaUSD } from '../lib/payment'
+import {
+  estimatePlategaQuota,
+  getPlategaKopeckLimit,
+  quotePlategaUSD,
+} from '../lib/payment'
 import type { TopupInfo, TopupStatus } from '../types'
 
 type Settings = NonNullable<TopupInfo['platega']>
 
 export function PlategaPayment({ settings }: { settings: Settings }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const client = useQueryClient()
   const [usd, setUSD] = useState(Boolean(settings.usd_checkout))
   const [value, setValue] = useState(usd ? '10' : String(settings.minimum))
   const previous = useRef<{ key: string; id: string } | null>(null)
   const units = getCurrencyDisplay().config.quotaPerUnit
+  const maximumKopecks = Math.min(
+    settings.maximum_kopecks ?? settings.maximum * 100,
+    getPlategaKopeckLimit(settings.rate)
+  )
+  const maximumRubles = Math.min(
+    settings.maximum,
+    Math.floor(maximumKopecks / 100)
+  )
   const quote = usd ? quotePlategaUSD(value, settings.rate, units) : null
   const rubles = Number(value)
   const kopecks = usd ? quote?.kopecks : rubles * 100
@@ -50,7 +68,7 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
     kopecks !== undefined &&
     Number.isSafeInteger(kopecks) &&
     kopecks >= settings.minimum * 100 &&
-    kopecks <= settings.maximum * 100
+    kopecks <= (usd ? maximumKopecks : maximumRubles * 100)
   let quota: number | null = null
   if (inRange) {
     if (usd) {
@@ -59,9 +77,19 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
       quota = estimatePlategaQuota(rubles, settings.rate, units)
     }
   }
+  const overLimit = usd
+    ? Number(value.replace(',', '.')) > MAX_WALLET_OPERATION_USD
+    : rubles > maximumRubles
   let hint = t('Invalid top-up amount')
-  if (quota !== null && kopecks !== undefined) {
-    const credit = formatQuotaWithCurrency(quota, { abbreviate: false })
+  if (overLimit) {
+    quota = null
+    hint = t('The maximum amount per operation is {{amount}}.', {
+      amount: usd
+        ? `${formatNumber(MAX_WALLET_OPERATION_USD, locale)} USD`
+        : `${formatNumber(maximumRubles, locale)} ₽`,
+    })
+  } else if (quota !== null && kopecks !== undefined) {
+    const credit = formatWalletAmount(quota, locale)
     hint = usd
       ? t('Wallet credit {{credit}} · Pay {{amount}} ₽', {
           credit,
@@ -71,12 +99,12 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
   } else if (!usd) {
     hint = t('Enter whole rubles from {{min}} to {{max}}', {
       min: settings.minimum,
-      max: settings.maximum,
+      max: maximumRubles,
     })
   } else if (quote) {
     hint = t('Payment must be between {{min}} and {{max}} RUB', {
       min: settings.minimum,
-      max: settings.maximum,
+      max: formatNumber(maximumKopecks / 100, locale),
     })
   }
   const pay = useMutation({
@@ -142,7 +170,7 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
           type={usd ? 'text' : 'number'}
           inputMode={usd ? 'decimal' : 'numeric'}
           min={usd ? undefined : settings.minimum}
-          max={usd ? undefined : settings.maximum}
+          max={usd ? undefined : maximumRubles}
           step={usd ? undefined : 1}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -161,7 +189,11 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
       <p
         id='platega-credit'
         aria-live='polite'
-        className='text-muted-foreground text-sm'
+        className={
+          quota === null
+            ? 'text-destructive text-sm wrap-anywhere'
+            : 'text-muted-foreground text-sm wrap-anywhere'
+        }
       >
         {hint}
         {' · '}

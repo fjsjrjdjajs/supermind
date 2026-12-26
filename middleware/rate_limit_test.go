@@ -48,6 +48,48 @@ func performRateLimitRequest(router http.Handler, path string, remoteAddr string
 	return recorder
 }
 
+func TestPaymentLimitExemptsOnlyRootSessions(t *testing.T) {
+	useRateLimitMiniRedis(t)
+	enabled, limit := common.CriticalRateLimitEnable, common.CriticalRateLimitNum
+	common.CriticalRateLimitEnable, common.CriticalRateLimitNum = true, 1
+	t.Cleanup(func() {
+		common.CriticalRateLimitEnable, common.CriticalRateLimitNum = enabled, limit
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	const address = "192.0.2.45:4321"
+	register := func(path, scope string, role int, session bool) {
+		router.GET(path, func(c *gin.Context) {
+			c.Set("role", role)
+			c.Set("id", 42)
+			if session {
+				c.Set("session_id", "dashboard-session")
+				c.Set("auth_version", int64(1))
+				c.Set("session_version", int64(1))
+			}
+		}, CriticalRateLimit(scope), func(c *gin.Context) {
+			c.Status(http.StatusNoContent)
+		})
+	}
+	register("/root", "payment", common.RoleRootUser, true)
+	register("/admin", "payment", common.RoleAdminUser, true)
+	register("/user", "payment", common.RoleCommonUser, true)
+	register("/no-session", "payment", common.RoleRootUser, false)
+	register("/verify", "security-verification", common.RoleRootUser, true)
+
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/root", address).Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/user", address).Code)
+	for _, path := range []string{"/user", "/admin", "/no-session"} {
+		response := performRateLimitRequest(router, path, address)
+		assert.Equal(t, http.StatusTooManyRequests, response.Code, path)
+		assert.NotEmpty(t, response.Header().Get("Retry-After"), path)
+	}
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/root", address).Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/verify", address).Code)
+	assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/verify", address).Code)
+}
+
 func TestRedisIPRateLimiterThresholdTTLAndNamespace(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	redisServer, _ := useRateLimitMiniRedis(t)

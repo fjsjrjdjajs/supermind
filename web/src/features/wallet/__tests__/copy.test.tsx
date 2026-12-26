@@ -110,18 +110,18 @@ it.each([
       </I18nextProvider>
     )
     expect(screen.getByRole('button', { name: /^100 / })).toHaveTextContent(
-      `Скидка 20%К оплате ${paid} • Экономия ${saved}`
+      `Скидка 20%К оплате ≈${paid} • Экономия ${saved}`
     )
     expect(screen.getByRole('button', { name: /^20 / })).toHaveTextContent(
-      `К оплате ${full}`
+      `К оплате ≈${full}`
     )
     expect(screen.getByPlaceholderText('Минимум 1')).toBeVisible()
     await act(() => i18n.changeLanguage('en'))
     expect(screen.getByRole('button', { name: /^100 / })).toHaveTextContent(
-      `20% OFFPay ${paid} • Save ${saved}`
+      `20% OFFPay ≈${paid} • Save ${saved}`
     )
     expect(screen.getByRole('button', { name: /^20 / })).toHaveTextContent(
-      `Pay ${full}`
+      `Pay ≈${full}`
     )
     expect(screen.getByPlaceholderText('Minimum 1')).toBeVisible()
   }

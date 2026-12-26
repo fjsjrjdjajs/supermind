@@ -1,6 +1,9 @@
 package operation_setting
 
-import "github.com/SuperMind/supermind/setting/config"
+import (
+	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/setting/config"
+)
 
 // CheckinSetting configures check-in rewards.
 type CheckinSetting struct {
@@ -24,4 +27,16 @@ func init() {
 // GetCheckinSetting returns the check-in configuration.
 func GetCheckinSetting() *CheckinSetting {
 	return &checkinSetting
+}
+
+// EffectiveCheckinSetting reads the reward range and wallet rate together.
+// Older installations may still have stored rewards above today's cap.
+func EffectiveCheckinSetting() CheckinSetting {
+	common.OptionMapRWMutex.RLock()
+	s, units := checkinSetting, common.QuotaPerUnit
+	common.OptionMapRWMutex.RUnlock()
+	limit := common.WalletOperationLimitForRate(units)
+	s.MinQuota = min(max(0, s.MinQuota), limit)
+	s.MaxQuota = min(max(s.MinQuota, s.MaxQuota), limit)
+	return s
 }

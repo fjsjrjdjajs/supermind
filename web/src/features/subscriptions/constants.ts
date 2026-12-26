@@ -17,6 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import type { TFunction } from 'i18next'
 
+export const PLAN_MAX_PRICE = 9999
+export const PLAN_TEXT_LIMITS = { title: 40, subtitle: 120 } as const
+
 // ============================================================================
 // Duration Unit Options
 // ============================================================================

@@ -84,6 +84,7 @@ export const STORAGE_KEYS = {
 export const ERROR_MESSAGES = {
   API_REQUEST_ERROR: 'Request error occurred',
   NETWORK_ERROR: 'Network connection failed or server not responding',
+  RESPONSE_TIMEOUT: 'Response timed out',
   PARSE_ERROR: 'Error parsing response data',
   STREAM_START_ERROR: 'Error establishing connection',
   CONNECTION_CLOSED: 'Connection closed',

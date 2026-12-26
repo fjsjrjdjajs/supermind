@@ -19,7 +19,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatWalletAmount } from '@/lib/format'
 
 import { formatCreemPrice } from '../lib/format'
 import type { CreemProduct } from '../types'
@@ -35,7 +36,8 @@ export function CreemProductsSection({
   onProductSelect,
   loading,
 }: CreemProductsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   if (loading) {
     return (
@@ -57,12 +59,12 @@ export function CreemProductsSection({
         <Button
           key={product.productId}
           variant='outline'
-          className='flex h-auto min-h-16 flex-col items-start gap-1 px-3 py-2.5 text-left whitespace-normal'
+          className='flex h-auto min-h-16 min-w-0 flex-col items-start gap-1 px-3 py-2.5 text-left wrap-anywhere whitespace-normal'
           onClick={() => onProductSelect(product)}
         >
           <span className='font-medium'>{product.name}</span>
           <span className='text-muted-foreground text-xs font-normal'>
-            {t('Added to balance')}: {formatQuota(product.quota)}
+            {t('Added to balance')}: {formatWalletAmount(product.quota, locale)}
           </span>
           <span className='font-mono text-sm font-semibold tabular-nums'>
             {formatCreemPrice(product.price, product.currency)}

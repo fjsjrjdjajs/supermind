@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
@@ -382,6 +383,15 @@ func GetAndValidateTextRequest(c *gin.Context, relayMode int) (*dto.GeneralOpenA
 		// SiliconFlow supply them if needed; providers such as DeepSeek accept requests without them.
 		if len(textRequest.Messages) == 0 && textRequest.Prefix == nil && textRequest.Suffix == nil {
 			return nil, errors.New("field messages is required")
+		}
+		// Limit the new prompt only. Older conversations and the public API
+		// can contain longer messages, and image attachments have their own limits.
+		if c.FullPath() == "/pg/chat/completions" && len(textRequest.Messages) > 0 {
+			const maxMessageCharacters = 20_000
+			last := &textRequest.Messages[len(textRequest.Messages)-1]
+			if last.Role == "user" && utf8.RuneCountInString(last.StringContent()) > maxMessageCharacters {
+				return nil, fmt.Errorf("message cannot exceed %d characters", maxMessageCharacters)
+			}
 		}
 	case relayconstant.RelayModeEmbeddings:
 	case relayconstant.RelayModeModerations:

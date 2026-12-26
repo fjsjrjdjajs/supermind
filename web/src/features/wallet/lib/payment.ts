@@ -15,6 +15,12 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { getCurrencyDisplay } from '@/lib/currency'
+import { decimalRatio } from '@/lib/decimal'
+import {
+  getWalletOperationQuotaLimit,
+  MAX_WALLET_OPERATION_USD,
+} from '@/lib/format'
 import { getServerMessage } from '@/lib/server-error-message'
 
 import {
@@ -23,22 +29,64 @@ import {
   DEFAULT_PAYMENT_TYPE,
   DEFAULT_MIN_TOPUP,
 } from '../constants'
-import type { PaymentMethod, PresetAmount, TopupInfo } from '../types'
+import type {
+  CreemProduct,
+  PaymentMethod,
+  PresetAmount,
+  TopupInfo,
+} from '../types'
 
 // ============================================================================
 // Payment Processing Functions
 // ============================================================================
 
-// Keep decimal settings exact, including non-integer quota units per USD.
-function decimalRatio(value: string) {
-  const [mantissa, exponent = '0'] = value.split('e')
-  const [whole, fraction = ''] = mantissa.split('.')
-  const scale = fraction.length - Number(exponent)
-  return {
-    numerator:
-      BigInt(`${whole}${fraction}`) * 10n ** BigInt(Math.max(-scale, 0)),
-    denominator: 10n ** BigInt(Math.max(scale, 0)),
+// Standard top-ups use whole USD even with a custom display currency.
+// Only token-mode clients send the raw wallet units instead.
+export function getTopupAmountLimit(): number {
+  return getCurrencyDisplay().meta.kind === 'tokens'
+    ? getWalletOperationQuotaLimit()
+    : MAX_WALLET_OPERATION_USD
+}
+
+// Payment gateways sell whole USD units even when the input is in tokens.
+// Keep the original amount as the request and discount key.
+export function topupUnitsUSD(amount: number): number {
+  if (!Number.isSafeInteger(amount) || amount <= 0) return 0
+  const { meta } = getCurrencyDisplay()
+  if (meta.kind !== 'tokens') return amount
+  if (!Number.isFinite(meta.quotaPerUnit)) return 0
+  const units = decimalRatio(String(meta.quotaPerUnit))
+  return Number((BigInt(amount) * units.denominator) / units.numerator)
+}
+
+// Show the actual whole wallet units credited after converting to whole USD.
+// The raw token input may include a remainder that the gateway never sells.
+export function topupCreditedQuota(amount: number): number {
+  const usd = topupUnitsUSD(amount)
+  const { config } = getCurrencyDisplay()
+  if (!Number.isSafeInteger(usd) || !Number.isFinite(config.quotaPerUnit)) {
+    return 0
   }
+  const units = decimalRatio(String(config.quotaPerUnit))
+  const quota =
+    (BigInt(usd) * units.numerator + units.denominator / 2n) / units.denominator
+  return Number(quota)
+}
+
+export function isValidTopupAmount(amount: number): boolean {
+  if (amount > getTopupAmountLimit()) return false
+  const credit = topupCreditedQuota(amount)
+  // The order was capped in its own units. A fractional exchange rate can
+  // round its settlement one unit above the maximum for raw token input.
+  return Number.isSafeInteger(credit) && credit > 0
+}
+
+export function isEligibleCreemProduct(product: CreemProduct): boolean {
+  return (
+    Number.isSafeInteger(product.quota) &&
+    product.quota > 0 &&
+    product.quota <= getWalletOperationQuotaLimit()
+  )
 }
 
 // Match calcSubscriptionBalanceQuota. A binary float product can put an
@@ -63,6 +111,22 @@ export function subscriptionBalanceCost(
   return Number.isSafeInteger(cost) ? cost : null
 }
 
+const plategaRatePattern = /^\d{1,6}(\.\d{1,6})?$/
+
+// A USD order can use the last few kopecks, while a RUB order is for whole
+// rubles. Both are subject to the gateway ceiling and the wallet limit.
+export function getPlategaKopeckLimit(rate: string): number {
+  if (!plategaRatePattern.test(rate)) return 0
+  const { numerator, denominator } = decimalRatio(rate)
+  const maximum =
+    (BigInt(MAX_WALLET_OPERATION_USD) * 100n * numerator) / denominator
+  return Math.min(100_000_000, Number(maximum))
+}
+
+export function getPlategaRubleLimit(rate: string): number {
+  return Math.floor(getPlategaKopeckLimit(rate) / 100)
+}
+
 // Match plategaConfig.quota before formatting. The server rounds to whole
 // wallet units first, which can move the displayed value across a cent.
 export function estimatePlategaQuota(
@@ -73,8 +137,7 @@ export function estimatePlategaQuota(
   if (
     !Number.isSafeInteger(rubles) ||
     rubles <= 0 ||
-    !/^\d{1,6}(\.\d{1,6})?$/.test(rate) ||
-    Number(rate) <= 0 ||
+    rubles > getPlategaRubleLimit(rate) ||
     !Number.isFinite(quotaPerUnit) ||
     quotaPerUnit <= 0
   ) {
@@ -97,7 +160,7 @@ export function quotePlategaUSD(
 ) {
   if (
     !/^\d{1,13}([.,]\d{1,2})?$/.test(value) ||
-    !/^\d{1,6}(\.\d{1,6})?$/.test(rate) ||
+    !plategaRatePattern.test(rate) ||
     !Number.isFinite(quotaPerUnit) ||
     quotaPerUnit <= 0
   ) {
@@ -105,7 +168,9 @@ export function quotePlategaUSD(
   }
   const [whole, fraction = ''] = value.split(/[.,]/)
   const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-  if (cents <= 0n || cents > 100000000000000n) return null
+  if (cents <= 0n || cents > BigInt(MAX_WALLET_OPERATION_USD) * 100n) {
+    return null
+  }
   const price = decimalRatio(rate)
   const kopecks = Number(
     (cents * price.numerator + price.denominator / 2n) / price.denominator
@@ -218,6 +283,7 @@ export async function dispatchSelectedPayment(
   waffoMethodIndex: number | null,
   processors: PaymentProcessors
 ): Promise<boolean> {
+  if (!isValidTopupAmount(topupAmount)) return false
   if (isWaffoPayment(paymentMethod.type)) {
     if (waffoMethodIndex === null) {
       return false
@@ -232,59 +298,57 @@ export async function dispatchSelectedPayment(
   return processors.regular(topupAmount, paymentMethod.type)
 }
 
-/**
- * Get default payment type from topup info
- */
-export function getDefaultPaymentType(topupInfo: TopupInfo | null): string {
-  if (!topupInfo) {
-    return DEFAULT_PAYMENT_TYPE
+// Compare all methods in the field's units. Only Epay and Stripe store
+// their gateway minimum in USD. Method-specific and Waffo quantities are
+// already in the units the client submits.
+function minimumForMethod(info: TopupInfo | null, type: string) {
+  const method = info?.pay_methods?.find((item) => item.type === type)
+  let quantity = method?.min_topup || 0
+  let usd = DEFAULT_MIN_TOPUP
+  if (isWaffoPayment(type)) {
+    quantity = Math.max(quantity, info?.waffo_min_topup || 0)
+  } else if (isWaffoPancakePayment(type)) {
+    quantity = Math.max(quantity, info?.waffo_pancake_min_topup || 0)
+  } else {
+    const minimum = isStripePayment(type)
+      ? info?.stripe_min_topup
+      : info?.min_topup
+    usd = Math.max(usd, minimum || 0)
   }
-
-  // Return first available payment method or default
-  if (topupInfo.pay_methods?.length > 0) {
-    return topupInfo.pay_methods[0].type
-  }
-
-  if (topupInfo.enable_stripe_topup) {
-    return PAYMENT_TYPES.STRIPE
-  }
-
-  if (topupInfo.enable_waffo_topup) {
-    return PAYMENT_TYPES.WAFFO
-  }
-
-  if (topupInfo.enable_waffo_pancake_topup) {
-    return PAYMENT_TYPES.WAFFO_PANCAKE
-  }
-
-  return DEFAULT_PAYMENT_TYPE
+  const { meta } = getCurrencyDisplay()
+  if (meta.kind !== 'tokens') return Math.ceil(Math.max(usd, quantity))
+  const units = decimalRatio(String(meta.quotaPerUnit))
+  const tokens =
+    (BigInt(Math.ceil(usd)) * units.numerator + units.denominator - 1n) /
+    units.denominator
+  return Math.max(Math.ceil(quantity), Number(tokens))
 }
 
-/**
- * Get minimum topup amount from topup info
- */
-export function getMinTopupAmount(topupInfo: TopupInfo | null): number {
-  if (!topupInfo) {
-    return DEFAULT_MIN_TOPUP
+// Start at the smallest available minimum, keeping the listed order for ties.
+export function getDefaultPaymentType(info: TopupInfo | null): string {
+  if (!info) return DEFAULT_PAYMENT_TYPE
+  const types = new Set(info.pay_methods?.map((method) => method.type))
+  if (info.enable_stripe_topup) types.add(PAYMENT_TYPES.STRIPE)
+  if (info.enable_waffo_topup && info.waffo_pay_methods?.length) {
+    types.add(PAYMENT_TYPES.WAFFO)
   }
-
-  if (topupInfo.enable_online_topup) {
-    return topupInfo.min_topup
+  if (info.enable_waffo_pancake_topup) types.add(PAYMENT_TYPES.WAFFO_PANCAKE)
+  let selected: string = DEFAULT_PAYMENT_TYPE
+  let lowest = Infinity
+  for (const type of types) {
+    const minimum = minimumForMethod(info, type)
+    if (minimum >= lowest) continue
+    selected = type
+    lowest = minimum
   }
+  return selected
+}
 
-  if (topupInfo.enable_stripe_topup) {
-    return topupInfo.stripe_min_topup
-  }
-
-  if (topupInfo.enable_waffo_topup) {
-    return topupInfo.waffo_min_topup || DEFAULT_MIN_TOPUP
-  }
-
-  if (topupInfo.enable_waffo_pancake_topup) {
-    return topupInfo.waffo_pancake_min_topup || DEFAULT_MIN_TOPUP
-  }
-
-  return DEFAULT_MIN_TOPUP
+export function getMinTopupAmount(
+  info: TopupInfo | null,
+  type = getDefaultPaymentType(info)
+): number {
+  return minimumForMethod(info, type)
 }
 
 /**

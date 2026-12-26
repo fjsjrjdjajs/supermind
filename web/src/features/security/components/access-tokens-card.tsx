@@ -146,15 +146,15 @@ export function AccessTokensCard() {
 
   return (
     <>
-      <Card>
-        <CardHeader>
+      <Card className='@container/tokens'>
+        <CardHeader className='@max-2xl/tokens:flex @max-2xl/tokens:flex-col'>
           <CardTitle>{t('Access tokens')}</CardTitle>
           <CardDescription>
             {t(
               'Use access tokens to call the dashboard API from scripts. Each token only has the permissions you select.'
             )}
           </CardDescription>
-          <CardAction className='flex flex-wrap justify-end gap-2'>
+          <CardAction className='flex flex-wrap gap-2 @max-2xl/tokens:mt-2 @max-xs/tokens:w-full @max-xs/tokens:*:w-full'>
             <Button size='sm' variant='outline' onClick={() => setRecords({})}>
               {t('Access records')}
             </Button>

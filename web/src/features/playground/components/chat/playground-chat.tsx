@@ -15,7 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useState, type ReactNode, type RefObject } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -87,6 +93,10 @@ export function PlaygroundChat({
 }: PlaygroundChatProps) {
   const { t } = useTranslation()
   const [editText, setEditText] = useState('')
+  const editorRow = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    editorRow.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [editingKey])
   const [originalText, setOriginalText] = useState('')
   const [sourceMessageKeys, setSourceMessageKeys] = useState<
     ReadonlySet<string>
@@ -144,7 +154,10 @@ export function PlaygroundChat({
         from={message.from}
         key={message.key}
       >
-        <div className='w-full min-w-0 flex-1 basis-full'>
+        <div
+          ref={isEditing ? editorRow : undefined}
+          className='w-full min-w-0 flex-1 basis-full'
+        >
           {isEditing ? (
             <PlaygroundMessageEditor
               editText={editText}
@@ -229,7 +242,18 @@ export function PlaygroundChat({
   }
 
   return (
-    <Conversation>
+    <Conversation
+      targetScrollTop={(bottom, { scrollElement }) => {
+        // Keep the focused editor's actions visible when the keyboard opens
+        // or a validation message makes the conversation taller.
+        const editor = editorRow.current
+        if (!editor?.contains(document.activeElement)) return bottom
+        const offset =
+          editor.getBoundingClientRect().top -
+          scrollElement.getBoundingClientRect().top
+        return Math.min(bottom, scrollElement.scrollTop + offset)
+      }}
+    >
       {/* Remove outer padding; apply padding to inner centered container to align with input */}
       <ConversationContent className='p-0'>
         <div className='mx-auto w-full max-w-4xl px-4 py-4'>

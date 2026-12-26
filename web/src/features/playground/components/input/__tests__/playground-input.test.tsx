@@ -15,8 +15,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { expect, it, vi } from 'vitest'
 
 import { Button } from '@/components/ui/button'
@@ -208,4 +209,217 @@ it('reads as a terminal line: a prompt mark that puts the cursor in the field an
   await user.click(prompt)
 
   expect(field).toHaveFocus()
+})
+
+function renderComposer() {
+  const onSubmit = vi.fn()
+  render(
+    <PlaygroundInput
+      config={DEFAULT_CONFIG}
+      groups={[]}
+      groupValue='default'
+      modelValue='gpt-4o'
+      models={[{ label: 'gpt-4o', value: 'gpt-4o' }]}
+      onConfigChange={vi.fn()}
+      onGroupChange={vi.fn()}
+      onModelChange={vi.fn()}
+      onParameterEnabledChange={vi.fn()}
+      onSubmit={onSubmit}
+      parameterEnabled={DEFAULT_PARAMETER_ENABLED}
+    />
+  )
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox')
+  return { input, onSubmit }
+}
+
+it('keeps the composed text when Firefox commits it before the input event', async () => {
+  const { input, onSubmit } = renderComposer()
+  input.focus()
+  fireEvent.change(input, { target: { value: 'Слово' } })
+  fireEvent.compositionStart(input)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onSubmit).not.toHaveBeenCalled()
+
+  // Firefox sets the DOM value before compositionend, then sends input.
+  const text = 'Слово и ещё'
+  input.setRangeText(' и ещё', 5, 5, 'end')
+  fireEvent.compositionEnd(input, { data: ' и ещё' })
+  fireEvent.input(input, { inputType: 'insertCompositionText' })
+  expect(input.value).toBe(text)
+  await userEvent.keyboard('{Enter}')
+  expect(onSubmit).toHaveBeenCalledWith(text, [])
+})
+
+it.each(['\n', '\r', '\r\n'])(
+  'keeps up to 20 %j line breaks native and applies larger replacements once',
+  (lineBreak) => {
+    const { input } = renderComposer()
+    fireEvent.change(input, { target: { value: 'a draft b' } })
+    input.setSelectionRange(2, 7)
+    const insert = (data: string) =>
+      fireEvent(
+        input,
+        new InputEvent('beforeinput', {
+          cancelable: true,
+          bubbles: true,
+          inputType: 'insertText',
+          data,
+        })
+      )
+    expect(insert(lineBreak.repeat(20))).toBe(true)
+    expect(input.value).toBe('a draft b')
+
+    const onInput = vi.fn()
+    input.addEventListener('input', onInput)
+    expect(insert(lineBreak.repeat(21))).toBe(false)
+    expect(onInput).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe(`a ${'\n'.repeat(21)} b`)
+    expect(input.selectionStart).toBe(23)
+  }
+)
+
+it('treats a multiline text insertion as one edit and never sends just a prefix', async () => {
+  const { input, onSubmit } = renderComposer()
+  fireEvent.change(input, { target: { value: 'a draft b' } })
+  input.setSelectionRange(2, 7)
+  const insert = (data: string) =>
+    fireEvent(
+      input,
+      new InputEvent('beforeinput', {
+        cancelable: true,
+        bubbles: true,
+        inputType: 'insertText',
+        data,
+      })
+    )
+  const block = 'я\n'.repeat(9998)
+  expect(insert(`${block}x`)).toBe(false)
+  expect(input.value).toBe('a draft b')
+  expect(screen.getByRole('alert')).toBeVisible()
+  expect(insert(block)).toBe(false)
+  expect(input.value).toBe(`a ${block} b`)
+  expect(input.selectionStart).toBe(19_998)
+  expect(screen.queryByRole('alert')).toBeNull()
+  input.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(onSubmit).toHaveBeenCalledWith(`a ${block} b`, [])
+})
+
+it('rejects a large paste before insertion and keeps the text and pasted image for retry', async () => {
+  const image = new File(['x'], 'chat.png', { type: 'image/png' })
+  const imageURL = 'data:image/png;base64,AA=='
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue(imageURL)
+  const user = userEvent.setup()
+  const { input, onSubmit } = renderComposer()
+  await user.type(input, 'draft')
+  fireEvent.paste(input, {
+    clipboardData: { items: [{ kind: 'file', getAsFile: () => image }] },
+  })
+  expect(await screen.findByAltText('chat.png')).toBeInTheDocument()
+
+  expect(
+    fireEvent.paste(input, {
+      clipboardData: { getData: () => 'x'.repeat(1_000_000) },
+    })
+  ).toBe(false)
+  expect(screen.getByRole('alert')).toHaveTextContent('20,000')
+  expect(input).toHaveValue('draft')
+  const send = screen.getAllByRole('button', { name: 'Send' })[0]
+  expect(send).toBeDisabled()
+  await user.keyboard('{Enter}')
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(screen.getByAltText('chat.png')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(input).toHaveFocus()
+  await user.click(send)
+  expect(onSubmit).toHaveBeenCalledWith('draft', [imageURL])
+})
+
+it('counts Unicode characters and allows replacing selected text exactly up to the limit', async () => {
+  const user = userEvent.setup()
+  const { input, onSubmit } = renderComposer()
+  const prefix = '😀'.repeat(19_999)
+  await user.click(input)
+  await user.paste(`${prefix}x`)
+  expect(screen.getByText('20,000 / 20,000 characters')).toBeVisible()
+  await user.paste('y')
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  input.setSelectionRange(prefix.length, prefix.length + 1)
+  await user.paste('🙂')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  await user.keyboard('{Enter}')
+  expect(onSubmit).toHaveBeenCalledWith(`${prefix}🙂`, [])
+})
+
+it('cancels a pending image read on rejected input and ignores Enter until dismissed', async () => {
+  const { input, onSubmit } = renderComposer()
+  const image = new File(['x'], 'image.png', { type: 'image/png' })
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-image')
+  const read = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(
+      new Response('x', { headers: { 'Content-Type': image.type } })
+    )
+  const readers: FileReader[] = []
+  vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (
+    this: FileReader
+  ) {
+    readers.push(this)
+  })
+
+  fireEvent.change(input, { target: { value: 'draft' } })
+  fireEvent.paste(input, {
+    clipboardData: { items: [{ kind: 'file', getAsFile: () => image }] },
+  })
+  await screen.findByAltText('image.png')
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(readers).toHaveLength(1))
+  fireEvent.paste(input, {
+    clipboardData: { getData: () => 'x'.repeat(20_001) },
+  })
+  expect(screen.getByRole('alert')).toBeVisible()
+  await act(async () => {
+    Object.defineProperty(readers[0], 'result', {
+      value: 'data:image/png;base64,eA==',
+    })
+    readers[0].dispatchEvent(new Event('load'))
+  })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(input).toHaveValue('draft')
+  expect(screen.getByAltText('image.png')).toBeInTheDocument()
+})
+
+it('prevents a large drop or unanticipated input event from replacing a draft', async () => {
+  const user = userEvent.setup()
+  const { input, onSubmit } = renderComposer()
+  await user.type(input, 'draft')
+  const text = 'я'.repeat(20_001)
+  expect(fireEvent.drop(input, { dataTransfer: { getData: () => text } })).toBe(
+    false
+  )
+  expect(screen.getByRole('alert')).toBeInTheDocument()
+  fireEvent.input(input, { target: { value: text } })
+  expect(input).toHaveValue('draft')
+  await user.keyboard('{Enter}')
+  expect(onSubmit).not.toHaveBeenCalled()
+  await user.keyboard('!{Enter}')
+  expect(onSubmit).toHaveBeenCalledWith('draft!', [])
+})
+
+it('shows a localized counter only near the limit and updates it when language changes', async () => {
+  const { input } = renderComposer()
+  fireEvent.change(input, { target: { value: 'short' } })
+  expect(screen.queryByText(/characters/)).not.toBeInTheDocument()
+  fireEvent.change(input, { target: { value: 'x'.repeat(19_999) } })
+  expect(screen.getByText('19,999 / 20,000 characters')).toBeVisible()
+  try {
+    await act(() => i18next.changeLanguage('ru'))
+    expect(screen.getByText(/19\s999 \/ 20\s000/)).toBeVisible()
+    await act(() => i18next.changeLanguage('invalid_language_code'))
+    expect(screen.getByText('19,999 / 20,000 characters')).toBeVisible()
+  } finally {
+    await act(() => i18next.changeLanguage('en'))
+  }
 })

@@ -15,14 +15,21 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
+
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { PAYMENT_TYPES } from '../constants'
 import {
   dispatchSelectedPayment,
+  getDefaultPaymentType,
+  getMinTopupAmount,
+  isEligibleCreemProduct,
   isStripePayment,
+  isValidTopupAmount,
   isWaffoPayment,
   isWaffoPancakePayment,
+  topupCreditedQuota,
 } from './payment'
 
 describe('payment type classification', () => {
@@ -36,6 +43,140 @@ describe('payment type classification', () => {
 })
 
 describe('payment dispatch', () => {
+  test('checks the order in its input units before rounding the credited balance', () => {
+    const { config, setConfig } = useSystemConfigStore.getState()
+    const currency = { ...config.currency, quotaPerUnit: 2.10006 }
+    try {
+      setConfig({ currency: { ...currency, quotaDisplayType: 'USD' } })
+      expect(topupCreditedQuota(10_000)).toBe(21_001)
+      expect(isValidTopupAmount(10_000)).toBe(true)
+      expect(isValidTopupAmount(10_001)).toBe(false)
+      expect(
+        isEligibleCreemProduct({
+          productId: 'excess',
+          name: 'Raw credit',
+          currency: 'USD',
+          price: 1,
+          quota: 21_001,
+        })
+      ).toBe(false)
+      setConfig({ currency: { ...currency, quotaDisplayType: 'TOKENS' } })
+      expect(isValidTopupAmount(21_000)).toBe(true)
+      expect(isValidTopupAmount(21_001)).toBe(false)
+    } finally {
+      setConfig(config)
+    }
+  })
+
+  test('preserves stored token minima and compares methods in the same units', () => {
+    const { config, setConfig } = useSystemConfigStore.getState()
+    setConfig({
+      currency: {
+        ...config.currency,
+        quotaDisplayType: 'TOKENS',
+        quotaPerUnit: 500_000,
+      },
+    })
+    try {
+      const info = {
+        enable_online_topup: true,
+        min_topup: 1,
+        enable_stripe_topup: true,
+        stripe_min_topup: 2,
+        enable_waffo_topup: true,
+        waffo_min_topup: 500_000,
+        waffo_pay_methods: [{ name: 'Card' }],
+        enable_waffo_pancake_topup: true,
+        waffo_pancake_min_topup: 750_000,
+        pay_methods: [
+          { type: 'stripe', name: 'Stripe', min_topup: 2 },
+          { type: 'alipay', name: 'Alipay', min_topup: 1_250_000 },
+          { type: 'waffo_pancake', name: 'Pancake', min_topup: 750_000 },
+        ],
+        amount_options: [],
+        discount: {},
+      }
+      expect(getDefaultPaymentType(info)).toBe('waffo')
+      expect(getMinTopupAmount(info)).toBe(500_000)
+      expect(getMinTopupAmount(info, 'stripe')).toBe(1_000_000)
+      expect(getMinTopupAmount(info, 'alipay')).toBe(1_250_000)
+      expect(getMinTopupAmount(info, 'waffo_pancake')).toBe(750_000)
+      expect(getMinTopupAmount({ ...info, waffo_min_topup: 1 }, 'waffo')).toBe(
+        500_000
+      )
+    } finally {
+      setConfig(config)
+    }
+  })
+
+  test('token minimum rounds up, credit only includes whole purchased units', () => {
+    const { config, setConfig } = useSystemConfigStore.getState()
+    setConfig({
+      currency: {
+        ...config.currency,
+        quotaDisplayType: 'TOKENS',
+        quotaPerUnit: 2.1,
+      },
+    })
+    try {
+      expect(
+        getMinTopupAmount({
+          enable_online_topup: true,
+          enable_stripe_topup: false,
+          min_topup: 2,
+          stripe_min_topup: 1,
+          pay_methods: [],
+          amount_options: [],
+          discount: {},
+        })
+      ).toBe(5)
+      expect(topupCreditedQuota(5)).toBe(4)
+      setConfig({
+        currency: {
+          ...config.currency,
+          quotaDisplayType: 'TOKENS',
+          quotaPerUnit: 500_000,
+        },
+      })
+      expect(topupCreditedQuota(1_750_001)).toBe(1_500_000)
+    } finally {
+      setConfig(config)
+    }
+  })
+
+  test.each([
+    ['CUSTOM', 10_000],
+    ['TOKENS', 5_000_000_000],
+  ] as const)(
+    'checks the %s limit again when confirming a top-up',
+    async (quotaDisplayType, limit) => {
+      const { config, setConfig } = useSystemConfigStore.getState()
+      setConfig({
+        currency: {
+          ...config.currency,
+          quotaDisplayType,
+          quotaPerUnit: 500_000,
+          customCurrencyExchangeRate: 3,
+        },
+      })
+      try {
+        const method = { name: 'Stripe', type: PAYMENT_TYPES.STRIPE }
+        const regular = vi.fn().mockResolvedValue(true)
+        const processors = { regular, waffo: regular, waffoPancake: regular }
+        expect(
+          await dispatchSelectedPayment(method, limit + 1, null, processors)
+        ).toBe(false)
+        expect(regular).not.toHaveBeenCalled()
+        expect(
+          await dispatchSelectedPayment(method, limit, null, processors)
+        ).toBe(true)
+        expect(regular).toHaveBeenCalledWith(limit, PAYMENT_TYPES.STRIPE)
+      } finally {
+        setConfig(config)
+      }
+    }
+  )
+
   test('keeps the selected Waffo method index through confirmation', async () => {
     const calls: string[] = []
     const success = await dispatchSelectedPayment(

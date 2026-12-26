@@ -79,11 +79,13 @@ export function RedemptionsTable() {
       | string[]
       | undefined) ?? []
   const statusFilterValue = statusFilter[0] ?? ''
+  const isFiltered = Boolean(globalFilter?.trim() || statusFilterValue)
 
   // Fetch data with React Query
   const listQuery = useQuery({
     queryKey: [
       'redemptions',
+      'list',
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
@@ -91,27 +93,24 @@ export function RedemptionsTable() {
       refreshTrigger,
     ],
     queryFn: async () => {
-      const hasFilter = globalFilter?.trim()
-      const hasStatusFilter = statusFilterValue !== ''
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
       }
 
-      const result =
-        hasFilter || hasStatusFilter
-          ? await searchRedemptions({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilterValue,
-            })
-          : await getRedemptions(params)
+      const result = isFiltered
+        ? await searchRedemptions({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilterValue,
+          })
+        : await getRedemptions(params)
 
       if (!result.success) {
         throw createServerError(
           result,
           t(
-            hasFilter || hasStatusFilter
+            isFiltered
               ? ERROR_MESSAGES.SEARCH_FAILED
               : ERROR_MESSAGES.LOAD_FAILED
           )
@@ -124,6 +123,8 @@ export function RedemptionsTable() {
       }
     },
     placeholderData: (previousData) => previousData,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     // The table shows the failure with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,
@@ -163,6 +164,11 @@ export function RedemptionsTable() {
     () => getRedemptionStatusOptions(t),
     [t]
   )
+  const emptyDescription = isFiltered
+    ? t('Try adjusting your search')
+    : t(
+        'No redemption codes available. Create your first redemption code to get started.'
+      )
 
   return (
     <DataTablePage
@@ -173,9 +179,7 @@ export function RedemptionsTable() {
       isError={isError}
       onRetry={() => void refetch()}
       emptyTitle={t('No Redemption Codes Found')}
-      emptyDescription={t(
-        'No redemption codes available. Create your first redemption code to get started.'
-      )}
+      emptyDescription={emptyDescription}
       skeletonKeyPrefix='redemptions-skeleton'
       applyHeaderSize
       getColumnClassName={centeredColumnClassName}
@@ -191,7 +195,13 @@ export function RedemptionsTable() {
           },
         ],
       }}
-      mobile={<RedemptionsMobileList table={table} isLoading={isLoading} />}
+      mobile={
+        <RedemptionsMobileList
+          table={table}
+          isLoading={isLoading}
+          emptyDescription={emptyDescription}
+        />
+      }
       getRowClassName={(row, { isMobile }) => {
         if (!isDisabledRedemptionRow(row.original)) return undefined
         return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP

@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { getWalletOperationQuotaLimit } from '@/lib/format'
 
 import {
   SettingsForm,
@@ -41,12 +42,20 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { validateWalletSetting } from '../utils/wallet-setting'
 
-const schema = z.object({
-  enabled: z.boolean(),
-  minQuota: z.coerce.number().int().min(0),
-  maxQuota: z.coerce.number().int().min(0),
-})
+const schema = z
+  .object({
+    enabled: z.boolean(),
+    minQuota: z.coerce.number(),
+    maxQuota: z.coerce.number(),
+  })
+  .superRefine((values, ctx) => {
+    if (!values.enabled) return
+    const limit = getWalletOperationQuotaLimit()
+    validateWalletSetting(ctx, 'minQuota', values.minQuota, limit)
+    validateWalletSetting(ctx, 'maxQuota', values.maxQuota, limit)
+  })
 
 type Values = z.infer<typeof schema>
 
@@ -77,24 +86,24 @@ export function CheckinSettingsSection({
   async function onSubmit(values: Values) {
     const updates: Array<{ key: string; value: string }> = []
 
-    if (values.enabled !== defaultValues.enabled) {
-      updates.push({
-        key: 'checkin_setting.enabled',
-        value: String(values.enabled),
-      })
-    }
-
-    if (values.minQuota !== defaultValues.minQuota) {
+    if (values.enabled && values.minQuota !== defaultValues.minQuota) {
       updates.push({
         key: 'checkin_setting.min_quota',
         value: String(values.minQuota),
       })
     }
 
-    if (values.maxQuota !== defaultValues.maxQuota) {
+    if (values.enabled && values.maxQuota !== defaultValues.maxQuota) {
       updates.push({
         key: 'checkin_setting.max_quota',
         value: String(values.maxQuota),
+      })
+    }
+
+    if (values.enabled !== defaultValues.enabled) {
+      updates.push({
+        key: 'checkin_setting.enabled',
+        value: String(values.enabled),
       })
     }
 
@@ -105,7 +114,7 @@ export function CheckinSettingsSection({
 
     await updateOption.saveOptions(updates)
 
-    form.reset(values)
+    form.reset(values.enabled ? values : { ...defaultValues, enabled: false })
   }
 
   return (

@@ -261,39 +261,44 @@ export function SubscriptionPurchaseDialog(props: Props) {
     >
       <div className='space-y-3 sm:space-y-4'>
         <div className='bg-muted/50 space-y-2.5 rounded-lg border p-3 sm:space-y-3 sm:p-4'>
-          <div className='flex justify-between'>
-            <span className='text-muted-foreground text-sm'>
+          <div className='flex flex-wrap justify-between gap-x-3 gap-y-1'>
+            <span className='text-muted-foreground shrink-0 text-sm'>
               {t('Plan Name')}
             </span>
-            <span className='max-w-[200px] truncate text-sm font-medium'>
+            <span className='min-w-0 text-sm font-medium wrap-anywhere'>
               {plan.title}
             </span>
           </div>
-          <div className='flex items-center justify-between'>
+          {plan.subtitle && (
+            <p className='text-muted-foreground text-xs wrap-anywhere'>
+              {plan.subtitle}
+            </p>
+          )}
+          <div className='flex items-center justify-between gap-2'>
             <span className='text-muted-foreground text-sm'>
               {t('Validity Period')}
             </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <CalendarCheckIcon className='size-3.5' />
+            <span className='flex items-center gap-1 text-end text-sm'>
+              <CalendarCheckIcon className='size-3.5 shrink-0' />
               {formatDuration(plan, locale)}
             </span>
           </div>
           {formatResetPeriod(plan, t, locale) !== t('No Reset') && (
-            <div className='flex justify-between'>
+            <div className='flex justify-between gap-2'>
               <span className='text-muted-foreground text-sm'>
                 {t('Reset Period')}
               </span>
-              <span className='text-sm'>
+              <span className='text-end text-sm'>
                 {formatResetPeriod(plan, t, locale)}
               </span>
             </div>
           )}
-          <div className='flex items-center justify-between'>
+          <div className='flex items-center justify-between gap-2'>
             <span className='text-muted-foreground text-sm'>
               {t('Plan allowance')}
             </span>
-            <span className='flex items-center gap-1 text-sm'>
-              <PackageIcon className='size-3.5' />
+            <span className='flex items-center gap-1 text-end text-sm wrap-anywhere'>
+              <PackageIcon className='size-3.5 shrink-0' />
               {totalAmount > 0 ? formatQuota(totalAmount) : t('Unlimited')}
             </span>
           </div>

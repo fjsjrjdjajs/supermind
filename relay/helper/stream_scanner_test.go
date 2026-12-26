@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/dto"
+	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -380,7 +382,65 @@ func TestStreamScannerHandler_ClientCancelAbortsUpstreamAndReturns(t *testing.T)
 	assert.NotContains(t, body, "second")
 }
 
-// ---------- Ping tests ----------
+func TestStreamPingIntervalDuringRefresh(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	enabled, seconds := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	t.Cleanup(func() {
+		settings.PingIntervalEnabled, settings.PingIntervalSeconds = enabled, seconds
+	})
+	settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 60
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(c, constant.ContextKeyIsStream, true)
+	info := &relaycommon.RelayInfo{IsPlayground: true, IsStream: true}
+
+	var wg sync.WaitGroup
+	var updateErr error
+	wg.Go(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		updateErr = config.UpdateConfigFromMap(settings, map[string]string{"ping_interval_seconds": "4"})
+	})
+	interval := StreamPingInterval(c, info)
+	wg.Wait()
+	require.NoError(t, updateErr)
+	assert.Contains(t, []time.Duration{4 * time.Second, 10 * time.Second}, interval)
+	assert.Equal(t, 4*time.Second, StreamPingInterval(c, info))
+}
+
+func TestStreamPingInterval(t *testing.T) {
+	settings := operation_setting.GetGeneralSetting()
+	enabled, seconds := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	t.Cleanup(func() {
+		settings.PingIntervalEnabled, settings.PingIntervalSeconds = enabled, seconds
+	})
+
+	for _, tt := range []struct {
+		name         string
+		playground   bool
+		clientStream bool
+		disablePing  bool
+		apiPings     bool
+		interval     int
+		want         time.Duration
+	}{
+		{name: "public API off", clientStream: true},
+		{name: "public API configured", clientStream: true, apiPings: true, interval: 60, want: time.Minute},
+		{name: "chat while API pings are off", playground: true, clientStream: true, want: 10 * time.Second},
+		{name: "chat caps long intervals", playground: true, clientStream: true, apiPings: true, interval: 60, want: 10 * time.Second},
+		{name: "chat respects shorter intervals", playground: true, clientStream: true, apiPings: true, interval: 5, want: 5 * time.Second},
+		{name: "upstream streams to a non-streaming chat request", playground: true, apiPings: true, interval: 5},
+		{name: "channel disables pings", playground: true, clientStream: true, disablePing: true, apiPings: true, interval: 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			settings.PingIntervalEnabled, settings.PingIntervalSeconds = tt.apiPings, tt.interval
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(c, constant.ContextKeyIsStream, tt.clientStream)
+			info := &relaycommon.RelayInfo{IsPlayground: tt.playground, IsStream: true, DisablePing: tt.disablePing}
+			assert.Equal(t, tt.want, StreamPingInterval(c, info))
+		})
+	}
+}
 
 func TestStreamScannerHandler_PingSentDuringSlowUpstream(t *testing.T) {
 	setting := operation_setting.GetGeneralSetting()

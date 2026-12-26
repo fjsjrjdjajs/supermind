@@ -30,6 +30,8 @@ import { Button } from '@/components/ui/button'
 
 import { getMessageEditorState } from '../../lib'
 import type { Message } from '../../types'
+import { MessageLengthFeedback } from '../input/message-length-feedback'
+import { useMessageLimit } from '../input/use-message-limit'
 
 type PlaygroundMessageEditorProps = {
   editText: string
@@ -55,11 +57,13 @@ export function PlaygroundMessageEditor({
   const { t } = useTranslation()
   const editorFocus = useRef<HTMLElement>(null)
   const [showLeaveDialog, setShowLeaveDialog] = useState(false)
-  const { canSave, hasChanged, showSaveAndSubmit } = getMessageEditorState(
-    message,
-    editText,
-    originalText
-  )
+  const {
+    canSave: valid,
+    hasChanged,
+    showSaveAndSubmit,
+  } = getMessageEditorState(message, editText, originalText)
+  const limit = useMessageLimit(showSaveAndSubmit ? editText : '')
+  const canSave = valid && (!showSaveAndSubmit || !limit.rejected)
 
   useEffect(() => {
     if (!hasChanged) return
@@ -140,7 +144,10 @@ export function PlaygroundMessageEditor({
       {hasChanged && (
         <Button
           aria-label={t('Reset')}
-          onClick={() => onEditTextChange(originalText)}
+          onClick={() => {
+            limit.dismiss()
+            onEditTextChange(originalText)
+          }}
           size='icon-sm'
           type='button'
           variant='ghost'
@@ -162,11 +169,14 @@ export function PlaygroundMessageEditor({
   )
 
   return (
-    <>
+    <div className='@container/editor flex w-full min-w-0 flex-col gap-2 group-[.is-assistant]:max-w-[78ch] sm:group-[.is-user]:max-w-[62ch] md:group-[.is-user]:max-w-[68ch] lg:group-[.is-user]:max-w-[72ch]'>
       <CodeBlockEditor
+        acceptChange={showSaveAndSubmit ? limit.acceptChange : undefined}
         actions={editorActions}
+        onPasteCapture={showSaveAndSubmit ? limit.onPasteCapture : undefined}
+        onDropCapture={showSaveAndSubmit ? limit.onDropCapture : undefined}
         ariaLabel={t('Edit')}
-        className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch] group-[.is-user]:max-w-[85%] sm:group-[.is-user]:max-w-[62ch] md:group-[.is-user]:max-w-[68ch] lg:group-[.is-user]:max-w-[72ch]'
+        className='[&_.cm-scroller]:visible-scrollbar my-0 [--code-editor-max-height:min(36dvh,22rem)] [&_.cm-scroller]:overscroll-contain'
         language='markdown'
         onChange={onEditTextChange}
         onFocusCapture={(event) => {
@@ -179,13 +189,24 @@ export function PlaygroundMessageEditor({
         title={
           <span className='inline-flex items-center gap-2'>
             <span>{t('Edit')}</span>
-            <span className='text-subtle-foreground normal-case'>
+            <span className='text-subtle-foreground normal-case @max-md/editor:sr-only'>
               {hasChanged ? t('Unsaved changes') : t('No changes')}
             </span>
           </span>
         }
         value={editText}
       />
+      {showSaveAndSubmit && (
+        <MessageLengthFeedback
+          text={editText}
+          rejected={limit.rejected}
+          tooLong={limit.tooLong}
+          onDismiss={() => {
+            limit.dismiss()
+            editorFocus.current?.focus()
+          }}
+        />
+      )}
       <ConfirmDialog
         cancelBtnText={t('Stay')}
         confirmText={t('Leave')}
@@ -199,6 +220,6 @@ export function PlaygroundMessageEditor({
         open={showLeaveDialog}
         title={t('Unsaved changes')}
       />
-    </>
+    </div>
   )
 }

@@ -29,12 +29,9 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 		return
 	}
 
-	if req.Amount < int64(setting.WaffoPancakeMinTopUp) {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": setting.WaffoPancakeMinTopUp}))
-		return
-	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+	amount, ok := checkTopUpAmount(c, id, req.Amount, topUpMinimum{quantity: setting.WaffoPancakeMinTopUp})
+	if !ok {
 		return
 	}
 
@@ -44,7 +41,7 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 		return
 	}
 
-	payMoney := getWaffoPancakePayMoney(req.Amount, group)
+	payMoney := getWaffoPancakePayMoney(amount, group)
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -53,43 +50,23 @@ func RequestWaffoPancakeAmount(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": fmt.Sprintf("%.2f", payMoney)})
 }
 
-func getWaffoPancakePayMoney(amount int64, group string) float64 {
-	dAmount := decimal.NewFromInt(amount)
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		// Charge only the whole units normalizeWaffoPancakeTopUpAmount credits.
-		dAmount = dAmount.Div(decimal.NewFromFloat(common.QuotaPerUnit)).Floor()
-	}
-
+func getWaffoPancakePayMoney(amount topUpAmount, group string) float64 {
 	topupGroupRatio := common.GetTopupGroupRatio(group)
 	if topupGroupRatio == 0 {
 		topupGroupRatio = 1
 	}
 
 	discount := 1.0
-	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount)]; ok && ds > 0 {
+	if ds, ok := operation_setting.GetPaymentSetting().AmountDiscount[int(amount.requested)]; ok && ds > 0 {
 		discount = ds
 	}
 
-	payMoney := dAmount.
+	payMoney := decimal.NewFromInt(amount.usd).
 		Mul(decimal.NewFromFloat(setting.WaffoPancakeUnitPrice)).
 		Mul(decimal.NewFromFloat(topupGroupRatio)).
 		Mul(decimal.NewFromFloat(discount))
 
 	return payMoney.InexactFloat64()
-}
-
-func normalizeWaffoPancakeTopUpAmount(amount int64) int64 {
-	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		return amount
-	}
-
-	normalized := decimal.NewFromInt(amount).
-		Div(decimal.NewFromFloat(common.QuotaPerUnit)).
-		IntPart()
-	if normalized < 1 {
-		return 1
-	}
-	return normalized
 }
 
 func formatWaffoPancakeAmount(payMoney float64) string {
@@ -272,10 +249,37 @@ func CreateWaffoPancakeSubscriptionProduct(c *gin.Context) {
 		paymentError(c, common.NewMessage("Plan name cannot be empty"))
 		return
 	}
-	if strings.TrimSpace(req.Amount) == "" {
+	// The product is created before the plan is saved. Apply the same title
+	// rules before making an irreversible provider request.
+	plan := AdminUpsertSubscriptionPlanRequest{Plan: model.SubscriptionPlan{Title: req.Name}}
+	if err := plan.validateText(nil, nil); err != nil {
+		paymentError(c, err)
+		return
+	}
+	req.Name = plan.Plan.Title
+	req.Amount = strings.TrimSpace(req.Amount)
+	if req.Amount == "" {
 		paymentError(c, common.NewMessage("Plan price cannot be empty"))
 		return
 	}
+	if len(req.Amount) > 32 || strings.ContainsAny(req.Amount, "Ee") {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return
+	}
+	price, err := decimal.NewFromString(req.Amount)
+	if err != nil || !price.Shift(2).IsInteger() {
+		paymentError(c, common.NewMessage("Invalid parameters"))
+		return
+	}
+	if !price.IsPositive() {
+		paymentError(c, common.NewMessage("Plan price must be greater than zero"))
+		return
+	}
+	if price.GreaterThan(decimal.NewFromInt(subscriptionPlanPriceLimit)) {
+		paymentError(c, common.NewMessage("Price cannot exceed 9999"))
+		return
+	}
+	req.Amount = price.StringFixed(2)
 	merchantID, privateKey := resolveWaffoPancakeAdminCreds("", "")
 	storeID := strings.TrimSpace(setting.WaffoPancakeStoreID)
 	if merchantID == "" || privateKey == "" || storeID == "" {
@@ -361,12 +365,9 @@ func RequestWaffoPancakePay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if req.Amount < int64(setting.WaffoPancakeMinTopUp) {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": setting.WaffoPancakeMinTopUp}))
-		return
-	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+	amount, ok := checkTopUpAmount(c, id, req.Amount, topUpMinimum{quantity: setting.WaffoPancakeMinTopUp})
+	if !ok {
 		return
 	}
 
@@ -382,7 +383,7 @@ func RequestWaffoPancakePay(c *gin.Context) {
 		return
 	}
 
-	payMoney := getWaffoPancakePayMoney(req.Amount, group)
+	payMoney := getWaffoPancakePayMoney(amount, group)
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -391,7 +392,7 @@ func RequestWaffoPancakePay(c *gin.Context) {
 	tradeNo := fmt.Sprintf("WAFFO_PANCAKE-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          normalizeWaffoPancakeTopUpAmount(req.Amount),
+		Amount:          amount.usd,
 		Money:           payMoney,
 		TradeNo:         tradeNo,
 		PaymentMethod:   model.PaymentMethodWaffoPancake,

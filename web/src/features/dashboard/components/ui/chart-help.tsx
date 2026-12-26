@@ -15,18 +15,9 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { InfoIcon } from '@phosphor-icons/react'
-import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
-import {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@/components/ui/popover'
+import { HelpPopover } from '@/components/help-popover'
 
 export function ChartHelp({
   label,
@@ -36,51 +27,9 @@ export function ChartHelp({
   children: string
 }) {
   const { t } = useTranslation()
-  const title = label ?? t('How to read this chart')
-  const trigger = useRef<HTMLButtonElement>(null)
-  const pinned = useRef(false)
-
   return (
-    <Popover
-      onOpenChange={(open, details) => {
-        // Base UI normally closes a hover preview on a delayed click.
-        // The first click should pin it however long the preview was open.
-        if (details.reason === 'trigger-press' && !pinned.current) {
-          pinned.current = true
-          if (!open) details.cancel()
-        } else if (details.reason === 'trigger-hover' && pinned.current) {
-          details.cancel()
-        } else if (!open) {
-          pinned.current = false
-        }
-      }}
-    >
-      <PopoverTrigger
-        ref={trigger}
-        openOnHover
-        closeDelay={100}
-        render={
-          <Button
-            type='button'
-            variant='ghost'
-            size='icon-xs'
-            className='text-muted-foreground hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground shrink-0'
-            aria-label={title}
-          />
-        }
-      >
-        <InfoIcon aria-hidden='true' className='size-3.5' />
-      </PopoverTrigger>
-      <PopoverContent
-        finalFocus={(type) => (type === 'keyboard' ? trigger.current : false)}
-        sideOffset={6}
-        className='w-[min(20rem,calc(100vw-2rem))] p-3'
-      >
-        <PopoverTitle className='sr-only'>{title}</PopoverTitle>
-        <PopoverDescription className='text-popover-foreground text-xs leading-relaxed'>
-          {children}
-        </PopoverDescription>
-      </PopoverContent>
-    </Popover>
+    <HelpPopover label={label ?? t('How to read this chart')}>
+      {children}
+    </HelpPopover>
   )
 }

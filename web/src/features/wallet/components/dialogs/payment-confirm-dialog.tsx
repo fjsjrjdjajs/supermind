@@ -29,10 +29,17 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLocalCurrencyAmount } from '@/lib/currency'
+import { toIntlLocale } from '@/i18n/languages'
+import { getCurrencyDisplay } from '@/lib/currency'
+import { formatWalletAmount } from '@/lib/format'
 
 import { DEFAULT_DISCOUNT_RATE } from '../../constants'
-import { formatCurrency, getPaymentIcon } from '../../lib'
+import {
+  formatCurrency,
+  getPaymentIcon,
+  isValidTopupAmount,
+  topupCreditedQuota,
+} from '../../lib'
 import type { PaymentMethod } from '../../types'
 
 interface PaymentConfirmDialogProps {
@@ -46,7 +53,6 @@ interface PaymentConfirmDialogProps {
   calculating: boolean
   processing: boolean
   discountRate?: number
-  usdExchangeRate?: number
 }
 
 export function PaymentConfirmDialog({
@@ -60,9 +66,12 @@ export function PaymentConfirmDialog({
   calculating,
   processing,
   discountRate = DEFAULT_DISCOUNT_RATE,
-  usdExchangeRate = 1,
 }: PaymentConfirmDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { meta } = getCurrencyDisplay()
+  const quota = topupCreditedQuota(topupAmount)
+  const credit = formatWalletAmount(quota, locale)
   // Epay quotes both prices. Reverse division of a rounded charge loses cents.
   const originalAmount =
     quotedOriginal ??
@@ -81,27 +90,22 @@ export function PaymentConfirmDialog({
         </AlertDialogHeader>
 
         <div className='space-y-3 py-3 sm:space-y-4 sm:py-4'>
-          <div className='flex items-center justify-between'>
+          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
             <span className='text-muted-foreground text-sm'>
               {t('Topup Amount')}
+              {meta.kind === 'tokens' && ` (${t('tokens')})`}
             </span>
-            <span className='text-lg font-semibold'>
-              {formatLocalCurrencyAmount(topupAmount * usdExchangeRate, {
-                digitsLarge: 2,
-                digitsSmall: 2,
-                abbreviate: false,
-              })}
-            </span>
+            <span className='text-lg font-semibold tabular-nums'>{credit}</span>
           </div>
 
-          <div className='flex items-center justify-between'>
+          <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
             <span className='text-muted-foreground text-sm'>
               {t('You Pay')}
             </span>
             {calculating ? (
               <Skeleton className='h-6 w-24' />
             ) : (
-              <div className='flex items-baseline gap-2'>
+              <div className='flex flex-wrap items-baseline gap-2'>
                 <span className='text-2xl font-semibold'>
                   {formatCurrency(paymentAmount)}
                 </span>
@@ -126,7 +130,7 @@ export function PaymentConfirmDialog({
           )}
 
           <div className='border-t pt-4'>
-            <div className='flex items-center justify-between'>
+            <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
               <span className='text-muted-foreground text-sm'>
                 {t('Payment Method')}
               </span>
@@ -143,17 +147,22 @@ export function PaymentConfirmDialog({
           </div>
         </div>
 
-        <AlertDialogFooter className='grid grid-cols-2 gap-2 sm:flex'>
+        <AlertDialogFooter className='grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex'>
           <AlertDialogCancel disabled={processing}>
             {t('Cancel')}
           </AlertDialogCancel>
           <AlertDialogAction
+            className='h-auto min-h-8 whitespace-normal'
             onClick={onConfirm}
-            disabled={!open || processing || calculating || paymentAmount <= 0}
+            disabled={
+              !open ||
+              processing ||
+              calculating ||
+              paymentAmount <= 0 ||
+              !isValidTopupAmount(topupAmount)
+            }
           >
-            {processing && (
-              <CircleNotchIcon className='mr-2 size-4 animate-spin' />
-            )}
+            {processing && <CircleNotchIcon className='size-4 animate-spin' />}
             {t('Confirm Payment')}
           </AlertDialogAction>
         </AlertDialogFooter>

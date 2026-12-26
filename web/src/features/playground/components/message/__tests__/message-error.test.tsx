@@ -143,6 +143,29 @@ test('another failure still shows the server text', async () => {
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
 })
 
+test.each(['cpu', 'memory', 'disk'])(
+  'explains a %s overload without exposing server measurements in the chat',
+  async (resource) => {
+    const message = errorMessage(`system_${resource}_overloaded`)
+    const detail = `system ${resource} overloaded (current: 94.6%, threshold: 90%)`
+    message.versions[0].content = detail
+    await renderError(message, 'ru')
+    expect(await screen.findByText('Сервер занят')).toBeVisible()
+    expect(screen.getByText('Повторите запрос чуть позже.')).toBeVisible()
+    expect(screen.queryByText(detail)).toBeNull()
+  }
+)
+
+test.each([
+  ['network_error', 'Соединение прервано'],
+  ['stream_interrupted', 'Ответ прерван'],
+  ['request_timeout', 'Время ожидания ответа истекло'],
+])('explains %s in Russian', async (code, title) => {
+  await renderError(errorMessage(code), 'ru')
+  expect(await screen.findByText(title)).toBeVisible()
+  expect(screen.queryByText(serverText)).toBeNull()
+})
+
 test('explains an unavailable model in Russian and keeps the original response in Details', async () => {
   const user = userEvent.setup()
   const msg = errorMessage('model_not_found')

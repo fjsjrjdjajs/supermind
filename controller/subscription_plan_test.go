@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,6 +46,79 @@ func TestCreateSubscriptionPlanRespectsVisibility(t *testing.T) {
 		require.NoError(t, db.First(&plan, result.Data.Id).Error)
 		require.Equal(t, tc.enabled, plan.Enabled)
 		require.Equal(t, tc.enabled, result.Data.Enabled)
+	}
+}
+
+func TestSubscriptionPlanTextLimits(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.SystemTask{}))
+	title, subtitle := strings.Repeat("🚀", 40), strings.Repeat("Я🚀", 60)
+	legacy := model.SubscriptionPlan{Title: title + "A", Subtitle: subtitle + "A"}
+
+	for _, tc := range []struct {
+		name, title, subtitle, message string
+		update                         bool
+	}{
+		{"long title on create", legacy.Title, "", "Plan title must be 40 characters or fewer", false},
+		{"long subtitle on create", title, legacy.Subtitle, "Plan subtitle must be 120 characters or fewer", false},
+		{"limit on create", " " + title + " ", subtitle, "", false},
+		{"changed long title", title + "B", legacy.Subtitle, "Plan title must be 40 characters or fewer", true},
+		{"changed long subtitle", legacy.Title, subtitle + "B", "Plan subtitle must be 120 characters or fewer", true},
+		{"unchanged legacy text", legacy.Title, legacy.Subtitle, "", true},
+		{"only subtitle shortened", legacy.Title, subtitle, "", true},
+		{"limit on update", title, subtitle, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, method := AdminCreateSubscriptionPlan, http.MethodPost
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			existing := legacy
+			if tc.update {
+				require.NoError(t, db.Create(&existing).Error)
+				handler, method = AdminUpdateSubscriptionPlan, http.MethodPut
+				ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(existing.Id)}}
+			}
+			body, err := common.Marshal(gin.H{"plan": gin.H{"title": tc.title, "subtitle": tc.subtitle, "sort_order": 5}})
+			require.NoError(t, err)
+			ctx.Request = httptest.NewRequest(method, "/", bytes.NewReader(body))
+			handler(ctx)
+			var result struct {
+				Success bool
+				Message string
+				Data    model.SubscriptionPlan
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+			require.Equal(t, tc.message == "", result.Success, rec.Body.String())
+			assert.Equal(t, tc.message, result.Message)
+			if !result.Success {
+				return
+			}
+			id := result.Data.Id
+			if tc.update {
+				id = existing.Id
+			}
+			var stored model.SubscriptionPlan
+			require.NoError(t, db.First(&stored, id).Error)
+			assert.Equal(t, strings.TrimSpace(tc.title), stored.Title)
+			assert.Equal(t, tc.subtitle, stored.Subtitle)
+			assert.Equal(t, 5, stored.SortOrder)
+		})
+	}
+}
+
+func TestPancakeProductRespectsPlanLimitsBeforeContactingProvider(t *testing.T) {
+	for _, tc := range []struct{ name, amount, message string }{
+		{strings.Repeat("я", 41), "12.00", "Plan title must be 40 characters or fewer"},
+		{"Example", "0.00", "Plan price must be greater than zero"},
+		{"Example", "10000.00", "Price cannot exceed 9999"},
+	} {
+		payload, err := common.Marshal(gin.H{"name": tc.name, "amount": tc.amount})
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/option/waffo-pancake/subscription-product", bytes.NewReader(payload))
+		CreateWaffoPancakeSubscriptionProduct(c)
+		assert.Contains(t, w.Body.String(), tc.message)
 	}
 }
 

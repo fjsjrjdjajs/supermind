@@ -15,11 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { isServerUnreachable } from '@/lib/server-error-message'
+
 import { ERROR_MESSAGES } from '../../constants'
 
 type RequestErrorLike = {
   message?: string
   response?: {
+    status?: number
     data?: {
       error?: {
         code?: string
@@ -35,16 +38,39 @@ export type RequestErrorDetails = {
   errorMessage: string
 }
 
+// A proxy may return an empty response or an HTML error page instead of
+// the relay's JSON envelope. Do not store that page in the conversation.
+export function chatTransportError(status?: number): RequestErrorDetails {
+  if (status === 408 || status === 504 || status === 524) {
+    return {
+      errorCode: 'request_timeout',
+      errorMessage: ERROR_MESSAGES.RESPONSE_TIMEOUT,
+    }
+  }
+  if (status && status >= 400) {
+    return { errorMessage: `HTTP ${status}` }
+  }
+  return {
+    errorCode: 'network_error',
+    errorMessage: ERROR_MESSAGES.NETWORK_ERROR,
+  }
+}
+
 // The relay answers in the OpenAI shape, { error: { message, code } }; the
 // console API answers { message }.
 export function parseRequestErrorDetails(error: unknown): RequestErrorDetails {
   const requestError = error as RequestErrorLike
+  const response = requestError?.response
+  if (isServerUnreachable(error)) return chatTransportError()
+  if (response?.status && !response.data?.error && !response.data?.message) {
+    return chatTransportError(response.status)
+  }
 
   return {
-    errorCode: requestError?.response?.data?.error?.code || undefined,
+    errorCode: response?.data?.error?.code || undefined,
     errorMessage:
-      requestError?.response?.data?.error?.message ||
-      requestError?.response?.data?.message ||
+      response?.data?.error?.message ||
+      response?.data?.message ||
       requestError?.message ||
       ERROR_MESSAGES.API_REQUEST_ERROR,
   }

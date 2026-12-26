@@ -16,11 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
-import { useSystemConfig } from '@/hooks/use-system-config'
 import { statusQueryOptions } from '@/lib/status-query'
 
 import { WalletReferrals } from './components/affiliate-rewards-card'
@@ -79,7 +78,6 @@ export function Wallet(props: WalletProps) {
   const statusQuery = useQuery(statusQueryOptions)
   const status = statusQuery.data
   const showReferrals = !!status && status.show_wallet_referrals !== false
-  const { currency } = useSystemConfig()
   const userQuery = useQuery(walletUserQueryOptions)
   const user: UserWalletData | null = userQuery.data ?? null
   const { topupInfo, presetAmounts, query: topupQuery } = useTopupInfo()
@@ -109,12 +107,6 @@ export function Wallet(props: WalletProps) {
   const [revealed, setRevealed] = useState(!firstAnswersPending)
   if (!revealed && !firstAnswersPending) setRevealed(true)
 
-  // Calculate effective exchange rate - when display type is USD, use rate of 1
-  const effectiveUsdExchangeRate = useMemo(() => {
-    return currency?.quotaDisplayType === 'USD'
-      ? 1
-      : currency?.usdExchangeRate || 1
-  }, [currency?.quotaDisplayType, currency?.usdExchangeRate])
   const {
     amount: paymentAmount,
     originalAmount,
@@ -152,7 +144,7 @@ export function Wallet(props: WalletProps) {
   // in an effect, so the card never paints at 0: there every method shows as
   // below its minimum, which makes the card taller for a frame.
   const [startingAmountSet, setStartingAmountSet] = useState(false)
-  if (topupInfo && !startingAmountSet) {
+  if (topupInfo && !statusQuery.isPending && !startingAmountSet) {
     setStartingAmountSet(true)
     setTopupAmount(getMinTopupAmount(topupInfo))
   }
@@ -169,32 +161,39 @@ export function Wallet(props: WalletProps) {
     ) {
       return
     }
-    if (topupInfo && !startingAmountPricedRef.current) {
+    if (
+      topupInfo &&
+      !statusQuery.isPending &&
+      !startingAmountPricedRef.current
+    ) {
       startingAmountPricedRef.current = true
       calculatePaymentAmount(
         getMinTopupAmount(topupInfo),
         getDefaultPaymentType(topupInfo)
       )
     }
-  }, [topupInfo, calculatePaymentAmount])
+  }, [topupInfo, statusQuery.isPending, calculatePaymentAmount])
 
   // Get current payment type (selected or default)
-  const getCurrentPaymentType = useCallback(() => {
-    return selectedPaymentMethod?.type || getDefaultPaymentType(topupInfo)
-  }, [selectedPaymentMethod, topupInfo])
+  const getCurrentPaymentType = (amount: number) => {
+    const type = selectedPaymentMethod?.type
+    return type && amount >= getMinTopupAmount(topupInfo, type)
+      ? type
+      : getDefaultPaymentType(topupInfo)
+  }
 
   // Handle preset selection
   const handleSelectPreset = (preset: PresetAmount) => {
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
-    calculatePaymentAmount(preset.value, getCurrentPaymentType())
+    calculatePaymentAmount(preset.value, getCurrentPaymentType(preset.value))
   }
 
   // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
     setTopupAmount(amount)
     setSelectedPreset(null)
-    calculatePaymentAmount(amount, getCurrentPaymentType())
+    calculatePaymentAmount(amount, getCurrentPaymentType(amount))
   }
 
   // Handle payment method selection
@@ -205,7 +204,7 @@ export function Wallet(props: WalletProps) {
 
     try {
       // Validate minimum topup
-      const minTopup = getMinTopupAmount(topupInfo)
+      const minTopup = getMinTopupAmount(topupInfo, method.type)
       if (topupAmount < minTopup) {
         return
       }
@@ -289,8 +288,11 @@ export function Wallet(props: WalletProps) {
 
   // Get discount rate for current topup amount
   const getDiscountRate = useCallback(() => {
+    if (selectedPaymentMethod?.type === PAYMENT_TYPES.STRIPE) {
+      return DEFAULT_DISCOUNT_RATE
+    }
     return topupInfo?.discount?.[topupAmount] || DEFAULT_DISCOUNT_RATE
-  }, [topupInfo, topupAmount])
+  }, [topupInfo, topupAmount, selectedPaymentMethod])
 
   return (
     <>
@@ -320,15 +322,15 @@ export function Wallet(props: WalletProps) {
                       onRedeem={handleRedeem}
                       redeeming={redeeming}
                       topupLink={topupInfo?.topup_link}
-                      priceRatio={(status?.price as number) || 1}
-                      usdExchangeRate={effectiveUsdExchangeRate}
+                      paymentTypeForAmount={getCurrentPaymentType}
+                      priceRatio={Number(status?.price)}
+                      stripeUnitPrice={Number(status?.stripe_unit_price)}
                       onOpenBilling={() => setBillingDialogOpen(true)}
                       creemProducts={topupInfo?.creem_products}
                       enableCreemTopup={topupInfo?.enable_creem_topup}
                       onCreemProductSelect={handleCreemProductSelect}
                       enableWaffoTopup={topupInfo?.enable_waffo_topup}
                       waffoPayMethods={topupInfo?.waffo_pay_methods}
-                      waffoMinTopup={topupInfo?.waffo_min_topup}
                       onWaffoMethodSelect={handleWaffoMethodSelect}
                       enableWaffoPancakeTopup={
                         topupInfo?.enable_waffo_pancake_topup
@@ -363,7 +365,6 @@ export function Wallet(props: WalletProps) {
         calculating={calculating}
         processing={processing || waffoProcessing || pancakeProcessing}
         discountRate={getDiscountRate()}
-        usdExchangeRate={effectiveUsdExchangeRate}
       />
 
       <BillingHistoryDialog

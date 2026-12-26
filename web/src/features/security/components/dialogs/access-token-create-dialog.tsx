@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -39,6 +40,7 @@ import type { AccessTokenCatalog, AccessTokenInput } from '../../api'
 import { accessTokenPermissionGroups } from '../../lib/access-token-catalog'
 import {
   ACCESS_TOKEN_EXPIRY_OPTIONS,
+  ACCESS_TOKEN_NAME_MAX_LENGTH,
   accessTokenFormSchema,
   defaultAccessTokenFormValues,
   resolveAccessTokenExpiry,
@@ -121,7 +123,14 @@ export function AccessTokenCreateDialog(props: AccessTokenCreateDialogProps) {
             name='name'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Token name')}</FormLabel>
+                <div className='flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1'>
+                  <FormLabel>{t('Token name')}</FormLabel>
+                  <FormDescription>
+                    {t('Enter at most {{count}} characters', {
+                      count: ACCESS_TOKEN_NAME_MAX_LENGTH,
+                    })}
+                  </FormDescription>
+                </div>
                 <FormControl>
                   <Input {...field} autoComplete='off' />
                 </FormControl>

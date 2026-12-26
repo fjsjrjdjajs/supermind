@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { AxiosError } from 'axios'
 import { toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
@@ -56,8 +57,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function sendRejected(): Promise<Message | undefined> {
-  vi.spyOn(api, 'post').mockRejectedValue(relayRejection)
+async function sendRejected(
+  error: unknown = relayRejection
+): Promise<Message | undefined> {
+  vi.spyOn(api, 'post').mockRejectedValue(error)
   let messages: Message[] = appendUserMessagePair([], 'Hello')
   const { result } = renderHook(() =>
     useChatHandler({
@@ -90,4 +93,19 @@ test("the answer carries the relay's message, not the HTTP status", async () => 
   const answer = await sendRejected()
 
   expect(answer?.versions.at(-1)?.content).toContain(relayMessage)
+})
+
+test('a non-streaming network failure gets the same recovery advice as a stream', async () => {
+  const message = await sendRejected(
+    new AxiosError('Network Error', 'ERR_NETWORK')
+  )
+  expect(message?.errorCode).toBe('network_error')
+})
+
+test('a proxy timeout keeps its HTML out of the saved answer', async () => {
+  const message = await sendRejected({
+    response: { status: 504, data: '<html>gateway timeout</html>' },
+  })
+  expect(message?.errorCode).toBe('request_timeout')
+  expect(message?.versions.at(-1)?.content).not.toContain('<html>')
 })

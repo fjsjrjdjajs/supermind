@@ -79,6 +79,8 @@ type CodeBlockEditorProps = Omit<
   'onChange' | 'onKeyDown' | 'title'
 > & {
   actions?: ReactNode
+  /** Reject a local edit before it changes the document, selection, or React value. */
+  acceptChange?: (value: string) => boolean
   ariaLabel: string
   autoFocus?: boolean
   language: BundledLanguage | string
@@ -91,6 +93,7 @@ type CodeBlockEditorProps = Omit<
 }
 
 type CodeMirrorCodeViewProps = {
+  acceptChange?: (value: string) => boolean
   ariaLabel: string
   autoFocus?: boolean
   language: BundledLanguage | string
@@ -179,6 +182,7 @@ const codeMirrorTheme = EditorView.theme({
     fontFamily: 'var(--font-mono)',
     lineHeight: '1.5rem',
     minHeight: 'var(--code-editor-min-height)',
+    maxHeight: 'var(--code-editor-max-height, none)',
     overflow: 'auto',
   },
   '.cm-selectionBackground': {
@@ -325,6 +329,7 @@ function getCodeMirrorExtensions(options: {
 }
 
 function CodeMirrorCodeView({
+  acceptChange,
   ariaLabel,
   autoFocus = false,
   language,
@@ -339,9 +344,10 @@ function CodeMirrorCodeView({
   const editorHostRef = useRef<HTMLDivElement>(null)
   const editorViewRef = useRef<EditorView | null>(null)
   const initialValueRef = useRef(value)
+  const acceptChangeRef = useRef(acceptChange)
   const onChangeRef = useRef(onChange)
   const onKeyDownRef = useRef(onKeyDown)
-  const editorMinHeight = `${Math.max(4, rows) * 1.5 + 2}rem`
+  const editorMinHeight = getCodeBlockHeight(rows)
   // onKeyDown is delivered through a ref so a new handler identity from the
   // parent (recreated on every keystroke-driven render) does not invalidate
   // the extensions and tear down the EditorView, which would reset the cursor
@@ -359,9 +365,10 @@ function CodeMirrorCodeView({
   )
 
   useEffect(() => {
+    acceptChangeRef.current = acceptChange
     onChangeRef.current = onChange
     onKeyDownRef.current = onKeyDown
-  }, [onChange, onKeyDown])
+  }, [acceptChange, onChange, onKeyDown])
 
   useEffect(() => {
     const editorHost = editorHostRef.current
@@ -373,6 +380,14 @@ function CodeMirrorCodeView({
       doc: initialValueRef.current,
       extensions: [
         ...editorExtensions,
+        EditorState.transactionFilter.of((transaction) => {
+          if (!transaction.docChanged || !acceptChangeRef.current) {
+            return transaction
+          }
+          return acceptChangeRef.current(transaction.newDoc.toString())
+            ? transaction
+            : []
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current?.(update.state.doc.toString())
@@ -408,6 +423,8 @@ function CodeMirrorCodeView({
     }
 
     editorView.dispatch({
+      // Prop updates (including Reset) are authoritative, not local edits.
+      filter: !acceptChangeRef.current,
       changes: {
         from: 0,
         to: editorView.state.doc.length,
@@ -425,7 +442,7 @@ function CodeMirrorCodeView({
       role='textbox'
       style={
         {
-          '--code-editor-min-height': editorMinHeight,
+          '--code-editor-min-height': `min(${editorMinHeight}, var(--code-editor-max-height, ${editorMinHeight}))`,
         } as CSSProperties
       }
     />
@@ -609,6 +626,7 @@ export const CodeBlock = ({
 }
 
 export const CodeBlockEditor = ({
+  acceptChange,
   actions,
   ariaLabel,
   autoFocus = true,
@@ -632,6 +650,7 @@ export const CodeBlockEditor = ({
       {...props}
     >
       <CodeMirrorCodeView
+        acceptChange={acceptChange}
         ariaLabel={ariaLabel}
         autoFocus={autoFocus}
         language={language}

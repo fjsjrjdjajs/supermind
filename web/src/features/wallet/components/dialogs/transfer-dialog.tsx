@@ -23,8 +23,11 @@ import { Dialog } from '@/components/dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { toIntlLocale } from '@/i18n/languages'
 import {
-  formatQuota,
+  formatWalletAmount,
+  formatWalletOperationLimit,
+  getWalletOperationQuotaLimit,
   parseQuotaFromDollars,
   quotaUnitsToDollars,
 } from '@/lib/format'
@@ -48,7 +51,8 @@ export function TransferDialog({
   availableQuota,
   transferring,
 }: TransferDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const minimumQuota = Math.ceil(
     currencyConfig.quotaPerUnit > 0
@@ -56,13 +60,35 @@ export function TransferDialog({
       : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
   )
   const minimumAmount = quotaUnitsToDollars(minimumQuota)
-  const maximumAmount = quotaUnitsToDollars(availableQuota)
+  const operationLimit = getWalletOperationQuotaLimit()
+  const maximumAmount = quotaUnitsToDollars(
+    Math.min(availableQuota, operationLimit)
+  )
   const [amount, setAmount] = useState(minimumAmount)
   const transferQuota = parseQuotaFromDollars(amount)
+  const overLimit =
+    transferQuota > operationLimit ||
+    amount > quotaUnitsToDollars(operationLimit)
   const canTransfer =
-    Number.isFinite(amount) &&
+    !overLimit &&
+    Number.isSafeInteger(transferQuota) &&
+    (currencyConfig.quotaDisplayType !== 'TOKENS' ||
+      Number.isSafeInteger(amount)) &&
     transferQuota >= minimumQuota &&
     transferQuota <= availableQuota
+  let hint = `${t('Minimum:')} ${formatWalletAmount(minimumQuota, locale)}`
+  if (overLimit) {
+    hint = t('The maximum amount per operation is {{amount}}.', {
+      amount: formatWalletOperationLimit(locale),
+    })
+  } else if (transferQuota > availableQuota) {
+    hint = t('Not enough referral rewards for this transfer')
+  } else if (
+    currencyConfig.quotaDisplayType === 'TOKENS' &&
+    !Number.isSafeInteger(amount)
+  ) {
+    hint = t('Enter a positive integer')
+  }
 
   useEffect(() => {
     if (open) {
@@ -117,8 +143,8 @@ export function TransferDialog({
           <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
             {t('Available Rewards')}
           </Label>
-          <div className='text-2xl font-semibold'>
-            {formatQuota(availableQuota)}
+          <div className='text-2xl font-semibold wrap-anywhere tabular-nums'>
+            {formatWalletAmount(availableQuota, locale)}
           </div>
         </div>
 
@@ -136,10 +162,20 @@ export function TransferDialog({
             min={minimumAmount}
             max={maximumAmount}
             step={minimumAmount}
+            aria-invalid={!canTransfer}
+            aria-describedby='transfer-amount-hint'
             className='font-mono text-lg'
           />
-          <p className='text-muted-foreground text-xs'>
-            {t('Minimum:')} {formatQuota(minimumQuota)}
+          <p
+            id='transfer-amount-hint'
+            aria-live='polite'
+            className={
+              canTransfer
+                ? 'text-muted-foreground text-xs'
+                : 'text-destructive text-xs wrap-anywhere'
+            }
+          >
+            {hint}
           </p>
         </div>
       </div>

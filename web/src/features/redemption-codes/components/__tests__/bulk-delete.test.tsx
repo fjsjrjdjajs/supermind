@@ -20,18 +20,28 @@ import {
   QueryClientProvider,
   useQuery,
 } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Toaster, toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { useDataTable } from '@/components/data-table'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 
 import { getRedemptions } from '../../api'
 import type { Redemption } from '../../types'
 import { DataTableBulkActions } from '../data-table-bulk-actions'
+import { RedemptionsPrimaryButtons } from '../redemptions-primary-buttons'
 import { RedemptionsProvider, useRedemptions } from '../redemptions-provider'
+import { RedemptionsTable } from '../redemptions-table'
 
 const codes: Redemption[] = [11, 22, 33].map((id) => ({
   id,
@@ -113,6 +123,123 @@ afterEach(() => {
   toast.dismiss()
   for (const client of clients) client.clear()
   clients.length = 0
+})
+
+test('invalid-code cleanup stays disabled until the server finds a match and refreshes after deletion', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  let hasInvalid = false
+  const check = vi.spyOn(api, 'get').mockImplementation(async () => ({
+    data: {
+      success: true,
+      data: { has_invalid: hasInvalid, next_expiry_in: 0 },
+    },
+  }))
+  const remove = vi.spyOn(api, 'delete').mockImplementation(async () => {
+    hasInvalid = false
+    return { data: { success: true, data: 0 } }
+  })
+  const success = vi.spyOn(toast, 'success')
+  // Returning to the page can restore the old result from before cleanup.
+  client.setQueryData(['redemptions', 'invalid', 0], {
+    has_invalid: true,
+    next_expiry_in: 0,
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <RedemptionsProvider>
+        <RedemptionsPrimaryButtons />
+      </RedemptionsProvider>
+    </QueryClientProvider>
+  )
+  const button = screen.getByRole('button', { name: 'Delete Invalid' })
+  expect(button).toBeDisabled()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(check).toHaveBeenCalledWith(
+    '/api/redemption/invalid',
+    expect.anything()
+  )
+  expect(screen.getByRole('button', { name: 'Create Code' })).toBeEnabled()
+  await user.click(button)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(remove).not.toHaveBeenCalled()
+
+  hasInvalid = true
+  await client.refetchQueries()
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Delete Invalid' })
+  )
+  await waitFor(() => expect(button).toBeDisabled())
+  expect(remove).toHaveBeenCalledTimes(1)
+  expect(success).not.toHaveBeenCalled()
+})
+
+test('a cleanup in another session removes the obsolete row when the status refreshes', async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  let showFirstCode = true
+  let hasInvalid = true
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    const items = showFirstCode ? [{ ...codes[0], status: 3 }] : []
+    return {
+      data: {
+        success: true,
+        data:
+          url === '/api/redemption/invalid'
+            ? { has_invalid: hasInvalid, next_expiry_in: 0 }
+            : { items, total: items.length },
+      },
+    }
+  })
+  const root = createRootRoute()
+  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
+  const page = createRoute({
+    getParentRoute: () => auth,
+    path: 'redemption-codes/',
+    component: RedemptionsTable,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([auth.addChildren([page])]),
+    history: createMemoryHistory({
+      initialEntries: ['/redemption-codes/?filter=code-11'],
+    }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <RedemptionsProvider>
+          <RedemptionsPrimaryButtons />
+          <RouterProvider router={router} />
+        </RedemptionsProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  )
+  const button = screen.getByRole('button', { name: 'Delete Invalid' })
+  await screen.findByText('code-11')
+  await waitFor(() => expect(button).toBeEnabled())
+
+  // A different code was redeemed between checks, so cleanup remains available.
+  showFirstCode = false
+  await client.refetchQueries({ queryKey: ['redemptions', 'invalid'] })
+  expect(button).toBeEnabled()
+  await screen.findByText('No Redemption Codes Found')
+  expect(screen.queryByText('code-11')).toBeNull()
+  expect(screen.getByDisplayValue('code-11')).toBeVisible()
+  expect(screen.getByText('Try adjusting your search')).toBeVisible()
+
+  hasInvalid = false
+  await client.refetchQueries({ queryKey: ['redemptions', 'invalid'] })
+  await waitFor(() => expect(button).toBeDisabled())
 })
 
 test('shows deletion only for selected codes and cancellation sends no requests', async () => {

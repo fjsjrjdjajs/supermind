@@ -19,12 +19,21 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
+
 import {
   appendUserMessagePair,
   applyMessageEdit,
   createRegeneratedMessages,
+  getMessageContent,
+  isValidMessage,
   removeMessageByKey,
 } from '../lib'
+import {
+  isUserMessageTooLong,
+  MAX_USER_MESSAGE_CHARACTERS,
+} from '../lib/input/message-length'
 import type { Message } from '../types'
 
 type UsePlaygroundConversationOptions = {
@@ -43,7 +52,7 @@ export function usePlaygroundConversation({
   sendChat,
   canSend,
 }: UsePlaygroundConversationOptions) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [editingMessageKey, setEditingMessageKey] = useState<string | null>(
     null
   )
@@ -80,6 +89,25 @@ export function usePlaygroundConversation({
       }
       const nextMessages = createRegeneratedMessages(messages, message.key)
       if (!nextMessages) return
+      // Old prompts can exceed today's limit. Check the last message the
+      // gateway will receive before discarding an edit or any later replies.
+      let index = nextMessages.length - 1
+      while (index >= 0 && !isValidMessage(nextMessages[index])) index--
+      const last = nextMessages[index]
+      if (
+        last?.from === 'user' &&
+        isUserMessageTooLong(getMessageContent(last))
+      ) {
+        toast.error(
+          t('Message cannot exceed {{max}} characters.', {
+            max: formatNumber(
+              MAX_USER_MESSAGE_CHARACTERS,
+              toIntlLocale(i18n.resolvedLanguage || i18n.language)
+            ),
+          })
+        )
+        return
+      }
       if (
         editingMessageKey &&
         !nextMessages.some((item) => item.key === editingMessageKey)
@@ -94,7 +122,7 @@ export function usePlaygroundConversation({
       updateMessages(nextMessages)
       sendChat(nextMessages)
     },
-    [canSend, editingMessageKey, messages, updateMessages, sendChat, t]
+    [canSend, editingMessageKey, i18n, messages, updateMessages, sendChat, t]
   )
 
   const handleEditMessage = useCallback((message: Message) => {

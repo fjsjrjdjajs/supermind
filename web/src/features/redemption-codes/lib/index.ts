@@ -18,7 +18,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 // ============================================================================
 // Utility Functions
 // ============================================================================
-export { isRedemptionExpired, isTimestampExpired } from './utils'
+export {
+  getRedemptionDisplayStatus,
+  isRedemptionExpired,
+  isTimestampExpired,
+} from './utils'
 
 // ============================================================================
 // Form Utilities

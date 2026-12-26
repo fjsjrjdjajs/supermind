@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { PaymentSettingsSection } from '../payment-settings-section'
@@ -73,7 +74,7 @@ function PaymentFixture(props: { values: PaymentValues }) {
           WaffoMerchantId: '',
           WaffoCurrency: 'USD',
           WaffoUnitPrice: 1,
-          WaffoMinTopUp: 1,
+          WaffoMinTopUp: 2,
           WaffoNotifyUrl: '',
           WaffoReturnUrl: '',
           WaffoPayMethods: '[]',
@@ -103,6 +104,126 @@ async function openEpayTab(values: Partial<PaymentValues> = {}) {
 }
 
 afterEach(() => vi.restoreAllMocks())
+
+it('limits top-up minima in whole USD and leaves an old minimum on another tab untouched', async () => {
+  const request = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = await openEpayTab({ StripeMinTopUp: 10001 })
+  await user.click(screen.getByRole('tab', { name: 'General' }))
+  const input = screen.getByLabelText('Minimum top-up (USD)')
+  const save = screen.getByRole('button', { name: 'Save all settings' })
+  for (const value of ['1.5', '10001']) {
+    fireEvent.change(input, { target: { value } })
+    await user.click(save)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(request).not.toHaveBeenCalled()
+  }
+  fireEvent.change(input, { target: { value: '10000' } })
+  await user.click(save)
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith('/api/option/', {
+      key: 'MinTopUp',
+      value: 10000,
+    })
+  )
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+it('allows a USD minimum only when it can be reached with whole tokens', async () => {
+  const { config, setConfig } = useSystemConfigStore.getState()
+  setConfig({
+    currency: {
+      ...config.currency,
+      quotaDisplayType: 'TOKENS',
+      quotaPerUnit: 2.10006,
+    },
+  })
+  try {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openEpayTab()
+    await user.click(screen.getByRole('tab', { name: 'General' }))
+    const input = screen.getByLabelText('Minimum top-up (USD)')
+    const save = screen.getByRole('button', { name: 'Save all settings' })
+    fireEvent.change(input, { target: { value: '10000' } })
+    await user.click(save)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '9999' } })
+    await user.click(save)
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('/api/option/', {
+        key: 'MinTopUp',
+        value: 9999,
+      })
+    )
+  } finally {
+    setConfig(config)
+  }
+})
+
+it('keeps Waffo’s positive minimum and blocks amounts above the USD limit', async () => {
+  const request = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = await openEpayTab()
+  await user.click(screen.getByRole('tab', { name: 'Waffo' }))
+  const input = screen.getByLabelText('Minimum top-up quantity (USD)')
+  const save = screen.getByRole('button', { name: 'Save all settings' })
+  for (const value of ['0', '10001']) {
+    fireEvent.change(input, { target: { value } })
+    await user.click(save)
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+    expect(input).toHaveAccessibleDescription(/Must be at (least|most)/)
+    expect(request).not.toHaveBeenCalled()
+  }
+  fireEvent.change(input, { target: { value: '1' } })
+  await user.click(save)
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith('/api/option/', {
+      key: 'WaffoMinTopUp',
+      value: 1,
+    })
+  )
+})
+
+it('keeps Waffo minimums in request units in token mode', async () => {
+  const { config, setConfig } = useSystemConfigStore.getState()
+  setConfig({
+    currency: {
+      ...config.currency,
+      quotaDisplayType: 'TOKENS',
+      quotaPerUnit: 500_000,
+    },
+  })
+  try {
+    const request = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = await openEpayTab()
+    await user.click(screen.getByRole('tab', { name: 'Waffo' }))
+    const input = screen.getByLabelText('Minimum top-up quantity (tokens)')
+    const save = screen.getByRole('button', { name: 'Save all settings' })
+    fireEvent.change(input, { target: { value: '5000000001' } })
+    await user.click(save)
+    await waitFor(() =>
+      expect(input).toHaveAccessibleDescription(/5,000,000,000/)
+    )
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: '500000' } })
+    await user.click(save)
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('/api/option/', {
+        key: 'WaffoMinTopUp',
+        value: 500_000,
+      })
+    )
+  } finally {
+    setConfig(config)
+  }
+})
 
 describe('Epay signature type', () => {
   it('shows only the MD5 secret by default and only the RSA keys after choosing RSA', async () => {
@@ -232,6 +353,44 @@ it('saves Platega separately without copying a stored secret into the form', asy
     })
   )
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('prevents a Platega minimum that would disable all payments at the active official rate', async () => {
+  const user = await openEpayTab()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        enabled: true,
+        configured: true,
+        auto_rate: true,
+        rate: '100',
+        minimum: 50,
+        cbr_valid: true,
+        cbr: { rate: '80', date: '2026-12-01', checked_at: 1_796_100_000 },
+      },
+    },
+  })
+  const post = vi.spyOn(api, 'post')
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  const minimum = await screen.findByLabelText('Minimum payment in RUB')
+  const save = screen.getByRole('button', { name: 'Save Platega settings' })
+  fireEvent.change(minimum, { target: { value: '800001' } })
+  expect(minimum).toHaveAttribute('aria-invalid', 'true')
+  expect(minimum).toHaveAccessibleDescription(/800,000/)
+  expect(save).toBeDisabled()
+  await user.click(save)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(minimum, { target: { value: '800000' } })
+  expect(save).toBeEnabled()
+  fireEvent.change(minimum, { target: { value: '1000' } })
+  expect(
+    screen.getByText('Payment must be between 1,000 and 800,000 RUB')
+  ).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Wallet credit in USD'), {
+    target: { value: '10000' },
+  })
+  expect(screen.getByText('800,000.00 ₽')).toBeVisible()
 })
 
 it('switches Platega to the official rate and restores the saved manual rate', async () => {

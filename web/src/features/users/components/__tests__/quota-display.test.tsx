@@ -470,6 +470,33 @@ it('labels raw quota mode as tokens without introducing a currency symbol', asyn
   ).toBeInTheDocument()
 })
 
+it.each([
+  [500_000, '0.000002', '$10,000 +$0.000002 = $10,000.000002'],
+  [2_000_000, '0.0000005', '$10,000 +$0.0000005 = $10,000.0000005'],
+] as const)(
+  'previews a single wallet unit with %i units per USD',
+  (quotaPerUnit, amount, preview) => {
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaPerUnit },
+    })
+    render(
+      <I18nextProvider i18n={i18n}>
+        <UserQuotaDialog
+          open
+          userId={2}
+          currentQuota={10_000 * quotaPerUnit}
+          onOpenChange={vi.fn()}
+          onSuccess={vi.fn()}
+        />
+      </I18nextProvider>
+    )
+    const field = screen.getByRole('spinbutton')
+    fireEvent.change(field, { target: { value: amount } })
+    expect(field).toBeValid()
+    expect(screen.getByText(/Current Balance/)).toHaveTextContent(preview)
+  }
+)
+
 it('submits one balance adjustment while repeated Enter presses are pending', async () => {
   let finish!: () => void
   const pending = new Promise<void>((resolve) => {
@@ -497,6 +524,107 @@ it('submits one balance adjustment while repeated Enter presses are pending', as
   expect(amount).toBeDisabled()
   finish()
   await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+})
+
+it.each([
+  {
+    mode: 'Add',
+    display: 'USD',
+    boundary: '10000',
+    beyond: '10000.000002',
+    expected: 5_000_000_000,
+  },
+  {
+    mode: 'Subtract',
+    display: 'CUSTOM',
+    boundary: '640700',
+    beyond: '640700.0000001',
+    expected: 5_000_000_000,
+  },
+  {
+    mode: 'Override',
+    display: 'TOKENS',
+    boundary: '7000000000',
+    beyond: '6999999999',
+    expected: 7_000_000_000,
+  },
+] as const)(
+  'limits the $mode change in $display without capping the resulting balance',
+  async ({ mode, display, boundary, beyond, expected }) => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: display,
+        customCurrencyExchangeRate: 64.07,
+      },
+    })
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true } })
+    render(
+      <UserQuotaDialog
+        open
+        userId={2}
+        currentQuota={12_000_000_000}
+        onOpenChange={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: mode }))
+    const amount = screen.getByRole('spinbutton')
+    const confirm = screen.getByRole('button', { name: 'Confirm' })
+    fireEvent.change(amount, { target: { value: beyond } })
+    expect(amount).toHaveAccessibleDescription(/maximum amount per operation/)
+    expect(confirm).toBeDisabled()
+    fireEvent.keyDown(amount, { key: 'Enter' })
+    expect(post).not.toHaveBeenCalled()
+
+    fireEvent.change(amount, { target: { value: boundary } })
+    expect(amount).toBeValid()
+    await userEvent.click(confirm)
+    expect(post).toHaveBeenCalledWith('/api/user/manage', {
+      id: 2,
+      action: 'add_quota',
+      mode: mode.toLowerCase(),
+      value: expected,
+    })
+  }
+)
+
+it('never changes the sign or rounds a fractional token to a transfer', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'TOKENS' },
+  })
+  render(
+    <UserQuotaDialog
+      open
+      userId={2}
+      currentQuota={100}
+      onOpenChange={vi.fn()}
+      onSuccess={vi.fn()}
+    />
+  )
+  const amount = screen.getByRole('spinbutton')
+  const confirm = screen.getByRole('button', { name: 'Confirm' })
+  for (const mode of ['Add', 'Subtract', 'Override']) {
+    await userEvent.click(screen.getByRole('button', { name: mode }))
+    for (const value of mode === 'Override' ? ['0.6'] : ['-1', '0', '0.6']) {
+      fireEvent.change(amount, { target: { value } })
+      expect(amount).toHaveAttribute('aria-invalid', 'true')
+      expect(confirm).toBeDisabled()
+      fireEvent.keyDown(amount, { key: 'Enter' })
+    }
+  }
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(amount, { target: { value: '-1' } })
+  await userEvent.click(confirm)
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/manage',
+    expect.objectContaining({ mode: 'override', value: -1 })
+  )
 })
 
 it('requires an explicit zero to clear the balance in override mode', async () => {

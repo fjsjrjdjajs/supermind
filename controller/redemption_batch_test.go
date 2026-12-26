@@ -17,6 +17,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRedemptionCleanupStatus(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("test database not configured")
+			}
+			db, _ := newAuditTestDatabase(t, dialect, dsn)
+			require.NoError(t, db.AutoMigrate(&model.Redemption{}))
+			previous := model.DB
+			model.DB = db
+			t.Cleanup(func() { model.DB = previous })
+
+			now := common.GetTimestamp()
+			status, err := model.GetRedemptionCleanupStatus(now)
+			require.NoError(t, err)
+			assert.False(t, status.HasInvalid)
+			assert.Zero(t, status.NextExpiryIn)
+
+			expires := now + 3600
+			require.NoError(t, db.Create(&[]model.Redemption{
+				{Key: "permanent", Status: common.RedemptionCodeStatusEnabled},
+				{Key: "later", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: expires + 60},
+				{Key: "first", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: expires},
+			}).Error)
+			status, err = model.GetRedemptionCleanupStatus(expires)
+			require.NoError(t, err)
+			assert.False(t, status.HasInvalid)
+			assert.EqualValues(t, 1, status.NextExpiryIn)
+			status, err = model.GetRedemptionCleanupStatus(expires + 1)
+			require.NoError(t, err)
+			assert.True(t, status.HasInvalid)
+
+			for _, code := range []model.Redemption{
+				{Key: "expired", Status: common.RedemptionCodeStatusEnabled, ExpiredTime: now - 1},
+				{Key: "used", Status: common.RedemptionCodeStatusUsed},
+				{Key: "disabled", Status: common.RedemptionCodeStatusDisabled, ExpiredTime: expires},
+			} {
+				require.NoError(t, db.Create(&code).Error)
+				status, err = model.GetRedemptionCleanupStatus(now)
+				require.NoError(t, err)
+				assert.True(t, status.HasInvalid)
+				assert.EqualValues(t, 3601, status.NextExpiryIn, "a removable code must not hide another code's upcoming expiry")
+				removed, err := model.DeleteInvalidRedemptions()
+				require.NoError(t, err)
+				assert.EqualValues(t, 1, removed)
+				status, err = model.GetRedemptionCleanupStatus(now)
+				require.NoError(t, err)
+				assert.False(t, status.HasInvalid)
+				assert.EqualValues(t, 3601, status.NextExpiryIn)
+			}
+		})
+	}
+}
+
 func TestDeleteRedemptionBatch(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -312,6 +367,29 @@ func TestRedemptionNameAndStatusAreValidated(t *testing.T) {
 	var code model.Redemption
 	require.NoError(t, db.First(&code).Error)
 	assert.Equal(t, "promo", code.Name)
+
+	limit := common.WalletOperationQuotaLimit()
+	for _, quota := range []int{limit + 1, common.MaxWalletQuota + 1} {
+		oversized := fmt.Sprintf(`{"id":%d,"name":"oversized","count":1,"quota":%d}`, code.Id, quota)
+		for _, response := range []string{
+			call(AddRedemption, http.MethodPost, "/api/redemption/", oversized),
+			call(UpdateRedemption, http.MethodPut, "/api/redemption/", oversized),
+		} {
+			assert.Contains(t, response, `"success":false`)
+			assert.Contains(t, response, fmt.Sprintf(`"message_quotas":{"amount":%d}`, limit))
+		}
+	}
+	overBatch := fmt.Sprintf(`{"name":"batch","count":2,"quota":%d}`, limit/2+1)
+	assert.Contains(t, call(AddRedemption, http.MethodPost, "/api/redemption/", overBatch), `"success":false`)
+	var count int64
+	require.NoError(t, db.Model(&model.Redemption{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count, "a rejected batch must not issue even one code")
+	validBatch := fmt.Sprintf(`{"name":"batch","count":2,"quota":%d}`, limit/2)
+	require.Contains(t, call(AddRedemption, http.MethodPost, "/api/redemption/", validBatch), `"success":true`)
+	require.NoError(t, db.Model(&model.Redemption{}).Where("name = ?", "batch").Count(&count).Error)
+	assert.EqualValues(t, 2, count)
+	require.Contains(t, call(UpdateRedemption, http.MethodPut, "/api/redemption/",
+		fmt.Sprintf(`{"id":%d,"name":"promo","quota":%d}`, code.Id, limit)), `"success":true`)
 
 	for _, body := range []string{
 		fmt.Sprintf(`{"id":%d,"name":"","quota":100}`, code.Id),

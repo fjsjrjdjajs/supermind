@@ -22,7 +22,6 @@ import { expect, test } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
-import { formatQuota } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { CreemProductsSection } from '../components/creem-products-section'
@@ -40,16 +39,17 @@ const product: CreemProduct = {
 }
 
 test.each([
-  { lng: 'en', added: 'Added to balance' },
-  { lng: 'ru', added: 'Зачисляется на баланс' },
+  { lng: 'en', added: 'Added to balance', amount: '$2' },
+  { lng: 'ru', added: 'Зачисляется на баланс', amount: '2 $' },
+  { lng: 'invalid locale', added: 'Added to balance', amount: '$2' },
 ])(
   'a Creem product shows the money it adds to the balance ($lng)',
-  async ({ lng, added }) => {
+  async ({ lng, added, amount }) => {
     const i18n = createInstance()
     await i18n.init({
       lng,
       fallbackLng: 'en',
-      resources: { en, ru },
+      resources: { en, ru, 'invalid locale': en },
       interpolation: { escapeValue: false },
     })
     render(
@@ -65,8 +65,6 @@ test.each([
       </I18nextProvider>
     )
 
-    const amount = formatQuota(product.quota)
-    expect(amount).toBe('$2')
     expect(screen.getByText(`${added}: ${amount}`)).toBeVisible()
     expect(screen.getByRole('dialog')).toHaveTextContent(`${added}${amount}`)
     expect(document.body.textContent).not.toContain(String(product.quota))

@@ -56,16 +56,18 @@ class FakeStreamSource {
 
   emitOpen(headers: Record<string, string[]>) {
     for (const listener of this.listeners.get('open') ?? []) {
-      listener({ headers } as unknown as Event & { data?: string })
+      listener(Object.assign(new Event('open'), { headers }))
     }
   }
 
-  emit(type: string, data?: string) {
+  emit(type: string, data?: string, responseCode?: number) {
+    const event = Object.assign(new Event(type), {
+      data,
+      responseCode,
+      readyState: this.readyState,
+    })
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, readyState: this.readyState } as Event & {
-        data?: string
-        readyState?: number
-      })
+      listener(event)
     }
   }
 }
@@ -258,7 +260,7 @@ describe('stream termination', () => {
     source.emit('error')
     source.emit('readystatechange')
     expect(events).toEqual([
-      'error:Network connection failed or server not responding:undefined',
+      'error:Network connection failed or server not responding:network_error',
     ])
     expect(streamingStates.at(-1)).toBe(false)
   })
@@ -269,7 +271,30 @@ describe('stream termination', () => {
       'error',
       'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
     )
-    expect(events).toEqual(['error:Connection closed:undefined'])
+    expect(events).toEqual(['error:Connection closed:stream_interrupted'])
+  })
+
+  test('a proxy timeout does not put its HTML page in the conversation', async () => {
+    const { source, events } = await startStream()
+    source.emit('error', '<html>gateway error</html>', 504)
+    expect(events).toEqual(['error:Response timed out:request_timeout'])
+  })
+
+  test('a structured overload refusal takes precedence over its HTTP status', async () => {
+    const { source, events } = await startStream()
+    source.emit(
+      'error',
+      JSON.stringify({
+        error: {
+          message: 'system cpu overloaded',
+          code: 'system_cpu_overloaded',
+        },
+      }),
+      503
+    )
+    expect(events).toEqual([
+      'error:system cpu overloaded:system_cpu_overloaded',
+    ])
   })
 
   test('preserves a named SSE error and its code after a text delta', async () => {
@@ -344,7 +369,7 @@ describe('stream termination', () => {
     source.readyState = 2
     source.emit('readystatechange')
 
-    expect(events).toEqual(['error:Connection closed:undefined'])
+    expect(events).toEqual(['error:Connection closed:stream_interrupted'])
     expect(streamingStates.at(-1)).toBe(false)
   })
 })

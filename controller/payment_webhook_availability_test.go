@@ -695,14 +695,18 @@ func TestEpayTopUpQuoteMatchesCheckoutAndHistory(t *testing.T) {
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"default":1}`))
 	settings.AmountDiscount = map[int]float64{5: 0.73}
 	operation_setting.Price = 0.009
-	_, _, err := quoteEpayTopUp(1, "default")
+	one, err := validateTopUpQuota(1, topUpMinimum{usd: 1})
+	require.NoError(t, err)
+	_, _, err = quoteEpayTopUp(one, "default")
 	require.Error(t, err)
 	operation_setting.Price = 0.01
-	paid, _, err := quoteEpayTopUp(1, "default")
+	paid, _, err := quoteEpayTopUp(one, "default")
 	require.NoError(t, err)
 	assert.Equal(t, "0.01", epayMoney(paid))
 	operation_setting.Price = 1.50
-	paid, original, err := quoteEpayTopUp(5, "default")
+	five, err := validateTopUpQuota(5, topUpMinimum{usd: 1})
+	require.NoError(t, err)
+	paid, original, err := quoteEpayTopUp(five, "default")
 	require.NoError(t, err)
 	assert.Equal(t, "5.48", epayMoney(paid))
 	assert.Equal(t, "7.50", epayMoney(original))

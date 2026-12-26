@@ -573,8 +573,10 @@ export function PerformanceSection(props: Props) {
 
       {/* Performance Stats Dashboard */}
       <div className='space-y-4'>
-        <div className='flex items-center gap-2'>
-          <h4 className='text-ui font-semibold'>{t('Performance Monitor')}</h4>
+        <div className='grid grid-cols-1 items-center gap-2 @md/settings:grid-cols-2 @3xl/settings:flex @3xl/settings:flex-wrap'>
+          <h4 className='text-ui col-span-full font-semibold'>
+            {t('Performance Monitor')}
+          </h4>
           <Button variant='outline' size='sm' onClick={fetchStats}>
             {t('Refresh Stats')}
           </Button>
@@ -614,13 +616,13 @@ export function PerformanceSection(props: Props) {
 
         {stats && (
           <>
-            <div className='grid grid-cols-1 gap-4 md:grid-cols-2'>
+            <div className='grid grid-cols-1 gap-4 @2xl/settings:grid-cols-2'>
               <div className='space-y-2 rounded-lg border p-4'>
                 <p className='text-ui font-semibold'>
                   {t('Request Body Disk Cache')}
                 </p>
                 <Progress value={diskCachePercent} />
-                <div className='text-muted-foreground flex justify-between text-xs'>
+                <div className='text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
                   <span>
                     {formatBinaryBytes(
                       stats.cache_stats?.current_disk_usage_bytes ?? 0,
@@ -645,7 +647,7 @@ export function PerformanceSection(props: Props) {
                 <p className='text-ui font-semibold'>
                   {t('Request Body Memory Cache')}
                 </p>
-                <div className='text-muted-foreground flex justify-between text-xs'>
+                <div className='text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
                   <span>
                     {t('Current Cache Size')}:{' '}
                     {formatBinaryBytes(
@@ -673,7 +675,7 @@ export function PerformanceSection(props: Props) {
                 <Progress
                   value={Math.round(stats.disk_space_info.used_percent)}
                 />
-                <div className='text-muted-foreground mt-2 flex justify-between text-xs'>
+                <div className='text-muted-foreground mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
                   <span>
                     {t('Used')}:{' '}
                     {formatBinaryBytes(stats.disk_space_info.used, locale)}
@@ -695,7 +697,7 @@ export function PerformanceSection(props: Props) {
                 <p className='mb-2 text-sm font-medium'>
                   {t('System Memory Stats')}
                 </p>
-                <div className='grid grid-cols-2 gap-2 text-xs md:grid-cols-5'>
+                <div className='grid grid-cols-2 gap-2 text-xs wrap-anywhere @3xl/settings:grid-cols-5'>
                   <div>
                     <span className='text-muted-foreground'>
                       {t('Allocated Memory')}:
@@ -733,12 +735,12 @@ export function PerformanceSection(props: Props) {
                 <p className='mb-2 text-sm font-medium'>
                   {t('Cache Directory Info')}
                 </p>
-                <div className='grid grid-cols-3 gap-2 text-xs'>
+                <div className='grid grid-cols-1 gap-2 text-xs @2xl/settings:grid-cols-3'>
                   <div>
                     <span className='text-muted-foreground'>
                       {t('Cache Directory')}:
                     </span>{' '}
-                    <span className='font-mono'>
+                    <span className='font-mono wrap-anywhere'>
                       {stats.disk_cache_info.path}
                     </span>
                   </div>

@@ -21,6 +21,7 @@ import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { LongText } from '@/components/long-text'
 import {
   StatusBadge,
   dotColorMap,
@@ -250,7 +251,7 @@ export function SubscriptionPlansCard({
         {/* My subscriptions & billing preference */}
         <div className='border-b p-4 @lg/plans:px-5'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
-            <div className='flex min-w-0 flex-wrap items-center gap-2'>
+            <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
               <span className='text-sm font-medium'>
                 {t('My Subscriptions')}
               </span>
@@ -291,7 +292,12 @@ export function SubscriptionPlansCard({
                 )}
               </span>
             </div>
-            <div className='flex w-full items-center gap-2 sm:w-auto'>
+            <div
+              className={cn(
+                'flex items-center gap-2',
+                showPreference && 'w-full sm:w-auto'
+              )}
+            >
               {showPreference && (
                 <Select
                   items={[
@@ -350,7 +356,6 @@ export function SubscriptionPlansCard({
               <Button
                 variant='ghost'
                 size='icon'
-                className={cn(!showPreference && 'ms-auto')}
                 onClick={handleRefresh}
                 disabled={refreshing}
                 aria-label={t('Refresh')}
@@ -443,12 +448,15 @@ export function SubscriptionPlansCard({
 
                 return (
                   <li key={subscription?.id} className='py-3 text-xs'>
-                    <div className='flex items-center justify-between'>
-                      <div className='flex items-center gap-2'>
+                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                      <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                        {planTitle && (
+                          <LongText className='max-w-full min-w-0 font-medium'>
+                            {planTitle}
+                          </LongText>
+                        )}
                         <span className='font-medium'>
-                          {planTitle
-                            ? `${planTitle} · ${t('Subscription')} #${subscription?.id}`
-                            : `${t('Subscription')} #${subscription?.id}`}
+                          {t('Subscription')} #{subscription?.id}
                         </span>
                         {statusBadge}
                       </div>
@@ -557,9 +565,11 @@ export function SubscriptionPlansCard({
                   className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6 @lg/plans:px-5'
                 >
                   <div className='flex min-w-0 flex-col gap-1.5'>
-                    <div className='flex flex-wrap items-center gap-2'>
-                      <h3 className='text-ui font-semibold wrap-anywhere'>
-                        {plan.title || t('Subscription Plans')}
+                    <div className='flex min-w-0 items-center gap-2'>
+                      <h3 className='text-ui min-w-0 font-semibold'>
+                        <LongText>
+                          {plan.title || t('Subscription Plans')}
+                        </LongText>
                       </h3>
                       {isPopular && (
                         <StatusBadge
@@ -572,9 +582,12 @@ export function SubscriptionPlansCard({
                       )}
                     </div>
                     {plan.subtitle && (
-                      <p className='text-muted-foreground text-xs wrap-anywhere'>
+                      <LongText
+                        lines={2}
+                        className='text-muted-foreground text-xs'
+                      >
                         {plan.subtitle}
-                      </p>
+                      </LongText>
                     )}
                     <ul className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
                       {benefits.map((label) => (
@@ -585,13 +598,13 @@ export function SubscriptionPlansCard({
                     </ul>
                   </div>
 
-                  <div className='flex flex-wrap items-center justify-between gap-4 @lg/plans:justify-end'>
+                  <div className='flex flex-wrap items-center justify-between gap-2 @lg/plans:justify-end @lg/plans:gap-4'>
                     <span className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
                       ${price}
                     </span>
                     {reached ? (
                       <Tooltip>
-                        <TooltipTrigger render={<div />}>
+                        <TooltipTrigger render={<div className='ms-auto' />}>
                           <Button variant='outline' disabled>
                             {t('Limit Reached')}
                           </Button>
@@ -603,6 +616,7 @@ export function SubscriptionPlansCard({
                     ) : (
                       <Button
                         variant='outline'
+                        className='ms-auto'
                         onClick={() => {
                           setSelectedPlan(p)
                           setPurchaseOpen(true)

@@ -54,18 +54,20 @@ await i18n.use(initReactI18next).init({
 type ApiMethod = (url: string, data?: unknown) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
+  post: ApiMethod
   put: ApiMethod
 }
 type RenderedDrawer = {
   result: RenderResult
 }
 type CurrencyFixture = {
-  quotaDisplayType: 'USD' | 'CUSTOM'
+  quotaDisplayType: 'USD' | 'CUSTOM' | 'TOKENS'
   usdExchangeRate: number
 }
 
 const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
+const originalPost = apiClient.post
 const originalPut = apiClient.put
 const originalConsoleLog = Reflect.get(console, 'log')
 let renderedDrawer: RenderedDrawer | null = null
@@ -95,7 +97,7 @@ function deferred<T>() {
   return { promise, reject, resolve }
 }
 
-function drawerTree(currentRow: Redemption, open = true) {
+function drawerTree(currentRow?: Redemption, open = true) {
   return (
     <I18nextProvider i18n={i18n}>
       <RedemptionsProvider>
@@ -111,7 +113,7 @@ function drawerTree(currentRow: Redemption, open = true) {
 }
 
 async function renderDrawer(
-  currentRow: Redemption,
+  currentRow: Redemption | undefined,
   currency: CurrencyFixture = {
     quotaDisplayType: 'USD',
     usdExchangeRate: 1,
@@ -147,8 +149,10 @@ function getSaveButton(): HTMLButtonElement {
 }
 
 function getControlByLabel(labelText: 'Name'): HTMLInputElement
+function getControlByLabel(labelText: 'Quantity'): HTMLInputElement
 function getControlByLabel(labelText: 'Amount (¥)'): HTMLInputElement
 function getControlByLabel(labelText: 'Amount (USD)'): HTMLInputElement
+function getControlByLabel(labelText: 'Amount (tokens)'): HTMLInputElement
 function getControlByLabel(labelText: string): HTMLElement {
   const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
     (candidate) => candidate.textContent?.trim() === labelText
@@ -185,6 +189,7 @@ async function waitForLoadedForm(): Promise<void> {
 
 afterEach(() => {
   apiClient.get = originalGet
+  apiClient.post = originalPost
   apiClient.put = originalPut
   Reflect.set(console, 'log', originalConsoleLog)
   toast.dismiss()
@@ -193,6 +198,120 @@ afterEach(() => {
 })
 
 describe('redemption drawer', () => {
+  test('rejects an oversized amount inline before creating a code or naming it', async () => {
+    const sent: unknown[] = []
+    apiClient.post = async (_url, data) => {
+      sent.push(data)
+      return { data: { success: true } }
+    }
+    await renderDrawer(undefined)
+    const amount = getControlByLabel('Amount (USD)')
+    changeInput(amount, '100000000000')
+    await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'true'))
+    const create = document.querySelector('button[form="redemption-form"]')
+    expect(create).toBeDisabled()
+    expect(
+      screen.getByText(/10,000/, { selector: '[data-slot=form-message]' })
+    ).toBeVisible()
+    await act(async () => submitForm())
+    expect(sent).toEqual([])
+    const name = getControlByLabel('Name')
+    expect(name).toHaveValue('')
+    changeInput(name, 'x'.repeat(21))
+    await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'))
+    changeInput(name, '')
+    await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'false'))
+    changeInput(amount, '10000')
+    await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'false'))
+    expect(create).toBeEnabled()
+    submitForm()
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({
+      name: expect.stringMatching(/\S/),
+      quota: 5_000_000_000,
+    })
+  })
+
+  test('checks the batch total again after changing either the amount or the quantity', async () => {
+    const sent: unknown[] = []
+    apiClient.post = async (_url, data) => {
+      sent.push(data)
+      return { data: { success: true } }
+    }
+    await renderDrawer(undefined, {
+      quotaDisplayType: 'CUSTOM',
+      usdExchangeRate: 3,
+    })
+    changeInput(getControlByLabel('Name'), 'Local currency')
+    const amount = getControlByLabel('Amount (¥)')
+    const quantity = getControlByLabel('Quantity')
+    changeInput(amount, '30000')
+    changeInput(quantity, '2')
+    await waitFor(() =>
+      expect(quantity).toHaveAttribute('aria-invalid', 'true')
+    )
+    await act(async () => submitForm())
+    expect(sent).toEqual([])
+    changeInput(amount, '15000')
+    await waitFor(() =>
+      expect(quantity).toHaveAttribute('aria-invalid', 'false')
+    )
+    submitForm()
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ quota: 2_500_000_000, count: 2 })
+  })
+
+  test('keeps an amount one unit below the limit distinct from the limit', async () => {
+    const original = redemption(1, 4_999_999_999)
+    const updates: unknown[] = []
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    apiClient.put = async (_url, data) => {
+      updates.push(data)
+      return { data: { success: true, data: original } }
+    }
+    await renderDrawer(original, {
+      quotaDisplayType: 'CUSTOM',
+      usdExchangeRate: 3,
+    })
+    await waitForLoadedForm()
+    const amount = getControlByLabel('Amount (¥)')
+    expect(amount).toHaveValue(29999.999994)
+    expect(amount.checkValidity()).toBe(true)
+    changeInput(amount, '30000.0001')
+    await act(async () => submitForm())
+    expect(amount).toHaveAttribute('aria-invalid', 'true')
+    expect(getSaveButton()).toBeDisabled()
+    expect(updates).toEqual([])
+    changeInput(amount, '29999.999994')
+    changeInput(getControlByLabel('Name'), 'renamed')
+    submitForm()
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(updates[0]).toMatchObject({ quota: original.quota, name: 'renamed' })
+  })
+
+  test('token mode accepts the operation limit but not one unit more', async () => {
+    const sent: unknown[] = []
+    apiClient.post = async (_url, data) => {
+      sent.push(data)
+      return { data: { success: true } }
+    }
+    await renderDrawer(undefined, {
+      quotaDisplayType: 'TOKENS',
+      usdExchangeRate: 1,
+    })
+    const amount = getControlByLabel('Amount (tokens)')
+    changeInput(amount, '5000000001')
+    await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'true'))
+    changeInput(amount, '5000000000')
+    await waitFor(() => expect(amount).toHaveAttribute('aria-invalid', 'false'))
+    submitForm()
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({
+      name: '5,000,000,000',
+      quota: 5_000_000_000,
+    })
+  })
+
   test('shows the reported site-currency quota without floating-point noise', async () => {
     const original = redemption(1, 13888889)
     apiClient.get = async () => ({ data: { success: true, data: original } })
@@ -204,6 +323,28 @@ describe('redemption drawer', () => {
     await waitForLoadedForm()
 
     expect(getControlByLabel('Amount (¥)').value).toBe('200')
+  })
+
+  test('allows reducing the face value by one wallet unit in the site currency', async () => {
+    const original = redemption(1, 138_888_890)
+    const updates: unknown[] = []
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    apiClient.put = async (_url, data) => {
+      updates.push(data)
+      return { data: { success: true, data: original } }
+    }
+    await renderDrawer(original, {
+      quotaDisplayType: 'CUSTOM',
+      usdExchangeRate: 7.2,
+    })
+    await waitForLoadedForm()
+    const amount = getControlByLabel('Amount (¥)')
+    expect(amount).toHaveValue(2000.000016)
+    expect(amount.checkValidity()).toBe(true)
+    changeInput(amount, '2000')
+    submitForm()
+    await waitFor(() => expect(updates).toHaveLength(1))
+    expect(updates[0]).toMatchObject({ quota: 138_888_889 })
   })
 
   test('blocks updates and reports an error when loading rejects', async () => {
@@ -245,7 +386,7 @@ describe('redemption drawer', () => {
     }
   )
 
-  test('keeps the original quota when another field changes', async () => {
+  test('keeps the original credit on rename even if display settings refresh', async () => {
     const original = redemption(1)
     const updates: Array<Record<string, unknown>> = []
     apiClient.get = async () => ({ data: { success: true, data: original } })
@@ -257,8 +398,16 @@ describe('redemption drawer', () => {
 
     await renderDrawer(original)
     await waitForLoadedForm()
-    expect(getControlByLabel('Amount (USD)').value).toBe('1')
+    expect(getControlByLabel('Amount (USD)').value).toBe('1.000002')
 
+    const config = useSystemConfigStore.getState()
+    config.setConfig({
+      currency: {
+        ...config.config.currency,
+        quotaDisplayType: 'CUSTOM',
+        customCurrencyExchangeRate: 3,
+      },
+    })
     changeInput(getControlByLabel('Name'), 'renamed')
     submitForm()
     await waitFor(() => expect(updates).toHaveLength(1))

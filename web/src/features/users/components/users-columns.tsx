@@ -111,22 +111,13 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   {username}
                 </LongText>
                 {remark && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <StatusBadge
-                          variant='success'
-                          copyable={false}
-                          className='font-normal'
-                        />
-                      }
-                    >
-                      <LongText className='max-w-[80px]'>{remark}</LongText>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p className='text-xs'>{remark}</p>
-                    </TooltipContent>
-                  </Tooltip>
+                  <StatusBadge
+                    variant='success'
+                    copyable={false}
+                    className='font-normal'
+                  >
+                    <LongText className='max-w-[80px]'>{remark}</LongText>
+                  </StatusBadge>
                 )}
               </div>
               {displayName && displayName !== username && (

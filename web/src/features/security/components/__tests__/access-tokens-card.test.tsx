@@ -214,6 +214,24 @@ async function openRevoke(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('access tokens card', () => {
+  it('keeps the name on one line beside the token hint and edits the full value', async () => {
+    const name = `${'TEST10'.repeat(10)}TES4`
+    list = { items: [tokenItem({ name })] }
+    renderCard()
+
+    const label = await screen.findByText(name)
+    expect(label).toHaveClass('truncate')
+    expect(label.closest('.max-w-64')).toHaveClass('min-w-0')
+    expect(screen.getByText('nap_…Ab12')).toHaveClass(
+      'shrink-0',
+      'whitespace-nowrap'
+    )
+    const dialog = await openEdit(userEvent.setup())
+    const input = within(dialog).getByLabelText('Token name')
+    expect(input).toHaveValue(name)
+    expect(input).toHaveAccessibleDescription('Enter at most 64 characters')
+  })
+
   it('lists tokens with their permissions and expiry state', async () => {
     list = {
       items: [

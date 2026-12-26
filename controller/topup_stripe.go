@@ -14,10 +14,8 @@ import (
 	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/setting"
-	"github.com/SuperMind/supermind/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 	"github.com/stripe/stripe-go/v81"
 	"github.com/stripe/stripe-go/v81/checkout/session"
 	"github.com/stripe/stripe-go/v81/subscription"
@@ -45,20 +43,11 @@ type StripeAdaptor struct {
 }
 
 func (*StripeAdaptor) RequestAmount(c *gin.Context, req *StripePayRequest) {
-	if req.Amount < getStripeMinTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}))
+	amount, ok := checkTopUpAmount(c, c.GetInt("id"), req.Amount, topUpMinimum{usd: setting.StripeMinTopUp})
+	if !ok {
 		return
 	}
-	if req.Amount > getStripeMaxTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": getStripeMaxTopup()}))
-		return
-	}
-	units := getStripeUnits(req.Amount)
-	id := c.GetInt("id")
-	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(units)) {
-		return
-	}
-	payMoney := getStripePayMoney(units)
+	payMoney := getStripePayMoney(amount.usd)
 	if payMoney <= 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -71,17 +60,9 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		paymentError(c, common.NewMessage("Unsupported payment channel"))
 		return
 	}
-	if req.Amount < getStripeMinTopup() {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}), gin.H{"data": 10})
-		return
-	}
-	if req.Amount > getStripeMaxTopup() {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": getStripeMaxTopup()}), gin.H{"data": 10})
-		return
-	}
-	units := getStripeUnits(req.Amount)
-	if units <= 0 {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Payment amount is too low"), gin.H{"data": 10})
+	amount, err := validateTopUpQuota(req.Amount, topUpMinimum{usd: setting.StripeMinTopUp})
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusOK, err, gin.H{"data": 10})
 		return
 	}
 
@@ -101,16 +82,17 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		paymentError(c, common.NewMessage("User does not exist"))
 		return
 	}
-	if rejectInvalidCreditedQuota(c, id, getStripeCreditedQuota(units)) {
+	if err := model.ValidateTopUpQuotaCapacity(id, amount.quota); err != nil {
+		paymentError(c, err)
 		return
 	}
 	// The Checkout Session sells units of StripePriceId; the order records that charge.
-	chargedMoney := getStripePayMoney(units)
+	chargedMoney := getStripePayMoney(amount.usd)
 
 	reference := fmt.Sprintf("supermind-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	referenceId := "ref_" + common.ReferenceDigest([]byte(reference))
 
-	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, units, req.SuccessURL, req.CancelURL)
+	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, amount.usd, req.SuccessURL, req.CancelURL)
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
@@ -119,7 +101,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          units,
+		Amount:          amount.usd,
 		Money:           chargedMoney,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
@@ -623,46 +605,9 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 	return result.URL, nil
 }
 
-// getStripeCreditedQuota is the quota a Stripe top-up of amount units credits. The Checkout Session
-// sells amount units of the fixed StripePriceId, so neither the top-up group ratio nor an amount
-// discount reaches Stripe, and neither may change the credit.
-func getStripeCreditedQuota(amount int64) decimal.Decimal {
-	return decimal.NewFromInt(amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-}
-
 // getStripePayMoney is what Stripe charges for units of StripePriceId: StripeUnitPrice per unit,
 // without the group ratio or amount discount the Checkout Session does not apply.
 func getStripePayMoney(units int64) float64 {
 	// Using float64 for monetary calculations is acceptable here due to the small amounts involved
 	return float64(units) * setting.StripeUnitPrice
-}
-
-// getStripeUnits converts a requested amount to the whole units of StripePriceId the Checkout
-// Session sells, the order stores in Amount and the top-up credits. TOKENS-display clients send a
-// token count; the part below one unit is neither sold nor credited, as with Epay.
-func getStripeUnits(amount int64) int64 {
-	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
-		return amount
-	}
-	return decimal.NewFromInt(amount).Div(decimal.NewFromFloat(common.QuotaPerUnit)).IntPart()
-}
-
-// stripeMaxUnits is the largest number of units one Stripe top-up sells.
-const stripeMaxUnits = 10000
-
-// getStripeMaxTopup is the largest requested amount, in the client's display unit.
-func getStripeMaxTopup() int64 {
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		// Any token count that still converts to stripeMaxUnits whole units.
-		return decimal.NewFromInt(stripeMaxUnits+1).Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Ceil().IntPart() - 1
-	}
-	return stripeMaxUnits
-}
-
-func getStripeMinTopup() int64 {
-	minTopup := setting.StripeMinTopUp
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		minTopup = minTopup * int(common.QuotaPerUnit)
-	}
-	return int64(minTopup)
 }

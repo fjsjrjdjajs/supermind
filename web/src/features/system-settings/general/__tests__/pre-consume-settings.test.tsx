@@ -22,7 +22,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -30,6 +36,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
+import { CheckinSettingsSection } from '../checkin-settings-section'
 import { QuotaSettingsSection } from '../quota-settings-section'
 
 function Fixture() {
@@ -78,6 +85,61 @@ async function renderSettings() {
 
 beforeEach(() => {
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
+})
+
+test('limits a starting balance in quota units and accepts the boundary', async () => {
+  await renderSettings()
+  const input = screen.getByLabelText('Starting Balance (quota units)')
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  fireEvent.change(input, { target: { value: '5000000001' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+  expect(api.put).not.toHaveBeenCalled()
+  fireEvent.change(input, { target: { value: '5000000000' } })
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'QuotaForNewUser',
+      value: 5_000_000_000,
+    })
+  )
+})
+
+test('rejects excessive check-in rewards but allows disabling a legacy reward', async () => {
+  const actions = document.createElement('div')
+  const client = new QueryClient()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <CheckinSettingsSection
+          defaultValues={{
+            enabled: true,
+            minQuota: 1,
+            maxQuota: 6_000_000_000,
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const input = screen.getByLabelText('Maximum check-in reward (quota units)')
+  const save = within(actions).getByRole('button', {
+    name: 'Save check-in settings',
+  })
+  fireEvent.change(input, { target: { value: '5000000001' } })
+  fireEvent.click(save)
+  await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+  expect(api.put).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('switch'))
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'checkin_setting.enabled',
+      value: 'false',
+    })
+  )
+  expect(api.put).toHaveBeenCalledTimes(1)
+  view.unmount()
+  client.clear()
 })
 
 test('hiding wallet referrals saves only the display option', async () => {

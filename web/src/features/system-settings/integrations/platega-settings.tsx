@@ -31,11 +31,14 @@ import { PasswordInput } from '@/components/password-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { getPlategaRubleLimit } from '@/features/wallet/lib/payment'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
-import { formatTimestamp } from '@/lib/format'
+import { formatNumber, formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -61,7 +64,7 @@ const path = '/api/option/platega'
 const queryKey = ['platega-settings']
 
 export function PlategaSettings() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const [draft, setDraft] = useState<Partial<Settings>>({})
   const [secret, setSecret] = useState('')
@@ -127,6 +130,15 @@ export function PlategaSettings() {
       : undefined
   const activeAuto = query.data.enabled && query.data.auto_rate
   const paused = activeAuto && !query.data.cbr_valid
+  // A chart preview can be stale. Use only a valid official quote or the
+  // actual manual rate here. The server checks again when saving.
+  const rateForLimit = values.auto_rate
+    ? values.enabled && values.cbr_valid && values.cbr?.rate
+    : validRate
+  const maximum = rateForLimit ? getPlategaRubleLimit(rateForLimit) : 1_000_000
+  const minimum = values.minimum ?? 0
+  const invalidMinimum =
+    !Number.isInteger(minimum) || minimum < 1 || minimum > maximum
   let preview = validRate
   let previewOnly = false
   if (values.auto_rate && activeAuto && values.cbr_valid) {
@@ -152,6 +164,7 @@ export function PlategaSettings() {
     <fieldset disabled={save.isPending} className='flex min-w-0 flex-col gap-5'>
       <SettingsPageFormActions
         onSave={() => save.mutate()}
+        isSaveDisabled={invalidMinimum}
         isSaving={save.isPending}
         saveLabel='Save Platega settings'
       />
@@ -337,13 +350,30 @@ export function PlategaSettings() {
                 id='platega-min'
                 type='number'
                 min={1}
-                max={1000000}
+                max={maximum}
+                aria-invalid={invalidMinimum}
+                aria-describedby={
+                  invalidMinimum ? 'platega-min-error' : undefined
+                }
                 step={1}
                 value={values.minimum || ''}
                 onChange={(e) =>
                   setDraft({ ...draft, minimum: Number(e.target.value) })
                 }
               />
+              {invalidMinimum && (
+                <FieldError id='platega-min-error'>
+                  {maximum < 1
+                    ? t('Invalid Platega rate or minimum')
+                    : t('Enter whole rubles from {{min}} to {{max}}', {
+                        min: 1,
+                        max: formatNumber(
+                          maximum,
+                          toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                        ),
+                      })}
+                </FieldError>
+              )}
             </div>
           </div>
           <p className='text-muted-foreground text-xs'>

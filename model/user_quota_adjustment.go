@@ -9,8 +9,9 @@ import (
 )
 
 var (
-	ErrInvalidUserQuotaAdjustment = errors.New("invalid user quota adjustment")
-	ErrUserQuotaPermission        = errors.New("cannot adjust quota for this user role")
+	ErrInvalidUserQuotaAdjustment   = errors.New("invalid user quota adjustment")
+	ErrUserQuotaPermission          = errors.New("cannot adjust quota for this user role")
+	ErrWalletOperationLimitExceeded = errors.New("wallet operation limit exceeded")
 )
 
 // UserQuotaAdjustment is the immutable database snapshot of a committed manual
@@ -55,6 +56,12 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		after, err := common.WalletQuotaFromDecimalStrict(quota)
 		if err != nil {
 			return ErrWalletQuotaLimitExceeded
+		}
+		// An override supplies the target balance. Limit its change from the
+		// locked row, including when the balance crosses zero.
+		limit := common.WalletOperationQuotaLimit()
+		if change := after - user.Quota; change > limit || change < -limit {
+			return ErrWalletOperationLimitExceeded
 		}
 		// An unchanged override is a successful operation, including on MySQL
 		// configurations that count only changed rows in RowsAffected.

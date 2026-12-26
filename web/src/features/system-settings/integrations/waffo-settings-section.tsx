@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { PlusIcon } from '@phosphor-icons/react'
-import { type ChangeEvent, useRef, type SetStateAction, useState } from 'react'
+import {
+  type ChangeEvent,
+  useId,
+  useRef,
+  type SetStateAction,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -26,10 +32,12 @@ import { Dialog } from '@/components/dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
+import { getCurrencyDisplay } from '@/lib/currency'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 
@@ -62,6 +70,7 @@ type WaffoFieldValues = Omit<WaffoSettingsValues, 'WaffoPayMethods'>
 
 interface Props {
   values: WaffoSettingsValues
+  minimumError?: string
   onValueChange: <K extends keyof WaffoFieldValues>(
     key: K,
     value: WaffoFieldValues[K]
@@ -72,11 +81,15 @@ interface Props {
 
 export function WaffoSettingsSection({
   values,
+  minimumError,
   onValueChange,
   payMethods,
   onPayMethodsChange,
 }: Props) {
   const { t } = useTranslation()
+  const minimumId = useId()
+  const minimumUnit =
+    getCurrencyDisplay().meta.kind === 'tokens' ? t('tokens') : 'USD'
   const iconFileInputRef = useRef<HTMLInputElement | null>(null)
   const [methodDialogOpen, setMethodDialogOpen] = useState(false)
   const [editingIdx, setEditingIdx] = useState(-1)
@@ -273,13 +286,21 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Minimum top-up quantity')}</Label>
+            <Label htmlFor={minimumId}>
+              {t('Minimum top-up quantity')} ({minimumUnit})
+            </Label>
             <DraftNumberInput
+              id={minimumId}
+              aria-invalid={!!minimumError}
+              aria-describedby={minimumError ? `${minimumId}-error` : undefined}
               min={1}
               value={values.WaffoMinTopUp}
               emptyValue={1}
               onValueChange={(value) => onValueChange('WaffoMinTopUp', value)}
             />
+            {minimumError && (
+              <FieldError id={`${minimumId}-error`}>{minimumError}</FieldError>
+            )}
           </div>
         </div>
 

@@ -37,6 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getWalletOperationQuotaLimit } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { updateRedemptionStatus } from '../api'
@@ -83,8 +84,9 @@ export function DataTableRowActions<TData>({
     }
   }
 
-  const canEdit = isEnabled && !isExpired
-  const canToggle = !isUsed && !isExpired
+  const overLimit = redemption.quota > getWalletOperationQuotaLimit()
+  const canEdit = !isUsed && !isExpired && (isEnabled || overLimit)
+  const canToggle = !isUsed && !isExpired && (isEnabled || !overLimit)
 
   return (
     <div className='-ml-1.5 flex items-center gap-1'>

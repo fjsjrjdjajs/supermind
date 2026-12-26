@@ -181,6 +181,11 @@ func Redeem(key string, userId int) (quota int, err error) {
 		if issuerRole < common.RoleRootUser && redeemerRole >= issuerRole {
 			return errors.New("redemption code issued by an account without a higher role than the redeemer")
 		}
+		// Codes issued before the limit may still be in circulation. Reject
+		// the credit before consuming the code or touching the wallet.
+		if err := redemption.ValidateAmount(1); err != nil {
+			return err
+		}
 		// Compare-and-swap on status: only the transaction that flips
 		// enabled -> used may credit quota, so a concurrent redeem of the
 		// same code loses here even without a row lock (e.g. on SQLite).
@@ -208,15 +213,30 @@ func Redeem(key string, userId int) (quota int, err error) {
 	return redemption.Quota, nil
 }
 
-func (redemption *Redemption) Insert() error {
-	if redemption.Quota <= 0 {
-		return errors.New("redemption quota must be positive")
+// ValidateAmount checks the entire issue before the first code is created.
+// Divide the limit instead of multiplying an untrusted amount by the count.
+func (redemption *Redemption) ValidateAmount(count int) error {
+	if count <= 0 {
+		return common.NewMessage("Redemption code count must be greater than 0")
 	}
-	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+	if redemption.Quota <= 0 {
+		return common.NewMessage("Redemption quota must be positive")
+	}
+	limit := common.WalletOperationQuotaLimit()
+	if redemption.Quota > limit {
+		return logger.WalletOperationLimitMessage(limit)
+	}
+	if redemption.Quota > limit/count {
+		return logger.QuotaMessage("The total for all codes cannot exceed {{amount}}.", nil, map[string]int{"amount": limit})
+	}
+	return nil
+}
+
+func (redemption *Redemption) Insert() error {
+	if err := redemption.ValidateAmount(1); err != nil {
 		return err
 	}
-	var err = DB.Create(redemption).Error
-	return err
+	return DB.Create(redemption).Error
 }
 
 func (redemption *Redemption) SelectUpdate() error {
@@ -224,15 +244,11 @@ func (redemption *Redemption) SelectUpdate() error {
 	return DB.Model(redemption).Select("redeemed_time", "status").Updates(redemption).Error
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
 // UpdateDetails saves an edit of the issuer, name, value and expiry. It leaves the
 // status and redemption time alone: the edit was read before it was saved, and writing
 // back a status read before a redemption would make the used code redeemable again.
 func (redemption *Redemption) UpdateDetails() error {
-	if redemption.Quota <= 0 {
-		return errors.New("redemption quota must be positive")
-	}
-	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
+	if err := redemption.ValidateAmount(1); err != nil {
 		return err
 	}
 	return DB.Model(redemption).Select("user_id", "name", "quota", "expired_time").Updates(redemption).Error
@@ -242,6 +258,11 @@ func (redemption *Redemption) UpdateDetails() error {
 // The write applies only while the code is unused: the caller read the code before this
 // write, and a redemption in between must not be undone by writing back a status.
 func (redemption *Redemption) UpdateStatus() error {
+	if redemption.Status == common.RedemptionCodeStatusEnabled {
+		if err := redemption.ValidateAmount(1); err != nil {
+			return err
+		}
+	}
 	result := DB.Model(redemption).Where("status <> ?", common.RedemptionCodeStatusUsed).
 		Select("user_id", "status").Updates(redemption)
 	if result.Error != nil {
@@ -278,9 +299,41 @@ func DeleteRedemptionById(id int) (err error) {
 	return redemption.Delete()
 }
 
+type RedemptionCleanupStatus struct {
+	HasInvalid   bool  `json:"has_invalid"`
+	NextExpiryIn int64 `json:"next_expiry_in"`
+}
+
+const invalidRedemptionFilter = "status IN ? OR (status = ? AND expired_time != 0 AND expired_time < ?)"
+
+// GetRedemptionCleanupStatus covers the same codes as DeleteInvalidRedemptions,
+// independently of pagination and search. The table still needs the next
+// expiry when another code is already eligible for deletion.
+func GetRedemptionCleanupStatus(now int64) (RedemptionCleanupStatus, error) {
+	var row struct {
+		InvalidCount int64
+		NextExpiry   *int64
+	}
+	err := DB.Model(&Redemption{}).
+		Select(`COUNT(CASE WHEN `+invalidRedemptionFilter+` THEN 1 END) AS invalid_count,
+			MIN(CASE WHEN status = ? AND expired_time >= ? THEN NULLIF(expired_time, 0) END) AS next_expiry`,
+			[]int{common.RedemptionCodeStatusUsed, common.RedemptionCodeStatusDisabled}, common.RedemptionCodeStatusEnabled, now,
+			common.RedemptionCodeStatusEnabled, now).
+		Scan(&row).Error
+	if err != nil {
+		return RedemptionCleanupStatus{}, err
+	}
+	result := RedemptionCleanupStatus{HasInvalid: row.InvalidCount != 0}
+	if row.NextExpiry != nil {
+		// A code is still usable throughout its expiry second.
+		result.NextExpiryIn = *row.NextExpiry - now + 1
+	}
+	return result, nil
+}
+
 func DeleteInvalidRedemptions() (int64, error) {
 	now := common.GetTimestamp()
-	result := DB.Where("status IN ? OR (status = ? AND expired_time != 0 AND expired_time < ?)", []int{common.RedemptionCodeStatusUsed, common.RedemptionCodeStatusDisabled}, common.RedemptionCodeStatusEnabled, now).Delete(&Redemption{})
+	result := DB.Where(invalidRedemptionFilter, []int{common.RedemptionCodeStatusUsed, common.RedemptionCodeStatusDisabled}, common.RedemptionCodeStatusEnabled, now).Delete(&Redemption{})
 	return result.RowsAffected, result.Error
 }
 

@@ -169,10 +169,32 @@ func FormatQuota(quota int) string {
 func QuotaMessage(key string, params map[string]any, quotas map[string]int) *common.Message {
 	merged := make(map[string]any, len(params)+len(quotas))
 	maps.Copy(merged, params)
+	// Use a consistent rate, currency and symbol throughout the message.
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
 	for name, quota := range quotas {
 		merged[name] = FormatQuota(quota)
 	}
 	return &common.Message{Key: key, Params: merged, Quotas: quotas}
+}
+
+// WalletOperationLimitMessage carries the raw limit so the console can
+// display it in the same units as the amount field.
+func WalletOperationLimitMessage(limit int) *common.Message {
+	return QuotaMessage("The maximum amount per operation is {{amount}}.", nil, map[string]int{
+		"amount": limit,
+	})
+}
+
+// WalletOrderLimitMessage is for orders entered as a count of USD units.
+// If the nominal maximum falls between wallet units, converting the rounded
+// credit back to dollars would advertise a different boundary.
+func WalletOrderLimitMessage(unitsPerUSD float64) *common.Message {
+	limit := common.WalletOperationLimitForRate(unitsPerUSD)
+	if float64(limit)/common.MaxWalletOperationUSD != unitsPerUSD {
+		return common.NewMessage("Must be at most {{max}}", map[string]any{"max": common.MaxWalletOperationUSD})
+	}
+	return WalletOperationLimitMessage(limit)
 }
 
 // LogJson is for tests only.

@@ -22,6 +22,26 @@ import { expect, test } from 'vitest'
 import { useSubscriptionsColumns } from '../components/subscriptions-columns'
 import type { PlanRecord } from '../types'
 
+test('legacy plan names and descriptions stay within one and two lines in the table', () => {
+  const { result } = renderHook(() => useSubscriptionsColumns())
+  const column = result.current.find((item) => item.id === 'title')
+  const title = 'Тариф'.repeat(20)
+  const subtitle = 'Описание'.repeat(30)
+  const record = { plan: { id: 1, title, subtitle } } as PlanRecord
+  const context = { row: { original: record } } as CellContext<
+    PlanRecord,
+    unknown
+  >
+
+  render(<>{flexRender(column?.cell, context)}</>)
+
+  expect(screen.getByText(title)).toHaveClass('truncate')
+  expect(screen.getByText(subtitle)).toHaveClass(
+    'line-clamp-2',
+    'wrap-anywhere'
+  )
+})
+
 test('the plan price uses the success text color that is readable in both themes', () => {
   const { result } = renderHook(() => useSubscriptionsColumns())
   const price = result.current.find((column) => column.id === 'price')

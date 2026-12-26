@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { GroupOption } from '../../types'
+import { isUserMessageTooLong } from './message-length'
 
 type InputControlStateOptions = {
   disabled?: boolean
@@ -44,7 +45,13 @@ export function getSubmittableInputText(
   disabled: boolean | undefined,
   hasModel: boolean
 ): string | null {
-  if (disabled || !hasModel || !message.text?.trim()) {
+  if (
+    disabled ||
+    !hasModel ||
+    !message.text ||
+    isUserMessageTooLong(message.text) ||
+    !message.text.trim()
+  ) {
     return null
   }
 
@@ -62,7 +69,7 @@ export function getInputControlState({
   text,
 }: InputControlStateOptions): InputControlState {
   return {
-    canSubmit: !disabled && hasModel && text.trim().length > 0,
+    canSubmit: getSubmittableInputText({ text }, disabled, hasModel) !== null,
     isSelectorDisabled:
       selectorDisabled || isModelLoading || groups.length === 0,
     shouldShowStop: Boolean(isGenerating && hasStopHandler),

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -97,6 +97,8 @@ it('rounds decimal rates to the same whole wallet units as the server', () => {
   expect(estimatePlategaQuota(500, '95', 100)).toBe(526)
   expect(estimatePlategaQuota(1, '5', 2.5)).toBe(1)
   expect(estimatePlategaQuota(1000000, '100', 500000)).toBe(5000000000)
+  // With coarse units an excessive nominal credit could round to the limit.
+  expect(estimatePlategaQuota(834819, '83.4818', 1)).toBeNull()
   expect(estimatePlategaQuota(1000000, '0.000001', 500000)).toBeNull()
   expect(estimatePlategaQuota(500, '0', 500000)).toBeNull()
 })
@@ -154,6 +156,95 @@ it('refreshes history and wallet after a server-side payment check', async () =>
     trade_no: 'SM-test',
   })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['user', 'self'] })
+})
+
+it('caps the credit in USD and RUB even below the Platega payment ceiling', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencySymbol: '₽',
+      customCurrencyExchangeRate: 90,
+    },
+  })
+  const post = vi.spyOn(api, 'post')
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlategaPayment
+        settings={{
+          rate: '83.4818',
+          minimum: 1,
+          maximum: 1000000,
+          usd_checkout: true,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const button = screen.getByRole('button', { name: 'Pay with Platega' })
+  const usd = screen.getByLabelText('Wallet credit in USD')
+  fireEvent.change(usd, { target: { value: '10000.00' } })
+  expect(button).toBeEnabled()
+  fireEvent.change(usd, { target: { value: '10000.01' } })
+  expect(button).toBeDisabled()
+  expect(usd).toHaveAccessibleDescription(/maximum amount per operation/i)
+  expect(usd).toHaveAccessibleDescription(/10,000\s*USD/)
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Enter payment in RUB' })
+  )
+  const rub = screen.getByLabelText('Platega payment in RUB')
+  fireEvent.change(rub, { target: { value: '834818' } })
+  expect(button).toBeEnabled()
+  fireEvent.change(rub, { target: { value: '834819' } })
+  expect(button).toBeDisabled()
+  expect(rub).toHaveAccessibleDescription(/maximum amount per operation/i)
+  expect(rub).toHaveAccessibleDescription(/834,818\s*₽/)
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('allows the last kopecks of a USD checkout but only whole rubles in RUB mode', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlategaPayment
+        settings={{
+          rate: '83.481799',
+          minimum: 1,
+          maximum: 834817,
+          maximum_kopecks: 83481799,
+          usd_checkout: true,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const pay = screen.getByRole('button', { name: 'Pay with Platega' })
+  fireEvent.change(screen.getByLabelText('Wallet credit in USD'), {
+    target: { value: '10000' },
+  })
+  expect(pay).toBeEnabled()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Enter payment in RUB' })
+  )
+  const rubles = screen.getByLabelText('Platega payment in RUB')
+  fireEvent.change(rubles, { target: { value: '834818' } })
+  expect(pay).toBeDisabled()
+  fireEvent.change(rubles, { target: { value: '834817' } })
+  expect(pay).toBeEnabled()
+})
+
+it('applies the RUB ceiling before rounding a fractional wallet credit', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaPerUnit: 2.10006 },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlategaPayment settings={{ rate: '80', minimum: 80, maximum: 800000 }} />
+    </QueryClientProvider>
+  )
+  const rubles = screen.getByLabelText('Platega payment in RUB')
+  const pay = screen.getByRole('button', { name: 'Pay with Platega' })
+  fireEvent.change(rubles, { target: { value: '800000' } })
+  expect(pay).toBeEnabled()
+  fireEvent.change(rubles, { target: { value: '800001' } })
+  expect(pay).toBeDisabled()
 })
 
 it('rounds USD prices to kopecks without rounding the wallet credit', () => {
