@@ -24,6 +24,25 @@ import { createLoadingAssistantMessage } from '../../../lib'
 import type { Message } from '../../../types'
 import { PlaygroundChat } from '../playground-chat'
 
+it.each(['line\n'.repeat(30), 'x'.repeat(2000)])(
+  'previews long user prompts and expands the complete original on demand',
+  async (prefix) => {
+    const user = userEvent.setup()
+    const message: Message = {
+      key: 'question',
+      from: 'user',
+      status: 'complete',
+      versions: [{ id: 'v1', content: `${prefix}last words` }],
+    }
+    const { container } = render(<PlaygroundChat messages={[message]} />)
+    expect(container).not.toHaveTextContent('last words')
+    await user.click(screen.getByRole('button', { name: 'Show full message' }))
+    expect(container).toHaveTextContent('last words')
+    await user.click(screen.getByRole('button', { name: 'Collapse' }))
+    expect(container).not.toHaveTextContent('last words')
+  }
+)
+
 it('shows a live wait time until text arrives, without timing out a slow answer', () => {
   vi.useFakeTimers()
   try {

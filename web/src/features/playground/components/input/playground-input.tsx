@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useId, useLayoutEffect, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -36,8 +36,10 @@ import type {
   ParameterEnabled,
   PlaygroundConfig,
 } from '../../types'
+import { MessageLengthFeedback } from './message-length-feedback'
 import { PlaygroundInputControls } from './playground-input-controls'
 import { PlaygroundInputTools } from './playground-input-tools'
+import { useMessageLimit } from './use-message-limit'
 
 const MAX_IMAGES = 4
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -101,6 +103,8 @@ export function PlaygroundInput({
     disabled || (modelsUnavailable && !temporarilyUnavailable)
   const selectorDisabled = disabled || (modelsUnavailable && !canSwitchGroups)
   const [text, setText] = useState('')
+  const field = useRef<HTMLTextAreaElement>(null)
+  const limit = useMessageLimit(text, field)
   const [hasAttachments, setHasAttachments] = useState(false)
   const hasDraft = hasAttachments || text.trim() !== ''
   useLayoutEffect(() => {
@@ -113,7 +117,7 @@ export function PlaygroundInput({
   const handleSubmit = (message: PromptInputMessage) => {
     const submittableText = getSubmittableInputText(
       message,
-      composerDisabled,
+      composerDisabled || limit.rejected,
       hasModel
     )
 
@@ -132,6 +136,7 @@ export function PlaygroundInput({
         accept='image/*'
         className='relative'
         dropDisabled={composerDisabled}
+        submitDisabled={limit.rejected}
         groupClassName='bg-card overflow-hidden rounded-lg has-[[data-slot=input-group-control]:disabled]:opacity-100'
         maxFileSize={MAX_IMAGE_BYTES}
         maxFiles={MAX_IMAGES}
@@ -156,6 +161,7 @@ export function PlaygroundInput({
             &gt;
           </label>
           <PromptInputTextarea
+            ref={field}
             id={textareaId}
             autoComplete='off'
             aria-label={t('Ask anything')}
@@ -164,15 +170,29 @@ export function PlaygroundInput({
             spellCheck={false}
             className='max-h-[min(12rem,27dvh)] min-h-[min(5rem,15dvh)] ps-2.5 pe-4 pt-3.5 pb-3 leading-6 disabled:opacity-50 md:min-h-[min(6rem,15dvh)] md:text-base md:leading-6 [@media(max-height:28rem)]:max-h-14'
             disabled={composerDisabled}
-            onChange={(event) => setText(event.target.value)}
+            onPasteCapture={limit.onPasteCapture}
+            onDropCapture={limit.onDropCapture}
+            onChange={(event) => {
+              const next = event.currentTarget.value
+              if (limit.acceptChange(next)) setText(next)
+            }}
             placeholder={t('Ask anything')}
             value={text}
           />
         </div>
 
+        <MessageLengthFeedback
+          text={text}
+          rejected={limit.rejected}
+          tooLong={limit.tooLong}
+          onDismiss={() => {
+            limit.dismiss()
+            field.current?.focus()
+          }}
+        />
         <PromptInputFooter className='bg-muted border-t px-2 py-2 md:px-3'>
           <PlaygroundInputControls
-            disabled={composerDisabled}
+            disabled={composerDisabled || limit.rejected}
             groups={groups}
             groupValue={groupValue}
             hasModel={hasModel}

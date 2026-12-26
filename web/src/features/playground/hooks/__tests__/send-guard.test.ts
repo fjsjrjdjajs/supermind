@@ -40,12 +40,12 @@ const HISTORY: Message[] = [
   },
 ]
 
-function renderConversation(canSend: boolean) {
+function renderConversation(canSend: boolean, messages = HISTORY) {
   const sendChat = vi.fn()
   const updateMessages = vi.fn()
   const { result } = renderHook(() =>
     usePlaygroundConversation({
-      messages: HISTORY,
+      messages,
       updateMessages,
       sendChat,
       canSend,
@@ -101,4 +101,28 @@ test('with a model, a new message is added and sent', () => {
   expect(updateMessages).toHaveBeenCalledTimes(1)
   expect(sendChat).toHaveBeenCalledTimes(1)
   expect(toast.error).not.toHaveBeenCalled()
+})
+
+test('retrying a long saved prompt keeps later replies and the open editor', () => {
+  const saved = [
+    { ...HISTORY[0], versions: [{ id: 'old', content: '😀'.repeat(20_001) }] },
+    HISTORY[1],
+    { ...HISTORY[0], key: 'q2' },
+    { ...HISTORY[1], key: 'a2' },
+  ]
+  const { result, sendChat, updateMessages } = renderConversation(true, saved)
+  act(() => result.current.handleEditMessage(saved[2]))
+  const discard = vi.fn()
+  act(() => result.current.handleRegenerateMessage(saved[0], discard))
+  act(() => result.current.handleRegenerateMessage(saved[1]))
+  expect(result.current.editingMessageKey).toBe('q2')
+  expect(discard).not.toHaveBeenCalled()
+  expect(updateMessages).not.toHaveBeenCalled()
+  expect(sendChat).not.toHaveBeenCalled()
+  expect(toast.error).toHaveBeenCalledTimes(2)
+
+  act(() => result.current.handleRegenerateMessage(saved[3]))
+  expect(sendChat).toHaveBeenCalledTimes(1)
+  act(() => result.current.handleSendMessage('Another question'))
+  expect(sendChat).toHaveBeenCalledTimes(2)
 })

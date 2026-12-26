@@ -444,6 +444,8 @@ export type PromptInputProps = Omit<
   globalDrop?: boolean
   // When true, dropped files are refused, like the disabled attach button.
   dropDisabled?: boolean
+  // Block submission (including Enter) while the draft is being corrected.
+  submitDisabled?: boolean
   // Render a hidden input with given name and keep it in sync for native form posts. Default false.
   syncHiddenInput?: boolean
   // Minimal constraints
@@ -472,6 +474,7 @@ export const PromptInput = ({
   multiple,
   globalDrop,
   dropDisabled = false,
+  submitDisabled = false,
   syncHiddenInput,
   maxFiles,
   maxFileSize,
@@ -685,12 +688,12 @@ export const PromptInput = ({
     () => () => {
       pending.current = null
     },
-    [files, dropDisabled, controller?.textInput.value]
+    [files, dropDisabled, submitDisabled, controller?.textInput.value]
   )
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault()
-    if (dropDisabled || pending.current) return
+    if (dropDisabled || submitDisabled || pending.current) return
 
     const form = event.currentTarget
     const text =
@@ -791,11 +794,13 @@ export const PromptInputTextarea = ({
   const controller = useOptionalPromptInputController()
   const attachments = usePromptInputAttachments()
   const resolvedPlaceholder = placeholder ?? t('What would you like to know?')
-  const [isComposing, setIsComposing] = useState(false)
+  // Firefox dispatches compositionend before input. A render between those
+  // events would restore the old controlled value and erase the committed text.
+  const isComposing = useRef(false)
 
   const handleKeyDown: KeyboardEventHandler<HTMLTextAreaElement> = (e) => {
     if (e.key === 'Enter') {
-      if (isComposing || e.nativeEvent.isComposing) {
+      if (isComposing.current || e.nativeEvent.isComposing) {
         return
       }
       if (e.shiftKey) {
@@ -863,8 +868,12 @@ export const PromptInputTextarea = ({
         className
       )}
       name='message'
-      onCompositionEnd={() => setIsComposing(false)}
-      onCompositionStart={() => setIsComposing(true)}
+      onCompositionEnd={() => {
+        isComposing.current = false
+      }}
+      onCompositionStart={() => {
+        isComposing.current = true
+      }}
       onKeyDown={handleKeyDown}
       onPaste={handlePaste}
       placeholder={resolvedPlaceholder}

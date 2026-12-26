@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { InfoIcon, StopCircleIcon } from '@phosphor-icons/react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -37,6 +37,7 @@ import {
   SourcesContent,
   SourcesTrigger,
 } from '@/components/ai-elements/sources'
+import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatUptime } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -83,6 +84,53 @@ function PendingResponse({ startedAt }: { startedAt?: number }) {
         </span>
       )}
     </div>
+  )
+}
+
+function UserPrompt({ text }: { text: string }) {
+  const { t } = useTranslation()
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  // Bound both long lines and tall pastes before asking Markdown to render them.
+  let end = 0
+  let lines = 1
+  let characters = 0
+  for (const character of text) {
+    if (characters === 600 || (character === '\n' && lines === 8)) break
+    if (character === '\n') lines++
+    characters++
+    end += character.length
+  }
+  if (end === text.length) return <Response final>{text}</Response>
+
+  return (
+    <>
+      <div
+        id={id}
+        className={
+          expanded
+            ? 'visible-scrollbar max-h-[45dvh] overflow-y-auto overscroll-contain wrap-anywhere'
+            : 'line-clamp-8 wrap-anywhere'
+        }
+      >
+        {expanded ? (
+          <Response final>{text}</Response>
+        ) : (
+          `${text.slice(0, end).trimEnd()}…`
+        )}
+      </div>
+      <Button
+        type='button'
+        variant='link'
+        size='xs'
+        className='mt-1 px-0'
+        aria-controls={id}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? t('Collapse') : t('Show full message')}
+      </Button>
+    </>
   )
 }
 
@@ -191,7 +239,11 @@ export function PlaygroundMessageContent({
           variant='flat'
           className={cn(getMessageContentStyles())}
         >
-          <Response final={isMessageFinal}>{displayContent}</Response>
+          {message.from === 'user' ? (
+            <UserPrompt text={displayContent} />
+          ) : (
+            <Response final={isMessageFinal}>{displayContent}</Response>
+          )}
         </MessageContent>
       )}
       {stopped && (

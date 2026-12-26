@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { MESSAGE_ROLES } from '../../constants'
 import type { Message } from '../../types'
+import { isUserMessageTooLong } from '../input/message-length'
 
 type MessageEditorState = {
   canSave: boolean
@@ -29,12 +30,14 @@ export function getMessageEditorState(
   editText: string,
   originalText: string
 ): MessageEditorState {
-  const hasText = editText.trim().length > 0
+  const isUser = message.from === MESSAGE_ROLES.USER
+  const tooLong = isUser && isUserMessageTooLong(editText)
+  const hasText = !tooLong && editText.trim().length > 0
   const hasChanged = editText !== originalText
 
   return {
     canSave: hasText && hasChanged,
     hasChanged,
-    showSaveAndSubmit: message.from === MESSAGE_ROLES.USER,
+    showSaveAndSubmit: isUser,
   }
 }

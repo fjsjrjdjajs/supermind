@@ -4,12 +4,57 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/SuperMind/supermind/common"
 	relayconstant "github.com/SuperMind/supermind/relay/constant"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPlaygroundMessageLimit(t *testing.T) {
+	const chat = "/pg/chat/completions"
+	const api = "/v1/chat/completions"
+	atLimit := strings.Repeat("🟢", 20_000)
+	over := atLimit + "я"
+	for _, tt := range []struct {
+		name    string
+		path    string
+		content any
+		want    int
+	}{
+		{"unicode boundary", chat, atLimit, http.StatusOK},
+		{"over the limit", chat, over, http.StatusBadRequest},
+		{"multiple text parts", chat, []any{gin.H{"type": "text", "text": atLimit}, gin.H{"type": "text", "text": "a"}}, http.StatusBadRequest},
+		{"image data is separate", chat, []any{gin.H{"type": "text", "text": atLimit}, gin.H{"type": "image_url", "image_url": gin.H{"url": "https://example.test/a.png"}}}, http.StatusOK},
+		{"public API retains its own limits", api, over, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := common.Marshal(gin.H{"model": "test", "messages": []gin.H{
+				{"role": "user", "content": over},
+				{"role": "assistant", "content": over},
+				{"role": "user", "content": tt.content},
+			}})
+			require.NoError(t, err)
+			router := gin.New()
+			router.POST(tt.path, func(c *gin.Context) {
+				if _, err := GetAndValidateTextRequest(c, relayconstant.RelayModeChatCompletions); err != nil {
+					c.String(http.StatusBadRequest, err.Error())
+				}
+			})
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, tt.path, bytes.NewReader(body))
+			request.Header.Set("Content-Type", "application/json")
+			router.ServeHTTP(recorder, request)
+			assert.Equal(t, tt.want, recorder.Code)
+			if tt.want == http.StatusBadRequest {
+				assert.Contains(t, recorder.Body.String(), "20000")
+			}
+		})
+	}
+}
 
 // TestMaxTokensBounds guards the billing invariant that user-supplied max
 // token fields are bounded on every relay format. These values feed
