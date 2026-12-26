@@ -77,6 +77,7 @@ function AccountProfile() {
                 <NotificationTab
                   profile={profile}
                   onUpdate={refreshProfile}
+                  emailDeliveryConfigured={status?.email_delivery_configured}
                   quotaRemindEnabled={quotaRemindEnabled}
                   quotaRemindThreshold={quotaRemindThreshold}
                 />
