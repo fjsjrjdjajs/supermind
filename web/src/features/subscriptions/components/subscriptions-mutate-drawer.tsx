@@ -68,9 +68,12 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
+import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { formatNumber } from '@/lib/format'
 import { getGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 import {
   createPlan,
@@ -79,7 +82,12 @@ import {
   createWaffoPancakeSubscriptionProduct,
   listWaffoPancakeSubscriptionProductOptions,
 } from '../api'
-import { getDurationUnitOptions, getResetPeriodOptions } from '../constants'
+import {
+  getDurationUnitOptions,
+  getResetPeriodOptions,
+  PLAN_MAX_PRICE,
+  PLAN_TEXT_LIMITS,
+} from '../constants'
 import {
   getPlanFormSchema,
   PLAN_FORM_DEFAULTS,
@@ -101,7 +109,8 @@ export function SubscriptionsMutateDrawer({
   onOpenChange,
   currentRow,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const isEdit = !!currentRow?.plan?.id
   const { triggerRefresh } = useSubscriptions()
   const { meta: currencyMeta } = getCurrencyDisplay()
@@ -114,7 +123,7 @@ export function SubscriptionsMutateDrawer({
     { id: string; name: string; status: string }[]
   >([])
 
-  const schema = getPlanFormSchema(t)
+  const schema = getPlanFormSchema(t, isEdit ? currentRow?.plan : undefined)
   const form = useForm<PlanFormValues>({
     resolver: zodResolver(schema) as unknown as Resolver<PlanFormValues>,
     defaultValues: PLAN_FORM_DEFAULTS,
@@ -158,13 +167,14 @@ export function SubscriptionsMutateDrawer({
 
   const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
-  // Gate "+ Create on Pancake" on the same checks the mint handler runs.
-  const watchedTitle = form.watch('title')
-  const watchedPrice = form.watch('price_amount')
+  const productName = form.watch('title').trim()
+  const planPrice = form.watch('price_amount')
+  const productAmount = planPrice.toFixed(2)
   const pancakeCreateReady =
-    typeof watchedTitle === 'string' &&
-    watchedTitle.trim().length > 0 &&
-    Number(watchedPrice ?? 0) > 0
+    productName.length > 0 &&
+    [...productName].length <= PLAN_TEXT_LIMITS.title &&
+    planPrice <= PLAN_MAX_PRICE &&
+    Number(productAmount) > 0
 
   const onSubmit = async (values: PlanFormValues) => {
     setIsSubmitting(true)
@@ -200,21 +210,12 @@ export function SubscriptionsMutateDrawer({
   // controller) using persisted creds + the form's title/price, then
   // pins the returned PROD_ ID into the form field.
   const handleCreatePancakeProduct = async () => {
-    const title = form.getValues('title').trim()
-    const priceAmount = Number(form.getValues('price_amount') || 0)
-    if (!title) {
-      toast.error(t('Plan title is required'))
-      return
-    }
-    if (priceAmount <= 0) {
-      toast.error(t('Plan price must be greater than zero'))
-      return
-    }
+    if (!pancakeCreateReady || creatingPancakeProduct) return
     setCreatingPancakeProduct(true)
     try {
       const res = await createWaffoPancakeSubscriptionProduct({
-        name: title,
-        amount: priceAmount.toFixed(2),
+        name: productName,
+        amount: productAmount,
       })
       if (
         res.message === 'success' &&
@@ -313,36 +314,52 @@ export function SubscriptionsMutateDrawer({
                 {t('Basic Info')}
               </h3>
 
-              <FormField
-                control={form.control}
-                name='title'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Plan Title')}</FormLabel>
-                    <FormControl>
-                      <Input {...field} placeholder={t('e.g. Basic Plan')} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='subtitle'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Plan Subtitle')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        placeholder={t('e.g. Suitable for light usage')}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {(['title', 'subtitle'] as const).map((name) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => {
+                    const value = field.value ?? ''
+                    const text = name === 'title' ? value.trim() : value
+                    const count = [...text].length
+                    const limit = PLAN_TEXT_LIMITS[name]
+                    const overLimit =
+                      count > limit && text !== currentRow?.plan[name]
+                    return (
+                      <FormItem>
+                        <div className='flex items-baseline justify-between gap-2'>
+                          <FormLabel>
+                            {name === 'title'
+                              ? t('Plan Title')
+                              : t('Plan Subtitle')}
+                          </FormLabel>
+                          <FormDescription
+                            className={cn(
+                              'font-mono tabular-nums',
+                              overLimit && 'text-destructive'
+                            )}
+                          >
+                            {formatNumber(count, locale)} /{' '}
+                            {formatNumber(limit, locale)}
+                          </FormDescription>
+                        </div>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            placeholder={
+                              name === 'title'
+                                ? t('e.g. Basic Plan')
+                                : t('e.g. Suitable for light usage')
+                            }
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )
+                  }}
+                />
+              ))}
 
               <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                 <FormField

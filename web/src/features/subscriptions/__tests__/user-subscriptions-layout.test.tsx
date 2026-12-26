@@ -51,13 +51,13 @@ function renderSubscriptions(title: string, onSuccess = vi.fn()) {
   )
 }
 
-test('long plan names wrap while the actions menu keeps its own space', async () => {
+test('long plan names stay on one line while the actions menu keeps its own space', async () => {
   const title = 'Корпоративный'.repeat(10)
   renderSubscriptions(title)
   const table = await screen.findByRole('table')
   const actions = await within(table).findByRole('button', { name: 'Actions' })
   expect(table).toHaveClass('md:table-fixed')
-  expect(within(table).getByText(title)).toHaveClass('wrap-anywhere')
+  expect(within(table).getByText(title)).toHaveClass('truncate')
   await userEvent.click(actions)
   expect(
     await screen.findByRole('menuitem', { name: 'Invalidate' })

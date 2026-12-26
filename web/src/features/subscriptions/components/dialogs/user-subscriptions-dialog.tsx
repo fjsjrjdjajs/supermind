@@ -35,6 +35,7 @@ import {
   sideDrawerFormClassName,
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
 import { Button } from '@/components/ui/button'
@@ -313,9 +314,9 @@ export function UserSubscriptionsDialog(props: Props) {
 
                     return (
                       <div>
-                        <div className='font-medium wrap-anywhere'>
+                        <LongText className='font-medium'>
                           {planTitleMap.get(sub.plan_id) || `#${sub.plan_id}`}
-                        </div>
+                        </LongText>
                         <div className='text-muted-foreground text-sm wrap-anywhere'>
                           {t('Source')}: {sub.source || '-'}
                         </div>

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
@@ -170,6 +171,49 @@ type AdminUpsertSubscriptionPlanRequest struct {
 	Plan model.SubscriptionPlan `json:"plan"`
 }
 
+const (
+	subscriptionPlanTitleLimit    = 40
+	subscriptionPlanSubtitleLimit = 120
+	subscriptionPlanPriceLimit    = 9999
+)
+
+// A full update may carry legacy text. Compare it with the stored value and
+// leave that column out of the write so a concurrent rename cannot be undone.
+func (req *AdminUpsertSubscriptionPlanRequest) validateText(tx *gorm.DB, updates map[string]any) error {
+	title := strings.TrimSpace(req.Plan.Title)
+	if title == "" {
+		return common.NewMessage("Subscription plan title cannot be empty")
+	}
+	longTitle := utf8.RuneCountInString(title) > subscriptionPlanTitleLimit
+	longSubtitle := utf8.RuneCountInString(req.Plan.Subtitle) > subscriptionPlanSubtitleLimit
+	var stored model.SubscriptionPlan
+	if tx != nil && (longTitle || longSubtitle) {
+		if err := tx.Select("title", "subtitle").First(&stored, req.Plan.Id).Error; err != nil {
+			return err
+		}
+	}
+	if longTitle && req.Plan.Title != stored.Title {
+		return common.NewMessage("Plan title must be {{max}} characters or fewer", map[string]any{"max": subscriptionPlanTitleLimit})
+	}
+	if longSubtitle && req.Plan.Subtitle != stored.Subtitle {
+		return common.NewMessage("Plan subtitle must be {{max}} characters or fewer", map[string]any{"max": subscriptionPlanSubtitleLimit})
+	}
+	if !longTitle {
+		normalized, err := common.NormalizeCatalogName(title)
+		if err != nil {
+			return err
+		}
+		req.Plan.Title = normalized
+		if updates != nil {
+			updates["title"] = normalized
+		}
+	}
+	if updates != nil && !longSubtitle {
+		updates["subtitle"] = req.Plan.Subtitle
+	}
+	return nil
+}
+
 // subscriptionPlanDurationError checks the duration when a plan is saved. A
 // gateway charges the buyer before the subscription is created, so a duration
 // that no subscription can take would keep the payment and grant nothing.
@@ -197,21 +241,15 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	req.Plan.Id = 0
-	if strings.TrimSpace(req.Plan.Title) == "" {
-		common.ApiErrorT(c, "Subscription plan title cannot be empty")
-		return
-	}
-	title, err := common.NormalizeCatalogName(req.Plan.Title)
-	if err != nil {
+	if err := req.validateText(nil, nil); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	req.Plan.Title = title
 	if req.Plan.PriceAmount < 0 {
 		common.ApiErrorT(c, "Price cannot be negative")
 		return
 	}
-	if req.Plan.PriceAmount > 9999 {
+	if req.Plan.PriceAmount > subscriptionPlanPriceLimit {
 		common.ApiErrorT(c, "Price cannot exceed 9999")
 		return
 	}
@@ -263,7 +301,7 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	enabled := req.Plan.Enabled
-	err = model.DB.Transaction(func(tx *gorm.DB) error {
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&req.Plan).Error; err != nil || enabled {
 			return err
 		}
@@ -290,21 +328,11 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if strings.TrimSpace(req.Plan.Title) == "" {
-		common.ApiErrorT(c, "Subscription plan title cannot be empty")
-		return
-	}
-	title, err := common.NormalizeCatalogName(req.Plan.Title)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	req.Plan.Title = title
 	if req.Plan.PriceAmount < 0 {
 		common.ApiErrorT(c, "Price cannot be negative")
 		return
 	}
-	if req.Plan.PriceAmount > 9999 {
+	if req.Plan.PriceAmount > subscriptionPlanPriceLimit {
 		common.ApiErrorT(c, "Price cannot exceed 9999")
 		return
 	}
@@ -351,11 +379,9 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 
-	err = model.DB.Transaction(func(tx *gorm.DB) error {
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
 		// update plan (allow zero values updates with map)
 		updateMap := map[string]any{
-			"title":                      req.Plan.Title,
-			"subtitle":                   req.Plan.Subtitle,
 			"price_amount":               req.Plan.PriceAmount,
 			"currency":                   req.Plan.Currency,
 			"duration_unit":              req.Plan.DurationUnit,
@@ -373,6 +399,9 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"quota_reset_period":         req.Plan.QuotaResetPeriod,
 			"quota_reset_custom_seconds": req.Plan.QuotaResetCustomSeconds,
 			"updated_at":                 common.GetTimestamp(),
+		}
+		if err := req.validateText(tx, updateMap); err != nil {
+			return err
 		}
 		if req.Plan.AllowBalancePay != nil {
 			updateMap["allow_balance_pay"] = *req.Plan.AllowBalancePay

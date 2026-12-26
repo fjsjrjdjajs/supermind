@@ -16,22 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance, type i18n as I18n } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, assert, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { Wallet } from '..'
+import { TransferDialog } from '../components/dialogs/transfer-dialog'
 
 function renderWallet(
-  plans: string[],
+  plans: (string | { title: string; subtitle: string })[],
   showReferrals = false,
   subscriptionSelf: unknown = {},
   i18n?: I18n
@@ -41,9 +50,9 @@ function renderWallet(
     '/api/user/self': { quota: 1000, aff_quota: 500000 },
     '/api/user/aff': 'invite',
     '/api/user/topup/info': { min_topup: 1 },
-    '/api/subscription/plans': plans.map((title, i) => ({
+    '/api/subscription/plans': plans.map((plan, i) => ({
       plan: {
-        title,
+        ...(typeof plan === 'string' ? { title: plan } : plan),
         id: i + 1,
         price_amount: 1,
         duration_value: 1,
@@ -77,6 +86,48 @@ afterEach(() => {
   vi.restoreAllMocks()
   localStorage.removeItem('status')
 })
+
+test.each([
+  ['USD', 10_000],
+  ['CUSTOM', 640_700],
+  ['TOKENS', 5_000_000_000],
+] as const)(
+  'a transfer is capped in %s without limiting accumulated rewards',
+  async (quotaDisplayType, limit) => {
+    const { config, setConfig } = useSystemConfigStore.getState()
+    setConfig({
+      currency: {
+        ...config.currency,
+        quotaDisplayType,
+        quotaPerUnit: 500_000,
+        customCurrencyExchangeRate: 64.07,
+      },
+    })
+    try {
+      const confirm = vi.fn().mockResolvedValue(false)
+      render(
+        <TransferDialog
+          open
+          onOpenChange={vi.fn()}
+          availableQuota={6_000_000_000}
+          transferring={false}
+          onConfirm={confirm}
+        />
+      )
+      const field = screen.getByLabelText('Transfer Amount')
+      const button = screen.getByRole('button', { name: 'Transfer' })
+      expect(field).toHaveAttribute('max', String(limit))
+      fireEvent.change(field, { target: { value: String(limit + 1) } })
+      expect(field).toHaveAccessibleDescription(/maximum amount per operation/i)
+      expect(button).toBeDisabled()
+      fireEvent.change(field, { target: { value: String(limit) } })
+      await userEvent.click(button)
+      expect(confirm).toHaveBeenCalledWith(5_000_000_000)
+    } finally {
+      setConfig(config)
+    }
+  }
+)
 
 test('a hidden referral section skips its request even with banked rewards and a stale local snapshot', async () => {
   localStorage.setItem(
@@ -115,7 +166,17 @@ test('a hidden referral section skips its request even with banked rewards and a
 
 test('a large plan catalog opens in a compact grid and every plan can still be selected', async () => {
   const last = 'Enterprise'.repeat(14)
-  renderWallet(['Starter', 'Standard', 'Professional', 'Business', last], true)
+  const subtitle = 'Описание'.repeat(30)
+  renderWallet(
+    [
+      'Starter',
+      'Standard',
+      'Professional',
+      'Business',
+      { title: last, subtitle },
+    ],
+    true
+  )
   const toggle = await screen.findByRole('button', {
     name: 'Show all plans (5)',
   })
@@ -147,14 +208,38 @@ test('a large plan catalog opens in a compact grid and every plan can still be s
     referrals.compareDocumentPosition(plansCard as Element) &
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy()
-  expect(title).toHaveClass('wrap-anywhere')
+  expect(title).toHaveClass('min-w-0')
+  expect(within(title).getByText(last)).toHaveClass('truncate')
+  expect(screen.getByText(subtitle)).toHaveClass(
+    'line-clamp-2',
+    'wrap-anywhere'
+  )
   await userEvent.click(
     screen.getAllByRole('button', { name: 'Subscribe Now' })[4]
   )
   const dialog = await screen.findByRole('dialog', {
     name: 'Purchase Subscription',
   })
-  expect(within(dialog).getByText(last)).toBeVisible()
+  expect(within(dialog).getByText(last)).toHaveClass('wrap-anywhere')
+  expect(within(dialog).getByText(subtitle)).toHaveClass('wrap-anywhere')
+})
+
+test('a long plan title leaves the subscription number and status visible', async () => {
+  const title = 'Тариф'.repeat(20)
+  const record = {
+    subscription: { id: 8, plan_id: 1, status: 'active', end_time: 4102444800 },
+  }
+  renderWallet([title], false, {
+    subscriptions: [record],
+    all_subscriptions: [record],
+  })
+  const number = await screen.findByText('Subscription #8')
+  const item = number.closest('li')
+  assert.isNotNull(item)
+  const row = within(item)
+  expect(row.getByText(title)).toHaveClass('truncate')
+  expect(row.getByText('Active')).toBeVisible()
+  expect(number).toBeVisible()
 })
 
 test('a subscription charged past its plan total shows the overage explicitly', async () => {

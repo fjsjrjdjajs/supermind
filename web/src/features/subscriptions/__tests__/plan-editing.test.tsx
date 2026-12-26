@@ -25,7 +25,11 @@ import { SubscriptionsMutateDrawer } from '../components/subscriptions-mutate-dr
 import { SubscriptionsProvider } from '../components/subscriptions-provider'
 import { PLAN_FORM_DEFAULTS } from '../lib'
 
-function renderPlanEditor(groups: string[] = [], downgradeGroup = '') {
+function renderPlanEditor(
+  groups: string[] = [],
+  downgradeGroup = '',
+  title = 'Basic'
+) {
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => ({
     data: { success: true, data: url === '/api/group' ? groups : [] },
   }))
@@ -42,7 +46,7 @@ function renderPlanEditor(groups: string[] = [], downgradeGroup = '') {
           plan: {
             ...PLAN_FORM_DEFAULTS,
             id: 7,
-            title: 'Basic',
+            title,
             currency: 'USD',
             allow_balance_pay: true,
             allow_wallet_overflow: true,
@@ -143,16 +147,79 @@ test.each([
   }
 )
 
-test('rejects blank and overlong plan titles before saving, as the server does', async () => {
+test('creates a Pancake product only with a valid new product name and payable price', async () => {
+  const maxTitle = '🚀'.repeat(40)
+  const { user } = renderPlanEditor([], '', `${maxTitle}X`)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { message: 'success', data: { product_id: 'PROD_1' } },
+  })
+  const title = screen.getByRole('textbox', { name: 'Plan Title' })
+  const price = screen.getByRole('spinbutton', { name: 'Plan Price' })
+  const create = screen.getByRole('button', { name: '+ Create' })
+
+  await user.clear(price)
+  await user.type(price, '10')
+  expect(create).toBeDisabled()
+  await user.clear(title)
+  expect(create).toBeDisabled()
+  await user.paste(maxTitle)
+  for (const invalidPrice of ['0', '0.004', '10000']) {
+    await user.clear(price)
+    await user.type(price, invalidPrice)
+    expect(create).toBeDisabled()
+    await user.click(create)
+  }
+  expect(post).not.toHaveBeenCalled()
+  await user.clear(price)
+  await user.type(price, '9999')
+  await user.click(create)
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/option/waffo-pancake/subscription-product',
+      { name: maxTitle, amount: '9999.00' }
+    )
+  )
+})
+
+test('counts plan text in Unicode code points and keeps unchanged legacy values', async () => {
   const { getPlanFormSchema } = await import('../lib/plan-form')
-  const schema = getPlanFormSchema(((key: string) => key) as never)
-  const valid = { ...PLAN_FORM_DEFAULTS, title: 'Pro', duration_value: 1 }
+  const t = ((key: string) => key) as never
+  const schema = getPlanFormSchema(t)
+  const title = '🚀'.repeat(40)
+  const subtitle = 'Я🚀'.repeat(60)
+  const valid = { ...PLAN_FORM_DEFAULTS, title, subtitle }
 
   expect(schema.safeParse({ ...valid, title: '   ' }).success).toBe(false)
-  expect(schema.safeParse({ ...valid, title: 'p'.repeat(129) }).success).toBe(
+  expect(schema.parse({ ...valid, title: ` ${title} ` })).toEqual(valid)
+  expect(schema.safeParse({ ...valid, title: `${title}A` }).success).toBe(false)
+  expect(schema.safeParse({ ...valid, subtitle: `${subtitle}A` }).success).toBe(
     false
   )
-  expect(schema.safeParse(valid).success).toBe(true)
+
+  const legacy = { ...valid, title: `${title}A`, subtitle: `${subtitle}A` }
+  const edit = getPlanFormSchema(t, legacy)
+  expect(edit.safeParse({ ...legacy, sort_order: 2 }).success).toBe(true)
+  expect(edit.safeParse({ ...legacy, title: `${title}B` }).success).toBe(false)
+  expect(edit.safeParse({ ...legacy, subtitle: `${subtitle}B` }).success).toBe(
+    false
+  )
+  expect(edit.safeParse({ ...legacy, subtitle }).success).toBe(true)
+})
+
+test('the editor counts pasted characters and identifies the field that is too long', async () => {
+  const { put, user } = renderPlanEditor()
+  const title = screen.getByRole('textbox', { name: 'Plan Title' })
+  const subtitle = screen.getByRole('textbox', { name: 'Plan Subtitle' })
+  await user.clear(title)
+  await user.paste('🚀'.repeat(40))
+  await user.click(subtitle)
+  await user.paste('Я'.repeat(121))
+  expect(title).toHaveAccessibleDescription('40 / 40')
+  expect(subtitle).toHaveAccessibleDescription('121 / 120')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() => expect(subtitle).toHaveAttribute('aria-invalid', 'true'))
+  expect(title).toHaveAttribute('aria-invalid', 'false')
+  expect(put).not.toHaveBeenCalled()
 })
 
 test('rejects a custom period of 0 seconds and a price over 9999, as the server does', async () => {

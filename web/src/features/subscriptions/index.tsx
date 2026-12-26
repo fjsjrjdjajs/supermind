@@ -35,8 +35,8 @@ function SubscriptionsContent() {
         <SectionPageLayout.Title>{t('Subscriptions')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <div className='flex items-center gap-2'>
-            <Alert className='hidden px-3 py-2 sm:flex'>
-              <InfoIcon className='size-4' />
+            <Alert className='hidden py-2 sm:grid'>
+              <InfoIcon aria-hidden='true' />
               <AlertDescription className='text-xs'>
                 {t(
                   'Stripe/Creem requires creating products on the third-party platform and entering the ID'

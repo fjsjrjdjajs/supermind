@@ -20,9 +20,13 @@ import { z } from 'zod'
 
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 
+import { PLAN_MAX_PRICE, PLAN_TEXT_LIMITS } from '../constants'
 import type { SubscriptionPlan, PlanPayload } from '../types'
 
-export function getPlanFormSchema(t: TFunction) {
+export function getPlanFormSchema(
+  t: TFunction,
+  original?: Pick<SubscriptionPlan, 'title' | 'subtitle'>
+) {
   return (
     z
       .object({
@@ -30,9 +34,26 @@ export function getPlanFormSchema(t: TFunction) {
           .string()
           .trim()
           .min(1, t('Please enter plan title'))
-          .max(128, t('Enter at most 128 characters')),
-        subtitle: z.string().optional(),
-        price_amount: z.coerce.number().min(0).max(9999),
+          .refine(
+            (title) =>
+              title === original?.title ||
+              [...title].length <= PLAN_TEXT_LIMITS.title,
+            t('Plan title must be {{max}} characters or fewer', {
+              max: PLAN_TEXT_LIMITS.title,
+            })
+          ),
+        subtitle: z
+          .string()
+          .refine(
+            (subtitle) =>
+              subtitle === original?.subtitle ||
+              [...subtitle].length <= PLAN_TEXT_LIMITS.subtitle,
+            t('Plan subtitle must be {{max}} characters or fewer', {
+              max: PLAN_TEXT_LIMITS.subtitle,
+            })
+          )
+          .optional(),
+        price_amount: z.coerce.number().min(0).max(PLAN_MAX_PRICE),
         duration_unit: z.enum(['year', 'month', 'day', 'hour', 'custom']),
         duration_value: z.coerce.number().int().min(1),
         custom_seconds: z.coerce.number().int().min(0).optional(),

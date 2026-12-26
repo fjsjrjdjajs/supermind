@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
 import { toIntlLocale } from '@/i18n/languages'
@@ -53,14 +54,11 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
           const plan = row.original.plan
           return (
             <div className='max-w-60 min-w-0 @max-[60rem]/table:max-w-36'>
-              <div className='font-medium wrap-anywhere'>{plan.title}</div>
+              <LongText className='font-medium'>{plan.title}</LongText>
               {plan.subtitle && (
-                <div
-                  className='text-muted-foreground line-clamp-2 text-xs wrap-anywhere'
-                  title={plan.subtitle}
-                >
+                <LongText lines={2} className='text-muted-foreground text-xs'>
                   {plan.subtitle}
-                </div>
+                </LongText>
               )}
             </div>
           )
