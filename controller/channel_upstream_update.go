@@ -62,12 +62,16 @@ var channelUpstreamModelUpdateSelectFields = []string{
 	"header_override",
 }
 
+type upstreamModelUpdateNotice struct {
+	sentAt                          int64
+	changedChannels, failedChannels int
+}
+
+// A webhook can be active long before the site configures email delivery.
 var channelUpstreamModelUpdateNotifyState = struct {
 	sync.Mutex
-	lastNotifiedAt      int64
-	lastChangedChannels int
-	lastFailedChannels  int
-}{}
+	byMethod map[string]upstreamModelUpdateNotice
+}{byMethod: make(map[string]upstreamModelUpdateNotice)}
 
 type applyChannelUpstreamModelUpdatesRequest struct {
 	ID           int      `json:"id"`
@@ -695,7 +699,7 @@ func refreshChannelRuntimeCache() {
 	}
 }
 
-func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, failedChannels int) bool {
+func shouldSendUpstreamModelUpdateNotification(method string, now int64, changedChannels int, failedChannels int) bool {
 	if changedChannels <= 0 && failedChannels <= 0 {
 		return true
 	}
@@ -703,16 +707,13 @@ func shouldSendUpstreamModelUpdateNotification(now int64, changedChannels int, f
 	channelUpstreamModelUpdateNotifyState.Lock()
 	defer channelUpstreamModelUpdateNotifyState.Unlock()
 
-	if channelUpstreamModelUpdateNotifyState.lastNotifiedAt > 0 &&
-		now-channelUpstreamModelUpdateNotifyState.lastNotifiedAt < channelUpstreamModelUpdateNotifySuppressWindowSeconds &&
-		channelUpstreamModelUpdateNotifyState.lastChangedChannels == changedChannels &&
-		channelUpstreamModelUpdateNotifyState.lastFailedChannels == failedChannels {
+	last := channelUpstreamModelUpdateNotifyState.byMethod[method]
+	if last.sentAt > 0 && now-last.sentAt < channelUpstreamModelUpdateNotifySuppressWindowSeconds &&
+		last.changedChannels == changedChannels && last.failedChannels == failedChannels {
 		return false
 	}
 
-	channelUpstreamModelUpdateNotifyState.lastNotifiedAt = now
-	channelUpstreamModelUpdateNotifyState.lastChangedChannels = changedChannels
-	channelUpstreamModelUpdateNotifyState.lastFailedChannels = failedChannels
+	channelUpstreamModelUpdateNotifyState.byMethod[method] = upstreamModelUpdateNotice{now, changedChannels, failedChannels}
 	return true
 }
 
@@ -965,15 +966,16 @@ scanLoop:
 	}
 	if changedChannels > 0 || failedChannels > 0 {
 		now := common.GetTimestamp()
-		if !shouldSendUpstreamModelUpdateNotification(now, changedChannels, failedChannels) {
-			common.SysLog(common.LogText(
-				"upstream model update notification skipped in 24h window: changed_channels=%d failed_channels=%d",
-				changedChannels,
-				failedChannels,
-			))
-			return summary
-		}
-		service.NotifyUpstreamModelUpdateWatchers(func(lang string) (string, string) {
+		service.NotifyUpstreamModelUpdateWatchers(func(method string) bool {
+			allowed := shouldSendUpstreamModelUpdateNotification(method, now, changedChannels, failedChannels)
+			if !allowed {
+				common.SysLog(common.LogText(
+					"upstream model update notification skipped in 24h window: method=%s changed_channels=%d failed_channels=%d",
+					method, changedChannels, failedChannels,
+				))
+			}
+			return allowed
+		}, func(lang string) (string, string) {
 			return i18n.Translate(lang, i18n.MsgChannelUpstreamUpdateNotifySubject),
 				buildUpstreamModelUpdateTaskNotificationContent(
 					lang,
