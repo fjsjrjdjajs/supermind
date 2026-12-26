@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { render, screen } from '@testing-library/react'
-import { expect, test } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { expect, test, vi } from 'vitest'
 
 import {
   Select,
@@ -25,6 +26,39 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../select'
+
+test('a select opens a scrollable list below its trigger when there is room', async () => {
+  const user = userEvent.setup()
+  render(
+    <Select defaultValue='priority'>
+      <SelectTrigger aria-label='Sort by'>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value='id'>ID</SelectItem>
+        <SelectItem value='priority'>Priority</SelectItem>
+      </SelectContent>
+    </Select>
+  )
+
+  const trigger = screen.getByRole('combobox', { name: 'Sort by' })
+  // A zero-size jsdom viewport forces edge placement even for overlapping menus.
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(100, 100, 112, 32)
+  )
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const current = await screen.findByRole('option', { selected: true })
+  expect(current).toHaveTextContent('Priority')
+  expect(current.closest('[data-slot="select-content"]')).toHaveAttribute(
+    'data-side',
+    'bottom'
+  )
+  expect(screen.getByRole('listbox')).toHaveClass('overflow-y-auto')
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+})
 
 test('long model IDs wrap in open options without widening the closed trigger', () => {
   const model = 'organization/production-model-with-a-long-version-identifier'

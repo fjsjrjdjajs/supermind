@@ -81,11 +81,7 @@ function SettingsPageFrame(props: SettingsPageFrameProps) {
             className='flex flex-wrap items-center justify-end gap-2'
           />
         </SectionPageLayout.Actions>
-        <SectionPageLayout.Content>
-          <div className='flex h-full min-h-0 w-full min-w-0 flex-col gap-4'>
-            {props.children}
-          </div>
-        </SectionPageLayout.Content>
+        <SectionPageLayout.Content>{props.children}</SectionPageLayout.Content>
       </SectionPageLayout>
     </SettingsPageProvider>
   )

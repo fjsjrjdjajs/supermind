@@ -119,7 +119,7 @@ export function ChannelSortControl(props: {
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent align='start' className='min-w-max'>
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}

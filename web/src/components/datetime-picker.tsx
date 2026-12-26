@@ -102,14 +102,19 @@ export function DateTimePicker({
   }
 
   return (
-    <div className={cn('flex gap-2', className)}>
+    <div
+      className={cn(
+        '@container/date-time flex min-w-0 flex-wrap gap-2',
+        className
+      )}
+    >
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
             <Button
               variant='outline'
               className={cn(
-                'flex-1 justify-between font-normal',
+                'w-full justify-between font-normal @min-[21rem]/date-time:w-auto @min-[21rem]/date-time:flex-1',
                 !date && 'text-muted-foreground'
               )}
             />
@@ -138,7 +143,7 @@ export function DateTimePicker({
         value={time}
         aria-label={t('Time')}
         onChange={handleTimeChange}
-        className='w-32 appearance-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
+        className='flex-1 appearance-none @min-[21rem]/date-time:w-36 @min-[21rem]/date-time:flex-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
         disabled={!date}
       />
       {date && (

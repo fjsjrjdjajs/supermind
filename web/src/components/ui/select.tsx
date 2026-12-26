@@ -28,7 +28,6 @@ import * as React from 'react'
 
 import { FIELD_SURFACE } from '@/components/ui/control-styles'
 import { usePortalContainer } from '@/components/ui/portal-container'
-import { useMediaQuery } from '@/hooks'
 import { cn } from '@/lib/utils'
 
 const Select = SelectPrimitive.Root
@@ -82,6 +81,23 @@ function SelectTrigger({
   )
 }
 
+function observeSelectList(list: HTMLDivElement | null) {
+  if (!list || typeof ResizeObserver === 'undefined') return
+
+  const observer = new ResizeObserver(() => {
+    if (list.scrollHeight > list.clientHeight) {
+      list.querySelector('[role="option"]:focus')?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      })
+    }
+    // Resizing alone does not fire the scroll event Base UI uses to update its arrows.
+    list.dispatchEvent(new Event('scroll'))
+  })
+  observer.observe(list)
+  return () => observer.disconnect()
+}
+
 function SelectContent({
   className,
   children,
@@ -89,48 +105,44 @@ function SelectContent({
   sideOffset = 4,
   align = 'center',
   alignOffset = 0,
-  alignItemWithTrigger = true,
+  alignItemWithTrigger = false,
   ...props
 }: SelectPrimitive.Popup.Props &
   Pick<
     SelectPrimitive.Positioner.Props,
     'align' | 'alignOffset' | 'side' | 'sideOffset' | 'alignItemWithTrigger'
   >) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
   const container = usePortalContainer()
-
-  const content = (
-    <SelectPrimitive.Positioner
-      side={side}
-      sideOffset={sideOffset}
-      align={align}
-      alignOffset={alignOffset}
-      alignItemWithTrigger={alignItemWithTrigger}
-      className='isolate z-50'
-    >
-      <SelectPrimitive.Popup
-        data-slot='select-content'
-        data-align-trigger={alignItemWithTrigger}
-        className={cn(
-          'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg border shadow-md duration-100 data-[align-trigger=true]:animate-none',
-          className
-        )}
-        {...props}
-      >
-        <SelectScrollUpButton />
-        <SelectPrimitive.List>{children}</SelectPrimitive.List>
-        <SelectScrollDownButton />
-      </SelectPrimitive.Popup>
-    </SelectPrimitive.Positioner>
-  )
-
-  if (isMobile) {
-    return content
-  }
 
   return (
     <SelectPrimitive.Portal container={container}>
-      {content}
+      <SelectPrimitive.Positioner
+        side={side}
+        sideOffset={sideOffset}
+        align={align}
+        alignOffset={alignOffset}
+        alignItemWithTrigger={alignItemWithTrigger}
+        className='isolate z-50'
+      >
+        <SelectPrimitive.Popup
+          data-slot='select-content'
+          data-align-trigger={alignItemWithTrigger}
+          className={cn(
+            'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 flex-col origin-(--transform-origin) overflow-hidden rounded-lg border shadow-md duration-100 data-[align-trigger=true]:animate-none',
+            className
+          )}
+          {...props}
+        >
+          <SelectScrollUpButton />
+          <SelectPrimitive.List
+            ref={observeSelectList}
+            className='relative min-h-0 scroll-py-6 overflow-x-hidden overflow-y-auto overscroll-contain'
+          >
+            {children}
+          </SelectPrimitive.List>
+          <SelectScrollDownButton />
+        </SelectPrimitive.Popup>
+      </SelectPrimitive.Positioner>
     </SelectPrimitive.Portal>
   )
 }

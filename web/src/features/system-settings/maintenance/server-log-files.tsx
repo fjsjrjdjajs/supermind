@@ -150,7 +150,7 @@ export function ServerLogFiles() {
         (serverLogInfo.enabled ? (
           <div className='space-y-4'>
             <div className='rounded-lg border p-4'>
-              <div className='grid grid-cols-2 gap-2 text-sm md:grid-cols-4'>
+              <div className='grid gap-2 text-sm wrap-anywhere @md/settings:grid-cols-2 @4xl/settings:grid-cols-4'>
                 <div>
                   <span className='text-muted-foreground'>
                     {t('Log Directory')}:
@@ -176,15 +176,17 @@ export function ServerLogFiles() {
                     <span className='text-muted-foreground'>
                       {t('Date Range')}:
                     </span>{' '}
-                    {dayjs(serverLogInfo.oldest_time).format('YYYY-MM-DD')} ~{' '}
-                    {dayjs(serverLogInfo.newest_time).format('YYYY-MM-DD')}
+                    <span className='inline-block whitespace-nowrap tabular-nums'>
+                      {dayjs(serverLogInfo.oldest_time).format('YYYY-MM-DD')} –{' '}
+                      {dayjs(serverLogInfo.newest_time).format('YYYY-MM-DD')}
+                    </span>
                   </div>
                 )}
               </div>
             </div>
 
             <div className='flex flex-wrap items-end gap-3'>
-              <div className='grid gap-1.5'>
+              <div className='grid w-full gap-1.5 @md/settings:w-56'>
                 <Label className='text-xs'>{t('Cleanup Mode')}</Label>
                 <Select
                   items={[
@@ -196,7 +198,10 @@ export function ServerLogFiles() {
                     value !== null && setServerLogCleanupMode(value)
                   }
                 >
-                  <SelectTrigger className='w-[160px]'>
+                  <SelectTrigger
+                    className='w-full'
+                    aria-label={t('Cleanup Mode')}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
@@ -211,7 +216,7 @@ export function ServerLogFiles() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className='grid gap-1.5'>
+              <div className='grid w-full gap-1.5 @md/settings:w-36'>
                 <Label className='text-xs'>
                   {serverLogCleanupMode === 'by_count'
                     ? t('Files to Retain')
@@ -222,7 +227,7 @@ export function ServerLogFiles() {
                   max={serverLogCleanupMode === 'by_count' ? 1000 : 3650}
                   value={serverLogCleanupValue}
                   onValueChange={setServerLogCleanupValue}
-                  className='w-[120px]'
+                  className='w-full'
                 />
               </div>
               <AlertDialog>
@@ -231,7 +236,7 @@ export function ServerLogFiles() {
                     <Button
                       type='button'
                       variant='destructive'
-                      size='sm'
+                      className='w-full @md/settings:w-auto'
                       disabled={serverLogCleanupLoading}
                     />
                   }
