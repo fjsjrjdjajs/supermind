@@ -283,6 +283,7 @@ export const STATIC_I18N_KEYS = [
 
   // Redemption codes
   'Unused',
+  'Above limit',
   'Disabled',
   'Used',
   'Expired',
@@ -605,6 +606,10 @@ export const STATIC_I18N_KEYS = [
   'An unknown error occurred',
   'Request error occurred',
   'Network connection failed or server not responding',
+  'Server busy',
+  'Connection interrupted',
+  'Response interrupted',
+  'Response timed out',
   'Error parsing response data',
   'Error establishing connection',
   'Connection closed',
