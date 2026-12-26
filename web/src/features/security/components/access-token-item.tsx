@@ -23,6 +23,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
+import { LongText } from '@/components/long-text'
 import { Badge } from '@/components/ui/badge'
 import {
   DropdownMenuItem,
@@ -82,9 +83,11 @@ export function AccessTokenItem(props: AccessTokenItemProps) {
   return (
     <div className='flex items-start gap-3 py-3'>
       <div className='min-w-0 flex-1 space-y-1.5'>
-        <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
-          <p className='font-medium break-all'>{token.name}</p>
-          <code className='text-muted-foreground text-xs'>
+        <div className='flex min-w-0 items-center gap-2'>
+          <LongText className='max-w-64 min-w-0 font-medium'>
+            {token.name}
+          </LongText>
+          <code className='text-muted-foreground shrink-0 text-xs whitespace-nowrap'>
             nap_…{token.token_hint}
           </code>
         </div>

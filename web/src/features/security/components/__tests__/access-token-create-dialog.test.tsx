@@ -182,6 +182,31 @@ async function openCreate(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('create access token dialog', () => {
+  it('shows the name limit and accepts 64 Unicode characters after trimming', async () => {
+    renderCard()
+    const user = userEvent.setup()
+    const dialog = await openCreate(user)
+    const input = within(dialog).getByLabelText('Token name')
+    expect(input).toHaveAccessibleDescription('Enter at most 64 characters')
+
+    const name = '🚀'.repeat(64)
+    await user.click(input)
+    await user.paste(`${name}x`)
+    await user.click(permission(dialog, 'API keys', 'View'))
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create access token' })
+    )
+    expect(
+      await within(dialog).findByText('Name must be 64 characters or fewer')
+    ).toBeVisible()
+    expect(api.post).not.toHaveBeenCalled()
+
+    await user.clear(input)
+    await user.paste(`  ${name}  `)
+    expect(input).toHaveValue(`  ${name}  `)
+    await waitFor(() => expect(input).toBeValid())
+  })
+
   it('requires at least one permission before asking for verification', async () => {
     renderCard()
     const user = userEvent.setup()

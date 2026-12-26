@@ -41,12 +41,14 @@ export const ACCESS_TOKEN_EXPIRY_OPTIONS = [
 export type AccessTokenExpiryPreset =
   (typeof ACCESS_TOKEN_EXPIRY_OPTIONS)[number]['value']
 
+export const ACCESS_TOKEN_NAME_MAX_LENGTH = 64
+
 const accessTokenNameSchema = z
   .string()
   .trim()
   .min(1, 'Please enter a name')
   // The server counts characters, not UTF-16 code units.
-  .refine((name) => [...name].length <= 64, {
+  .refine((name) => [...name].length <= ACCESS_TOKEN_NAME_MAX_LENGTH, {
     message: 'Name must be 64 characters or fewer',
   })
 

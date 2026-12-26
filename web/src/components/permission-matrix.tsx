@@ -15,10 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CheckIcon, CaretDownIcon, InfoIcon } from '@phosphor-icons/react'
+import { CheckIcon, CaretDownIcon } from '@phosphor-icons/react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HelpPopover } from '@/components/help-popover'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -27,11 +28,6 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Toggle } from '@/components/ui/toggle'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import type {
   AdminPermissionMatrix,
   PermissionResourceDef,
@@ -65,14 +61,14 @@ type PermissionResourceRowProps = {
 }
 
 // PermissionMatrix renders one toggle per resource action of a permission
-// catalog. Each resource lists its action descriptions in a tooltip, and the
+// catalog. Each resource lists its action descriptions in a popover, and the
 // toggles announce them as their descriptions.
 export function PermissionMatrix(props: PermissionMatrixProps) {
   const { t } = useTranslation()
   const idPrefix = useId()
   if (!('groups' in props)) {
     return (
-      <div className='divide-y rounded-md border'>
+      <div className='@container/permissions min-w-0 divide-y rounded-md border'>
         {props.resources.map((resource) => (
           <PermissionResourceRow
             key={resource.resource}
@@ -88,7 +84,7 @@ export function PermissionMatrix(props: PermissionMatrixProps) {
     )
   }
   return (
-    <div className='divide-y rounded-md border'>
+    <div className='@container/permissions min-w-0 divide-y rounded-md border'>
       {props.groups.map((group) => {
         const label = t(group.labelKey)
         const cells = group.resources.flatMap((resource) =>
@@ -101,10 +97,8 @@ export function PermissionMatrix(props: PermissionMatrixProps) {
         return (
           <section key={group.key} aria-label={label}>
             <Collapsible defaultOpen>
-              <div className='flex items-center gap-2 px-3 py-2'>
-                {/* The count wraps under the label on a narrow screen; on one line
-                    the header was wider than a phone's dialog. */}
-                <CollapsibleTrigger className='group/trigger flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left text-sm font-medium'>
+              <div className='flex flex-wrap items-center gap-2 px-3 py-2'>
+                <CollapsibleTrigger className='group/trigger flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left text-sm font-medium @max-xs/permissions:basis-full'>
                   <CaretDownIcon
                     className='text-muted-foreground size-4 -rotate-90 transition-transform group-data-[panel-open]/trigger:rotate-0'
                     aria-hidden='true'
@@ -121,7 +115,7 @@ export function PermissionMatrix(props: PermissionMatrixProps) {
                   type='button'
                   variant='ghost'
                   size='sm'
-                  className='h-7 text-xs'
+                  className='h-7 text-xs @max-xs/permissions:ms-auto'
                   disabled={props.disabled}
                   onClick={() => {
                     const next = { ...props.value }
@@ -148,7 +142,7 @@ export function PermissionMatrix(props: PermissionMatrixProps) {
                       value={props.value}
                       onChange={props.onChange}
                       disabled={props.disabled}
-                      className='pr-3 pl-9'
+                      className='px-3 @sm/permissions:ps-9'
                     />
                   ))}
                 </div>
@@ -169,35 +163,25 @@ function PermissionResourceRow(props: PermissionResourceRowProps) {
     <div
       role='group'
       aria-label={label}
-      className={cn('flex items-start gap-3 py-2', props.className)}
+      className={cn(
+        'flex flex-col items-start gap-1 py-2 @sm/permissions:flex-row @sm/permissions:gap-3',
+        props.className
+      )}
     >
-      <div className='flex w-32 shrink-0 items-center gap-1.5 pt-1 text-sm'>
+      <div className='flex min-h-7 shrink-0 items-center gap-1 text-sm @sm/permissions:w-34'>
         {label}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type='button'
-                className='text-muted-foreground hover:text-foreground inline-flex'
-                aria-label={t('Details')}
-              />
-            }
-          >
-            <InfoIcon className='size-3.5' aria-hidden='true' />
-          </TooltipTrigger>
-          <TooltipContent className='block max-w-sm py-2 text-left'>
-            <dl className='space-y-1.5'>
-              {resource.actions.map((option) => (
-                <div key={option.action}>
-                  <dt className='font-medium'>{t(option.label_key)}</dt>
-                  <dd className='opacity-80'>{t(option.description_key)}</dd>
-                </div>
-              ))}
-            </dl>
-          </TooltipContent>
-        </Tooltip>
+        <HelpPopover label={`${t('Details')} — ${label}`}>
+          <dl className='space-y-1.5'>
+            {resource.actions.map((option) => (
+              <div key={option.action}>
+                <dt className='font-medium'>{t(option.label_key)}</dt>
+                <dd className='opacity-80'>{t(option.description_key)}</dd>
+              </div>
+            ))}
+          </dl>
+        </HelpPopover>
       </div>
-      <div className='flex min-w-0 flex-1 flex-wrap gap-1.5'>
+      <div className='flex w-full min-w-0 flex-wrap gap-1.5 @sm/permissions:flex-1'>
         {resource.actions.map((option) => {
           const pressed =
             props.value[resource.resource]?.[option.action] === true

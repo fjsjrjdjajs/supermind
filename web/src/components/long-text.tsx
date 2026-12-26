@@ -15,90 +15,76 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
+import { HelpPopover } from '@/components/help-popover'
 import { cn } from '@/lib/utils'
 
 type LongTextProps = {
-  children: React.ReactNode
+  children: ReactNode
   className?: string
   contentClassName?: string
+  lines?: 1 | 2
 }
 
 export function LongText({
   children,
-  className = '',
-  contentClassName = '',
+  className,
+  contentClassName,
+  lines = 1,
 }: LongTextProps) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [isOverflown, setIsOverflown] = useState(false)
+  const { t } = useTranslation()
+  const ref = useRef<HTMLSpanElement>(null)
+  const [clipped, setClipped] = useState(false)
 
-  useEffect(() => {
-    if (checkOverflow(ref.current)) {
-      setIsOverflown(true)
-      return
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const measure = () => {
+      setClipped(
+        node.scrollWidth > node.clientWidth ||
+          node.scrollHeight > node.clientHeight
+      )
     }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [children, lines, clipped])
 
-    setIsOverflown(false)
-  }, [])
-
-  if (!isOverflown) {
-    return (
-      <div ref={ref} className={cn('truncate', className)}>
-        {children}
-      </div>
-    )
-  }
-
-  return (
-    <>
-      <div className='hidden sm:block'>
-        <TooltipProvider delay={0}>
-          <Tooltip>
-            <TooltipTrigger
-              render={<div ref={ref} className={cn('truncate', className)} />}
-            >
-              {children}
-            </TooltipTrigger>
-            <TooltipContent>
-              <p className={contentClassName}>{children}</p>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-      </div>
-      <div className='sm:hidden'>
-        <Popover>
-          <PopoverTrigger
-            render={<div ref={ref} className={cn('truncate', className)} />}
-          >
-            {children}
-          </PopoverTrigger>
-          <PopoverContent className={cn('w-fit', contentClassName)}>
-            <p>{children}</p>
-          </PopoverContent>
-        </Popover>
-      </div>
-    </>
+  const text = (
+    <span
+      ref={ref}
+      className={
+        lines === 2
+          ? 'line-clamp-2 wrap-anywhere whitespace-normal'
+          : 'block truncate'
+      }
+    >
+      {children}
+    </span>
   )
-}
-
-const checkOverflow = (textContainer: HTMLDivElement | null) => {
-  if (textContainer) {
-    return (
-      textContainer.offsetHeight < textContainer.scrollHeight ||
-      textContainer.offsetWidth < textContainer.scrollWidth
-    )
-  }
-  return false
+  return (
+    <span className={cn('block min-w-0 max-w-full', className)}>
+      {clipped ? (
+        <HelpPopover
+          label={t('Details')}
+          trigger={
+            <button
+              type='button'
+              className='focus-ring block w-full min-w-0 cursor-help rounded-sm [text-align:inherit]'
+            >
+              {text}
+            </button>
+          }
+        >
+          <span className={contentClassName}>{children}</span>
+        </HelpPopover>
+      ) : (
+        text
+      )}
+    </span>
+  )
 }
