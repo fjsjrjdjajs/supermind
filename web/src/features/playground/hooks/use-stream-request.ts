@@ -26,6 +26,7 @@ import {
   RELAY_REQUEST_ID_HEADER,
 } from '../constants'
 import {
+  chatTransportError,
   isStreamClosedReadyState,
   isStreamDoneMessage,
   parseStreamErrorDetails,
@@ -44,6 +45,7 @@ interface StreamEventSource {
     listener: (
       event: Event & {
         data?: string
+        responseCode?: number
         readyState?: number
         headers?: Record<string, string[]>
       }
@@ -175,15 +177,19 @@ export function createStreamRequestController(
 
     nextSource.addEventListener('error', (event) => {
       if (!isCurrent() || completed) return
-      if (!event.data?.trim()) {
-        handleError(ERROR_MESSAGES.NETWORK_ERROR)
+      const body = event.data?.trim()
+      if (!body || body.startsWith('<')) {
+        const { errorCode, errorMessage } = chatTransportError(
+          event.responseCode
+        )
+        handleError(errorMessage, errorCode)
         return
       }
-      if (/^(?:data|event|id|retry)?:/.test(event.data.trimStart())) {
-        handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
+      if (/^(?:data|event|id|retry)?:/.test(body)) {
+        handleError(ERROR_MESSAGES.CONNECTION_CLOSED, 'stream_interrupted')
         return
       }
-      const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
+      const { errorCode, errorMessage } = parseStreamErrorDetails(body)
       handleError(errorMessage, errorCode)
     })
 
@@ -191,7 +197,7 @@ export function createStreamRequestController(
       if (!isCurrent() || completed) return
       if (!isStreamClosedReadyState(event.readyState)) return
       if (!receivedText) {
-        handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
+        handleError(ERROR_MESSAGES.CONNECTION_CLOSED, 'stream_interrupted')
         return
       }
       completed = true

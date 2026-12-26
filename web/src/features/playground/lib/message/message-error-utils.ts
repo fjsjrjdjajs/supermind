@@ -28,6 +28,15 @@ const MODEL_PRICE_ERROR_CODE = 'model_price_error'
 const INSUFFICIENT_BALANCE_ERROR_CODE = 'insufficient_user_quota'
 export const FALLBACK_ERROR_CONTENT = 'An unknown error occurred'
 
+const retryableErrorTitles = new Map([
+  ['system_cpu_overloaded', 'Server busy'],
+  ['system_memory_overloaded', 'Server busy'],
+  ['system_disk_overloaded', 'Server busy'],
+  ['network_error', 'Connection interrupted'],
+  ['stream_interrupted', 'Response interrupted'],
+  ['request_timeout', 'Response timed out'],
+])
+
 type MessageErrorKind =
   | 'model-unavailable'
   | 'generic'
@@ -37,6 +46,7 @@ type MessageErrorKind =
 type MessageErrorState = {
   content: string
   kind: MessageErrorKind
+  retryTitle?: string
   showSettingsLink: boolean
 }
 
@@ -70,6 +80,7 @@ export function getMessageErrorState(
   return {
     content,
     kind,
+    retryTitle: retryableErrorTitles.get(message.errorCode ?? ''),
     showSettingsLink: kind === 'model-price' && isAdmin,
   }
 }

@@ -144,6 +144,38 @@ func (w *streamResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+// StreamPingInterval applies the same heartbeat policy while waiting for
+// upstream headers and while reading the body. Zero disables heartbeats.
+func StreamPingInterval(c *gin.Context, info *relaycommon.RelayInfo) time.Duration {
+	if info.DisablePing {
+		return 0
+	}
+	common.OptionMapRWMutex.RLock()
+	settings := operation_setting.GetGeneralSetting()
+	enabled, seconds := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	common.OptionMapRWMutex.RUnlock()
+	var interval time.Duration
+	if enabled {
+		interval = time.Duration(seconds) * time.Second
+		if interval <= 0 {
+			interval = DefaultPingInterval
+		}
+	}
+	if !info.IsPlayground {
+		return interval
+	}
+	// A provider may return SSE even when the browser asked for JSON.
+	if !info.IsStream || !common.GetContextKeyBool(c, constant.ContextKeyIsStream) {
+		return 0
+	}
+	// The built-in chat accepts SSE comments. Keep its connection active
+	// through idle proxies even when public API clients opt out of pings.
+	if interval == 0 || interval > DefaultPingInterval {
+		return DefaultPingInterval
+	}
+	return interval
+}
+
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
 
 	if resp == nil || dataHandler == nil {
@@ -184,14 +216,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		})
 	}
 
-	generalSettings := operation_setting.GetGeneralSetting()
-	pingEnabled := generalSettings.PingIntervalEnabled && !info.DisablePing
-	pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
-	if pingInterval <= 0 {
-		pingInterval = DefaultPingInterval
-	}
-
-	if pingEnabled {
+	pingInterval := StreamPingInterval(c, info)
+	if pingInterval > 0 {
 		pingTicker = time.NewTicker(pingInterval)
 	}
 
@@ -227,7 +253,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx = context.WithValue(ctx, common.StopChanContextKey, stopChan)
 
 	// Handle ping data sending with improved error handling
-	if pingEnabled && pingTicker != nil {
+	if pingTicker != nil {
 		wg.Add(1)
 		gopool.Go(func() {
 			defer func() {

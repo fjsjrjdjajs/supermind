@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/MoeForge/moego/regexp"
 	common2 "github.com/SuperMind/supermind/common"
@@ -20,7 +19,6 @@ import (
 	"github.com/SuperMind/supermind/relay/helper"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
-	"github.com/SuperMind/supermind/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -578,11 +576,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	if info.IsStream {
 		helper.SetEventStreamHeaders(c)
-		// Keep streaming requests alive with pings.
-		generalSettings := operation_setting.GetGeneralSetting()
-		if generalSettings.PingIntervalEnabled && !info.DisablePing {
-			pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
-			stopPinger := helper.StartStreamKeepAlive(c, pingInterval)
+		if interval := helper.StreamPingInterval(c, info); interval > 0 {
+			stopPinger := helper.StartStreamKeepAlive(c, interval)
 			defer stopPinger()
 		}
 	}

@@ -69,6 +69,26 @@ export function MessageError({
     return null
   }
 
+  if (errorState.retryTitle) {
+    return (
+      <Alert tone='warning' className={className}>
+        <WarningIcon />
+        <AlertTitle>{t(errorState.retryTitle)}</AlertTitle>
+        <AlertDescription className='flex flex-col items-start gap-1'>
+          <span>
+            {message.errorCode === 'network_error'
+              ? t('Check your connection and try again.')
+              : t('Try the request again in a moment.')}
+          </span>
+          {isAdminRole(user?.role) && (
+            <RequestDetails details={errorState.content} />
+          )}
+          {actions}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
   if (errorState.kind === 'insufficient-balance') {
     return (
       <InsufficientBalanceError

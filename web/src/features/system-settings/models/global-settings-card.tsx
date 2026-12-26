@@ -234,8 +234,8 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
 
           <Separator />
 
-          <div className='space-y-4'>
-            <div className='flex items-center gap-2'>
+          <div className='min-w-0 space-y-4'>
+            <div className='flex flex-wrap items-center gap-2'>
               <h3 className='text-ui font-semibold'>
                 {t('ChatCompletions -> Responses Compatibility')}
               </h3>
@@ -274,7 +274,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                   <FormDescription>
                     {t('Empty value will be saved as {}.')}
                   </FormDescription>
-                  <div className='flex flex-wrap gap-2'>
+                  <div className='flex flex-wrap gap-2 @max-sm/settings:*:h-auto @max-sm/settings:*:w-full @max-sm/settings:*:py-1.5 @max-sm/settings:*:whitespace-normal'>
                     <Button
                       type='button'
                       variant='outline'
@@ -321,7 +321,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                   <FormLabel>{t('Keep-alive Ping')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Periodically send ping frames to keep streaming connections active.'
+                      'Send keep-alive signals for streaming API requests. Built-in chat keeps its connection active automatically.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>
@@ -360,7 +360,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
                 </FormControl>
                 <FormDescription>
                   {t(
-                    'Recommended to keep this high to avoid upstream throttling.'
+                    'Choose an interval shorter than the idle timeout of your proxy.'
                   )}
                 </FormDescription>
                 <FormMessage />
