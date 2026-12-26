@@ -18,7 +18,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
-import { parseQuotaFromDollars, quotaUnitsToEditableAmount } from '@/lib/format'
+import { getCurrencyDisplay } from '@/lib/currency'
+import {
+  formatWalletOperationLimit,
+  getWalletOperationQuotaLimit,
+  parseQuotaFromDollars,
+  quotaUnitsToDollars,
+  quotaUnitsToEditableAmount,
+} from '@/lib/format'
 
 import {
   REDEMPTION_VALIDATION,
@@ -26,32 +33,100 @@ import {
 } from '../constants'
 import type { RedemptionFormData, Redemption } from '../types'
 
-// ============================================================================
-// Form Schema (use getRedemptionFormSchema(t) in components for i18n messages)
-// ============================================================================
+type LoadedAmount = { quota: number; displayedAmount: number }
 
-export function getRedemptionFormSchema(t: TFunction) {
+function redemptionQuota(amount: number, original?: LoadedAmount | null) {
+  // Renaming must preserve the exact credit even if the display was rounded
+  // or the site's exchange rate changed while the drawer was open.
+  return original && amount === original.displayedAmount
+    ? original.quota
+    : parseQuotaFromDollars(amount)
+}
+
+export function getRedemptionFormSchema(
+  t: TFunction,
+  {
+    original,
+    locale,
+    allowGeneratedName = false,
+  }: {
+    original?: LoadedAmount | null
+    locale?: Intl.LocalesArgument
+    allowGeneratedName?: boolean
+  } = {}
+) {
   const msg = getRedemptionFormErrorMessages(t)
-  return z.object({
-    // The server trims the name and counts its characters, not UTF-16 units.
-    name: z
-      .string()
-      .trim()
-      .refine(
-        (name) =>
-          [...name].length >= REDEMPTION_VALIDATION.NAME_MIN_LENGTH &&
-          [...name].length <= REDEMPTION_VALIDATION.NAME_MAX_LENGTH,
-        msg.NAME_LENGTH_INVALID
-      ),
-    quota_dollars: z.number().positive(t('Amount must be greater than 0')),
-    expired_time: z.date().nullable(),
-    count: z
-      .number()
-      .int(msg.COUNT_INVALID)
-      .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
-      .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
-      .optional(),
-  })
+  return z
+    .object({
+      // The server trims the name and counts its characters, not UTF-16 units.
+      name: z
+        .string()
+        .trim()
+        .refine((name) => {
+          if (!name && allowGeneratedName) return true
+          const length = [...name].length
+          return (
+            length >= REDEMPTION_VALIDATION.NAME_MIN_LENGTH &&
+            length <= REDEMPTION_VALIDATION.NAME_MAX_LENGTH
+          )
+        }, msg.NAME_LENGTH_INVALID),
+      quota_dollars: z.number(),
+      expired_time: z.date().nullable(),
+      count: z
+        .number()
+        .int(msg.COUNT_INVALID)
+        .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
+        .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
+        .optional(),
+    })
+    .superRefine(({ quota_dollars: amount, count = 1 }, ctx) => {
+      const quota = redemptionQuota(amount, original)
+      const limit = getWalletOperationQuotaLimit()
+      if (quota <= 0) {
+        ctx.addIssue({
+          path: ['quota_dollars'],
+          code: 'custom',
+          message:
+            amount > 0
+              ? t('This amount rounds to zero. Enter a larger amount.')
+              : t('Amount must be greater than 0'),
+        })
+      } else if (
+        getCurrencyDisplay().meta.kind === 'tokens' &&
+        !Number.isInteger(amount)
+      ) {
+        ctx.addIssue({
+          path: ['quota_dollars'],
+          code: 'custom',
+          message: t('Amount must be a whole number'),
+        })
+      } else if (
+        !Number.isSafeInteger(quota) ||
+        quota > limit ||
+        (amount !== original?.displayedAmount &&
+          amount > quotaUnitsToDollars(limit))
+      ) {
+        ctx.addIssue({
+          path: ['quota_dollars'],
+          code: 'custom',
+          message: t('Enter an amount no greater than {{amount}}.', {
+            amount: formatWalletOperationLimit(locale),
+          }),
+        })
+      } else if (
+        count > 1 &&
+        count <= REDEMPTION_VALIDATION.COUNT_MAX &&
+        quota > Math.floor(limit / count)
+      ) {
+        ctx.addIssue({
+          path: ['count'],
+          code: 'custom',
+          message: t('The total for all codes cannot exceed {{amount}}.', {
+            amount: formatWalletOperationLimit(locale),
+          }),
+        })
+      }
+    })
 }
 
 export type RedemptionFormValues = {
@@ -80,11 +155,12 @@ export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
  * Transform form data to API payload
  */
 export function transformFormDataToPayload(
-  data: RedemptionFormValues
+  data: RedemptionFormValues,
+  original?: LoadedAmount | null
 ): RedemptionFormData {
   return {
     name: data.name,
-    quota: parseQuotaFromDollars(data.quota_dollars),
+    quota: redemptionQuota(data.quota_dollars, original),
     expired_time: data.expired_time
       ? Math.floor(data.expired_time.getTime() / 1000)
       : 0,
@@ -100,7 +176,12 @@ export function transformRedemptionToFormDefaults(
 ): RedemptionFormValues {
   return {
     name: redemption.name,
-    quota_dollars: quotaUnitsToEditableAmount(redemption.quota),
+    // Rounding a legacy amount to cents can make it look valid even when it
+    // exceeds the current limit by a single wallet unit.
+    quota_dollars:
+      redemption.quota > getWalletOperationQuotaLimit()
+        ? quotaUnitsToDollars(redemption.quota)
+        : quotaUnitsToEditableAmount(redemption.quota),
     expired_time:
       redemption.expired_time > 0
         ? new Date(redemption.expired_time * 1000)

@@ -15,9 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-/**
- * Utility functions for redemption codes
- */
+import { getWalletOperationQuotaLimit } from '@/lib/format'
+
+import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
+import type { Redemption } from '../types'
 
 /**
  * Check if a Unix timestamp (in seconds) is expired
@@ -26,7 +27,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 export function isTimestampExpired(timestamp: number): boolean {
   if (timestamp === 0) return false
-  return timestamp < Date.now() / 1000
+  return timestamp < Math.floor(Date.now() / 1000)
 }
 
 /**
@@ -40,5 +41,20 @@ export function isRedemptionExpired(
   expired_time: number,
   status: number
 ): boolean {
-  return status === 1 && isTimestampExpired(expired_time)
+  return (
+    status === REDEMPTION_STATUS.ENABLED && isTimestampExpired(expired_time)
+  )
+}
+
+export function getRedemptionDisplayStatus(code: Redemption) {
+  if (isRedemptionExpired(code.expired_time, code.status)) {
+    return { labelKey: 'Expired', variant: 'warning' } as const
+  }
+  if (
+    code.status === REDEMPTION_STATUS.ENABLED &&
+    code.quota > getWalletOperationQuotaLimit()
+  ) {
+    return { labelKey: 'Above limit', variant: 'warning' } as const
+  }
+  return REDEMPTION_STATUSES[code.status]
 }

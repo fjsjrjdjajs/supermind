@@ -29,18 +29,24 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatTimestampToDate, formatWalletAmount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
-import { isRedemptionExpired, isTimestampExpired } from '../lib'
+import { REDEMPTION_FILTER_EXPIRED } from '../constants'
+import {
+  getRedemptionDisplayStatus,
+  isRedemptionExpired,
+  isTimestampExpired,
+} from '../lib'
 import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
 const REDEMPTION_ACTIONS_WIDTH = 88
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return [
     {
       id: 'select',
@@ -87,21 +93,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Status'),
       meta: { mobileBadge: true },
       cell: ({ row }) => {
-        const redemption = row.original
-        const statusValue = row.getValue('status') as number
-
-        // Check if expired
-        if (isRedemptionExpired(redemption.expired_time, statusValue)) {
-          return (
-            <StatusBadge
-              label={t('Expired')}
-              variant='warning'
-              copyable={false}
-            />
-          )
-        }
-
-        const statusConfig = REDEMPTION_STATUSES[statusValue]
+        const statusConfig = getRedemptionDisplayStatus(row.original)
 
         if (!statusConfig) {
           return null
@@ -161,13 +153,13 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
         const quota = row.getValue('quota') as number
         return (
           <StatusBadge
-            label={formatQuota(quota)}
+            label={formatWalletAmount(quota, locale, 6)}
             variant='neutral'
             copyable={false}
           />
         )
       },
-      size: 120,
+      size: 156,
     },
     {
       accessorKey: 'created_time',

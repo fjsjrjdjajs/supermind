@@ -43,7 +43,9 @@ export function RedemptionsProvider({
   const [currentRow, setCurrentRow] = useState<Redemption | null>(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
 
-  const triggerRefresh = () => setRefreshTrigger((prev) => prev + 1)
+  const triggerRefresh = React.useCallback(() => {
+    setRefreshTrigger((prev) => prev + 1)
+  }, [])
 
   return (
     <RedemptionsContext

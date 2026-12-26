@@ -30,11 +30,12 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatWalletAmount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
-import { isRedemptionExpired } from '../lib'
+import { REDEMPTION_STATUS } from '../constants'
+import { getRedemptionDisplayStatus, isRedemptionExpired } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
@@ -72,10 +73,12 @@ function RedemptionsMobileSkeleton() {
 interface RedemptionsMobileListProps {
   table: TanstackTable<Redemption>
   isLoading: boolean
+  emptyDescription: string
 }
 
 export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const rows = props.table.getRowModel().rows
 
   if (props.isLoading) return <RedemptionsMobileSkeleton />
@@ -89,11 +92,7 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
               <DatabaseIcon className='size-6' />
             </EmptyMedia>
             <EmptyTitle>{t('No Redemption Codes Found')}</EmptyTitle>
-            <EmptyDescription>
-              {t(
-                'No redemption codes available. Create your first redemption code to get started.'
-              )}
-            </EmptyDescription>
+            <EmptyDescription>{props.emptyDescription}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </div>
@@ -108,7 +107,7 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
           redemption.expired_time,
           redemption.status
         )
-        const statusConfig = REDEMPTION_STATUSES[redemption.status]
+        const statusConfig = getRedemptionDisplayStatus(redemption)
         const maskedKey = `${redemption.key.slice(0, 8)}******${redemption.key.slice(-8)}`
 
         return (
@@ -130,20 +129,12 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
                   {t('Redemption Code')}
                 </div>
               </div>
-              {expired ? (
+              {statusConfig && (
                 <StatusBadge
-                  label={t('Expired')}
-                  variant='warning'
+                  label={t(statusConfig.labelKey)}
+                  variant={statusConfig.variant}
                   copyable={false}
                 />
-              ) : (
-                statusConfig && (
-                  <StatusBadge
-                    label={t(statusConfig.labelKey)}
-                    variant={statusConfig.variant}
-                    copyable={false}
-                  />
-                )
               )}
             </div>
 
@@ -162,8 +153,8 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
 
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Amount')}</span>
-              <span className='font-medium tabular-nums'>
-                {formatQuota(redemption.quota)}
+              <span className='min-w-0 text-right font-medium wrap-anywhere tabular-nums'>
+                {formatWalletAmount(redemption.quota, locale, 6)}
               </span>
             </div>
           </div>

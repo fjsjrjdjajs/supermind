@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { type FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -50,21 +50,18 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { toIntlLocale } from '@/i18n/languages'
+import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import {
-  formatQuotaWithCurrency,
-  getCurrencyDisplay,
-  getCurrencyLabel,
-} from '@/lib/currency'
-import {
-  formatQuota,
-  getEditableQuotaStep,
-  parseQuotaFromDollars,
+  formatWalletAmount,
+  formatWalletOperationLimit,
+  getWalletOperationQuotaLimit,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { addTimeToDate } from '@/lib/time'
 
 import { createRedemption, updateRedemption, getRedemption } from '../api'
-import { SUCCESS_MESSAGES } from '../constants'
+import { REDEMPTION_VALIDATION, SUCCESS_MESSAGES } from '../constants'
 import {
   getRedemptionFormSchema,
   type RedemptionFormValues,
@@ -90,7 +87,7 @@ export function RedemptionsMutateDrawer({
   onOpenChange,
   currentRow,
 }: RedemptionsMutateDrawerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isUpdate = !!currentRow
   const redemptionId = currentRow?.id
   const { triggerRefresh } = useRedemptions()
@@ -101,12 +98,22 @@ export function RedemptionsMutateDrawer({
   const [redemptionLoadState, setRedemptionLoadState] = useState<
     'idle' | 'loading' | 'ready' | 'error'
   >('idle')
-  const [loadedRedemption, setLoadedRedemption] = useState<Redemption | null>(
-    null
-  )
+  const [loadedRedemption, setLoadedRedemption] = useState<{
+    id: number
+    quota: number
+    displayedAmount: number
+  } | null>(null)
 
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const form = useForm<RedemptionFormValues>({
-    resolver: zodResolver(getRedemptionFormSchema(t)),
+    resolver: zodResolver(
+      getRedemptionFormSchema(t, {
+        original: loadedRedemption,
+        locale,
+        allowGeneratedName: !isUpdate,
+      })
+    ),
+    mode: 'onChange',
     defaultValues: REDEMPTION_FORM_DEFAULT_VALUES,
   })
 
@@ -146,8 +153,23 @@ export function RedemptionsMutateDrawer({
           return
         }
 
-        form.reset(transformRedemptionToFormDefaults(result.data))
-        setLoadedRedemption(result.data)
+        const defaults = transformRedemptionToFormDefaults(result.data)
+        form.reset(defaults)
+        if (result.data.quota > getWalletOperationQuotaLimit()) {
+          form.setError('quota_dollars', {
+            message: t(
+              'Reduce the amount to {{amount}} or less before this code can be redeemed.',
+              {
+                amount: formatWalletOperationLimit(locale),
+              }
+            ),
+          })
+        }
+        setLoadedRedemption({
+          id: result.data.id,
+          quota: result.data.quota,
+          displayedAmount: defaults.quota_dollars,
+        })
         setRedemptionLoadState('ready')
       })
       .catch((error: unknown) => {
@@ -160,7 +182,7 @@ export function RedemptionsMutateDrawer({
     return () => {
       ignoreResult = true
     }
-  }, [open, isUpdate, redemptionId, form, t])
+  }, [open, isUpdate, redemptionId, form, t, locale])
 
   const isUpdateReady =
     !isUpdate ||
@@ -174,15 +196,20 @@ export function RedemptionsMutateDrawer({
 
     setIsSubmitting(true)
     try {
-      const basePayload = transformFormDataToPayload(data)
+      const basePayload = transformFormDataToPayload(data, loadedRedemption)
+      const amountLabel = formatWalletAmount(basePayload.quota, locale, 6)
+      if (!isUpdate && !basePayload.name) {
+        // A long currency symbol or grouping separators can exceed the
+        // name limit. The entered amount is already in the field's units.
+        basePayload.name =
+          [...amountLabel].length <= REDEMPTION_VALIDATION.NAME_MAX_LENGTH
+            ? amountLabel
+            : String(data.quota_dollars)
+      }
 
       if (isUpdate && currentRow && loadedRedemption) {
-        const quota = form.getFieldState('quota_dollars').isDirty
-          ? basePayload.quota
-          : loadedRedemption.quota
         const result = await updateRedemption({
           ...basePayload,
-          quota,
           id: currentRow.id,
         })
         if (result.success) {
@@ -208,9 +235,7 @@ export function RedemptionsMutateDrawer({
             setCreatedCodes({
               keys: result.data,
               name: basePayload.name,
-              quota: formatQuotaWithCurrency(basePayload.quota, {
-                abbreviate: false,
-              }),
+              quota: amountLabel,
             })
           }
           onOpenChange(false)
@@ -226,27 +251,14 @@ export function RedemptionsMutateDrawer({
     }
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    if (!isUpdate) {
-      const name = form.getValues('name')
-      if (!name?.trim()) {
-        const quota = parseQuotaFromDollars(form.getValues('quota_dollars'))
-        form.setValue('name', formatQuota(quota), { shouldValidate: true })
-      }
-    }
-
-    void form.handleSubmit(onSubmit)(event)
-  }
-
   const handleSetExpiry = (months: number, days: number, hours: number) => {
     const newDate = addTimeToDate(months, days, hours)
     form.setValue('expired_time', newDate ?? null)
   }
 
   const { meta: currencyMeta } = getCurrencyDisplay()
-  const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
-  const quotaStep = getEditableQuotaStep()
+  const currencyLabel = tokensOnly ? t('tokens') : getCurrencyLabel()
   const quotaLabel = t('Amount ({{currency}})', { currency: currencyLabel })
   const quotaPlaceholder = tokensOnly
     ? t('Enter an amount in tokens')
@@ -281,7 +293,7 @@ export function RedemptionsMutateDrawer({
           <Form {...form}>
             <form
               id='redemption-form'
-              onSubmit={handleSubmit}
+              onSubmit={form.handleSubmit(onSubmit)}
               className={sideDrawerFormClassName()}
               aria-busy={isLoadingRedemption}
             >
@@ -300,7 +312,13 @@ export function RedemptionsMutateDrawer({
                           <Input {...field} placeholder={t('Enter a name')} />
                         </FormControl>
                         <FormDescription>
-                          {t('Name for this redemption code (1-20 characters)')}
+                          {isUpdate
+                            ? t(
+                                'Name for this redemption code (1-20 characters)'
+                              )
+                            : t(
+                                'Enter up to 20 characters or leave blank to use the amount.'
+                              )}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -312,13 +330,25 @@ export function RedemptionsMutateDrawer({
                     name='quota_dollars'
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>{quotaLabel}</FormLabel>
+                        <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
+                          <FormLabel>{quotaLabel}</FormLabel>
+                          <span className='text-muted-foreground text-xs tabular-nums'>
+                            {t('Up to {{amount}}', {
+                              amount: formatWalletOperationLimit(locale),
+                            })}
+                          </span>
+                        </div>
                         <FormControl>
                           <DraftNumberInput
                             {...field}
-                            step={quotaStep}
+                            step={tokensOnly ? 1 : 'any'}
                             placeholder={quotaPlaceholder}
-                            onValueChange={field.onChange}
+                            onValueChange={(value) => {
+                              field.onChange(value)
+                              if ((form.getValues('count') ?? 1) > 1) {
+                                void form.trigger('count')
+                              }
+                            }}
                           />
                         </FormControl>
                         <FormDescription>
@@ -344,7 +374,7 @@ export function RedemptionsMutateDrawer({
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t('Expiration Time')}</FormLabel>
-                        <div className='flex flex-col gap-2'>
+                        <div className='@container/expiry flex min-w-0 flex-col gap-2'>
                           <FormControl>
                             <DateTimePicker
                               value={field.value ?? undefined}
@@ -352,7 +382,7 @@ export function RedemptionsMutateDrawer({
                               placeholder={t('Never expires')}
                             />
                           </FormControl>
-                          <div className='grid grid-cols-4 gap-1.5 sm:flex sm:gap-2'>
+                          <div className='grid grid-cols-2 gap-1.5 @xs/expiry:grid-cols-4 @sm/expiry:flex @sm/expiry:gap-2'>
                             <Button
                               type='button'
                               variant='outline'
@@ -433,7 +463,11 @@ export function RedemptionsMutateDrawer({
             <Button
               form='redemption-form'
               type='submit'
-              disabled={isSubmitting || !isUpdateReady}
+              disabled={
+                isSubmitting ||
+                !isUpdateReady ||
+                Object.keys(form.formState.errors).length > 0
+              }
             >
               {submitButtonLabel}
             </Button>

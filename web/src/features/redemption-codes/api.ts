@@ -92,6 +92,21 @@ export async function deleteRedemption(id: number): Promise<ApiResponse> {
   return res.data
 }
 
+// Cleanup is global, regardless of the current search or page.
+export async function getRedemptionCleanupStatus(signal: AbortSignal) {
+  const res = await api.get<
+    ApiResponse<{ has_invalid: boolean; next_expiry_in: number }>
+  >('/api/redemption/invalid', {
+    signal,
+    disableDuplicate: true,
+    skipErrorHandler: true,
+  })
+  if (!res.data.success || !res.data.data) {
+    throw new Error(res.data.message)
+  }
+  return res.data.data
+}
+
 // Delete invalid redemption codes (used, disabled, expired)
 export async function deleteInvalidRedemptions(): Promise<ApiResponse<number>> {
   const res = await api.delete('/api/redemption/invalid')
