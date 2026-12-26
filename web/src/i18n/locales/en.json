@@ -2265,6 +2265,7 @@
     "Email Alias Restriction": "Email Alias Restriction",
     "Email bound successfully!": "Email bound successfully!",
     "Email confirmation code resend": "Email confirmation code resend",
+    "Email delivery is not configured on this server. Select Webhook to receive notifications.": "Email delivery is not configured on this server. Select Webhook to receive notifications.",
     "Email Domain Restriction": "Email Domain Restriction",
     "Email Domain Whitelist": "Email Domain Whitelist",
     "Email Field": "Email Field",

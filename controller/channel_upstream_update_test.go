@@ -585,22 +585,27 @@ func TestBuildUpstreamModelUpdateTaskNotificationContent_OmitOverflowDetails(t *
 
 func TestShouldSendUpstreamModelUpdateNotification(t *testing.T) {
 	channelUpstreamModelUpdateNotifyState.Lock()
-	channelUpstreamModelUpdateNotifyState.lastNotifiedAt = 0
-	channelUpstreamModelUpdateNotifyState.lastChangedChannels = 0
-	channelUpstreamModelUpdateNotifyState.lastFailedChannels = 0
+	previous := channelUpstreamModelUpdateNotifyState.byMethod
+	channelUpstreamModelUpdateNotifyState.byMethod = make(map[string]upstreamModelUpdateNotice)
 	channelUpstreamModelUpdateNotifyState.Unlock()
+	t.Cleanup(func() {
+		channelUpstreamModelUpdateNotifyState.Lock()
+		channelUpstreamModelUpdateNotifyState.byMethod = previous
+		channelUpstreamModelUpdateNotifyState.Unlock()
+	})
 
 	baseTime := int64(2000000)
 
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime, 6, 0))
-	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+3600, 6, 0))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+3600, 7, 0))
-	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+7200, 7, 0))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+8000, 0, 3))
-	require.False(t, shouldSendUpstreamModelUpdateNotification(baseTime+9000, 0, 3))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+10000, 0, 4))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90000, 7, 0))
-	require.True(t, shouldSendUpstreamModelUpdateNotification(baseTime+90001, 0, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime, 6, 0))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+3600, 6, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeEmail, baseTime+3600, 6, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+3600, 7, 0))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+7200, 7, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+8000, 0, 3))
+	require.False(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+9000, 0, 3))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+10000, 0, 4))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+90000, 7, 0))
+	require.True(t, shouldSendUpstreamModelUpdateNotification(dto.NotifyTypeWebhook, baseTime+90001, 0, 0))
 }
 
 func TestDetectAllChannelUpstreamModelUpdatesRejectsExistingActiveTask(t *testing.T) {

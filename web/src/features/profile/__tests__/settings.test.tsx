@@ -205,6 +205,42 @@ function LoadedNotifications() {
 }
 
 describe('notifications a user receives', () => {
+  it('explains unavailable email without changing the saved method or the draft', () => {
+    const props = {
+      profile,
+      onUpdate: vi.fn(),
+      quotaRemindEnabled: true,
+      quotaRemindThreshold: 1000,
+    }
+    const put = vi.spyOn(api, 'put')
+    const view = render(<NotificationTab {...props} />)
+    const email = screen.getByLabelText('Notification Email')
+    expect(email).toHaveAccessibleDescription(
+      'Leave empty to use account email'
+    )
+    fireEvent.change(email, { target: { value: 'notice@example.invalid' } })
+
+    view.rerender(
+      <NotificationTab {...props} emailDeliveryConfigured={false} />
+    )
+    expect(email).toHaveAccessibleDescription(
+      /Email delivery is not configured.*Webhook/
+    )
+    fireEvent.click(screen.getByText('Webhook'))
+    expect(screen.getByLabelText('Webhook URL')).toBeVisible()
+    expect(screen.queryByText(/Email delivery is not configured/)).toBeNull()
+    fireEvent.click(screen.getByText('Email'))
+    expect(screen.getByLabelText('Notification Email')).toHaveValue(
+      'notice@example.invalid'
+    )
+
+    view.rerender(<NotificationTab {...props} emailDeliveryConfigured />)
+    expect(
+      screen.getByLabelText('Notification Email')
+    ).toHaveAccessibleDescription('Leave empty to use account email')
+    expect(put).not.toHaveBeenCalled()
+  })
+
   it('lets the user retry a failed initial profile read before editing settings', async () => {
     const get = vi
       .spyOn(api, 'get')

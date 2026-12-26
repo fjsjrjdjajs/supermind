@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,11 +20,52 @@ import (
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/setting/system_setting"
 
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestOptionalNoticesSkipUnavailableDestinations(t *testing.T) {
+	options, server, from, account := common.OptionMap, common.SMTPServer, common.SMTPFrom, common.SMTPAccount
+	redis, limit, window := common.RedisEnabled, constant.NotifyLimitCount, constant.NotificationLimitDurationMinute
+	t.Cleanup(func() {
+		common.OptionMap, common.SMTPServer, common.SMTPFrom, common.SMTPAccount = options, server, from, account
+		common.RedisEnabled, constant.NotifyLimitCount, constant.NotificationLimitDurationMinute = redis, limit, window
+	})
+	common.RedisEnabled, constant.NotifyLimitCount, constant.NotificationLimitDurationMinute = false, 1, 60
+	common.SMTPServer, common.SMTPFrom, common.SMTPAccount = "", "", ""
+	notice := dto.NewNotify(dto.NotifyTypeChannelUpdate, "Models", "New models", nil)
+	for i, tc := range []struct {
+		name     string
+		provider string
+		settings dto.UserSetting
+	}{
+		{name: "default email"},
+		{name: "explicit email", provider: "smtp", settings: dto.UserSetting{NotifyType: dto.NotifyTypeEmail, NotificationEmail: "notice@example.com"}},
+		{name: "Resend without credentials", provider: "resend"},
+		{name: "empty webhook", settings: dto.UserSetting{NotifyType: dto.NotifyTypeWebhook}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.OptionMap = map[string]string{"EmailProvider": tc.provider}
+			id := 910701 + i
+			t.Cleanup(func() { notifyLimitStore.Delete(fmt.Sprintf("%d:%s", id, notice.Type)) })
+			assert.NoError(t, NotifyUser(id, "admin@example.com", tc.settings, notice))
+			allowed, err := CheckNotificationLimit(id, notice.Type)
+			require.NoError(t, err)
+			assert.True(t, allowed, "a skipped notice must not consume the next delivery")
+		})
+	}
+
+	common.OptionMap = map[string]string{"EmailProvider": "smtp"}
+	common.SMTPServer, common.SMTPFrom = "smtp.example.invalid", "sender@example.invalid"
+	t.Cleanup(func() { notifyLimitStore.Delete("910706:" + notice.Type) })
+	require.NoError(t, NotifyUser(910706, "", dto.UserSetting{}, notice))
+	allowed, err := CheckNotificationLimit(910706, notice.Type)
+	require.NoError(t, err)
+	assert.True(t, allowed, "no address is available even though the provider is configured")
+}
 
 // A low-balance reminder goes out once, on the charge that takes a wallet or
 // subscription balance below the threshold. A balance already below it earns
@@ -201,7 +243,7 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}))
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.SystemTask{}))
 	model.DB = database
 	common.MemoryCacheEnabled, common.RedisEnabled = false, false
 	constant.NotifyLimitCount = 100
@@ -269,4 +311,52 @@ func TestChannelNoticesFollowEachAdministratorsSwitch(t *testing.T) {
 			"channel_test Channel test completed",
 		},
 	}, received)
+
+	t.Run("upstream updates count only delivered notices", func(t *testing.T) {
+		options, host, from, account := common.OptionMap, common.SMTPServer, common.SMTPFrom, common.SMTPAccount
+		t.Cleanup(func() {
+			common.OptionMap, common.SMTPServer, common.SMTPFrom, common.SMTPAccount = options, host, from, account
+		})
+		common.OptionMap = map[string]string{"EmailProvider": "smtp"}
+		common.SMTPServer, common.SMTPFrom, common.SMTPAccount = "", "", ""
+		for i, setting := range []dto.UserSetting{
+			{},
+			{NotifyType: dto.NotifyTypeWebhook},
+			{NotifyType: dto.NotifyTypeWebhook, WebhookUrl: server.URL + "/updates"},
+			{NotifyType: dto.NotifyTypeWebhook, WebhookUrl: server.URL + "/more"},
+		} {
+			name := fmt.Sprintf("watcher%d", i)
+			user := model.User{Username: name, Email: name + "@example.com", Role: common.RoleAdminUser, Status: common.UserStatusEnabled, AffCode: name}
+			setting.UpstreamModelUpdateNotifyEnabled = true
+			user.SetSetting(setting)
+			require.NoError(t, database.Create(&user).Error)
+		}
+		var logs bytes.Buffer
+		common.LogWriterMu.Lock()
+		previousWriter := gin.DefaultWriter
+		gin.DefaultWriter = &logs
+		common.LogWriterMu.Unlock()
+		t.Cleanup(func() {
+			common.LogWriterMu.Lock()
+			gin.DefaultWriter = previousWriter
+			common.LogWriterMu.Unlock()
+		})
+		var methods []string
+		NotifyUpstreamModelUpdateWatchers(func(method string) bool {
+			methods = append(methods, method)
+			return true
+		}, func(string) (string, string) { return "Update", "New models" })
+		assert.Equal(t, []string{dto.NotifyTypeWebhook}, methods)
+		assert.NotContains(t, logs.String(), "failed to send notice")
+		assert.Contains(t, logs.String(), "upstream model update notifications sent: 2")
+		assert.Equal(t, []string{"channel_update Update"}, received["updates"])
+		assert.Equal(t, []string{"channel_update Update"}, received["more"])
+
+		logs.Reset()
+		NotifyUpstreamModelUpdateWatchers(func(string) bool { return false }, func(string) (string, string) {
+			t.Fatal("a suppressed batch should not render any notices")
+			return "", ""
+		})
+		assert.NotContains(t, logs.String(), "notifications sent:")
+	})
 }

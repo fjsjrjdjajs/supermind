@@ -14,9 +14,11 @@ import (
 	"net/smtp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -242,6 +244,8 @@ func newTestTLSCertificate() (tls.Certificate, error) {
 
 func withSMTPSettings(t *testing.T) {
 	t.Helper()
+	originalOptions := OptionMap
+	OptionMap = map[string]string{"EmailProvider": "smtp"}
 	originalSMTPServer := SMTPServer
 	originalSMTPPort := SMTPPort
 	originalSMTPSSLEnabled := SMTPSSLEnabled
@@ -254,6 +258,7 @@ func withSMTPSettings(t *testing.T) {
 	originalSystemName := SystemName
 
 	t.Cleanup(func() {
+		OptionMap = originalOptions
 		SMTPServer = originalSMTPServer
 		SMTPPort = originalSMTPPort
 		SMTPSSLEnabled = originalSMTPSSLEnabled
@@ -265,6 +270,43 @@ func withSMTPSettings(t *testing.T) {
 		SMTPToken = originalSMTPToken
 		SystemName = originalSystemName
 	})
+}
+
+func TestSMTPFallbackSenderTracksAccountChanges(t *testing.T) {
+	withSMTPSettings(t)
+	server := newFakeSMTPServerWithSTARTTLSAdvertisement(t, false)
+	defer server.close()
+	SMTPServer, SMTPPort = server.host, server.port
+	SMTPFrom, SMTPAccount, SMTPToken = "", "first@example.com", ""
+	SMTPSSLEnabled, SMTPStartTLSEnabled = false, false
+
+	require.True(t, EmailDeliveryConfigured())
+	require.NoError(t, SendEmail("Test", "receiver@example.com", "First"))
+	select {
+	case message := <-server.messages:
+		assert.Contains(t, message, "<first@example.com>")
+	case <-time.After(2 * time.Second):
+		require.Fail(t, "timed out waiting for SMTP DATA")
+	}
+	SMTPAccount = ""
+	assert.False(t, EmailDeliveryConfigured(), "removing the account removes the fallback sender")
+
+	SMTPServer = ""
+	require.EqualError(t, SendEmail("Test", "receiver@example.com", "Second"), "SMTP server is not configured")
+}
+
+func TestEmailDeliveryConfiguredDuringSMTPRefresh(t *testing.T) {
+	withSMTPSettings(t)
+	SMTPServer, SMTPFrom, SMTPAccount = "smtp.example.com", "first@example.com", ""
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		OptionMapRWMutex.Lock()
+		defer OptionMapRWMutex.Unlock()
+		SMTPFrom = "second@example.com"
+	})
+	available := EmailDeliveryConfigured()
+	wg.Wait()
+	assert.True(t, available)
 }
 
 func TestSendEmailUsesExplicitStartTLSWithInsecureCertificate(t *testing.T) {
@@ -369,7 +411,7 @@ func TestSMTPPlainAuthRejectsRemotePlaintextConnection(t *testing.T) {
 	client, err := smtp.NewClient(conn, SMTPServer)
 	require.NoError(t, err)
 
-	err = client.Auth(getSMTPAuth())
+	err = client.Auth(AutoSMTPAuth(SMTPAccount, SMTPToken))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unencrypted connection")
 
@@ -378,6 +420,17 @@ func TestSMTPPlainAuthRejectsRemotePlaintextConnection(t *testing.T) {
 		t.Fatalf("unexpected SMTP auth command: %s", command)
 	default:
 	}
+}
+
+func TestAutoSMTPAuthUsesConfiguredAccountForProviderCompatibility(t *testing.T) {
+	withSMTPSettings(t)
+	SMTPServer, SMTPAccount, SMTPForceAuthLogin = "mail.example.com", "sender@example.com", false
+	auth := AutoSMTPAuth("override@outlook.com", "test-token")
+	mechanism, _, err := auth.Start(&smtp.ServerInfo{
+		Name: SMTPServer, TLS: true, Auth: []string{"PLAIN"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "PLAIN", mechanism)
 }
 
 func TestNewSMTPClientHonorsExplicitStartTLSWhenPortIs465(t *testing.T) {
@@ -391,7 +444,7 @@ func TestNewSMTPClientHonorsExplicitStartTLSWhenPortIs465(t *testing.T) {
 	SMTPStartTLSEnabled = true
 	SMTPInsecureSkipVerify = true
 
-	client, err := newSMTPClient(fmt.Sprintf("%s:%d", server.host, server.port))
+	client, err := currentEmailDelivery().newSMTPClient(fmt.Sprintf("%s:%d", server.host, server.port))
 	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 
@@ -414,7 +467,7 @@ func TestNewSMTPClientKeepsImplicitTLSForLegacyPort465(t *testing.T) {
 	SMTPStartTLSEnabled = false
 	SMTPInsecureSkipVerify = true
 
-	client, err := newSMTPClient(fmt.Sprintf("%s:%d", server.host, server.port))
+	client, err := currentEmailDelivery().newSMTPClient(fmt.Sprintf("%s:%d", server.host, server.port))
 	require.NoError(t, err)
 	defer func() { _ = client.Close() }()
 }

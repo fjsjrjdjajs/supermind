@@ -62,6 +62,7 @@ const NOTIFICATION_ICONS: Record<NotifyType, typeof EnvelopeIcon> = {
 interface NotificationTabProps {
   profile: UserProfile | null
   onUpdate: () => void | Promise<void>
+  emailDeliveryConfigured?: boolean
   /** Whether the site sends low balance reminders at all */
   quotaRemindEnabled: boolean
   /** The site default reminder threshold, in quota units */
@@ -102,6 +103,7 @@ type SettingsDraft = Partial<ReturnType<typeof notificationFormValues>>
 function NotificationForm({
   profile,
   onUpdate,
+  emailDeliveryConfigured,
   quotaRemindEnabled,
   quotaRemindThreshold,
 }: NotificationTabProps & { profile: UserProfile }) {
@@ -265,7 +267,11 @@ function NotificationForm({
                   id='notifyEmail-hint'
                   className='text-muted-foreground text-xs'
                 >
-                  {t('Leave empty to use account email')}
+                  {emailDeliveryConfigured === false
+                    ? t(
+                        'Email delivery is not configured on this server. Select Webhook to receive notifications.'
+                      )
+                    : t('Leave empty to use account email')}
                 </p>
               </div>
             )}

@@ -2265,6 +2265,7 @@
     "Email Alias Restriction": "Ограничение по псевдониму Email",
     "Email bound successfully!": "Email успешно привязан!",
     "Email confirmation code resend": "Повторная отправка кода подтверждения почты",
+    "Email delivery is not configured on this server. Select Webhook to receive notifications.": "На сервере не настроена отправка почты. Чтобы получать уведомления, выберите Webhook.",
     "Email Domain Restriction": "Ограничение по домену Email",
     "Email Domain Whitelist": "Белый список доменов Email",
     "Email Field": "Поле email",
