@@ -13,6 +13,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/pkg/jsplugin"
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/SuperMind/supermind/setting/performance_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/SuperMind/supermind/setting/system_setting"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -220,11 +222,15 @@ var (
 		"Price", "USDExchangeRate", "StripeUnitPrice", "WaffoUnitPrice", "WaffoPancakeUnitPrice", "ChannelDisableThreshold",
 	}
 	nonNegativeIntegerOptions = []string{
-		"MinTopUp", "StripeMinTopUp", "WaffoMinTopUp", "WaffoPancakeMinTopUp",
-		"QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee", "QuotaRemindThreshold", "PreConsumedQuota",
+		"QuotaRemindThreshold", "PreConsumedQuota",
 		"ModelRequestRateLimitCount", "ModelRequestRateLimitDurationMinutes", "ModelRequestRateLimitSuccessCount",
 		"RetryTimes", "DataExportInterval",
 	}
+	walletRewardOptions = []string{
+		"QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee",
+		"checkin_setting.min_quota", "checkin_setting.max_quota",
+	}
+	minimumTopUpOptions = []string{"MinTopUp", "StripeMinTopUp", "WaffoMinTopUp", "WaffoPancakeMinTopUp"}
 	// Addresses rendered as links or used as callback bases: only http(s).
 	httpAddressOptions = []string{"ServerAddress", "TopUpLink", "PayAddress", "CustomCallbackAddress", "WorkerUrl", "general_setting.docs_link"}
 )
@@ -252,7 +258,9 @@ func validateNumericOrAddressOption(key string, value string) error {
 		}
 		return nil
 	}
-	if value == "" {
+	// Legacy integer options treat an empty string as zero. Check-in's
+	// structured config would ignore it and leave the old reward in effect.
+	if value == "" && key != "checkin_setting.min_quota" && key != "checkin_setting.max_quota" {
 		return nil
 	}
 	if slices.Contains(nonNegativeNumberOptions, key) {
@@ -261,9 +269,37 @@ func validateNumericOrAddressOption(key string, value string) error {
 			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
 		}
 	}
-	if slices.Contains(nonNegativeIntegerOptions, key) {
-		if number, err := strconv.Atoi(value); err != nil || number < 0 {
+	reward := slices.Contains(walletRewardOptions, key)
+	minimumTopUp := slices.Contains(minimumTopUpOptions, key)
+	if reward || minimumTopUp || slices.Contains(nonNegativeIntegerOptions, key) {
+		number, err := strconv.Atoi(value)
+		if err != nil || number < 0 {
 			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
+		}
+		if !reward && !minimumTopUp {
+			return nil
+		}
+		common.OptionMapRWMutex.RLock()
+		tokens := operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens
+		perUnit := common.QuotaPerUnit
+		common.OptionMapRWMutex.RUnlock()
+		limit := common.WalletOperationLimitForRate(perUnit)
+		// Waffo stores the submitted quantity. Epay and Stripe configure a
+		// count of whole USD units even when the buyer enters whole tokens.
+		if reward || tokens && (key == "WaffoMinTopUp" || key == "WaffoPancakeMinTopUp") {
+			if number > limit {
+				return logger.WalletOperationLimitMessage(limit)
+			}
+			return nil
+		}
+		if tokens && perUnit > 0 {
+			available, _ := decimal.NewFromInt(int64(limit)).QuoRem(decimal.NewFromFloat(perUnit), 0)
+			if maximum := available.IntPart(); maximum < common.MaxWalletOperationUSD && int64(number) > maximum {
+				return common.NewMessage("Must be at most {{max}}", map[string]any{"max": maximum})
+			}
+		}
+		if number > common.MaxWalletOperationUSD {
+			return logger.WalletOrderLimitMessage(perUnit)
 		}
 	}
 	if slices.Contains(httpAddressOptions, key) {
@@ -463,12 +499,21 @@ func updateOptionMap(key string, value string) (err error) {
 		common.OptionMapRWMutex.Unlock()
 		return nil
 	}
+	var pricingChanged bool
 	common.OptionMapRWMutex.Lock()
-	defer common.OptionMapRWMutex.Unlock()
+	defer func() {
+		common.OptionMapRWMutex.Unlock()
+		// Catalog refreshes may be waiting on a wallet transaction that
+		// needs to read its limits. Never wait for the catalog with options locked.
+		if pricingChanged {
+			InvalidatePricingCache()
+		}
+	}()
 	common.OptionMap[key] = value
 
 	// Delegate registered model settings to the configuration system.
 	if handleConfigUpdate(key, value) {
+		pricingChanged = strings.HasPrefix(key, "billing_setting.")
 		return nil // Handled by the configuration system.
 	}
 
@@ -769,11 +814,8 @@ func handleConfigUpdate(key, value string) bool {
 	}
 
 	// Run any configuration-specific postprocessing.
-	switch configName {
-	case "performance_setting":
+	if configName == "performance_setting" {
 		performance_setting.UpdateAndSync()
-	case "billing_setting":
-		InvalidatePricingCache()
 	}
 
 	return true // Handled.

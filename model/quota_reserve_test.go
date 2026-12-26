@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,48 @@ func TestBillingAdjustmentsDatabaseMatrix(t *testing.T) {
 					testQuotaWriteBoundaries(t)
 				})
 			}
+		})
+	}
+}
+
+func TestWalletRewardLimitDatabaseMatrix(t *testing.T) {
+	// A site can have old rewards above the current cap, including after a
+	// change in the number of wallet units per dollar.
+	const limit = 5_000_000_000
+	oldUnits, oldRedis := common.QuotaPerUnit, common.RedisEnabled
+	oldBonus, oldInviter, oldInvitee := common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee
+	checkin := operation_setting.GetCheckinSetting()
+	oldCheckin := *checkin
+	t.Cleanup(func() {
+		common.QuotaPerUnit, common.RedisEnabled = oldUnits, oldRedis
+		common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee = oldBonus, oldInviter, oldInvitee
+		*checkin = oldCheckin
+	})
+	common.QuotaPerUnit, common.RedisEnabled = 500_000, false
+	common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee = limit+1, limit+2, limit+3
+	*checkin = operation_setting.CheckinSetting{Enabled: true, MinQuota: limit + 4, MaxQuota: limit + 4}
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useMatrixDatabase(t, dialect, "wallet_reward_", &User{}, &Log{}, &Checkin{})
+			inviter := User{Username: "reward-inviter", AffCode: "abcd"}
+			require.NoError(t, db.Create(&inviter).Error)
+			user := User{Username: "reward-member"}
+			require.NoError(t, user.Insert(inviter.Id))
+			assert.Equal(t, limit, user.Quota)
+			require.NoError(t, db.First(&inviter, inviter.Id).Error)
+			assert.Equal(t, limit, inviter.AffQuota)
+			assert.Equal(t, limit, inviter.AffHistoryQuota)
+			reward, err := UserCheckin(user.Id)
+			require.NoError(t, err)
+			assert.Equal(t, limit, reward.QuotaAwarded)
+			require.NoError(t, db.First(&user, user.Id).Error)
+			assert.Equal(t, 3*limit, user.Quota, "separate grants can accumulate")
+			require.NoError(t, db.Model(&User{}).Where("id = ?", inviter.Id).Update("quota", common.MaxWalletQuota).Error)
+			_, err = UserCheckin(inviter.Id)
+			require.Error(t, err)
+			used, err := HasCheckedInToday(inviter.Id)
+			require.NoError(t, err)
+			assert.False(t, used)
 		})
 	}
 }
@@ -791,6 +834,17 @@ func testAffQuotaTransfer(t *testing.T) {
 	require.ErrorAs(t, user.TransferAffQuotaToQuota(transfer+1), &message)
 	assert.Equal(t, "Not enough referral rewards for this transfer", message.Key)
 	assert.Equal(t, transfer, affQuota(user.Id))
+
+	limit := common.WalletOperationQuotaLimit()
+	grantee := newUser(19)
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", grantee.Id).Update("aff_quota", limit+1).Error)
+	require.ErrorAs(t, grantee.TransferAffQuotaToQuota(limit+1), &message)
+	assert.Equal(t, limit, message.Quotas["amount"])
+	assert.Equal(t, 19, getUserQuotaFromDB(t, grantee.Id))
+	assert.Equal(t, limit+1, affQuota(grantee.Id))
+	require.NoError(t, grantee.TransferAffQuotaToQuota(limit))
+	assert.Equal(t, limit+19, getUserQuotaFromDB(t, grantee.Id))
+	assert.Equal(t, 1, affQuota(grantee.Id))
 
 	full := newUser(common.MaxWalletQuota - transfer + 1)
 	assert.ErrorIs(t, full.TransferAffQuotaToQuota(transfer), ErrWalletQuotaLimitExceeded)

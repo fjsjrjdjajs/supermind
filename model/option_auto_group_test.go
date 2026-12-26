@@ -1,10 +1,12 @@
 package model
 
 import (
-	"github.com/SuperMind/supermind/common"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,6 +78,101 @@ func TestValidateOptionValueRejectsUnusableNumbersAndAddresses(t *testing.T) {
 	} {
 		assert.NoError(t, validateOptionValue(tc.key, tc.value), "%s=%q", tc.key, tc.value)
 	}
+}
+
+func TestValidateOptionValueBoundsWalletSettings(t *testing.T) {
+	previous := common.QuotaPerUnit
+	general := operation_setting.GetGeneralSetting()
+	previousDisplay := general.QuotaDisplayType
+	t.Cleanup(func() {
+		common.QuotaPerUnit = previous
+		general.QuotaDisplayType = previousDisplay
+	})
+	general.QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	common.QuotaPerUnit = 500_000
+	for _, key := range []string{"QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee", "checkin_setting.min_quota", "checkin_setting.max_quota"} {
+		t.Run(key, func(t *testing.T) {
+			for _, value := range []string{"-1", "1.5", "invalid"} {
+				assert.Error(t, validateOptionValue(key, value), value)
+			}
+			require.NoError(t, validateOptionValue(key, "0"))
+			require.NoError(t, validateOptionValue(key, "5000000000"))
+			var message *common.Message
+			require.ErrorAs(t, validateOptionValue(key, "5000000001"), &message)
+			assert.Equal(t, 5_000_000_000, message.Quotas["amount"])
+		})
+	}
+	common.QuotaPerUnit = 2.12345
+	require.Error(t, validateOptionValue("checkin_setting.min_quota", ""))
+	require.Error(t, validateOptionValue("checkin_setting.max_quota", ""))
+	require.NoError(t, validateOptionValue("checkin_setting.enabled", "false"))
+	require.NoError(t, validateOptionValue("QuotaForNewUser", "21234"))
+	require.Error(t, validateOptionValue("QuotaForNewUser", "21235"))
+	for _, key := range []string{"MinTopUp", "StripeMinTopUp", "WaffoMinTopUp", "WaffoPancakeMinTopUp"} {
+		t.Run(key, func(t *testing.T) {
+			require.NoError(t, validateOptionValue(key, "10000"))
+			for _, value := range []string{"-1", "1.5"} {
+				assert.Error(t, validateOptionValue(key, value), value)
+			}
+			require.ErrorContains(t, validateOptionValue(key, "10001"), "10000")
+		})
+	}
+	general.QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+	common.QuotaPerUnit = 2.10006
+	for _, key := range []string{"MinTopUp", "StripeMinTopUp"} {
+		require.NoError(t, validateOptionValue(key, "9999"))
+		require.ErrorContains(t, validateOptionValue(key, "10000"), "9999")
+	}
+	common.QuotaPerUnit = 500_000
+	for _, key := range []string{"WaffoMinTopUp", "WaffoPancakeMinTopUp"} {
+		require.NoError(t, validateOptionValue(key, "5000000000"))
+		require.Error(t, validateOptionValue(key, "5000000001"))
+	}
+	for _, key := range []string{"MinTopUp", "StripeMinTopUp"} {
+		var message *common.Message
+		require.ErrorAs(t, validateOptionValue(key, "10001"), &message)
+		assert.Equal(t, 5_000_000_000, message.Quotas["amount"])
+	}
+}
+
+func TestWalletLimitsDuringOptionRefresh(t *testing.T) {
+	oldOptions, oldUnit := common.OptionMap, common.QuotaPerUnit
+	checkin := operation_setting.GetCheckinSetting()
+	oldCheckin := *checkin
+	t.Cleanup(func() {
+		common.OptionMap, common.QuotaPerUnit = oldOptions, oldUnit
+		*checkin = oldCheckin
+	})
+	common.OptionMap = map[string]string{}
+	common.QuotaPerUnit = 500_000
+	*checkin = operation_setting.CheckinSetting{Enabled: true, MinQuota: 100, MaxQuota: 200}
+
+	var wg sync.WaitGroup
+	var updateErr, limitErr error
+	var lower, upper int
+	start := make(chan struct{})
+	wg.Go(func() {
+		<-start
+		updateErr = updateOptionMap("checkin_setting.max_quota", "300")
+		if updateErr == nil {
+			updateErr = updateOptionMap("QuotaPerUnit", "500001")
+		}
+	})
+	wg.Go(func() {
+		<-start
+		rewards := operation_setting.EffectiveCheckinSetting()
+		lower, upper = rewards.MinQuota, rewards.MaxQuota
+		limitErr = (&Redemption{Quota: 5_100_000_000}).ValidateAmount(1)
+	})
+	close(start)
+	wg.Wait()
+	require.NoError(t, updateErr)
+	assert.Equal(t, 100, lower)
+	assert.Contains(t, []int{200, 300}, upper)
+	var message *common.Message
+	require.ErrorAs(t, limitErr, &message)
+	assert.Contains(t, []int{5_000_000_000, 5_000_010_000}, message.Quotas["amount"])
+	require.NoError(t, (&Redemption{Quota: 5_000_010_000}).ValidateAmount(1))
 }
 
 func TestValidateOptionValueBoundsSystemName(t *testing.T) {

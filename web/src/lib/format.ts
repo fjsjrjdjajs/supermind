@@ -19,10 +19,12 @@ import dayjs from '@/lib/dayjs'
 
 import {
   formatCurrencyFromUSD,
+  formatLocalCurrencyAmount,
   formatQuotaWithCurrency,
   getCurrencyDisplay,
   getCurrencyFractionDigits,
 } from './currency'
+import { decimalRatio } from './decimal'
 
 // ============================================================================
 // Number Formatting
@@ -112,9 +114,77 @@ export function parseQuotaFromDollars(amount: number): number {
   const exchangeRate =
     meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
 
-  const usdAmount = exchangeRate > 0 ? amount / exchangeRate : amount
+  if (!Number.isFinite(exchangeRate) || !Number.isFinite(config.quotaPerUnit)) {
+    return 0
+  }
+  // Dividing by the rate in binary floating point can shift a large credit
+  // by a whole unit. Round the exact ratio once, with ties toward +infinity
+  // as in Math.round, including for negative balance adjustments.
+  const value = decimalRatio(String(amount))
+  const rate = decimalRatio(String(exchangeRate > 0 ? exchangeRate : 1))
+  const units = decimalRatio(String(config.quotaPerUnit))
+  const numerator = value.numerator * units.numerator * rate.denominator
+  const denominator = value.denominator * units.denominator * rate.numerator
+  const whole = numerator / denominator
+  const twiceRemainder = (numerator % denominator) * 2n
+  if (twiceRemainder >= denominator) return Number(whole + 1n)
+  if (twiceRemainder < -denominator) return Number(whole - 1n)
+  return Number(whole)
+}
 
-  return Math.round(usdAmount * config.quotaPerUnit)
+// Wallet dialogs show the full credited amount, including long token counts.
+export function formatWalletAmount(
+  quota: number,
+  locale?: Intl.LocalesArgument,
+  fractionDigits?: number
+): string {
+  const { config, meta } = getCurrencyDisplay()
+  if (meta.kind === 'tokens') {
+    return formatNumber(quota, locale)
+  }
+  const amount = quotaUnitsToEditableAmount(quota)
+  let digits = fractionDigits ?? getCurrencyFractionDigits(amount)
+  // Precise credits must distinguish adjacent wallet units. Also keep a
+  // tiny credit from being rounded up to the formatter's minimum amount.
+  if (
+    fractionDigits !== undefined ||
+    (amount !== 0 && Math.abs(amount) < 10 ** -digits)
+  ) {
+    const unitDigits = Math.ceil(
+      Math.log10(config.quotaPerUnit / meta.exchangeRate)
+    )
+    digits = Math.min(20, Math.max(digits, unitDigits))
+  }
+  return formatLocalCurrencyAmount(amount, {
+    abbreviate: false,
+    locale,
+    digitsLarge: digits,
+    digitsSmall: digits,
+  })
+}
+
+// The server enforces the same per-operation limit in common/quota_math.go.
+export const MAX_WALLET_OPERATION_USD = 10_000
+
+export function getWalletOperationQuotaLimit(): number {
+  const { config } = getCurrencyDisplay()
+  if (!Number.isFinite(config.quotaPerUnit) || config.quotaPerUnit <= 0) {
+    return 0
+  }
+  const units = decimalRatio(String(config.quotaPerUnit))
+  const quota =
+    (BigInt(MAX_WALLET_OPERATION_USD) * units.numerator) / units.denominator
+  return Math.min(Number.MAX_SAFE_INTEGER, Number(quota))
+}
+
+export function formatWalletOperationLimit(
+  locale?: Intl.LocalesArgument
+): string {
+  return formatWalletAmount(
+    getWalletOperationQuotaLimit(),
+    locale,
+    getCurrencyFractionDigits(0)
+  ).replaceAll(' ', '\u00a0')
 }
 
 /**
@@ -123,44 +193,37 @@ export function parseQuotaFromDollars(amount: number): number {
  */
 export function quotaUnitsToDollars(units: number): number {
   const { config, meta } = getCurrencyDisplay()
-  return quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
-}
-
-function quotaUnitsToDisplayAmount(
-  units: number,
-  quotaPerUnit: number,
-  meta: ReturnType<typeof getCurrencyDisplay>['meta']
-): number {
+  const { quotaPerUnit } = config
   if (meta.kind === 'tokens') {
     return units
   }
 
-  return (units / quotaPerUnit) * meta.exchangeRate
+  if (
+    !Number.isSafeInteger(units) ||
+    !Number.isFinite(quotaPerUnit) ||
+    !Number.isFinite(meta.exchangeRate)
+  ) {
+    return (units / quotaPerUnit) * meta.exchangeRate
+  }
+  // Keep the input boundary exact. A binary product such as 10,000 × 64.07
+  // would otherwise reject 640,700 in the field that advertises that maximum.
+  const scale = decimalRatio(String(quotaPerUnit))
+  const rate = decimalRatio(String(meta.exchangeRate))
+  const numerator = BigInt(units) * rate.numerator * scale.denominator
+  const denominator = scale.numerator * rate.denominator
+  return (
+    Number(numerator / denominator) +
+    Number(numerator % denominator) / Number(denominator)
+  )
 }
 
-/**
- * Convert quota units to a plain number suitable for an editable input.
- * Uses the same precision as quota list formatting without symbols or suffixes.
- */
+// Whole wallet units can turn ¥2,000 into ¥2,000.000002. Show the rounded
+// amount only if re-entering it would give exactly the same credit.
 export function quotaUnitsToEditableAmount(units: number): number {
-  const { config, meta } = getCurrencyDisplay()
-  const amount = quotaUnitsToDisplayAmount(units, config.quotaPerUnit, meta)
-
-  if (meta.kind === 'tokens') {
-    return Math.round(amount)
-  }
-
-  return Number(amount.toFixed(getCurrencyFractionDigits(amount)))
-}
-
-/** Return the input step matching the configured editable quota precision. */
-export function getEditableQuotaStep(): number {
-  const { meta } = getCurrencyDisplay()
-  if (meta.kind === 'tokens') {
-    return 1
-  }
-
-  return 10 ** -getCurrencyFractionDigits(0)
+  const amount = quotaUnitsToDollars(units)
+  if (Number.isInteger(amount)) return amount
+  const rounded = Number(amount.toFixed(getCurrencyFractionDigits(amount)))
+  return parseQuotaFromDollars(rounded) === units ? rounded : amount
 }
 
 // ============================================================================

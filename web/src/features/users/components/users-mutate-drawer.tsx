@@ -72,11 +72,7 @@ import {
   normalizeAdminPermissions,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import {
-  formatQuota,
-  parseQuotaFromDollars,
-  quotaUnitsToDollars,
-} from '@/lib/format'
+import { formatQuota, quotaUnitsToDollars } from '@/lib/format'
 import { getAccountGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
@@ -173,9 +169,7 @@ export function UsersMutateDrawer({
           return
         }
         if (refreshBalance) {
-          form.resetField('quota_dollars', {
-            defaultValue: quotaUnitsToDollars(result.data.quota),
-          })
+          form.resetField('quota', { defaultValue: result.data.quota })
           setBalanceState('ready')
           return
         }
@@ -197,10 +191,10 @@ export function UsersMutateDrawer({
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
-  const currentQuotaRaw = form.watch('quota_dollars') || 0
+  const currentQuota = form.watch('quota') ?? 0
   const balanceValue = tokensOnly
-    ? String(currentQuotaRaw)
-    : currentQuotaRaw.toFixed(6)
+    ? String(currentQuota)
+    : quotaUnitsToDollars(currentQuota).toFixed(6)
   const balanceMessage =
     balanceState === 'error' ? t('Failed to load') : t('Loading...')
   const selectedRole = form.watch('role')
@@ -480,7 +474,7 @@ export function UsersMutateDrawer({
 
                   <FormField
                     control={form.control}
-                    name='quota_dollars'
+                    name='quota'
                     render={() => (
                       <FormItem>
                         <FormLabel>
@@ -520,9 +514,7 @@ export function UsersMutateDrawer({
                         </div>
                         <FormDescription>
                           {balanceState === 'ready'
-                            ? formatQuota(
-                                parseQuotaFromDollars(currentQuotaRaw)
-                              )
+                            ? formatQuota(currentQuota)
                             : balanceMessage}
                         </FormDescription>
                         <FormMessage />
@@ -655,7 +647,7 @@ export function UsersMutateDrawer({
           open={quotaDialogOpen}
           onOpenChange={setQuotaDialogOpen}
           userId={currentRow.id}
-          currentQuota={parseQuotaFromDollars(currentQuotaRaw || 0)}
+          currentQuota={currentQuota}
           onSuccess={refreshUserData}
         />
       )}

@@ -10,6 +10,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWalletOperationQuotaLimit(t *testing.T) {
+	original := QuotaPerUnit
+	t.Cleanup(func() { QuotaPerUnit = original })
+	for _, tt := range []struct {
+		units float64
+		want  int
+	}{
+		{500_000, 5_000_000_000},
+		{2.50009, 25_000},
+		{1e15, MaxWalletQuota},
+		{0, 0},
+		{math.Inf(1), 0},
+		{math.NaN(), 0},
+	} {
+		QuotaPerUnit = tt.units
+		assert.Equal(t, tt.want, WalletOperationQuotaLimit(), "units per USD %g", tt.units)
+	}
+}
+
 // 2000 quota per call * n=18446744073686646784 overflows int64; the constant
 // below reproduces that oversized product for the saturation checks.
 const overflowingProduct = 2000 * 1.8446744073686647e19

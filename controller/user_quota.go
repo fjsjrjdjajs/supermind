@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -62,6 +63,9 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		case errors.Is(err, model.ErrWalletQuotaLimitExceeded):
 			params["failure_reason"] = "quota_limit_exceeded"
 			common.ApiError(c, err)
+		case errors.Is(err, model.ErrWalletOperationLimitExceeded):
+			params["failure_reason"] = "operation_limit_exceeded"
+			common.ApiError(c, logger.WalletOperationLimitMessage(common.WalletOperationQuotaLimit()))
 		default:
 			params["failure_reason"] = "database_error"
 			common.ApiError(c, err)

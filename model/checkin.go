@@ -52,7 +52,7 @@ func HasCheckedInToday(userId int) (bool, error) {
 // MySQL and PostgreSQL use a transaction to keep the two operations atomic.
 // SQLite uses sequential writes with manual rollback to avoid nested transactions.
 func UserCheckin(userId int) (*Checkin, error) {
-	setting := operation_setting.GetCheckinSetting()
+	setting := operation_setting.EffectiveCheckinSetting()
 	if !setting.Enabled {
 		return nil, common.NewMessage("Check-in feature is not enabled")
 	}
@@ -67,10 +67,11 @@ func UserCheckin(userId int) (*Checkin, error) {
 	}
 
 	// Calculate a random quota reward.
-	quotaAwarded := setting.MinQuota
-	if setting.MaxQuota > setting.MinQuota {
+	lower, upper := setting.MinQuota, setting.MaxQuota
+	quotaAwarded := lower
+	if upper > lower {
 		// #nosec G404 -- the check-in reward is a game value, not a secret
-		quotaAwarded = setting.MinQuota + rand.Intn(setting.MaxQuota-setting.MinQuota+1)
+		quotaAwarded = lower + rand.Intn(upper-lower+1)
 	}
 
 	today := time.Now().Format("2006-01-02")
@@ -101,8 +102,7 @@ func userCheckinWithTransaction(checkin *Checkin, userId int, quotaAwarded int) 
 		}
 
 		// Credit the quota in the same transaction.
-		if err := tx.Model(&User{}).Where("id = ?", userId).
-			Update("quota", gorm.Expr("quota + ?", quotaAwarded)).Error; err != nil {
+		if err := increaseUserQuota(tx, userId, quotaAwarded); err != nil {
 			return common.NewMessage("Check-in failed: the reward could not be added to the balance")
 		}
 

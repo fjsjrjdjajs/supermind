@@ -15,16 +15,24 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
+import {
+  formatWalletAmount,
+  formatWalletOperationLimit,
+  getWalletOperationQuotaLimit,
+  parseQuotaFromDollars,
+  quotaUnitsToDollars,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -40,7 +48,9 @@ interface UserQuotaDialogProps {
 }
 
 export function UserQuotaDialog(props: UserQuotaDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const amountId = useId()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
   const [loading, setLoading] = useState(false)
@@ -51,29 +61,41 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const tokensOnly = currencyMeta.kind === 'tokens'
 
   const amountValue = Number(amount)
-  const quotaValue = parseQuotaFromDollars(
-    mode === 'override' ? amountValue : Math.abs(amountValue)
-  )
-  const validAmount =
-    amount.trim() !== '' &&
-    Number.isFinite(amountValue) &&
-    Number.isSafeInteger(quotaValue) &&
-    (quotaValue !== 0 || (mode === 'override' && amountValue === 0))
+  const quotaValue = parseQuotaFromDollars(amountValue)
+  const limit = getWalletOperationQuotaLimit()
+  const change =
+    mode === 'override' ? Math.abs(quotaValue - props.currentQuota) : quotaValue
+  const hasAmount = amount.trim() !== ''
+  let amountError = ''
+  if (hasAmount) {
+    if (mode !== 'override' && amountValue <= 0) {
+      amountError = t('Amount must be greater than 0')
+    } else if (tokensOnly && !Number.isInteger(amountValue)) {
+      amountError = t('Amount must be a whole number')
+    } else if (
+      !Number.isFinite(amountValue) ||
+      !Number.isSafeInteger(quotaValue) ||
+      change > limit ||
+      (mode !== 'override' && amountValue > quotaUnitsToDollars(limit))
+    ) {
+      amountError = t('The maximum amount per operation is {{amount}}.', {
+        amount: formatWalletOperationLimit(locale),
+      })
+    } else if (quotaValue === 0 && amountValue !== 0) {
+      amountError = t('This amount rounds to zero. Enter a larger amount.')
+    }
+  }
+  const validAmount = hasAmount && !amountError
 
   const getPreviewText = () => {
     const current = props.currentQuota
-    const val = quotaValue
-    switch (mode) {
-      case 'add':
-        return `${t('Current Balance')}: ${formatQuota(current)}  +${formatQuota(val)} = ${formatQuota(current + val)}`
-      case 'subtract':
-        return `${t('Current Balance')}: ${formatQuota(current)}  -${formatQuota(val)} = ${formatQuota(current - val)}`
-      case 'override': {
-        return `${t('Current Balance')}: ${formatQuota(current)} → ${formatQuota(val)}`
-      }
-      default:
-        return ''
-    }
+    const balance = `${t('Current Balance')}: ${formatWalletAmount(current, locale, 6)}`
+    if (!validAmount) return balance
+    const value = formatWalletAmount(quotaValue, locale, 6)
+    if (mode === 'override') return `${balance} → ${value}`
+    const after = mode === 'add' ? current + quotaValue : current - quotaValue
+    const sign = mode === 'add' ? '+' : '−'
+    return `${balance} ${sign}${value} = ${formatWalletAmount(after, locale, 6)}`
   }
 
   const handleConfirm = async () => {
@@ -138,11 +160,13 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
       }
     >
       <div className='space-y-4'>
-        <div className='text-muted-foreground text-sm'>{getPreviewText()}</div>
+        <div className='text-muted-foreground text-sm wrap-anywhere tabular-nums'>
+          {getPreviewText()}
+        </div>
 
         <div className='space-y-2'>
           <Label>{t('Mode')}</Label>
-          <div className='flex gap-1'>
+          <div className='flex flex-wrap gap-1'>
             {(['add', 'subtract', 'override'] as const).map((m) => (
               <Button
                 key={m}
@@ -151,6 +175,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
                 variant='outline'
                 size='sm'
                 className={cn(
+                  'max-sm:px-2',
                   mode === m &&
                     'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
                 )}
@@ -168,12 +193,15 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         </div>
 
         <div className='space-y-2'>
-          <Label>
+          <Label htmlFor={amountId}>
             {t('Amount')} ({currencyLabel})
           </Label>
           <Input
+            id={amountId}
+            aria-invalid={!!amountError}
+            aria-describedby={amountError ? `${amountId}-error` : undefined}
             type='number'
-            step={tokensOnly ? 1 : 0.000001}
+            step={tokensOnly ? 1 : 'any'}
             min={mode === 'override' ? undefined : 0}
             placeholder={placeholder}
             value={amount}
@@ -186,6 +214,9 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
               }
             }}
           />
+          {amountError && (
+            <FieldError id={`${amountId}-error`}>{amountError}</FieldError>
+          )}
         </div>
       </div>
     </Dialog>

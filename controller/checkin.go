@@ -13,7 +13,7 @@ import (
 
 // GetCheckinStatus returns the user's check-in status and history.
 func GetCheckinStatus(c *gin.Context) {
-	setting := operation_setting.GetCheckinSetting()
+	setting := operation_setting.EffectiveCheckinSetting()
 	if !setting.Enabled {
 		common.ApiErrorT(c, "Check-in feature is not enabled")
 		return
@@ -41,12 +41,6 @@ func GetCheckinStatus(c *gin.Context) {
 
 // DoCheckin checks the user in.
 func DoCheckin(c *gin.Context) {
-	setting := operation_setting.GetCheckinSetting()
-	if !setting.Enabled {
-		common.ApiErrorT(c, "Check-in feature is not enabled")
-		return
-	}
-
 	userId := c.GetInt("id")
 
 	checkin, err := model.UserCheckin(userId)

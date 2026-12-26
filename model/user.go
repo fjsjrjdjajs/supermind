@@ -435,11 +435,11 @@ func HardDeleteUserById(id int) (int64, error) {
 	return user.HardDelete()
 }
 
-func inviteUser(inviterId int) error {
+func inviteUser(inviterId, reward int) error {
 	result := DB.Model(&User{}).Where("id = ?", inviterId).Updates(map[string]any{
 		"aff_count":   gorm.Expr("aff_count + ?", 1),
-		"aff_quota":   gorm.Expr("aff_quota + ?", common.QuotaForInviter),
-		"aff_history": gorm.Expr("aff_history + ?", common.QuotaForInviter),
+		"aff_quota":   gorm.Expr("aff_quota + ?", reward),
+		"aff_history": gorm.Expr("aff_history + ?", reward),
 	})
 	if result.Error != nil {
 		return result.Error
@@ -451,13 +451,15 @@ func inviteUser(inviterId int) error {
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
-	// Check the minimum quota for a transfer.
-	if float64(quota) < common.QuotaPerUnit {
-		return logger.QuotaMessage("The minimum transfer is {{min}}", nil, map[string]int{"min": common.QuotaFromFloat(common.QuotaPerUnit)})
+	common.OptionMapRWMutex.RLock()
+	perUnit := common.QuotaPerUnit
+	common.OptionMapRWMutex.RUnlock()
+	if limit := common.WalletOperationLimitForRate(perUnit); quota > limit {
+		return logger.WalletOperationLimitMessage(limit)
 	}
-
-	if quota > common.MaxWalletQuota {
-		return ErrWalletQuotaLimitExceeded
+	// Check the minimum quota for a transfer.
+	if float64(quota) < perUnit {
+		return logger.QuotaMessage("The minimum transfer is {{min}}", nil, map[string]int{"min": common.QuotaFromFloat(perUnit)})
 	}
 
 	// Move the quota in one conditional UPDATE, as creditTopUpQuota does, so the
@@ -493,6 +495,10 @@ func (user *User) prepareForInsert(tx *gorm.DB) error {
 	if err := ensureEmailAvailableWithTx(tx, user.Email, 0); err != nil {
 		return err
 	}
+	// A stored reward can predate the cap or a change in quota per USD.
+	common.OptionMapRWMutex.RLock()
+	user.Quota = min(common.QuotaForNewUser, common.WalletOperationLimitForRate(common.QuotaPerUnit))
+	common.OptionMapRWMutex.RUnlock()
 	if user.Password == "" {
 		return nil
 	}
@@ -544,7 +550,6 @@ func (user *User) Insert(inviterId int) error {
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
-			user.Quota = common.QuotaForNewUser
 			user.AffCode = common.GetRandomString(4)
 
 			if user.Setting == "" {
@@ -562,18 +567,22 @@ func (user *User) Insert(inviterId int) error {
 }
 
 func (user *User) FinishInsert(inviterId int) {
-	if common.QuotaForNewUser > 0 {
-		RecordLog(user.Id, LogTypeSystem, logger.QuotaMessage("New user sign-up bonus {{quota}}", nil, map[string]int{"quota": common.QuotaForNewUser}))
+	if user.Quota > 0 {
+		RecordLog(user.Id, LogTypeSystem, logger.QuotaMessage("New user sign-up bonus {{quota}}", nil, map[string]int{"quota": user.Quota}))
 	}
-	if inviterId != 0 {
-		if common.QuotaForInvitee > 0 {
-			_ = IncreaseUserQuota(user.Id, common.QuotaForInvitee, true)
-			RecordLog(user.Id, LogTypeSystem, logger.QuotaMessage("Invitation code bonus {{quota}}", nil, map[string]int{"quota": common.QuotaForInvitee}))
-		}
-		if common.QuotaForInviter > 0 {
-			RecordLog(inviterId, LogTypeSystem, logger.QuotaMessage("Bonus for inviting a user {{quota}}", nil, map[string]int{"quota": common.QuotaForInviter}))
-			_ = inviteUser(inviterId)
-		}
+	if inviterId == 0 {
+		return
+	}
+	common.OptionMapRWMutex.RLock()
+	limit := common.WalletOperationLimitForRate(common.QuotaPerUnit)
+	inviteeReward := min(common.QuotaForInvitee, limit)
+	inviterReward := min(common.QuotaForInviter, limit)
+	common.OptionMapRWMutex.RUnlock()
+	if inviteeReward > 0 && IncreaseUserQuota(user.Id, inviteeReward, true) == nil {
+		RecordLog(user.Id, LogTypeSystem, logger.QuotaMessage("Invitation code bonus {{quota}}", nil, map[string]int{"quota": inviteeReward}))
+	}
+	if inviterReward > 0 && inviteUser(inviterId, inviterReward) == nil {
+		RecordLog(inviterId, LogTypeSystem, logger.QuotaMessage("Bonus for inviting a user {{quota}}", nil, map[string]int{"quota": inviterReward}))
 	}
 }
 
@@ -585,7 +594,6 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
-		user.Quota = common.QuotaForNewUser
 		user.AffCode = common.GetRandomString(4)
 
 		// Initialize the user's settings.
@@ -1234,15 +1242,15 @@ func IncreaseUserQuota(id int, quota int, _ bool) (err error) {
 	if err := common.ValidateWalletQuota(quota); err != nil {
 		return err
 	}
-	if err := increaseUserQuota(id, quota); err != nil {
+	if err := increaseUserQuota(DB, id, quota); err != nil {
 		return err
 	}
 	invalidateCommittedUserQuota(id)
 	return nil
 }
 
-func increaseUserQuota(id int, quota int) (err error) {
-	result := DB.Model(&User{}).
+func increaseUserQuota(tx *gorm.DB, id int, quota int) (err error) {
+	result := tx.Model(&User{}).
 		Where("id = ? AND quota <= ?", id, common.MaxWalletQuota-quota).
 		Update("quota", gorm.Expr("quota + ?", quota))
 	if result.Error != nil {
@@ -1252,7 +1260,7 @@ func increaseUserQuota(id int, quota int) (err error) {
 		return nil
 	}
 	var count int64
-	if err := DB.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
+	if err := tx.Model(&User{}).Where("id = ?", id).Count(&count).Error; err != nil {
 		return err
 	}
 	if count == 0 {

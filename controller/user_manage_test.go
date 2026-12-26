@@ -720,6 +720,9 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 }
 
 func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
+	previousUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = previousUnit })
+	common.QuotaPerUnit = 500_000
 	for _, tc := range []struct {
 		name, mode, reason                                string
 		before, value, targetID, targetRole, operatorRole int
@@ -737,6 +740,11 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 		{name: "oversized_add", mode: "add", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
 		{name: "oversized_subtract", mode: "subtract", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
 		{name: "oversized_override", mode: "override", value: -common.MaxWalletQuota - 1, targetID: 1, reason: "quota_limit_exceeded"},
+		{name: "add_one_unit_over_limit", mode: "add", value: 5_000_000_001, targetID: 1, reason: "operation_limit_exceeded"},
+		{name: "subtract_one_unit_over_limit", mode: "subtract", value: 5_000_000_001, targetID: 1, reason: "operation_limit_exceeded"},
+		{name: "override_up_across_zero", mode: "override", before: -1, value: 5_000_000_000, targetID: 1, reason: "operation_limit_exceeded"},
+		{name: "override_down_to_zero", mode: "override", before: 5_000_000_001, value: 0, targetID: 1, reason: "operation_limit_exceeded"},
+		{name: "override_extremes", mode: "override", before: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, targetID: 1, reason: "operation_limit_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
@@ -764,6 +772,15 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 			c.Set("role", role)
 			ManageUser(c)
 			require.Contains(t, recorder.Body.String(), `"success":false`)
+			if tc.reason == "operation_limit_exceeded" {
+				var response struct {
+					Key    string         `json:"message_key"`
+					Quotas map[string]int `json:"message_quotas"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				assert.Equal(t, "The maximum amount per operation is {{amount}}.", response.Key)
+				assert.Equal(t, 5_000_000_000, response.Quotas["amount"])
+			}
 			if tc.failRead {
 				require.NoError(t, db.Callback().Query().Remove("test:quota_read_error"))
 			}
@@ -898,6 +915,9 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 // already have refilled it from the committed row. A committed adjustment
 // drops it, so the next read loads the committed balance.
 func TestManageUserQuotaCacheReloadsCommittedBalance(t *testing.T) {
+	previousUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = previousUnit })
+	common.QuotaPerUnit = 500_000
 	for _, tc := range []struct {
 		name, mode                          string
 		before, cached, value, after        int
@@ -906,7 +926,9 @@ func TestManageUserQuotaCacheReloadsCommittedBalance(t *testing.T) {
 		{name: "add", mode: "add", before: 1000, cached: 900, value: 500, after: 1500},
 		{name: "subtract", mode: "subtract", before: 1000, cached: 900, value: 500, after: 500},
 		{name: "override", mode: "override", before: 1000, cached: 900, value: 2000, after: 2000},
-		{name: "large_odd_difference", mode: "override", before: common.MaxWalletQuota - 1, cached: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, after: -common.MaxWalletQuota},
+		{name: "large_balance_at_limit", mode: "override", before: common.MaxWalletQuota, cached: 1000, value: common.MaxWalletQuota - 5_000_000_000, after: common.MaxWalletQuota - 5_000_000_000},
+		{name: "add_at_limit", mode: "add", before: 1000, cached: 900, value: 5_000_000_000, after: 5_000_001_000},
+		{name: "subtract_at_limit", mode: "subtract", before: 1000, cached: 900, value: 5_000_000_000, after: -4_999_999_000},
 		{name: "rollback_does_not_change_cache", mode: "subtract", before: 1000, cached: 900, value: 500, after: 1000, failUpdate: true},
 		{name: "cache_error_keeps_committed_change", mode: "add", before: 1000, value: 500, after: 1500, failCache: true},
 		{name: "missing_cache_is_not_partially_created", mode: "add", before: 1000, value: 500, after: 1500, missingCache: true},

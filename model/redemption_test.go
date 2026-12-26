@@ -177,6 +177,25 @@ func TestRedeemRejectsWalletOverflow(t *testing.T) {
 	assert.Equal(t, common.RedemptionCodeStatusEnabled, redemption.Status)
 }
 
+func TestOversizedRedemptionStaysUnusedUntilCorrected(t *testing.T) {
+	limit := common.WalletOperationQuotaLimit()
+	userID, key := setupRedeemFixture(t, limit+1)
+	_, err := Redeem(key, userID)
+	require.ErrorIs(t, err, ErrRedeemFailed)
+	var code Redemption
+	require.NoError(t, DB.First(&code, &Redemption{Key: key}).Error)
+	assert.Equal(t, limit+1, code.Quota)
+	assert.Equal(t, common.RedemptionCodeStatusEnabled, code.Status)
+	assert.Zero(t, code.UsedUserId)
+	assert.Zero(t, getUserQuotaFromDB(t, userID))
+	code.Quota = limit
+	require.NoError(t, code.UpdateDetails())
+	credit, err := Redeem(key, userID)
+	require.NoError(t, err)
+	assert.Equal(t, limit, credit)
+	assert.Equal(t, limit, getUserQuotaFromDB(t, userID))
+}
+
 func TestRedemptionQuotaRejectsWalletOverflow(t *testing.T) {
 	setupRedeemFixture(t, 500)
 

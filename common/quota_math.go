@@ -14,7 +14,36 @@ const (
 	MaxQuota       = math.MaxInt32
 	MinQuota       = math.MinInt32
 	MaxWalletQuota = 1<<53 - 1
+	// MaxWalletOperationUSD limits a single new transfer or grant, never the
+	// accumulated balance, refunds, usage charges or payment settlement.
+	MaxWalletOperationUSD = 10_000
 )
+
+// WalletOperationQuotaLimit reads the configured rate under the same lock
+// used by option refreshes. Do not call it with OptionMapRWMutex held.
+func WalletOperationQuotaLimit() int {
+	OptionMapRWMutex.RLock()
+	units := QuotaPerUnit
+	OptionMapRWMutex.RUnlock()
+	return WalletOperationLimitForRate(units)
+}
+
+// WalletOperationLimitForRate bounds raw wallet inputs without rounding
+// them above the cap. The caller can use the same rate for related checks.
+func WalletOperationLimitForRate(units float64) int {
+	if units <= 0 || math.IsNaN(units) || math.IsInf(units, 0) {
+		return 0
+	}
+	limit := decimal.NewFromFloat(units).Mul(decimal.NewFromInt(MaxWalletOperationUSD)).Floor()
+	if limit.GreaterThanOrEqual(decimal.NewFromInt(MaxWalletQuota)) {
+		return MaxWalletQuota
+	}
+	quota, err := WalletQuotaFromDecimalStrict(limit)
+	if err != nil {
+		return 0
+	}
+	return quota
+}
 
 // ValidateWalletQuota enforces the upper bound shared by wallet mutations.
 // Negative balances remain valid because billing can temporarily overdraw a

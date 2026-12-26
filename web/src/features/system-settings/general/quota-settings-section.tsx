@@ -33,7 +33,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
-import { formatQuota } from '@/lib/format'
+import { formatQuota, getWalletOperationQuotaLimit } from '@/lib/format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -48,11 +48,12 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { validateWalletSetting } from '../utils/wallet-setting'
 
 const quotaSchema = z.object({
-  QuotaForNewUser: z.coerce.number().min(0),
-  QuotaForInviter: z.coerce.number().min(0),
-  QuotaForInvitee: z.coerce.number().min(0),
+  QuotaForNewUser: z.coerce.number(),
+  QuotaForInviter: z.coerce.number(),
+  QuotaForInvitee: z.coerce.number(),
   general_setting: z.object({ show_wallet_referrals: z.boolean() }),
   TopUpLink: z.string(),
   quota_setting: z.object({
@@ -103,9 +104,22 @@ export function QuotaSettingsSection({
       onChange(Number.isNaN(value) ? '' : value)
     }
 
+  const schema = quotaSchema.superRefine((values, ctx) => {
+    const limit = getWalletOperationQuotaLimit()
+    // Saving another option must leave existing rewards untouched.
+    for (const key of [
+      'QuotaForNewUser',
+      'QuotaForInviter',
+      'QuotaForInvitee',
+    ] as const) {
+      if (values[key] !== defaultValues[key]) {
+        validateWalletSetting(ctx, key, values[key], limit)
+      }
+    }
+  })
   const { form, handleSubmit, isDirty, isSubmitting } =
     useSettingsForm<QuotaFormValues>({
-      resolver: zodResolver(quotaSchema) as Resolver<
+      resolver: zodResolver(schema) as Resolver<
         QuotaFormValues,
         unknown,
         QuotaFormValues
