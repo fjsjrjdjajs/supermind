@@ -189,10 +189,21 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 // bucket, so routine actions such as revealing keys or paying cannot use up
 // the sign-in budget of every browser behind the same address.
 func CriticalRateLimit(scope string) func(c *gin.Context) {
-	if common.CriticalRateLimitEnable {
-		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT:"+scope)
+	if !common.CriticalRateLimitEnable {
+		return defNext
 	}
-	return defNext
+	limit := rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT:"+scope)
+	if scope != "payment" {
+		return limit
+	}
+	// Payment routes run after UserAuth. A root dashboard session neither
+	// consumes nor waits for the shared IP budget. Scoped tokens still do.
+	return func(c *gin.Context) {
+		if _, ok := GetSessionAuthIdentity(c); ok && c.GetInt("role") == common.RoleRootUser {
+			return
+		}
+		limit(c)
+	}
 }
 
 // SessionRefreshRateLimit limits session refresh and logout per IP in a bucket
