@@ -16,10 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
 import {
@@ -42,6 +39,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
+import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
   SettingsForm,
   SettingsSwitchContent,
@@ -49,21 +47,32 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+
+// Largest whole intervals that fit in a Go time.Duration.
+const MAX_DAYS = 106751
+const MAX_MINUTES = 153722867
 
 const monitoringSchema = z.object({
   perf_metrics_setting: z.object({
     enabled: z.boolean(),
-    flush_interval: z.coerce.number().min(1),
+    flush_interval: z
+      .number('Enter a positive integer')
+      .int('Enter a positive integer')
+      .positive('Enter a positive integer')
+      .max(MAX_MINUTES, 'Flush interval is too long'),
     bucket_time: z.enum(['minute', '5min', 'hour']),
-    retention_days: z.coerce.number().min(0),
+    retention_days: z
+      .number('Enter a whole number of days, 0 or more')
+      .int('Enter a whole number of days, 0 or more')
+      .nonnegative('Enter a whole number of days, 0 or more')
+      .max(MAX_DAYS, 'Retention period is too long'),
   }),
 })
 
-type MonitoringFormInput = z.input<typeof monitoringSchema>
-type MonitoringFormValues = z.output<typeof monitoringSchema>
+type MonitoringFormValues = z.infer<typeof monitoringSchema>
 
 type FlatMonitoringDefaults = {
   'perf_metrics_setting.enabled': boolean
@@ -78,7 +87,7 @@ type MonitoringSettingsSectionProps = {
 
 const buildFormDefaults = (
   defaults: MonitoringSettingsSectionProps['defaultValues']
-): MonitoringFormInput => ({
+): MonitoringFormValues => ({
   perf_metrics_setting: {
     enabled: defaults['perf_metrics_setting.enabled'],
     flush_interval: defaults['perf_metrics_setting.flush_interval'],
@@ -87,89 +96,35 @@ const buildFormDefaults = (
   },
 })
 
-const normalizeDefaults = (
-  defaults: MonitoringSettingsSectionProps['defaultValues']
-): FlatMonitoringDefaults => ({
-  'perf_metrics_setting.enabled': defaults['perf_metrics_setting.enabled'],
-  'perf_metrics_setting.flush_interval':
-    defaults['perf_metrics_setting.flush_interval'],
-  'perf_metrics_setting.bucket_time':
-    defaults['perf_metrics_setting.bucket_time'],
-  'perf_metrics_setting.retention_days':
-    defaults['perf_metrics_setting.retention_days'],
-})
-
-const normalizeFormValues = (
-  values: MonitoringFormValues
-): FlatMonitoringDefaults => ({
-  'perf_metrics_setting.enabled': values.perf_metrics_setting.enabled,
-  'perf_metrics_setting.flush_interval':
-    values.perf_metrics_setting.flush_interval,
-  'perf_metrics_setting.bucket_time': values.perf_metrics_setting.bucket_time,
-  'perf_metrics_setting.retention_days':
-    values.perf_metrics_setting.retention_days,
-})
-
 export function MonitoringSettingsSection({
   defaultValues,
 }: MonitoringSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const baselineRef = useRef<FlatMonitoringDefaults>(
-    normalizeDefaults(defaultValues)
-  )
-  const baselineSerializedRef = useRef<string>(
-    JSON.stringify(normalizeDefaults(defaultValues))
-  )
-
-  const formDefaults = useMemo(
-    () => buildFormDefaults(defaultValues),
-    [defaultValues]
-  )
-
-  const form = useForm<MonitoringFormInput, unknown, MonitoringFormValues>({
-    resolver: zodResolver(monitoringSchema),
-    defaultValues: formDefaults,
-  })
-
-  useResetForm(form, formDefaults)
-
-  useEffect(() => {
-    const normalized = normalizeDefaults(defaultValues)
-    const serialized = JSON.stringify(normalized)
-    if (serialized === baselineSerializedRef.current) return
-    baselineRef.current = normalized
-    baselineSerializedRef.current = serialized
-  }, [defaultValues])
-
+  const { form, handleSubmit, isDirty, isSubmitting } =
+    useSettingsForm<MonitoringFormValues>({
+      resolver: zodResolver(monitoringSchema),
+      defaultValues: buildFormDefaults(defaultValues),
+      onSubmit: async (_, changed, onSaved) => {
+        await updateOption.saveOptions(
+          Object.entries(changed).map(([key, value]) => ({
+            key,
+            value: String(value),
+          })),
+          onSaved
+        )
+      },
+    })
   const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
-
-  const onSubmit = async (values: MonitoringFormValues) => {
-    const normalized = normalizeFormValues(values)
-    const updates = (
-      Object.keys(normalized) as Array<keyof FlatMonitoringDefaults>
-    ).filter((key) => normalized[key] !== baselineRef.current[key])
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    await updateOption.saveOptions(
-      updates.map((key) => ({ key, value: normalized[key] }))
-    )
-
-    baselineRef.current = normalized
-    baselineSerializedRef.current = JSON.stringify(normalized)
-  }
 
   return (
     <SettingsSection title={t('Model performance metrics')}>
+      <FormNavigationGuard when={isDirty || isSubmitting} />
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm noValidate onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting || updateOption.isPending}
           />
           <p className='text-muted-foreground text-xs'>
             {t(
@@ -207,6 +162,7 @@ export function MonitoringSettingsSection({
                     <Input
                       type='number'
                       min={1}
+                      max={MAX_MINUTES}
                       step={1}
                       {...safeNumberFieldProps(field)}
                       disabled={!perfMetricsEnabled}
@@ -259,6 +215,7 @@ export function MonitoringSettingsSection({
                     <Input
                       type='number'
                       min={0}
+                      max={MAX_DAYS}
                       step={1}
                       {...safeNumberFieldProps(field)}
                       disabled={!perfMetricsEnabled}

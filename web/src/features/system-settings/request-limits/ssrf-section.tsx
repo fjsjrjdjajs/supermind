@@ -288,18 +288,18 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
                   items={[
                     {
                       value: 'false',
-                      label: t('Blacklist (Block listed domains)'),
+                      label: t('Blacklist'),
                     },
                     {
                       value: 'true',
-                      label: t('Whitelist (Only allow listed domains)'),
+                      label: t('Whitelist'),
                     },
                   ]}
                   onValueChange={(value) => field.onChange(value === 'true')}
                   value={field.value ? 'true' : 'false'}
                 >
                   <FormControl>
-                    <SelectTrigger>
+                    <SelectTrigger className='w-full'>
                       <SelectValue />
                     </SelectTrigger>
                   </FormControl>
@@ -315,7 +315,9 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
                   </SelectContent>
                 </Select>
                 <FormDescription>
-                  {t('Choose how to filter domains')}
+                  {field.value
+                    ? t('Whitelist (Only allow listed domains)')
+                    : t('Blacklist (Block listed domains)')}
                 </FormDescription>
               </FormItem>
             )}
@@ -353,18 +355,18 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
                   items={[
                     {
                       value: 'false',
-                      label: t('Blacklist (Block listed IPs)'),
+                      label: t('Blacklist'),
                     },
                     {
                       value: 'true',
-                      label: t('Whitelist (Only allow listed IPs)'),
+                      label: t('Whitelist'),
                     },
                   ]}
                   onValueChange={(value) => field.onChange(value === 'true')}
                   value={field.value ? 'true' : 'false'}
                 >
                   <FormControl>
-                    <SelectTrigger>
+                    <SelectTrigger className='w-full'>
                       <SelectValue />
                     </SelectTrigger>
                   </FormControl>
@@ -380,7 +382,9 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
                   </SelectContent>
                 </Select>
                 <FormDescription>
-                  {t('Choose how to filter IP addresses')}
+                  {field.value
+                    ? t('Whitelist (Only allow listed IPs)')
+                    : t('Blacklist (Block listed IPs)')}
                 </FormDescription>
               </FormItem>
             )}

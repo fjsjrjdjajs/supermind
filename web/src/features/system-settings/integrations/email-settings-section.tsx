@@ -562,7 +562,7 @@ export function EmailSettingsSection({
                     <FormControl>
                       <Input
                         autoComplete='off'
-                        placeholder='SuperMind <noreply@example.com>'
+                        placeholder='Site <mail@example.org>'
                         {...field}
                         onChange={(event) => field.onChange(event.target.value)}
                       />

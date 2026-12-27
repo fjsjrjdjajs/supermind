@@ -40,6 +40,7 @@ import { parseSidebarModulesAdmin } from '@/lib/sidebar-modules'
 
 import { SettingsPageProvider } from '../components/settings-page-context'
 import { FAQSection } from '../content/faq-section'
+import { MonitoringSettingsSection } from '../integrations/monitoring-settings-section'
 import { WorkerSettingsSection } from '../integrations/worker-settings-section'
 import { NoticeSection } from '../maintenance/notice-section'
 import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
@@ -194,6 +195,55 @@ test.each([false, true])(
     expect(put).toHaveBeenCalledTimes(failedSave ? 1 : 0)
   }
 )
+
+const monitoring = (
+  <MonitoringSettingsSection
+    defaultValues={{
+      'perf_metrics_setting.enabled': true,
+      'perf_metrics_setting.bucket_time': 'hour',
+      'perf_metrics_setting.flush_interval': 5,
+      'perf_metrics_setting.retention_days': 23,
+    }}
+  />
+)
+
+test.each([
+  ['Retention days', ''],
+  ['Retention days', '1.5'],
+  ['Retention days', '106752'],
+  ['Flush interval (minutes)', '0'],
+  ['Flush interval (minutes)', '1.5'],
+])(
+  'rejects invalid %s input %s without writing any settings',
+  async (name, value) => {
+    await renderSection(monitoring)
+    const field = await screen.findByRole('spinbutton', { name })
+    fireEvent.change(field, { target: { value } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(field).toBeInvalid()
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+test('leaving metrics protects the draft until an explicit zero was saved', async () => {
+  const router = await renderSection(monitoring)
+  const field = await screen.findByRole('spinbutton', {
+    name: 'Retention days',
+  })
+  fireEvent.change(field, { target: { value: '0' } })
+  router.history.push('/system-settings/site/sidebar-modules')
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(field).toHaveValue(0)
+  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(await screen.findByText('Setting updated successfully')).toBeVisible()
+  expect(put).toHaveBeenCalledTimes(1)
+  expect(put.mock.calls[0][1]).toEqual({
+    key: 'perf_metrics_setting.retention_days',
+    value: '0',
+  })
+  router.history.push('/system-settings/site/sidebar-modules')
+  expect(await screen.findByRole('switch', { name: 'Rankings' })).toBeVisible()
+})
 
 function RefreshedNotice() {
   const [text, setText] = useState('')

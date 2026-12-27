@@ -218,9 +218,7 @@ export function OAuthSection(props: OAuthSectionProps) {
                     <FormControl>
                       <Input
                         type='password'
-                        placeholder={t(
-                          'Telegram OAuth Client Secret from BotFather'
-                        )}
+                        placeholder={t('Paste from BotFather')}
                         autoComplete='new-password'
                         value={field.value ?? ''}
                         onChange={(event) => field.onChange(event.target.value)}
@@ -242,9 +240,7 @@ export function OAuthSection(props: OAuthSectionProps) {
                     <FormLabel>{t('Client ID')}</FormLabel>
                     <FormControl>
                       <Input
-                        placeholder={t(
-                          'Telegram OAuth Client ID from BotFather'
-                        )}
+                        placeholder={t('Paste from BotFather')}
                         autoComplete='off'
                         value={field.value ?? ''}
                         onChange={(event) => field.onChange(event.target.value)}

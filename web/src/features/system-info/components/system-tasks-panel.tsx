@@ -67,14 +67,14 @@ export function SystemTasksPanel() {
             )}
           </p>
         </div>
-        <div className='flex shrink-0 items-center gap-3'>
+        <div className='flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
           <span
-            className='text-muted-foreground inline-flex items-center gap-1.5 text-xs'
+            className='text-muted-foreground inline-flex min-w-0 items-center gap-1.5 text-xs'
             aria-live='polite'
           >
             <span
               className={cn(
-                'size-1.5 rounded-full',
+                'size-1.5 shrink-0 rounded-full',
                 hasActiveTasks ? 'bg-success' : 'bg-muted-foreground/40'
               )}
               aria-hidden='true'

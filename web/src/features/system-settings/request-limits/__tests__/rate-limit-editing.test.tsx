@@ -15,11 +15,40 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
+import { SettingsForm } from '../../components/settings-form-layout'
 import { RateLimitDialog } from '../rate-limit-dialog'
+
+test('adding a group never submits unsaved page settings, even if the group is invalid', async () => {
+  const user = userEvent.setup()
+  const saveSettings = vi.fn()
+  const saveGroup = vi.fn()
+  render(
+    <SettingsForm aria-label='Limits' onSubmit={saveSettings}>
+      <RateLimitDialog open onOpenChange={vi.fn()} onSave={saveGroup} />
+    </SettingsForm>
+  )
+
+  const add = screen.getByRole('button', { name: 'Add' })
+  await user.click(add)
+  expect(await screen.findByText('Group name is required')).toBeVisible()
+  expect(saveGroup).not.toHaveBeenCalled()
+  expect(saveSettings).not.toHaveBeenCalled()
+  await user.type(screen.getByRole('textbox'), 'general')
+  await user.click(add)
+  expect(saveGroup).toHaveBeenCalledOnce()
+  expect(saveGroup).toHaveBeenCalledWith({
+    groupName: 'general',
+    maxRequests: 0,
+    maxSuccess: 1,
+  })
+  expect(saveSettings).not.toHaveBeenCalled()
+  fireEvent.submit(screen.getByRole('form', { hidden: true }))
+  expect(saveSettings).toHaveBeenCalledOnce()
+})
 
 test('clearing a positive limit allows replacement and zero remains invalid', async () => {
   const user = userEvent.setup()

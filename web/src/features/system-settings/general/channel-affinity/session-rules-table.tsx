@@ -194,11 +194,11 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
           className: 'w-24',
           cellClassName: 'text-muted-foreground',
           cell: (rule) => (
-            <TruncatedCell tabIndex={0}>
+            <span className='inline-block max-w-full wrap-anywhere whitespace-normal'>
               {rule.ttl_seconds > 0
                 ? formatUnitCount(rule.ttl_seconds, 'second', locale)
-                : t('Global default')}
-            </TruncatedCell>
+                : t('Default')}
+            </span>
           ),
         },
         {

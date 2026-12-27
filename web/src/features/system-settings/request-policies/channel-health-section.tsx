@@ -245,6 +245,9 @@ export function ChannelHealthSection({
   }, [defaultValues])
 
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
+  const scheduledChecks = form.watch(
+    'monitor_setting.auto_test_channel_enabled'
+  )
   const channelTestMode = form.watch('monitor_setting.channel_test_mode')
   let channelTestModeDescription: string
   switch (channelTestMode) {
@@ -302,14 +305,13 @@ export function ChannelHealthSection({
                 'With these settings, automatic disabling is off for all channels.'
               )}
         </p>
-        {form.watch('AutomaticEnableChannelEnabled') &&
-          !form.watch('monitor_setting.auto_test_channel_enabled') && (
-            <p>
-              {t(
-                'Scheduled recovery is off. Bulk channel tests can still re-enable automatically disabled channels.'
-              )}
-            </p>
-          )}
+        {form.watch('AutomaticEnableChannelEnabled') && !scheduledChecks && (
+          <p>
+            {t(
+              'Scheduled recovery is off. Bulk channel tests can still re-enable automatically disabled channels.'
+            )}
+          </p>
+        )}
       </div>
       <Form {...form}>
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
@@ -362,24 +364,22 @@ export function ChannelHealthSection({
                           items={[
                             {
                               value: 'scheduled_all',
-                              label: t('Actively check all channels'),
+                              label: t('All channels'),
                             },
                             {
                               value: 'auto_ban_only',
-                              label: t(
-                                'Actively check auto-disable-enabled channels'
-                              ),
+                              label: t('With auto-disable'),
                             },
                             {
                               value: 'passive_recovery',
-                              label: t('Check channels awaiting recovery only'),
+                              label: t('Awaiting recovery'),
                             },
                           ]}
                           value={field.value}
                           onValueChange={field.onChange}
                         >
                           <FormControl>
-                            <SelectTrigger className='w-full'>
+                            <SelectTrigger className='min-h-8 w-full whitespace-normal data-[size=default]:h-auto'>
                               <SelectValue />
                             </SelectTrigger>
                           </FormControl>
@@ -400,7 +400,11 @@ export function ChannelHealthSection({
                           </SelectContent>
                         </Select>
                         <FormDescription>
-                          {channelTestModeDescription}
+                          {scheduledChecks
+                            ? channelTestModeDescription
+                            : t(
+                                'Scheduled tests are off. The selected mode will apply when you turn them on.'
+                              )}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>

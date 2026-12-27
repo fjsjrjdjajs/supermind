@@ -7,9 +7,42 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMetricIntervalsRejectInvalidWritesAndKeepLegacyDataLongEnough(t *testing.T) {
+	const days = "perf_metrics_setting.retention_days"
+	const minutes = "perf_metrics_setting.flush_interval"
+	oldOptions := common.OptionMap
+	original := perf_metrics_setting.GetSetting()
+	common.OptionMap = make(map[string]string)
+	t.Cleanup(func() {
+		_ = updateOptionMap(days, common.Interface2String(original.RetentionDays))
+		_ = updateOptionMap(minutes, common.Interface2String(original.FlushInterval))
+		common.OptionMap = oldOptions
+	})
+	for _, key := range []string{days, minutes} {
+		for _, invalid := range []string{"", "-1", "1.5", "NaN", "Inf", "999999999999999"} {
+			assert.Error(t, validateOptionValue(key, invalid), "%s=%q", key, invalid)
+		}
+		assert.NoError(t, validateOptionValue(key, "1"))
+	}
+	assert.NoError(t, validateOptionValue(days, "0"))
+	assert.Error(t, validateOptionValue(minutes, "0"))
+	assert.Error(t, validateOptionValue(days, "106752"))
+
+	require.NoError(t, updateOptionMap(days, "1.5"))
+	assert.Equal(t, "2", common.OptionMap[days])
+	assert.Equal(t, 2, perf_metrics_setting.GetSetting().RetentionDays)
+	require.NoError(t, updateOptionMap(days, "0.5"))
+	assert.Equal(t, 1, perf_metrics_setting.GetSetting().RetentionDays)
+	require.Error(t, updateOptionMap(days, "106752"))
+	assert.Equal(t, 1, perf_metrics_setting.GetSetting().RetentionDays)
+	require.NoError(t, updateOptionMap(minutes, "7.000000"))
+	assert.Equal(t, 7, perf_metrics_setting.GetFlushIntervalMinutes())
+}
 
 func TestValidateOptionValueRejectsInvalidMaxTokenAutoGroups(t *testing.T) {
 	for _, value := range []string{"", "0", "-1", "1.5", "invalid"} {

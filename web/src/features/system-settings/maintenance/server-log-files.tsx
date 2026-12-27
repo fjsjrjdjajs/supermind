@@ -78,8 +78,16 @@ export function ServerLogFiles() {
   const titleId = useId()
   const [serverLogInfo, setServerLogInfo] = useState<ServerLogInfo | null>(null)
   const [serverLogCleanupMode, setServerLogCleanupMode] = useState('by_count')
-  const [serverLogCleanupValue, setServerLogCleanupValue] = useState(10)
+  const [serverLogCleanupValue, setServerLogCleanupValue] = useState<
+    number | undefined
+  >(10)
   const [serverLogCleanupLoading, setServerLogCleanupLoading] = useState(false)
+  const retentionLimit = serverLogCleanupMode === 'by_count' ? 1000 : 3650
+  const validRetention =
+    serverLogCleanupValue !== undefined &&
+    Number.isInteger(serverLogCleanupValue) &&
+    serverLogCleanupValue >= 1 &&
+    serverLogCleanupValue <= retentionLimit
 
   const fetchServerLogInfo = useCallback(async () => {
     try {
@@ -96,14 +104,7 @@ export function ServerLogFiles() {
   }, [fetchServerLogInfo])
 
   const cleanupServerLogFiles = async () => {
-    if (
-      !serverLogCleanupValue ||
-      Number.isNaN(serverLogCleanupValue) ||
-      serverLogCleanupValue < 1
-    ) {
-      toast.error(t('Please enter a valid number'))
-      return
-    }
+    if (!validRetention || serverLogCleanupLoading) return
 
     setServerLogCleanupLoading(true)
     try {
@@ -190,8 +191,8 @@ export function ServerLogFiles() {
                 <Label className='text-xs'>{t('Cleanup Mode')}</Label>
                 <Select
                   items={[
-                    { value: 'by_count', label: t('Retain last N files') },
-                    { value: 'by_days', label: t('Retain last N days') },
+                    { value: 'by_count', label: t('By file count') },
+                    { value: 'by_days', label: t('By file age') },
                   ]}
                   value={serverLogCleanupMode}
                   onValueChange={(value) =>
@@ -217,16 +218,23 @@ export function ServerLogFiles() {
                 </Select>
               </div>
               <div className='grid w-full gap-1.5 @md/settings:w-36'>
-                <Label className='text-xs'>
+                <Label className='text-xs' htmlFor='server-log-retention'>
                   {serverLogCleanupMode === 'by_count'
                     ? t('Files to Retain')
                     : t('Days to Retain')}
                 </Label>
                 <DraftNumberInput
+                  id='server-log-retention'
                   min={1}
-                  max={serverLogCleanupMode === 'by_count' ? 1000 : 3650}
+                  step={1}
+                  max={retentionLimit}
                   value={serverLogCleanupValue}
+                  onEmpty={() => setServerLogCleanupValue(undefined)}
                   onValueChange={setServerLogCleanupValue}
+                  aria-invalid={!validRetention}
+                  aria-describedby={
+                    validRetention ? undefined : 'server-log-retention-error'
+                  }
                   className='w-full'
                 />
               </div>
@@ -237,7 +245,7 @@ export function ServerLogFiles() {
                       type='button'
                       variant='destructive'
                       className='w-full @md/settings:w-auto'
-                      disabled={serverLogCleanupLoading}
+                      disabled={serverLogCleanupLoading || !validRetention}
                     />
                   }
                 >
@@ -270,6 +278,7 @@ export function ServerLogFiles() {
                     <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
                     <AlertDialogAction
                       variant='destructive'
+                      disabled={serverLogCleanupLoading || !validRetention}
                       onClick={cleanupServerLogFiles}
                     >
                       {t('Confirm Cleanup')}
@@ -278,6 +287,17 @@ export function ServerLogFiles() {
                 </AlertDialogContent>
               </AlertDialog>
             </div>
+            {!validRetention && (
+              <p
+                id='server-log-retention-error'
+                role='alert'
+                className='text-destructive text-sm'
+              >
+                {t('Enter a whole number from 1 to {{max}}.', {
+                  max: retentionLimit,
+                })}
+              </p>
+            )}
           </div>
         ) : (
           <Alert>
