@@ -22,7 +22,7 @@ import {
   type RowSelectionState,
   type Table as TanstackTable,
 } from '@tanstack/react-table'
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -58,14 +58,11 @@ import {
 import { getUpstreamDisplayName } from './upstream-ratio-sync-helpers'
 
 type ChannelSelectorDialogProps = {
-  open: boolean
   onOpenChange: (open: boolean) => void
   channels: UpstreamChannel[]
   selectedChannelIds: number[]
-  onSelectedChannelIdsChange: (ids: number[]) => void
   channelEndpoints: Record<number, string>
-  onChannelEndpointsChange: (endpoints: Record<number, string>) => void
-  onConfirm: (selectedIds: number[]) => void
+  onConfirm: (selectedIds: number[], endpoints: Record<number, string>) => void
 }
 
 // The synthesized preset from `controller/ratio_sync.go` carries a stable
@@ -75,10 +72,10 @@ function isOfficialChannel(channel: UpstreamChannel): boolean {
 }
 
 // Keep the column renderer mounted while a custom endpoint is being typed.
-const ChannelEndpointsContext = createContext<Pick<
-  ChannelSelectorDialogProps,
-  'channelEndpoints' | 'onChannelEndpointsChange'
-> | null>(null)
+const ChannelEndpointsContext = createContext<{
+  channelEndpoints: Record<number, string>
+  setEndpoint: (id: number, endpoint: string) => void
+} | null>(null)
 
 function SyncEndpointPicker({ channelId }: { channelId: number }) {
   const { t } = useTranslation()
@@ -91,10 +88,7 @@ function SyncEndpointPicker({ channelId }: { channelId: number }) {
     ? endpoint
     : 'custom'
   const updateEndpoint = (value: string) =>
-    endpoints.onChannelEndpointsChange({
-      ...endpoints.channelEndpoints,
-      [channelId]: value,
-    })
+    endpoints.setEndpoint(channelId, value)
   return (
     <div className='flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch'>
       <Select
@@ -137,38 +131,21 @@ function SyncEndpointPicker({ channelId }: { channelId: number }) {
 }
 
 export function ChannelSelectorDialog({
-  open,
   onOpenChange,
   channels,
   selectedChannelIds,
-  onSelectedChannelIdsChange,
   channelEndpoints,
-  onChannelEndpointsChange,
   onConfirm,
 }: ChannelSelectorDialogProps) {
   const { t } = useTranslation()
   const mobile = useIsMobile()
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 200)
-  const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
-
-  useEffect(() => {
-    if (!selectedChannelIds.length) {
-      setRowSelection({})
-      return
-    }
-
-    const availableChannelIds = new Set(channels.map((channel) => channel.id))
-    const newSelection: RowSelectionState = {}
-
-    selectedChannelIds.forEach((id) => {
-      if (availableChannelIds.has(id)) {
-        newSelection[id.toString()] = true
-      }
-    })
-
-    setRowSelection(newSelection)
-  }, [selectedChannelIds, channels])
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>(() =>
+    Object.fromEntries(selectedChannelIds.map((id) => [id, true]))
+  )
+  const [endpointEdits, setEndpointEdits] = useState<Record<number, string>>({})
+  const draftEndpoints = { ...channelEndpoints, ...endpointEdits }
 
   const columns = useMemo<ColumnDef<UpstreamChannel>[]>(
     () => [
@@ -312,17 +289,20 @@ export function ChannelSelectorDialog({
     const selectedIds = sortedChannels
       .filter((channel) => rowSelection[channel.id])
       .map((channel) => channel.id)
-    onSelectedChannelIdsChange(selectedIds)
     onOpenChange(false)
-    onConfirm(selectedIds)
+    onConfirm(selectedIds, draftEndpoints)
   }
 
   return (
     <ChannelEndpointsContext.Provider
-      value={{ channelEndpoints, onChannelEndpointsChange }}
+      value={{
+        channelEndpoints: draftEndpoints,
+        setEndpoint: (id, value) =>
+          setEndpointEdits((previous) => ({ ...previous, [id]: value })),
+      }}
     >
       <Dialog
-        open={open}
+        open
         onOpenChange={onOpenChange}
         title={t('Select price sources')}
         contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-[calc(100%-2rem)] flex-col sm:max-w-[90vw] xl:max-w-[1400px]'

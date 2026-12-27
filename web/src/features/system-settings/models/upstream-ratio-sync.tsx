@@ -20,7 +20,7 @@ import {
   ArrowsCounterClockwiseIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -144,16 +144,16 @@ export function UpstreamRatioSync() {
     enabled: channelDialogOpen,
   })
   const channels = useMemo(() => channelsData?.data ?? [], [channelsData?.data])
-  useEffect(() => {
-    if (!channels.length) return
-    setChannelEndpoints((previous) => {
-      const next = { ...previous }
-      for (const channel of channels) {
-        next[channel.id] ??= getDefaultEndpointForChannel(channel)
-      }
-      return next
-    })
-  }, [channels])
+  const sourceEndpoints = useMemo(
+    () =>
+      Object.fromEntries<string>(
+        channels.map((channel) => [
+          channel.id,
+          channelEndpoints[channel.id] ?? getDefaultEndpointForChannel(channel),
+        ])
+      ),
+    [channels, channelEndpoints]
+  )
   const adjustedPrices = useMemo(
     () =>
       Object.fromEntries(
@@ -254,7 +254,10 @@ export function UpstreamRatioSync() {
     onError: (error: Error) =>
       handleServerError(error, t('Failed to sync prices')),
   })
-  const handleConfirmChannelSelection = async (selectedIds: number[]) => {
+  const handleConfirmChannelSelection = async (
+    selectedIds: number[],
+    endpoints: Record<number, string>
+  ) => {
     const selected = channels.filter((channel) =>
       selectedIds.includes(channel.id)
     )
@@ -262,12 +265,13 @@ export function UpstreamRatioSync() {
       toast.warning(t('Please select at least one channel'))
       return
     }
+    setSelectedChannelIds(selectedIds)
+    setChannelEndpoints(endpoints)
     const upstreams: UpstreamConfig[] = selected.map((channel) => ({
       id: channel.id,
       name: channel.name,
       base_url: channel.base_url,
-      endpoint:
-        channelEndpoints[channel.id] || getDefaultEndpointForChannel(channel),
+      endpoint: endpoints[channel.id] || getDefaultEndpointForChannel(channel),
     }))
     setLoadingBaseline(true)
     setPrices({})
@@ -384,6 +388,16 @@ export function UpstreamRatioSync() {
   const selectedModels = Object.keys(selections)
   const batchAdjustmentDisabled =
     isLoading || selectedModels.length === 0 || rate === null
+  const selectSourcesButton = (
+    <Button
+      variant='outline'
+      onClick={() => setChannelDialogOpen(true)}
+      disabled={isLoading}
+    >
+      <ArrowsCounterClockwiseIcon className='size-4' aria-hidden />
+      {t('Select price sources')}
+    </Button>
+  )
   return (
     <div className='flex h-full min-h-0 flex-col gap-3 max-md:overflow-y-auto max-md:overscroll-contain'>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
@@ -407,29 +421,17 @@ export function UpstreamRatioSync() {
         {fetchMutation.isError ? (
           <ErrorState
             description={fetchMutation.error.message}
-            action={
-              <Button
-                variant='outline'
-                onClick={() =>
-                  void handleConfirmChannelSelection(selectedChannelIds)
-                }
-              >
-                {t('Retry')}
-              </Button>
+            onRetry={() =>
+              void handleConfirmChannelSelection(
+                selectedChannelIds,
+                sourceEndpoints
+              )
             }
+            action={selectSourcesButton}
           />
         ) : (
           <UpstreamRatioSyncTable
-            toolbar={
-              <Button
-                variant='outline'
-                onClick={() => setChannelDialogOpen(true)}
-                disabled={isLoading}
-              >
-                <ArrowsCounterClockwiseIcon className='size-4' aria-hidden />
-                {t('Select price sources')}
-              </Button>
-            }
+            toolbar={selectSourcesButton}
             prices={prices}
             differences={differences}
             selectedSources={selectedSources}
@@ -516,16 +518,15 @@ export function UpstreamRatioSync() {
           {t('Apply Sync')}
         </Button>
       </div>
-      <ChannelSelectorDialog
-        open={channelDialogOpen}
-        onOpenChange={setChannelDialogOpen}
-        channels={channels}
-        selectedChannelIds={selectedChannelIds}
-        onSelectedChannelIdsChange={setSelectedChannelIds}
-        channelEndpoints={channelEndpoints}
-        onChannelEndpointsChange={setChannelEndpoints}
-        onConfirm={handleConfirmChannelSelection}
-      />
+      {channelDialogOpen && (
+        <ChannelSelectorDialog
+          onOpenChange={setChannelDialogOpen}
+          channels={channels}
+          selectedChannelIds={selectedChannelIds}
+          channelEndpoints={sourceEndpoints}
+          onConfirm={handleConfirmChannelSelection}
+        />
+      )}
       <ConflictConfirmDialog
         open={conflictDialogOpen}
         onOpenChange={(open) => {

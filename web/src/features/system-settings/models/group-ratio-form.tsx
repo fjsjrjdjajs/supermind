@@ -97,6 +97,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
   const { t } = useTranslation()
   const values = useWatch({ control: form.control })
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
+  const [hasDuplicateNames, setHasDuplicateNames] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [section, setSection] = useState<GroupSettingsSection>('pricing')
 
@@ -139,6 +140,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             variant='outline'
             size='sm'
             onClick={toggleEditMode}
+            disabled={hasDuplicateNames}
             aria-label={
               editMode === 'visual'
                 ? t('Switch to JSON')
@@ -167,20 +169,27 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <Button
             type='button'
             size='sm'
-            onClick={form.handleSubmit(onSave, (errors) => {
-              if (errors.MaxTokenAutoGroups) {
-                setEditMode('visual')
-                setSection('auto')
-                requestAnimationFrame(() => form.setFocus('MaxTokenAutoGroups'))
-              }
-            })}
-            disabled={isSaving}
+            onClick={
+              hasDuplicateNames
+                ? () => setSection('pricing')
+                : form.handleSubmit(onSave, (errors) => {
+                    if (errors.MaxTokenAutoGroups) {
+                      setEditMode('visual')
+                      setSection('auto')
+                      requestAnimationFrame(() =>
+                        form.setFocus('MaxTokenAutoGroups')
+                      )
+                    }
+                  })
+            }
+            disabled={isSaving || (hasDuplicateNames && section === 'pricing')}
           >
             {isSaving ? t('Saving...') : t('Save group settings')}
           </Button>
         </SettingsPageActionsPortal>
         {editMode === 'visual' ? (
           <GroupRatioVisualEditor
+            onDuplicateNamesChange={setHasDuplicateNames}
             section={section}
             onSectionChange={setSection}
             groupRatio={values.GroupRatio ?? ''}
