@@ -42,6 +42,7 @@ type UsePlaygroundConversationOptions = {
     updater: Message[] | ((prev: Message[]) => Message[])
   ) => void
   sendChat: (messages: Message[]) => void
+  forkAndRegenerate: (messages: Message[]) => Promise<boolean>
   /** A model of the chosen group is chosen; without one the gateway refuses the request. */
   canSend: boolean
 }
@@ -50,6 +51,7 @@ export function usePlaygroundConversation({
   messages,
   updateMessages,
   sendChat,
+  forkAndRegenerate,
   canSend,
 }: UsePlaygroundConversationOptions) {
   const { t, i18n } = useTranslation()
@@ -82,7 +84,7 @@ export function usePlaygroundConversation({
   )
 
   const handleRegenerateMessage = useCallback(
-    (message: Message, onDiscardEdit?: () => void) => {
+    (message: Message, confirm?: (fork: boolean) => boolean) => {
       if (!canSend) {
         toast.error(t('Choose a model to send a message'))
         return
@@ -108,21 +110,33 @@ export function usePlaygroundConversation({
         )
         return
       }
-      if (
-        editingMessageKey &&
+      const fork =
+        message.key !== messages.at(-1)?.key || message.versions.length > 1
+      const discardsEdit =
+        editingMessageKey !== null &&
         !nextMessages.some((item) => item.key === editingMessageKey)
-      ) {
-        if (onDiscardEdit) {
-          onDiscardEdit()
-          return
-        }
-        setEditingMessageKey(null)
+      if ((fork || discardsEdit) && confirm?.(fork)) return
+      if (fork) {
+        void forkAndRegenerate(nextMessages).then((opened) => {
+          if (opened) setEditingMessageKey(null)
+        })
+        return
       }
+      if (discardsEdit) setEditingMessageKey(null)
 
       updateMessages(nextMessages)
       sendChat(nextMessages)
     },
-    [canSend, editingMessageKey, i18n, messages, updateMessages, sendChat, t]
+    [
+      canSend,
+      editingMessageKey,
+      forkAndRegenerate,
+      i18n,
+      messages,
+      updateMessages,
+      sendChat,
+      t,
+    ]
   )
 
   const handleEditMessage = useCallback((message: Message) => {

@@ -32,7 +32,9 @@ import {
 import {
   ARRIVING_ANSWER_SAVE_INTERVAL_MS,
   createConversationSaver,
+  getConversationTitle,
   hasMessageContent,
+  prepareMessagesForStorage,
   isAssistantMessagePending,
   loadActiveConversationId,
   normalizeStoredMessages,
@@ -253,6 +255,33 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     if (await leaveOpenConversation(load)) showNewConversation()
   }, [leaveOpenConversation, showNewConversation])
 
+  // Reserve a separate saved conversation before sending the new request.
+  // A full history or a failed save leaves the original conversation open.
+  const forkConversation = useCallback(
+    async (messages: Message[]) => {
+      const load = ++loadRef.current
+      if (!(await leaveOpenConversation(load))) return false
+      setIsLoadingConversation(true)
+      try {
+        const prefix = prepareMessagesForStorage(messages.slice(0, -1))
+        const saved = await createSavedConversation({
+          title: getConversationTitle(prefix),
+          messages: prefix,
+        })
+        if (load !== loadRef.current) return false
+        keepInList(saved)
+        activate({ id: saved.id, revision: saved.revision, messages })
+        return true
+      } catch (error) {
+        if (load === loadRef.current) handleServerError(error)
+        return false
+      } finally {
+        if (load === loadRef.current) setIsLoadingConversation(false)
+      }
+    },
+    [activate, keepInList, leaveOpenConversation]
+  )
+
   // Open the conversation shown last. A history an earlier version kept in
   // this browser moves to the server first and opens instead. The work waits
   // one tick so React's development double mount runs it once.
@@ -437,6 +466,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     scheduleSave,
     openConversation: (id: number) => openConversation(id),
     startNewConversation,
+    forkConversation,
     discardChanges,
     saveAsNewConversation: () => {
       void saverRef.current?.saveAsNew()

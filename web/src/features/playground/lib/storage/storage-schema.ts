@@ -95,6 +95,7 @@ const messageSchema = z.object({
   interrupted: z.boolean().optional(),
   errorMessage: z.string().optional(),
   errorCode: z.string().nullable().optional(),
+  retryAt: z.number().optional(),
   requestedModel: z.string().optional(),
   usage: usageSchema.optional(),
   requestId: z.string().optional(),

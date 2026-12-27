@@ -23,6 +23,7 @@ type RequestErrorLike = {
   message?: string
   response?: {
     status?: number
+    headers?: Record<string, unknown>
     data?: {
       error?: {
         code?: string
@@ -35,12 +36,41 @@ type RequestErrorLike = {
 
 export type RequestErrorDetails = {
   errorCode?: string
+  retryAt?: number
   errorMessage: string
+}
+
+// Keep more specific provider failures (e.g. insufficient_quota) distinct
+// even on servers that send them with the same HTTP status.
+export function isRateLimitError(status?: number, code?: string): boolean {
+  return (
+    code === 'rate_limit_exceeded' ||
+    (status === 429 &&
+      (!code ||
+        String(code) === '429' ||
+        code === 'too_many_requests' ||
+        code === 'rate_limit_error'))
+  )
+}
+
+// Retry-After carries either a delay in seconds or an HTTP date. Store the
+// instant so reopening the conversation does not restart the waiting period.
+export function parseRetryAfter(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  let timestamp: number
+  if (/^\d+$/.test(text)) timestamp = Date.now() + Number(text) * 1000
+  else if (text.endsWith(' GMT')) timestamp = Date.parse(text)
+  else return undefined
+  return Number.isFinite(new Date(timestamp).getTime()) ? timestamp : undefined
 }
 
 // A proxy may return an empty response or an HTML error page instead of
 // the relay's JSON envelope. Do not store that page in the conversation.
 export function chatTransportError(status?: number): RequestErrorDetails {
+  if (status === 429) {
+    return { errorCode: 'rate_limit_exceeded', errorMessage: 'HTTP 429' }
+  }
   if (status === 408 || status === 504 || status === 524) {
     return {
       errorCode: 'request_timeout',
@@ -62,6 +92,15 @@ export function parseRequestErrorDetails(error: unknown): RequestErrorDetails {
   const requestError = error as RequestErrorLike
   const response = requestError?.response
   if (isServerUnreachable(error)) return chatTransportError()
+  const code = response?.data?.error?.code
+  if (isRateLimitError(response?.status, code)) {
+    return {
+      errorCode: 'rate_limit_exceeded',
+      errorMessage:
+        response?.data?.error?.message || response?.data?.message || 'HTTP 429',
+      retryAt: parseRetryAfter(response?.headers?.['retry-after']),
+    }
+  }
   if (response?.status && !response.data?.error && !response.data?.message) {
     return chatTransportError(response.status)
   }

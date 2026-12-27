@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useQueryClient } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
-import { useContext, useLayoutEffect, useState, type RefObject } from 'react'
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -81,8 +87,28 @@ function RuntimeOwner() {
     },
   })
   const dispatch = useContext(ChatRuntimeDispatch)
+  const pendingBranchAnswer = useRef<Message | null>(null)
   useLayoutEffect(() => {
-    dispatch({ type: 'update', runtime: { ...state, ...chat } })
+    // Only the newly activated conversation's handlers may save its answer.
+    if (
+      pendingBranchAnswer.current &&
+      state.messages.at(-1) === pendingBranchAnswer.current
+    ) {
+      pendingBranchAnswer.current = null
+      state.conversations.scheduleSave(state.messages)
+      chat.sendChat(state.messages)
+    }
+    const forkAndRegenerate = async (messages: Message[]) => {
+      if (pendingBranchAnswer.current) return false
+      pendingBranchAnswer.current = messages.at(-1) ?? null
+      const opened = await state.conversations.forkConversation(messages)
+      if (!opened) pendingBranchAnswer.current = null
+      return opened
+    }
+    dispatch({
+      type: 'update',
+      runtime: { ...state, ...chat, forkAndRegenerate },
+    })
   }, [dispatch, state, chat])
   return null
 }
@@ -95,14 +121,14 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const [pendingAction, setPendingAction] = useState<
     | { conversationId: number | null }
     | { edit: Message }
-    | { regenerate: Message }
+    | { regenerate: Message; fork: boolean }
     | null
   >(null)
   const blocker = useBlocker({
-    disabled: !dirtyEditor,
+    disabled: !dirtyEditor && !hasDraft,
     shouldBlockFn: ({ current, next }) => current.routeId !== next.routeId,
     withResolver: true,
-    enableBeforeUnload: false,
+    enableBeforeUnload: hasDraft,
   })
   const awaitingDecision =
     pendingAction !== null || blocker.status === 'blocked'
@@ -159,14 +185,19 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     messages,
     updateMessages,
     sendChat,
+    forkAndRegenerate: runtime.forkAndRegenerate,
     canSend,
   })
 
   const requestRegeneration = (message: Message) =>
-    handleRegenerateMessage(
-      message,
-      dirtyEditor ? () => setPendingAction({ regenerate: message }) : undefined
-    )
+    handleRegenerateMessage(message, (fork) => {
+      if (!fork && !dirtyEditor) return false
+      setPendingAction({ regenerate: message, fork })
+      return true
+    })
+
+  const confirmingFork =
+    pendingAction && 'regenerate' in pendingAction && pendingAction.fork
 
   const switchConversation = (id: number | null) => {
     handleEditOpenChange(false)
@@ -215,7 +246,14 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
           <PlaygroundChat
             messages={messages}
             isLoadingMessages={isLoadingMessages}
-            onRegenerateMessage={canSend ? requestRegeneration : undefined}
+            onRegenerateMessage={
+              canSend &&
+              !isLoadingMessages &&
+              !conversations.issue &&
+              !conversations.isDeleting
+                ? requestRegeneration
+                : undefined
+            }
             onEditDirtyChange={setDirtyEditor}
             onEditMessage={(message) => {
               if (dirtyEditor && message.key !== editingMessageKey) {
@@ -288,11 +326,30 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             blocker.reset?.()
           }
         }}
-        title={t('Unsaved changes')}
-        desc={t('You have unsaved changes. Are you sure you want to leave?')}
+        title={
+          confirmingFork ? t('Regenerate in a new chat?') : t('Unsaved changes')
+        }
+        desc={
+          confirmingFork ? (
+            <>
+              {t(
+                'The new chat will start from this question. You can reopen the full conversation from the chat list.'
+              )}
+              {(hasDraft || dirtyEditor) && (
+                <p>
+                  {t(
+                    'You have unsaved changes. Are you sure you want to leave?'
+                  )}
+                </p>
+              )}
+            </>
+          ) : (
+            t('You have unsaved changes. Are you sure you want to leave?')
+          )
+        }
         cancelBtnText={t('Stay')}
-        confirmText={t('Leave')}
-        destructive
+        confirmText={confirmingFork ? t('Regenerate') : t('Leave')}
+        destructive={!confirmingFork || hasDraft || Boolean(dirtyEditor)}
         handleConfirm={() => {
           setPendingAction(null)
           if (blocker.status === 'blocked') {

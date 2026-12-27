@@ -2,6 +2,7 @@ package service
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +18,39 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+type playgroundRetryHint struct {
+	source *types.SuperMindError
+	value  string
+}
+
+// PlaygroundRetryAfter only forwards the hint for the rejection actually
+// returned to the chat. A retry or status mapping may have superseded it.
+func PlaygroundRetryAfter(c *gin.Context, final *types.SuperMindError) string {
+	if final == nil || final.StatusCode != http.StatusTooManyRequests {
+		return ""
+	}
+	hint, ok := common.GetContextKeyType[playgroundRetryHint](c, constant.ContextKeyPlaygroundRetryAfter)
+	if !ok || hint.source != final {
+		return ""
+	}
+	if seconds, err := strconv.ParseUint(hint.value, 10, 31); err == nil {
+		return strconv.FormatUint(seconds, 10)
+	}
+	if at, err := http.ParseTime(hint.value); err == nil {
+		return at.UTC().Format(http.TimeFormat)
+	}
+	return ""
+}
+
 // ChatUpstreamError observes the provider's original HTTP rejection, before
 // any status remapping. Local request rules can emit the same error code.
 func ChatUpstreamError(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) *types.SuperMindError {
 	err := RelayErrorHandler(c.Request.Context(), resp, false)
+	if info.IsPlayground && resp.StatusCode == http.StatusTooManyRequests {
+		if value := strings.TrimSpace(resp.Header.Get("Retry-After")); value != "" {
+			common.SetContextKey(c, constant.ContextKeyPlaygroundRetryAfter, playgroundRetryHint{source: err, value: value})
+		}
+	}
 	if !info.IsPlayground || info.ChannelMeta == nil ||
 		(resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound) {
 		return err

@@ -41,6 +41,7 @@ const HISTORY: Message[] = [
 ]
 
 function renderConversation(canSend: boolean, messages = HISTORY) {
+  const forkAndRegenerate = vi.fn().mockResolvedValue(true)
   const sendChat = vi.fn()
   const updateMessages = vi.fn()
   const { result } = renderHook(() =>
@@ -48,10 +49,11 @@ function renderConversation(canSend: boolean, messages = HISTORY) {
       messages,
       updateMessages,
       sendChat,
+      forkAndRegenerate,
       canSend,
     })
   )
-  return { result, sendChat, updateMessages }
+  return { result, sendChat, updateMessages, forkAndRegenerate }
 }
 
 afterEach(() => {
@@ -125,4 +127,25 @@ test('retrying a long saved prompt keeps later replies and the open editor', () 
   expect(sendChat).toHaveBeenCalledTimes(1)
   act(() => result.current.handleSendMessage('Another question'))
   expect(sendChat).toHaveBeenCalledTimes(2)
+})
+
+test('retrying the last answer with saved versions leaves every version in the original conversation', async () => {
+  const versions = [
+    { id: 'first', content: 'First answer' },
+    { id: 'older', content: 'Older answer' },
+  ]
+  const saved = [HISTORY[0], { ...HISTORY[1], versions }]
+  const { result, sendChat, updateMessages, forkAndRegenerate } =
+    renderConversation(true, saved)
+  await act(async () => result.current.handleRegenerateMessage(saved[1]))
+  expect(updateMessages).not.toHaveBeenCalled()
+  expect(sendChat).not.toHaveBeenCalled()
+  expect(forkAndRegenerate).toHaveBeenCalledExactlyOnceWith([
+    HISTORY[0],
+    expect.objectContaining({ status: 'loading' }),
+  ])
+  expect(saved[1].versions.map((v) => v.content)).toEqual([
+    'First answer',
+    'Older answer',
+  ])
 })

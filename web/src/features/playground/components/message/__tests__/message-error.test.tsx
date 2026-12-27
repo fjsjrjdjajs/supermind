@@ -177,3 +177,19 @@ test('explains an unavailable model in Russian and keeps the original response i
   await user.click(screen.getByRole('button', { name: ru.translation.Details }))
   expect(screen.getByText(detail)).toBeVisible()
 })
+
+test('a rate limit shows the retry time in Russian and preserves provider details', async () => {
+  const user = userEvent.setup()
+  await renderError(
+    {
+      ...errorMessage('rate_limit_exceeded'),
+      retryAt: new Date(2099, 0, 1, 13, 30).getTime(),
+    },
+    'ru'
+  )
+  expect(await screen.findByText('Слишком много запросов')).toBeVisible()
+  expect(screen.getByText(/2099-01-01 13:30:00/)).toBeVisible()
+  expect(screen.queryByText(serverText)).toBeNull()
+  await user.click(screen.getByRole('button', { name: ru.translation.Details }))
+  expect(screen.getByText(serverText)).toBeVisible()
+})

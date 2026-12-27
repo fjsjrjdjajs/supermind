@@ -27,8 +27,10 @@ import {
 } from '../constants'
 import {
   chatTransportError,
+  isRateLimitError,
   isStreamClosedReadyState,
   isStreamDoneMessage,
+  parseRetryAfter,
   parseStreamErrorDetails,
   parseStreamMessageUpdates,
 } from '../lib'
@@ -61,7 +63,7 @@ interface StreamRequestCallbacks {
   onUsage?: (usage: MessageUsage) => void
   onRequestId?: (requestId: string) => void
   onComplete: () => void
-  onError: (error: string, errorCode?: string) => void
+  onError: (error: string, errorCode?: string, retryAt?: number) => void
 }
 
 interface StreamRequestControllerRuntime {
@@ -123,6 +125,7 @@ export function createStreamRequestController(
     runtime.setStreaming(true)
     let completed = false
     let receivedText = false
+    let retryAt: number | undefined
 
     const isCurrent = () =>
       generation === requestGeneration && source === nextSource
@@ -130,13 +133,18 @@ export function createStreamRequestController(
     const handleError = (errorMessage: string, errorCode?: string) => {
       if (!isCurrent() || completed) return
       completed = true
-      callbacks.onError(errorMessage, errorCode)
+      if (errorCode === 'rate_limit_exceeded' && retryAt !== undefined) {
+        callbacks.onError(errorMessage, errorCode, retryAt)
+      } else {
+        callbacks.onError(errorMessage, errorCode)
+      }
       closeActiveSource(nextSource)
     }
 
     nextSource.addEventListener('open', (event) => {
       if (!isCurrent() || completed) return
       // sse.js lowercases the header names.
+      retryAt = parseRetryAfter(event.headers?.['retry-after']?.[0])
       const requestId = event.headers?.[RELAY_REQUEST_ID_HEADER]?.[0]
       if (requestId) callbacks.onRequestId?.(requestId)
     })
@@ -190,7 +198,12 @@ export function createStreamRequestController(
         return
       }
       const { errorCode, errorMessage } = parseStreamErrorDetails(body)
-      handleError(errorMessage, errorCode)
+      handleError(
+        errorMessage,
+        isRateLimitError(event.responseCode, errorCode)
+          ? 'rate_limit_exceeded'
+          : errorCode
+      )
     })
 
     nextSource.addEventListener('readystatechange', (event) => {

@@ -74,6 +74,20 @@ export function ConversationList(props: ConversationListProps) {
     null
   )
 
+  // Regenerating an earlier reply copies the first question. Two branches
+  // can also share the same timestamp, so distinguish them by a stable ID.
+  const defaultTitle = t('New chat')
+  const duplicateTitles = useMemo(() => {
+    const seen = new Set<string>()
+    const duplicates = new Set<string>()
+    for (const chat of props.conversations ?? []) {
+      const title = chat.title || defaultTitle
+      if (seen.has(title)) duplicates.add(title)
+      seen.add(title)
+    }
+    return duplicates
+  }, [props.conversations, defaultTitle])
+
   const groups = useMemo(
     () =>
       groupConversations(
@@ -127,7 +141,11 @@ export function ConversationList(props: ConversationListProps) {
         <ul className='grid grid-cols-1 gap-0.5'>
           {group.conversations.map((conversation) => {
             const active = conversation.id === props.activeId
-            const title = conversation.title || t('New chat')
+            const title = conversation.title || defaultTitle
+            const suffix = duplicateTitles.has(title)
+              ? `#${conversation.id}`
+              : ''
+            const label = suffix ? `${title} ${suffix}` : title
             return (
               <li key={conversation.id} className='group relative'>
                 <button
@@ -148,7 +166,17 @@ export function ConversationList(props: ConversationListProps) {
                       className='bg-brand absolute inset-y-3 start-0 w-0.5 rounded-full'
                     />
                   )}
-                  <span className='text-ui truncate'>{title}</span>
+                  <span
+                    className='text-ui flex min-w-0 items-baseline gap-1.5'
+                    title={label}
+                  >
+                    <span className='truncate'>{title}</span>{' '}
+                    {suffix && (
+                      <span className='text-subtle-foreground text-2xs shrink-0 font-mono'>
+                        {suffix}
+                      </span>
+                    )}
+                  </span>{' '}
                   <span className='text-subtle-foreground text-2xs font-mono font-normal tabular-nums'>
                     {formatTimestampRelative(
                       conversation.updated_at,
@@ -161,9 +189,13 @@ export function ConversationList(props: ConversationListProps) {
                 <Button
                   variant='ghost'
                   size='icon-xs'
-                  aria-label={t('Delete conversation: {{title}}', { title })}
+                  aria-label={t('Delete conversation: {{title}}', {
+                    title: label,
+                  })}
                   disabled={props.deleteDisabled || (props.disabled && active)}
-                  onClick={() => setPendingDelete(conversation)}
+                  onClick={() =>
+                    setPendingDelete({ ...conversation, title: label })
+                  }
                   className='text-muted-foreground hover:text-destructive absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100'
                 >
                   <TrashIcon />
@@ -217,7 +249,14 @@ export function ConversationList(props: ConversationListProps) {
           if (!open) setPendingDelete(null)
         }}
         title={t('Delete this conversation?')}
-        desc={t('It is removed from your saved conversations for good.')}
+        desc={
+          <>
+            <span className='text-foreground block font-medium wrap-anywhere'>
+              {pendingDelete?.title}
+            </span>
+            {t('It is removed from your saved conversations for good.')}
+          </>
+        }
         confirmText={t('Delete')}
         // The deleted row's button is gone; the search stays.
         finalFocus={searchRef}

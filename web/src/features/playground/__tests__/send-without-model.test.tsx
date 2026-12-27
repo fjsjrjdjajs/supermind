@@ -73,6 +73,7 @@ async function renderChat(options: {
   models: string[]
   unavailableModels?: string[]
   savedChat?: boolean
+  laterExchange?: boolean
   savedAnswer?: () => string
   secondChat?: boolean
   delayOpen?: Promise<void>
@@ -191,6 +192,22 @@ async function renderChat(options: {
               status: 'complete',
               requestId: options.charge ? 'req-8' : undefined,
             },
+            ...(options.laterExchange
+              ? [
+                  {
+                    key: 'q2',
+                    from: 'user',
+                    versions: [{ id: 'u2', content: 'Later question' }],
+                    status: 'complete',
+                  },
+                  {
+                    key: 'a2',
+                    from: 'assistant',
+                    versions: [{ id: 'v2', content: 'Later answer' }],
+                    status: 'complete',
+                  },
+                ]
+              : []),
           ],
         }
       }
@@ -491,12 +508,16 @@ test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
       expect(prompt).toHaveValue('Composer draft')
     }
     await request()
-    await user.click(await screen.findByRole('button', { name: 'Leave' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: action === 'Regenerate' ? 'Regenerate' : 'Leave',
+      })
+    )
     await vi.waitFor(() => expect(editor).not.toBeInTheDocument())
     if (action === 'Regenerate') {
       await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
       expect(api.put).toHaveBeenCalledExactlyOnceWith(
-        '/api/playground/conversations/8',
+        '/api/playground/conversations/17',
         expect.objectContaining({ revision: 1, title: 'Earlier question' }),
         expect.anything()
       )
@@ -1093,3 +1114,122 @@ test('returning after an idle departure opens the current server revision', asyn
   expect(screen.queryByText('First revision')).not.toBeInTheDocument()
   expect(SSE).not.toHaveBeenCalled()
 })
+
+test('leaving the chat prompts for a private composer draft', async () => {
+  const user = userEvent.setup()
+  await renderChat({ role: ROLE.USER, models: ['gpt-a'] })
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Private question')
+  expect(prompt()).toHaveValue('Private question')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(prompt()).toHaveValue('Private question')
+  expect(JSON.stringify(localStorage)).not.toContain('Private question')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  expect(await screen.findByRole('heading', { name: 'Channels' })).toBeVisible()
+})
+
+test.each(['success', '429', 'stop', 'save failure'])(
+  'regenerating an older answer preserves the original history on %s',
+  async (outcome) => {
+    const user = userEvent.setup()
+    const { put, post, stored } = await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      laterExchange: true,
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const original = await history.findByRole('button', { name: /^Earlier/ })
+    await vi.waitFor(() => expect(original).toBeEnabled())
+    await user.click(original)
+    await screen.findByText('Later answer')
+    const log = within(screen.getByRole('log'))
+    const retry = log.getAllByRole('button', { name: 'Regenerate' })[1]
+    await user.click(retry)
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(SSE).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    if (outcome === 'save failure') {
+      post.mockRejectedValueOnce(new Error('Storage full'))
+    }
+    await user.click(retry)
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    )
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    if (outcome === 'save failure') {
+      await screen.findByText('Later answer')
+      expect(put).not.toHaveBeenCalled()
+      expect(SSE).not.toHaveBeenCalled()
+      return
+    }
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+    const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+    expect(JSON.parse(request.payload).messages).toEqual([
+      { role: 'user', content: 'Earlier question' },
+    ])
+    const source = createSource.mock.results[0].value
+    if (outcome === 'stop') {
+      await user.click(screen.getAllByRole('button', { name: 'Stop' })[0])
+    } else if (outcome === '429') {
+      act(() => {
+        source.dispatchEvent(
+          Object.assign(new Event('open'), {
+            headers: { 'retry-after': ['Sun, 01 Jan 2090 12:00:00 GMT'] },
+          })
+        )
+        source.dispatchEvent(
+          Object.assign(new Event('error'), {
+            responseCode: 429,
+            data: '{"error":{"code":"rate_limit_exceeded","message":"Please retry later"}}',
+          })
+        )
+      })
+      await screen.findByText('Too many requests')
+    } else {
+      act(() => {
+        source.dispatchEvent(
+          new MessageEvent('message', {
+            data: '{"choices":[{"delta":{"content":"New answer"}}]}',
+          })
+        )
+        source.dispatchEvent(new MessageEvent('message', { data: '[DONE]' }))
+      })
+      await screen.findByText('New answer')
+    }
+    await vi.waitFor(() =>
+      expect(stored.messages[1]).toMatchObject(
+        outcome === 'stop'
+          ? { stoppedByUser: true }
+          : { status: outcome === '429' ? 'error' : 'complete' }
+      )
+    )
+    if (outcome === '429') {
+      expect(stored.messages[1].retryAt).toBe(Date.UTC(2090, 0, 1, 12))
+    }
+    expect(
+      put.mock.calls.every(
+        ([url]) => url === '/api/playground/conversations/17'
+      )
+    ).toBe(true)
+    await user.click(original)
+    for (const text of [
+      'Earlier question',
+      'Earlier answer',
+      'Later question',
+      'Later answer',
+    ]) {
+      expect(
+        await within(screen.getByRole('log')).findByText(text)
+      ).toBeVisible()
+    }
+    expect(SSE).toHaveBeenCalledTimes(1)
+  }
+)
