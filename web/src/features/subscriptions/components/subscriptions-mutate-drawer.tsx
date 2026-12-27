@@ -379,6 +379,7 @@ export function SubscriptionsMutateDrawer({
                           {...field}
                           step='0.01'
                           min={0}
+                          keepInvalidDraftOnBlur
                           onValueChange={field.onChange}
                         />
                       </FormControl>
@@ -407,6 +408,7 @@ export function SubscriptionsMutateDrawer({
                           {...field}
                           min={0}
                           step={tokensOnly ? 1 : 'any'}
+                          keepInvalidDraftOnBlur
                           placeholder={
                             tokensOnly
                               ? t('Enter an amount in tokens')
@@ -493,6 +495,7 @@ export function SubscriptionsMutateDrawer({
                         <DraftNumberInput
                           {...field}
                           min={0}
+                          keepInvalidDraftOnBlur
                           onValueChange={field.onChange}
                         />
                       </FormControl>
@@ -514,6 +517,7 @@ export function SubscriptionsMutateDrawer({
                     <FormControl>
                       <DraftNumberInput
                         {...field}
+                        keepInvalidDraftOnBlur
                         onValueChange={field.onChange}
                       />
                     </FormControl>

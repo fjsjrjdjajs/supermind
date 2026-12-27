@@ -190,6 +190,32 @@ test.each([
   }
 )
 
+test('only a genuinely empty plan field shows its zero default on blur', async () => {
+  const { user } = renderPlanEditor([], '', 'Basic', 500000)
+  for (const name of [
+    'Plan Price',
+    /^Plan allowance/,
+    'Purchase Limit',
+    'Sort Order',
+  ]) {
+    const field = screen.getByRole<HTMLInputElement>('spinbutton', { name })
+    await user.clear(field)
+    await user.tab()
+    expect(field).toHaveValue(0)
+    await user.clear(field)
+    await user.type(field, '15e')
+    // jsdom exposes an empty value for an unfinished exponent but does not
+    // set the badInput flag exposed by browsers.
+    const badInput = vi
+      .spyOn(field.validity, 'badInput', 'get')
+      .mockReturnValue(true)
+    await user.tab()
+    expect(field).toHaveValue(null)
+    badInput.mockRestore()
+  }
+  expect(screen.getByRole('button', { name: '+ Create' })).toBeDisabled()
+})
+
 test('creates a Pancake product only with a valid new product name and payable price', async () => {
   const maxTitle = '🚀'.repeat(40)
   const { user } = renderPlanEditor([], '', `${maxTitle}X`)

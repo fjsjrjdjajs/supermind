@@ -27,6 +27,7 @@ type DraftNumberInputProps = Omit<
   normalize?: (value: number) => number
   emptyValue?: number
   onEmpty?: () => void
+  keepInvalidDraftOnBlur?: boolean
   onValueChange: (next: number) => void
 }
 
@@ -36,6 +37,7 @@ export function DraftNumberInput({
   onValueChange,
   onEmpty,
   emptyValue = 0,
+  keepInvalidDraftOnBlur = false,
   onBlur,
   ...props
 }: DraftNumberInputProps) {
@@ -64,7 +66,11 @@ export function DraftNumberInput({
         onValueChange(next)
       }}
       onBlur={(event) => {
-        setDraft(null)
+        // A click blurs the field before the browser validates its form.
+        // An incomplete number and an empty field both have value === ''.
+        if (!keepInvalidDraftOnBlur || !event.currentTarget.validity.badInput) {
+          setDraft(null)
+        }
         onBlur?.(event)
       }}
     />
