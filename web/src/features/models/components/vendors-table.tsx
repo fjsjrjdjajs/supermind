@@ -29,6 +29,7 @@ import {
   DataTableSelectAllCheckbox,
 } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
+import { HelpPopover } from '@/components/help-popover'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -37,6 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -54,6 +56,7 @@ const route = getRouteApi('/_authenticated/models/$section')
 export function VendorsTable() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const isMobile = useMediaQuery('(max-width: 640px)')
   const { setCurrentVendor, setOpen } = useModels()
   const [operation, setOperation] = useState<VendorOperation | null>(null)
   const state = useTableUrlState({
@@ -125,7 +128,7 @@ export function VendorsTable() {
           </span>
           <Button
             variant='link'
-            className='text-foreground h-auto min-w-0 justify-start p-0 text-left'
+            className='text-foreground h-auto min-w-0 shrink justify-start p-0 text-left'
             title={row.original.name}
             onClick={() => {
               setCurrentVendor(row.original)
@@ -134,6 +137,11 @@ export function VendorsTable() {
           >
             <span className='max-w-72 truncate'>{row.original.name}</span>
           </Button>
+          {isMobile && (
+            <HelpPopover label={t('Vendor Name')}>
+              {row.original.name}
+            </HelpPopover>
+          )}
         </div>
       ),
     },
@@ -260,7 +268,7 @@ export function VendorsTable() {
         emptyDescription={t('Add a vendor or adjust your search.')}
         applyHeaderSize
         toolbarProps={{
-          searchPlaceholder: t('Search vendor names or descriptions'),
+          searchPlaceholder: t('Name or description'),
           searchDebounceMs: 300,
           filters: [
             {

@@ -18,7 +18,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { OnChangeFn, SortingState } from '@tanstack/react-table'
-import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -43,21 +42,12 @@ import {
   getUserRoleOptions,
   isUserDeleted,
 } from '../constants'
-import type { User, UserSortBy } from '../types'
+import { USER_SORT_FIELDS, type User } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useUsersColumns } from './users-columns'
 import { useUsers } from './users-provider'
 
 const route = getRouteApi('/_authenticated/users/')
-
-const USER_SORTABLE_COLUMNS = new Set<UserSortBy>([
-  'id',
-  'username',
-  'quota',
-  'group',
-  'created_at',
-  'last_login_at',
-])
 
 function isDisabledUserRow(user: User) {
   return isUserDeleted(user) || user.status === USER_STATUS.DISABLED
@@ -68,7 +58,12 @@ export function UsersTable() {
   const columns = useUsersColumns()
   const { refreshTrigger } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
-  const [sorting, setSorting] = useState<SortingState>([])
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
+  const sorting: SortingState =
+    search.sort_by && search.sort_order
+      ? [{ id: search.sort_by, desc: search.sort_order === 'desc' }]
+      : []
 
   const {
     globalFilter,
@@ -79,8 +74,8 @@ export function UsersTable() {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search,
+    navigate,
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 10 : 20 },
     globalFilter: { enabled: true, key: 'filter' },
     columnFilters: [
@@ -118,26 +113,22 @@ export function UsersTable() {
       ?.value as string[] | undefined
   )?.[0]
 
-  const sortParams = useMemo(() => {
-    const activeSort = sorting[0]
-    if (
-      !activeSort ||
-      !USER_SORTABLE_COLUMNS.has(activeSort.id as UserSortBy)
-    ) {
-      return {}
-    }
-
-    return {
-      sort_by: activeSort.id as UserSortBy,
-      sort_order: activeSort.desc ? 'desc' : 'asc',
-    } as const
-  }, [sorting])
-
+  const sortParams = sorting.length
+    ? { sort_by: search.sort_by, sort_order: search.sort_order }
+    : {}
   const handleSortingChange: OnChangeFn<SortingState> = (updater) => {
-    setSorting(updater)
-    if (pagination.pageIndex > 0) {
-      onPaginationChange({ ...pagination, pageIndex: 0 })
-    }
+    const next = typeof updater === 'function' ? updater(sorting) : updater
+    const sort = next[0]
+    const field = USER_SORT_FIELDS.find((id) => id === sort?.id)
+    const direction = sort?.desc ? 'desc' : 'asc'
+    void navigate({
+      search: (previous) => ({
+        ...previous,
+        page: undefined,
+        sort_by: field,
+        sort_order: field ? direction : undefined,
+      }),
+    })
   }
 
   // Fetch data with React Query

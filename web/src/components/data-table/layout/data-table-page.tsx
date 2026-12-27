@@ -369,7 +369,39 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
   const desktopNode = showError
     ? null
     : renderDesktop(props, showMobile, cardViewActive, viewMode, details)
-  const paginationNode = renderPagination(props)
+  const requestedPage = React.useRef<number | null>(null)
+  const { pageIndex } = props.table.getState().pagination
+  // Back can leave a requested page before its fetch completes.
+  React.useLayoutEffect(
+    () => () => {
+      if (requestedPage.current === pageIndex) requestedPage.current = null
+    },
+    [pageIndex]
+  )
+  React.useLayoutEffect(() => {
+    if (
+      requestedPage.current !== pageIndex ||
+      props.isLoading ||
+      props.isFetching
+    ) {
+      return
+    }
+    requestedPage.current = null
+    if (props.isError) return
+    const scroller = frame.current?.querySelector<HTMLElement>(
+      '[data-slot="data-table-scroll"]'
+    )
+    if (scroller) {
+      scroller.scrollTop = 0
+    } else {
+      frame.current
+        ?.querySelector('[data-slot="data-table-frame"]')
+        ?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [pageIndex, props.isLoading, props.isFetching, props.isError, frame])
+  const paginationNode = renderPagination(props, (index) => {
+    requestedPage.current = index
+  })
   return (
     <>
       <div
@@ -438,7 +470,8 @@ function renderToolbar<TData>(
 }
 
 function renderPagination<TData>(
-  props: DataTablePageProps<TData>
+  props: DataTablePageProps<TData>,
+  onPageRequest: (index: number) => void
 ): React.ReactNode {
   if (props.showPagination === false) {
     return null
@@ -448,6 +481,10 @@ function renderPagination<TData>(
     <DataTablePagination
       table={props.table}
       compact={props.compactPagination}
+      totalKnown={
+        !props.isLoading && (!props.isError || props.table.getRowCount() > 0)
+      }
+      onPageRequest={onPageRequest}
     />
   )
 
@@ -536,7 +573,16 @@ function renderMobile<TData>(
     }
   }
 
-  return <div className='min-h-0 flex-1 overflow-y-auto'>{mobileContent}</div>
+  return (
+    <div
+      data-slot='data-table-scroll'
+      inert={props.table.options.meta?.isPlaceholderData}
+      aria-busy={props.table.options.meta?.isPlaceholderData}
+      className='min-h-0 flex-1 overflow-y-auto aria-busy:opacity-60'
+    >
+      {mobileContent}
+    </div>
+  )
 }
 
 function renderDesktop<TData>(
@@ -556,6 +602,9 @@ function renderDesktop<TData>(
   if (cardViewActive && viewMode === DATA_TABLE_VIEW_MODES.CARD) {
     return (
       <div
+        data-slot='data-table-scroll'
+        inert={props.table.options.meta?.isPlaceholderData}
+        aria-busy={props.table.options.meta?.isPlaceholderData}
         className={cn(
           fixedHeight && 'min-h-0 flex-1 overflow-y-auto',
           'transition-opacity duration-150',

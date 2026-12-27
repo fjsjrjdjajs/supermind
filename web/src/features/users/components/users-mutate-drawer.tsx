@@ -23,6 +23,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   SideDrawerSection,
   sideDrawerContentClassName,
@@ -114,6 +115,7 @@ export function UsersMutateDrawer({
   const isUpdate = !!currentRow
   const { triggerRefresh, requestVerification } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
   // Keep the original profile and permission matrix across balance adjustments.
@@ -286,6 +288,7 @@ export function UsersMutateDrawer({
     setReload((count) => count + 1)
   }
 
+  const isDirty = form.formState.isDirty
   const submitLabel = isUpdate
     ? { idle: t('Save changes'), busy: t('Saving...') }
     : { idle: t('Create User'), busy: t('Creating...') }
@@ -295,6 +298,11 @@ export function UsersMutateDrawer({
       <Sheet
         open={open}
         onOpenChange={(v) => {
+          if (!v && isSubmitting) return
+          if (!v && !isUpdate && isDirty) {
+            setConfirmDiscard(true)
+            return
+          }
           onOpenChange(v)
           if (!v) {
             form.reset()
@@ -627,7 +635,9 @@ export function UsersMutateDrawer({
             </form>
           </Form>
           <SheetFooter className={sideDrawerFooterClassName()}>
-            <SheetClose render={<Button variant='outline' />}>
+            <SheetClose
+              render={<Button variant='outline' disabled={isSubmitting} />}
+            >
               {t('Close')}
             </SheetClose>
             <Button
@@ -640,6 +650,20 @@ export function UsersMutateDrawer({
           </SheetFooter>
         </SheetContent>
       </Sheet>
+
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title={t('Discard unsaved changes?')}
+        cancelBtnText={t('Stay')}
+        desc={t('Your changes have not been saved.')}
+        confirmText={t('Discard changes')}
+        handleConfirm={() => {
+          setConfirmDiscard(false)
+          form.reset()
+          onOpenChange(false)
+        }}
+      />
 
       {/* Adjust balance dialog */}
       {currentRow && (

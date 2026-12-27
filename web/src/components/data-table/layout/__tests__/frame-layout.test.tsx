@@ -22,7 +22,7 @@ import {
 } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test } from 'vitest'
+import { assert, describe, expect, test } from 'vitest'
 
 import { getResolvedColumnClassName } from '../../core/column-pinning'
 import { DataTablePage } from '../data-table-page'
@@ -38,9 +38,21 @@ function Fixture(props: {
   toolbar?: React.ReactNode
   viewMode?: 'table' | 'card'
   mobileList?: boolean
+  paginate?: boolean
+  loading?: boolean
+  fetching?: boolean
+  placeholder?: boolean
+  failed?: boolean
+  empty?: boolean
 }) {
   const table = useReactTable({
-    data: rows,
+    data: props.empty ? [] : rows,
+    meta: { isPlaceholderData: props.placeholder },
+    manualPagination: props.paginate,
+    ...(props.paginate && {
+      rowCount: props.empty ? 0 : 40,
+      pageCount: props.empty ? 0 : 2,
+    }),
     columns,
     getCoreRowModel: getCoreRowModel(),
   })
@@ -51,7 +63,11 @@ function Fixture(props: {
     <DataTablePage
       table={table}
       columns={columns}
-      showPagination={false}
+      showPagination={props.paginate === true}
+      paginationInFooter={false}
+      isLoading={props.loading}
+      isFetching={props.fetching}
+      isError={props.failed}
       toolbar={props.toolbar}
       toolbarProps={{ searchPlaceholder: 'Search by name' }}
       enableCardView={props.viewMode !== undefined}
@@ -155,4 +171,44 @@ describe('data table frame', () => {
     rerender(<Fixture viewMode='card' />)
     expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull()
   })
+})
+
+test('scrolls only the requested page after its rows load and preserves the offset on refetch', async () => {
+  const { rerender } = render(<Fixture paginate fetching />)
+  const container = tableFrame().querySelector<HTMLElement>(
+    '[data-slot="data-table-scroll"]'
+  )
+  assert.isNotNull(container)
+  container.scrollTop = 320
+  await userEvent.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(container.scrollTop).toBe(320)
+  rerender(<Fixture paginate />)
+  expect(container.scrollTop).toBe(0)
+  container.scrollTop = 100
+  rerender(<Fixture paginate fetching />)
+  rerender(<Fixture paginate />)
+  expect(container.scrollTop).toBe(100)
+})
+
+test('only the previous page is inert while fetching, not a refresh of the current rows', () => {
+  const { rerender } = render(<Fixture paginate fetching placeholder />)
+  expect(tableFrame()).toHaveAttribute('inert')
+  expect(
+    screen.getByRole('button', { name: 'Go to next page' }).closest('[inert]')
+  ).toBeNull()
+  rerender(<Fixture paginate fetching />)
+  expect(tableFrame()).not.toHaveAttribute('inert')
+})
+
+test('the total is unknown while the first page loads', () => {
+  const { rerender } = render(<Fixture paginate loading />)
+  const nav = screen.getByRole('navigation', { name: 'Page' })
+  expect(nav).toHaveTextContent('—')
+  rerender(<Fixture paginate failed empty />)
+  expect(nav).toHaveTextContent('—')
+  rerender(<Fixture paginate empty />)
+  expect(nav).not.toHaveTextContent('—')
+  expect(nav).toHaveTextContent('0')
+  rerender(<Fixture paginate />)
+  expect(nav).toHaveTextContent('40')
 })

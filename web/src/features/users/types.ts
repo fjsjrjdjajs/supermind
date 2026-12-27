@@ -77,13 +77,15 @@ export interface ApiResponse<T = unknown> {
   data?: T
 }
 
-export type UserSortBy =
-  | 'id'
-  | 'username'
-  | 'quota'
-  | 'group'
-  | 'created_at'
-  | 'last_login_at'
+export const USER_SORT_FIELDS = [
+  'id',
+  'username',
+  'quota',
+  'group',
+  'created_at',
+  'last_login_at',
+] as const
+export type UserSortBy = (typeof USER_SORT_FIELDS)[number]
 
 export type UserSortOrder = 'asc' | 'desc'
 

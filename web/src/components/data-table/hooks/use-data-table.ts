@@ -381,6 +381,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
   const table = useReactTable({
     data,
     columns,
+    meta: { isPlaceholderData },
     rowCount: totalCount,
     pageCount: resolvedPageCount,
     state: {

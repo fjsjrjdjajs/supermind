@@ -58,7 +58,8 @@ afterEach(() => {
 
 async function renderUsers(
   initialEntry = '/users/',
-  groups = ['default', 'premium']
+  groups = ['default', 'premium'],
+  total = 1
 ) {
   const account = {
     id: 2,
@@ -88,7 +89,7 @@ async function renderUsers(
     if (url.startsWith('/api/subscription/admin/')) {
       return { data: { success: true, data: [] } }
     }
-    return { data: { success: true, data: { items: [account], total: 1 } } }
+    return { data: { success: true, data: { items: [account], total } } }
   })
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
@@ -316,3 +317,52 @@ it.each(['desktop', 'mobile'])(
     )
   }
 )
+
+it('restores page and sorting together from the URL and reports changes to screen readers', async () => {
+  const { get, router } = await renderUsers(
+    '/users/?page=2&sort_by=username&sort_order=asc',
+    undefined,
+    60
+  )
+  const request = get.mock.calls.find(([url]) => url === '/api/user/')
+  expect(request?.[1]).toEqual({
+    params: { p: 2, page_size: 20, sort_by: 'username', sort_order: 'asc' },
+  })
+  const header = screen.getByRole('columnheader', { name: 'Username' })
+  expect(header).toHaveAttribute('aria-sort', 'ascending')
+  await userEvent.click(within(header).getByRole('button'))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Desc' }))
+  await waitFor(() => expect(header).toHaveAttribute('aria-sort', 'descending'))
+  expect(router.state.location.search).toMatchObject({
+    sort_by: 'username',
+    sort_order: 'desc',
+  })
+  expect(router.state.location.search).not.toHaveProperty('page', 2)
+})
+
+it('preserves a new user draft when dismissal is cancelled and clears it after discard', async () => {
+  await renderUsers()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Add User' }))
+  await user.type(
+    await screen.findByRole('textbox', { name: 'Username' }),
+    'draft-user'
+  )
+  await user.keyboard('{Escape}')
+  const confirm = await screen.findByRole('alertdialog')
+  await user.click(within(confirm).getByRole('button', { name: 'Stay' }))
+  expect(screen.getByDisplayValue('draft-user')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Discard changes',
+    })
+  )
+  await waitFor(() =>
+    expect(screen.queryByDisplayValue('draft-user')).toBeNull()
+  )
+  await user.click(screen.getByRole('button', { name: 'Add User' }))
+  expect(await screen.findByRole('textbox', { name: 'Username' })).toHaveValue(
+    ''
+  )
+})

@@ -471,7 +471,10 @@ export function useCommonLogsColumns(
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <div className='mx-auto flex max-w-28 flex-col items-center gap-0.5 text-center' />
+                      <div
+                        tabIndex={0}
+                        className='focus-ring mx-auto flex w-28 max-w-full min-w-0 flex-col items-center gap-0.5 rounded-sm text-center'
+                      />
                     }
                   >
                     <div className='relative inline-flex w-fit items-center gap-1'>
@@ -549,14 +552,14 @@ export function useCommonLogsColumns(
                       )}
                     </div>
                     {log.channel_name && (
-                      <span className='text-muted-foreground line-clamp-3 [font-family:var(--font-body)] !text-xs leading-4 break-words'>
+                      <span className='text-muted-foreground line-clamp-3 max-w-full [font-family:var(--font-body)] !text-xs leading-4 wrap-anywhere whitespace-normal'>
                         {channelName}
                       </span>
                     )}
                   </TooltipTrigger>
                   <TooltipContent>
                     <div className='space-y-1'>
-                      <p>
+                      <p className='wrap-anywhere'>
                         {sensitiveVisible ? channelDisplay : channelIdDisplay}
                       </p>
                       {channelChain && (

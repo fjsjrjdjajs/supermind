@@ -18,6 +18,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import '@tanstack/react-table'
 
 declare module '@tanstack/react-table' {
+  interface TableMeta<_TData> {
+    isPlaceholderData?: boolean
+  }
+
   interface ColumnMeta<_TData, _TValue> {
     label?: string
     description?: string

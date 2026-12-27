@@ -70,7 +70,8 @@ export function CompactDateTimeRangePicker({
     if (dayjs(start).isSame(end, 'day')) {
       return `${dayjs(start).format('MM/DD HH:mm:ss')}–${dayjs(end).format('HH:mm:ss')}`
     }
-    return label
+    // Keep the separator on the first line so wrapped timestamps align.
+    return label.replace(' ~ ', '\u00a0~ ')
   }, [start, end, label])
 
   const handleOpenChange = (nextOpen: boolean) => {
@@ -129,7 +130,7 @@ export function CompactDateTimeRangePicker({
             variant='outline'
             aria-label={label}
             className={cn(
-              'w-full justify-start gap-2 px-2.5 text-xs leading-5 font-normal tabular-nums',
+              'w-full justify-start gap-2 px-2.5 text-xs leading-5 font-normal tabular-nums max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5',
               !start && !end && 'text-muted-foreground',
               className
             )}
@@ -138,7 +139,7 @@ export function CompactDateTimeRangePicker({
       >
         <CalendarDotsIcon className='text-muted-foreground size-4 shrink-0' />
         <span className='hidden truncate sm:block'>{label}</span>
-        <span className='min-w-0 [overflow-wrap:anywhere] whitespace-normal sm:hidden'>
+        <span className='min-w-0 text-left leading-4 text-balance [overflow-wrap:anywhere] whitespace-normal sm:hidden'>
           {mobileLabel}
         </span>
       </PopoverTrigger>
