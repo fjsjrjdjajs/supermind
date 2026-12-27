@@ -48,8 +48,7 @@ import {
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
-import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
+import { buildSearchParams, useLogFilterTimeRange } from '../lib/filter'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -153,7 +152,6 @@ export function CommonLogsFilterBar<TData>(
   }, [isAdmin, adminGroups, userGroups, t])
 
   const searchState = useMemo<CommonLogDraft>(() => {
-    const { start, end } = getDefaultTimeRange('common')
     const sourceValues = {
       startTime: searchParams.startTime,
       endTime: searchParams.endTime,
@@ -167,10 +165,14 @@ export function CommonLogsFilterBar<TData>(
       type: searchParams.type,
     }
     const filters: CommonLogFilters = {
-      startTime: searchParams.startTime
-        ? new Date(searchParams.startTime)
-        : start,
-      endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
+      startTime:
+        searchParams.startTime != null
+          ? new Date(searchParams.startTime)
+          : undefined,
+      endTime:
+        searchParams.endTime != null
+          ? new Date(searchParams.endTime)
+          : undefined,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
@@ -236,16 +238,10 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const handleReset = useCallback(() => {
-    const { start, end } = getDefaultTimeRange('common')
-    const resetFilters: CommonLogFilters = { startTime: start, endTime: end }
-    const resetSearch = {
-      type: [LOG_TYPE_ALL_VALUE],
-      startTime: start.getTime(),
-      endTime: end.getTime(),
-    }
+    const resetSearch = { type: [LOG_TYPE_ALL_VALUE] }
     setDraft({
       sourceKey: buildSearchSourceKey(resetSearch),
-      filters: resetFilters,
+      filters: {},
       logType: LOG_TYPE_ALL_VALUE,
     })
 
@@ -277,7 +273,12 @@ export function CommonLogsFilterBar<TData>(
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.startTime ||
+    !!filters.endTime ||
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    hasExpandedFilters
 
   const expandedFilterCount = [
     filters.token,
@@ -321,11 +322,12 @@ export function CommonLogsFilterBar<TData>(
     </Tooltip>
   )
 
+  const timeRange = useLogFilterTimeRange('common', filters)
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
-        start={filters.startTime}
-        end={filters.endTime}
+        start={timeRange.start}
+        end={timeRange.end}
         onChange={({ start, end }) => {
           handleChange('startTime', start)
           handleChange('endTime', end)
