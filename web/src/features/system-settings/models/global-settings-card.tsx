@@ -47,6 +47,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { modelJsonField } from './utils'
 
 const thinkingBlacklistExample = JSON.stringify(
   ['moonshotai/kimi-k2-thinking', 'kimi-k2-thinking', 're:.*@sha256:.*'],
@@ -75,31 +76,42 @@ const chatToResponsesPolicyAllChannelsExample = JSON.stringify(
   2
 )
 
-const jsonString = z.string().refine((value) => {
-  const trimmed = value.trim()
-  if (!trimmed) return true
-  try {
-    JSON.parse(trimmed)
-    return true
-  } catch {
-    return false
-  }
-}, 'Invalid JSON format')
-
-const schema = z.object({
-  global: z.object({
-    pass_through_request_enabled: z.boolean(),
-    thinking_model_blacklist: jsonString,
-    chat_completions_to_responses_policy: jsonString,
-  }),
-  general_setting: z.object({
-    ping_interval_enabled: z.boolean(),
-    ping_interval_seconds: z.coerce.number().min(1),
-  }),
+const policy = z.object({
+  enabled: z.boolean().optional(),
+  all_channels: z.boolean().optional(),
+  channel_ids: z.array(z.number().int()).optional(),
+  channel_types: z.array(z.number().int()).optional(),
+  model_patterns: z.array(z.string()).optional(),
 })
 
-type GlobalModelSettingsFormValues = z.output<typeof schema>
-type GlobalModelSettingsFormInput = z.input<typeof schema>
+const createSchema = (initial: {
+  thinking_model_blacklist: string
+  chat_completions_to_responses_policy: string
+}) =>
+  z.object({
+    global: z.object({
+      pass_through_request_enabled: z.boolean(),
+      thinking_model_blacklist: modelJsonField(
+        initial.thinking_model_blacklist,
+        z.array(z.string()),
+        'Expected a JSON array of model identifiers',
+        true
+      ),
+      chat_completions_to_responses_policy: modelJsonField(
+        initial.chat_completions_to_responses_policy,
+        policy,
+        'Check the policy flags, channel numbers and list of model patterns against the example.',
+        true
+      ),
+    }),
+    general_setting: z.object({
+      ping_interval_enabled: z.boolean(),
+      ping_interval_seconds: z.coerce.number().min(1),
+    }),
+  })
+
+type GlobalModelSettingsFormValues = z.output<ReturnType<typeof createSchema>>
+type GlobalModelSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
 type FlatGlobalModelSettings = {
   'global.pass_through_request_enabled': boolean
@@ -146,7 +158,7 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
     unknown,
     GlobalModelSettingsFormValues
   >({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(createSchema(defaultValues.global)),
     defaultValues: defaultValues as GlobalModelSettingsFormInput,
   })
 

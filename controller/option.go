@@ -12,7 +12,6 @@ import (
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/billing_setting"
 	"github.com/SuperMind/supermind/setting/console_setting"
-	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/SuperMind/supermind/setting/request_plugin_setting"
@@ -163,18 +162,6 @@ func UpdateOption(c *gin.Context) {
 		}
 	case "GroupGroupRatio", "group_ratio_setting.group_group_ratio":
 		err = ratio_setting.CheckGroupGroupRatio(option.Value.(string))
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	case "gemini.safety_settings":
-		err = model_setting.ValidateGeminiSafetySettings(option.Value.(string))
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	case "claude.default_max_tokens":
-		err = model_setting.ValidateClaudeDefaultMaxTokens(option.Value.(string))
 		if err != nil {
 			common.ApiError(c, err)
 			return

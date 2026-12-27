@@ -15,6 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import * as z from 'zod'
+
 export function formatJsonForTextarea(value: string) {
   if (!value || !value.trim()) {
     return ''
@@ -180,4 +182,27 @@ export function validateJsonString(
       error: buildSyntaxError(error, trimmed),
     }
   }
+}
+
+// Check the data shape before the first write of a multi-field save. An
+// unchanged legacy value must not prevent repairing another setting.
+export function modelJsonField(
+  initial: string,
+  shape: z.ZodType,
+  hint: string,
+  allowEmpty = false
+) {
+  return z.string().superRefine((value, ctx) => {
+    if (value === initial || value === formatJsonForTextarea(initial)) return
+    const result = validateJsonString(value, {
+      allowEmpty,
+      predicate: (parsed) => shape.safeParse(parsed).success,
+    })
+    if (!result.valid) {
+      ctx.addIssue({
+        code: 'custom',
+        message: result.error?.type === 'syntax' ? 'Invalid JSON format' : hint,
+      })
+    }
+  })
 }

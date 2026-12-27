@@ -250,3 +250,56 @@ func TestUpdateOptionReportsAFailedSaveAndKeepsTheRunningValue(t *testing.T) {
 	assert.Equal(t, "Before", common.OptionMap["SystemName"])
 	assert.Equal(t, previousName, common.SystemName)
 }
+
+func TestModelJSONOptionWrites(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		valid   []string
+		invalid []string
+	}{
+		{
+			key:     "global.thinking_model_blacklist",
+			valid:   []string{"[]", `["name","re:^test-"]`},
+			invalid: []string{`{"name":true}`, `[null]`},
+		},
+		{
+			key:     "global.chat_completions_to_responses_policy",
+			valid:   []string{"{}", `{"enabled":false,"all_channels":true,"channel_ids":[1],"channel_types":[],"model_patterns":["^test-"]}`},
+			invalid: []string{`[]`, `{"enabled":null}`, `{"channel_ids":[null]}`, `{"model_patterns":"test"}`},
+		},
+		{
+			key:     "gemini.safety_settings",
+			valid:   []string{"{}", `{"default":"OFF","test":""}`},
+			invalid: []string{`{"default":"unknown"}`, `{"test":null}`},
+		},
+		{
+			key:     "gemini.version_settings",
+			valid:   []string{"{}", `{"default":"v1beta"}`},
+			invalid: []string{`["v1"]`, `{"default":null}`},
+		},
+		{
+			key:     "gemini.supported_imagine_models",
+			valid:   []string{"[]", `["test"]`},
+			invalid: []string{`{}`, `[123]`},
+		},
+		{
+			key:     "claude.model_headers_settings",
+			valid:   []string{"{}", `{"test":{"X-Test":["a","b"],"X-Empty":[]}}`},
+			invalid: []string{`["test"]`, `{"test":null}`, `{"test":{"X-Test":null}}`, `{"test":{"X-Test":[null]}}`},
+		},
+		{
+			key:     "claude.default_max_tokens",
+			valid:   []string{"{}", `{"default":8192,"test":0}`},
+			invalid: []string{`{"default":-1}`, `{"test":1.5}`, `{"test":null}`},
+		},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, value := range tc.valid {
+				assert.NoError(t, validateOptionValue(tc.key, value), value)
+			}
+			for _, value := range append(tc.invalid, "null", "{") {
+				assert.Error(t, validateOptionValue(tc.key, value), value)
+			}
+		})
+	}
+}

@@ -49,39 +49,35 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import {
   formatJsonForTextarea,
   normalizeJsonString,
-  validateJsonString,
+  modelJsonField,
 } from './utils'
 
-const schema = z.object({
-  claude: z.object({
-    model_headers_settings: z.string().superRefine((value, ctx) => {
-      const result = validateJsonString(value)
-      if (!result.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: result.message || 'Invalid JSON',
-        })
-      }
+const createSchema = (initial: {
+  model_headers_settings: string
+  default_max_tokens: string
+}) =>
+  z.object({
+    claude: z.object({
+      model_headers_settings: modelJsonField(
+        initial.model_headers_settings,
+        z.record(z.string(), z.record(z.string(), z.array(z.string()))),
+        'For each model, specify a JSON object with a list of strings for each header.'
+      ),
+      default_max_tokens: modelJsonField(
+        initial.default_max_tokens,
+        z.record(z.string(), z.number().int().nonnegative()),
+        'Use a JSON object with a non-negative whole number for each model.'
+      ),
+      thinking_adapter_enabled: z.boolean(),
+      thinking_adapter_budget_tokens_percentage: z.coerce
+        .number()
+        .min(0.1, { message: 'Must be at least 0.1' })
+        .max(1, { message: 'Must be 1 or less' }),
     }),
-    default_max_tokens: z.string().superRefine((value, ctx) => {
-      const result = validateJsonString(value)
-      if (!result.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: result.message || 'Invalid JSON',
-        })
-      }
-    }),
-    thinking_adapter_enabled: z.boolean(),
-    thinking_adapter_budget_tokens_percentage: z.coerce
-      .number()
-      .min(0.1, { message: 'Must be at least 0.1' })
-      .max(1, { message: 'Must be 1 or less' }),
-  }),
-})
+  })
 
-type ClaudeSettingsFormValues = z.output<typeof schema>
-type ClaudeSettingsFormInput = z.input<typeof schema>
+type ClaudeSettingsFormValues = z.output<ReturnType<typeof createSchema>>
+type ClaudeSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
 type FlatClaudeSettings = {
   'claude.model_headers_settings': string
@@ -132,7 +128,7 @@ export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
     unknown,
     ClaudeSettingsFormValues
   >({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(createSchema(defaultValues.claude)),
     defaultValues: buildFormDefaults(defaultValues),
   })
 

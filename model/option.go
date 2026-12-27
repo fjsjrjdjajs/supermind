@@ -17,6 +17,7 @@ import (
 	"github.com/SuperMind/supermind/pkg/jsplugin"
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/config"
+	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/setting/performance_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
@@ -332,6 +333,9 @@ func validateNumericOrAddressOption(key string, value string) error {
 
 func validateOptionValue(key string, value string) error {
 	if err := validateNumericOrAddressOption(key, value); err != nil {
+		return err
+	}
+	if err := model_setting.ValidateModelJSONOption(key, value); err != nil {
 		return err
 	}
 	// The fetch settings decode this into []string; a value that does not decode
