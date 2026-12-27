@@ -17,10 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StaticDataTable } from '@/components/data-table'
+import { CompactPagination, StaticDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
@@ -42,8 +42,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { handleServerError } from '@/lib/handle-server-error'
-import { createServerError } from '@/lib/server-error-message'
+import {
+  createServerError,
+  getServerErrorMessage,
+  getServerErrorStatus,
+} from '@/lib/server-error-message'
 
 import { previewUpstreamDiff, syncUpstream } from '../../api'
 import { getSyncLocaleOptions } from '../../constants'
@@ -81,6 +84,7 @@ const STEPS = [
   'Sync results',
 ]
 const PAGE_SIZE = 20
+const FIELD_PAGE_SIZE = 10
 
 function isMetadataSyncable(item: MetadataSyncCandidate) {
   return item.kind === 'create' || item.kind === 'update'
@@ -108,7 +112,12 @@ export function SyncWizardDialog(props: {
   const [search, setSearch] = useState('')
   const [onlySyncable, setOnlySyncable] = useState(false)
   const [step, setStep] = useState(0)
+  const steps = useRef<HTMLOListElement>(null)
+  const catalog = useRef<HTMLDivElement>(null)
+  const fieldList = useRef<HTMLDivElement>(null)
+  const errorPanel = useRef<HTMLDivElement>(null)
   const [page, setPage] = useState(0)
+  const [fieldPage, setFieldPage] = useState(0)
   const [selection, setSelection] = useState<
     Record<string, MetadataSyncField[]>
   >({})
@@ -130,7 +139,7 @@ export function SyncWizardDialog(props: {
     onSuccess: (data) => {
       setPreview(data)
     },
-    onError: (error) => handleServerError(error),
+    meta: { errorToast: false },
   })
 
   const apply = useMutation({
@@ -154,7 +163,7 @@ export function SyncWizardDialog(props: {
       )
       setStep(3)
     },
-    onError: (error) => handleServerError(error),
+    meta: { errorToast: false },
   })
 
   useEffect(() => {
@@ -172,6 +181,16 @@ export function SyncWizardDialog(props: {
     // Reset only when the dialog opens; mutation objects change on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open])
+
+  // The dialog keeps its scroll container between steps. A selection made
+  // near the end of the catalog must not skip the start of the field review.
+  useLayoutEffect(() => {
+    steps.current?.scrollIntoView({ block: 'nearest' })
+  }, [step])
+
+  useLayoutEffect(() => {
+    errorPanel.current?.scrollIntoView({ block: 'nearest' })
+  }, [load.error, apply.error, step])
 
   const filteredCandidates = useMemo(() => {
     const keyword = search.trim().toLowerCase()
@@ -219,6 +238,13 @@ export function SyncWizardDialog(props: {
   const hiddenSelectedCount = selected.filter(
     (item) => !visibleNames.has(item.model_name)
   ).length
+  // Only the field tables are paged. Bulk actions and the final review
+  // always use the full selection, including models outside the search.
+  const fieldPages = Math.ceil(selected.length / FIELD_PAGE_SIZE)
+  const fieldPageStart = fieldPage * FIELD_PAGE_SIZE
+  const selectionLabel = t('{{count}} selected models', {
+    count: selected.length,
+  })
   const selectedExistingModels = selected.filter(
     (item) => item.kind === 'update'
   )
@@ -353,6 +379,13 @@ export function SyncWizardDialog(props: {
         side === 'local' ? item.local_vendor_auto : item.upstream_vendor_auto
       )
     }
+    if (field === 'tags' && typeof value === 'string' && value.includes(',')) {
+      // Allow wrapping at commas without adding spaces to the copied value.
+      return value.split(',').flatMap((tag, index) =>
+        // eslint-disable-next-line react/no-array-index-key -- Each break belongs to its position in one text value.
+        index ? [',', <wbr key={index} />, tag] : [tag]
+      )
+    }
     if (field === 'status') {
       return value === 1 ? t('Shown') : t('Not shown')
     }
@@ -393,23 +426,40 @@ export function SyncWizardDialog(props: {
       description={t(
         'Review every addition and overwrite before applying. Pricing, channels, and group access are not changed.'
       )}
-      contentClassName='sm:max-w-5xl'
+      contentClassName='landscape-phone:gap-2 landscape-phone:pt-3! sm:max-w-5xl'
+      footerClassName='landscape-phone:flex-row landscape-phone:flex-wrap landscape-phone:items-center landscape-phone:justify-end landscape-phone:py-2! sm:items-center landscape-phone:[&>button]:px-2'
       contentHeight='min(68vh, 720px)'
       showCloseButton={!busy}
       footer={
         <>
-          <div className='text-muted-foreground mr-auto min-w-0 text-sm'>
-            <p>{t('{{count}} selected models', { count: selected.length })}</p>
-            {step === 0 && hiddenSelectedCount > 0 && (
-              <p className='text-xs'>
-                {t('{{count}} selected outside the current filters', {
-                  count: hiddenSelectedCount,
-                })}
-              </p>
-            )}
-          </div>
+          {step === 1 && fieldPages > 1 ? (
+            <div className='landscape-phone:mr-auto landscape-phone:min-w-56! landscape-phone:max-w-80! landscape-phone:flex-1 min-w-0 sm:mr-auto sm:w-80 sm:max-w-full'>
+              <CompactPagination
+                summary={selectionLabel}
+                pageIndex={fieldPage}
+                totalPages={fieldPages}
+                onPageChange={(nextPage) => {
+                  setFieldPage(nextPage)
+                  fieldList.current?.focus({ preventScroll: true })
+                  fieldList.current?.scrollIntoView({ block: 'start' })
+                }}
+              />
+            </div>
+          ) : (
+            <div className='text-muted-foreground landscape-phone:flex-1 mr-auto min-w-0 text-sm'>
+              <p>{selectionLabel}</p>
+              {step === 0 && hiddenSelectedCount > 0 && (
+                <p className='text-xs'>
+                  {t('{{count}} selected outside the current filters', {
+                    count: hiddenSelectedCount,
+                  })}
+                </p>
+              )}
+            </div>
+          )}
           <Button
             variant='outline'
+            className={step < 3 ? 'landscape-phone:max-md:hidden' : undefined}
             disabled={busy}
             onClick={() => props.onOpenChange(false)}
           >
@@ -431,7 +481,10 @@ export function SyncWizardDialog(props: {
                 !preview ||
                 (step === 0 ? selected.length === 0 : updates.length === 0)
               }
-              onClick={() => setStep(step + 1)}
+              onClick={() => {
+                if (step === 0) setFieldPage(0)
+                setStep(step + 1)
+              }}
             >
               {step === 0
                 ? t('Preview selected changes')
@@ -452,7 +505,8 @@ export function SyncWizardDialog(props: {
       }
     >
       <ol
-        className='mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4'
+        ref={steps}
+        className='landscape-phone:grid-cols-1! landscape-phone:mb-2 mb-4 grid gap-2 sm:grid-cols-4'
         aria-label={t('Sync steps')}
       >
         {STEPS.map((label, index) => (
@@ -462,10 +516,16 @@ export function SyncWizardDialog(props: {
             className={
               step === index
                 ? 'border-brand bg-brand-subtle rounded-lg border p-2 text-sm font-medium'
-                : 'text-muted-foreground rounded-lg border p-2 text-sm'
+                : 'text-muted-foreground landscape-phone:sr-only rounded-lg border p-2 text-sm max-sm:sr-only'
             }
           >
-            {index + 1}. {t(label)}
+            <span className='landscape-phone:hidden max-sm:hidden'>
+              {index + 1}.{' '}
+            </span>
+            <span className='landscape-phone:inline! me-2 font-mono text-xs tabular-nums sm:hidden'>
+              {index + 1} / {STEPS.length}
+            </span>
+            {t(label)}
           </li>
         ))}
       </ol>
@@ -511,14 +571,14 @@ export function SyncWizardDialog(props: {
           </div>
           {load.isPending && <LoadingState />}
           {load.isError && (
-            <ErrorState
-              description={
-                load.error instanceof Error
-                  ? load.error.message
-                  : t('Failed to preview metadata')
-              }
-              onRetry={() => load.mutate()}
-            />
+            <div role='alert' ref={errorPanel}>
+              <ErrorState
+                className='min-h-0'
+                title={t('Failed to preview metadata')}
+                description={getServerErrorMessage(load.error)}
+                onRetry={() => load.mutate()}
+              />
+            </div>
           )}
           {preview && (
             <>
@@ -631,6 +691,8 @@ export function SyncWizardDialog(props: {
                 )}
               </div>
               <StaticDataTable
+                containerProps={{ ref: catalog, tabIndex: -1 }}
+                className='focus-ring focus-visible:-outline-offset-2'
                 data={pageCandidates}
                 getRowKey={(item) => item.model_name}
                 emptyContent={
@@ -710,41 +772,27 @@ export function SyncWizardDialog(props: {
                   },
                 ]}
               />
-              <div className='flex items-center justify-end gap-3 text-sm'>
-                <span>
-                  {t('{{count}} models', { count: candidates.length })}
-                </span>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  disabled={currentPage === 0}
-                  onClick={() => setPage(currentPage - 1)}
-                >
-                  {t('Previous')}
-                </Button>
-                <span>
-                  {currentPage + 1} / {pageCount}
-                </span>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  disabled={currentPage + 1 >= pageCount}
-                  onClick={() => setPage(currentPage + 1)}
-                >
-                  {t('Next')}
-                </Button>
-              </div>
+              <CompactPagination
+                totalRows={candidates.length}
+                pageIndex={currentPage}
+                totalPages={pageCount}
+                onPageChange={(nextPage) => {
+                  setPage(nextPage)
+                  catalog.current?.focus({ preventScroll: true })
+                  catalog.current?.scrollIntoView({ block: 'start' })
+                }}
+              />
             </>
           )}
         </div>
       )}
       {step === 1 && (
-        <div className='space-y-5'>
-          <div className='space-y-3'>
+        <>
+          <div className='mb-5 space-y-3'>
             {selected.some((item) => item.kind === 'create') && (
               <p className='text-muted-foreground text-sm'>
                 {t(
-                  'New models: all metadata shown below will be imported automatically. No selection is needed.'
+                  'All fields of each new model will be imported automatically.'
                 )}
               </p>
             )}
@@ -752,7 +800,10 @@ export function SyncWizardDialog(props: {
               <>
                 <p className='text-muted-foreground text-sm'>
                   {t(
-                    'Existing models: select fields to replace their current values with the values on the right. Unselected fields stay unchanged.'
+                    'For existing models, select the fields to update from the catalog. All other fields stay unchanged.'
+                  )}
+                  {fieldPages > 1 && (
+                    <> {t('Bulk selection and clearing apply to all pages.')}</>
                   )}
                 </p>
                 <div className='flex flex-wrap items-center gap-2'>
@@ -786,92 +837,106 @@ export function SyncWizardDialog(props: {
               </>
             )}
           </div>
-          {selected.map((item) => (
-            <section key={item.model_name} className='space-y-2'>
-              <h3 className='font-mono text-sm font-semibold break-all'>
-                {item.model_name} · {t(REASON_LABELS[item.kind])}
-              </h3>
-              {item.inherited_rule && (
-                <Alert tone='warning' role='note'>
-                  <AlertDescription className='break-words'>
-                    {t(
-                      'The rule {{rule}} will no longer apply after import. This exact record takes precedence, including its visibility and vendor settings.',
-                      { rule: item.inherited_rule }
-                    )}
-                  </AlertDescription>
-                </Alert>
-              )}
-              <StaticDataTable
-                data={item.fields}
-                columns={[
-                  {
-                    id: 'select',
-                    header: t('Apply'),
-                    cell: (field) => (
-                      <Checkbox
-                        aria-label={t('Apply {{field}} for {{name}}', {
-                          field: t(FIELD_LABELS[field.field]),
-                          name: item.model_name,
-                        })}
-                        checked={
-                          item.kind === 'create' ||
-                          selection[item.model_name].includes(field.field)
-                        }
-                        disabled={item.kind === 'create'}
-                        onCheckedChange={(checked) =>
-                          chooseField(
-                            item.model_name,
-                            field.field,
-                            Boolean(checked)
-                          )
-                        }
-                      />
-                    ),
-                  },
-                  {
-                    id: 'field',
-                    header: t('Field'),
-                    cell: (field) => (
-                      <div className='w-44 max-w-60 space-y-1 whitespace-normal'>
-                        <span>{t(FIELD_LABELS[field.field])}</span>
-                        {field.field === 'vendor' && removesVendor(item) && (
-                          <p className='text-warning-text text-xs'>
-                            {t(
-                              'Selecting this field removes the vendor and turns off automatic detection.'
+          <div
+            ref={fieldList}
+            tabIndex={-1}
+            className='focus-ring space-y-5 focus-visible:-outline-offset-2'
+          >
+            {selected
+              .slice(fieldPageStart, fieldPageStart + FIELD_PAGE_SIZE)
+              .map((item) => (
+                <section key={item.model_name} className='space-y-2'>
+                  <h3 className='text-ui flex flex-wrap items-baseline gap-x-2 gap-y-1 font-semibold'>
+                    <span className='min-w-0 font-mono [overflow-wrap:anywhere]'>
+                      {item.model_name}
+                    </span>
+                    <span className='text-muted-foreground font-medium'>
+                      {t(REASON_LABELS[item.kind])}
+                    </span>
+                  </h3>
+                  {item.inherited_rule && (
+                    <Alert tone='warning' role='note'>
+                      <AlertDescription className='break-words'>
+                        {t(
+                          'The rule {{rule}} will no longer apply after import. This exact record takes precedence, including its visibility and vendor settings.',
+                          { rule: item.inherited_rule }
+                        )}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  <StaticDataTable
+                    data={item.fields}
+                    columns={[
+                      {
+                        id: 'select',
+                        header: t('Apply'),
+                        cell: (field) => (
+                          <Checkbox
+                            aria-label={t('Apply {{field}} for {{name}}', {
+                              field: t(FIELD_LABELS[field.field]),
+                              name: item.model_name,
+                            })}
+                            checked={
+                              item.kind === 'create' ||
+                              selection[item.model_name].includes(field.field)
+                            }
+                            disabled={item.kind === 'create'}
+                            onCheckedChange={(checked) =>
+                              chooseField(
+                                item.model_name,
+                                field.field,
+                                Boolean(checked)
+                              )
+                            }
+                          />
+                        ),
+                      },
+                      {
+                        id: 'field',
+                        header: t('Field'),
+                        cell: (field) => (
+                          <div className='w-44 max-w-60 space-y-1 whitespace-normal'>
+                            <span>{t(FIELD_LABELS[field.field])}</span>
+                            {field.field === 'vendor' &&
+                              removesVendor(item) && (
+                                <p className='text-warning-text text-xs'>
+                                  {t(
+                                    'Selecting this field removes the vendor and turns off automatic detection.'
+                                  )}
+                                </p>
+                              )}
+                            {impact(field.field) && (
+                              <p className='text-warning-text text-xs'>
+                                {impact(field.field)}
+                              </p>
                             )}
-                          </p>
-                        )}
-                        {impact(field.field) && (
-                          <p className='text-warning-text text-xs'>
-                            {impact(field.field)}
-                          </p>
-                        )}
-                      </div>
-                    ),
-                  },
-                  {
-                    id: 'local',
-                    header: t('Current value'),
-                    cell: (field) => (
-                      <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
-                        {display(item, field, 'local')}
-                      </pre>
-                    ),
-                  },
-                  {
-                    id: 'upstream',
-                    header: t('Change To'),
-                    cell: (field) => (
-                      <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
-                        {display(item, field, 'upstream')}
-                      </pre>
-                    ),
-                  },
-                ]}
-              />
-            </section>
-          ))}
-        </div>
+                          </div>
+                        ),
+                      },
+                      {
+                        id: 'local',
+                        header: t('Current value'),
+                        cell: (field) => (
+                          <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
+                            {display(item, field, 'local')}
+                          </pre>
+                        ),
+                      },
+                      {
+                        id: 'upstream',
+                        header: t('Change To'),
+                        cell: (field) => (
+                          <pre className='max-h-32 max-w-64 overflow-auto text-xs break-words whitespace-pre-wrap'>
+                            {display(item, field, 'upstream')}
+                          </pre>
+                        ),
+                      },
+                    ]}
+                  />
+                </section>
+              ))}
+          </div>
+        </>
       )}
       {step === 2 && (
         <div className='space-y-4'>
@@ -925,26 +990,24 @@ export function SyncWizardDialog(props: {
             )}
           </p>
           {apply.isError && (
-            <ErrorState
-              description={
-                apply.error instanceof Error
-                  ? apply.error.message
-                  : t('Metadata sync failed')
-              }
-              action={
-                <Button
-                  variant='outline'
-                  onClick={() => {
-                    setStep(0)
-                    setPreview(null)
-                    setSelection({})
-                    apply.reset()
-                  }}
-                >
-                  {t('Preview again')}
-                </Button>
-              }
-            />
+            <div role='alert' ref={errorPanel}>
+              <ErrorState
+                className='min-h-0'
+                title={t('Metadata sync failed')}
+                description={
+                  getServerErrorStatus(apply.error) === 409
+                    ? t(
+                        'Model metadata changed. Load a new preview and check your selection.'
+                      )
+                    : getServerErrorMessage(apply.error)
+                }
+                action={
+                  <Button variant='outline' onClick={() => load.mutate()}>
+                    {t('Preview again')}
+                  </Button>
+                }
+              />
+            </div>
           )}
         </div>
       )}

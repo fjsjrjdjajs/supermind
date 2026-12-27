@@ -74,52 +74,20 @@ export function DataTablePagination<TData>({
     onPageRequest?.(index)
     table.setPageIndex(index)
   }
-  const totalLabel = totalKnown ? formatNumber(totalRows, locale) : '—'
-
   if (compact) {
     return (
-      <nav
-        aria-label={t('Page')}
-        className='text-ui flex w-full min-w-0 flex-wrap items-center justify-between gap-2'
-      >
-        <span className='text-muted-foreground min-w-0 [overflow-wrap:anywhere]'>
-          {t('Total:')}{' '}
-          <span className='text-foreground font-mono font-medium tabular-nums'>
-            {totalLabel}
-          </span>
-        </span>
-        <div className='ms-auto flex max-w-full min-w-0 items-center gap-2'>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-11'
-            aria-label={t('Go to previous page')}
-            onClick={() => goToPage(pagination.pageIndex - 1)}
-            disabled={!table.getCanPreviousPage()}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span
-            className='min-w-0 text-center font-mono font-medium [overflow-wrap:anywhere] tabular-nums'
-            aria-live='polite'
-          >
-            {currentPage} / {Math.max(1, totalPages)}
-          </span>
-          <Button
-            variant='outline'
-            size='icon'
-            className='size-11'
-            aria-label={t('Go to next page')}
-            onClick={() => goToPage(pagination.pageIndex + 1)}
-            disabled={!table.getCanNextPage()}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </nav>
+      <CompactPagination
+        totalRows={totalKnown ? totalRows : undefined}
+        pageIndex={pagination.pageIndex}
+        totalPages={totalPages}
+        canPrevious={table.getCanPreviousPage()}
+        canNext={table.getCanNextPage()}
+        onPageChange={goToPage}
+      />
     )
   }
 
+  const totalLabel = totalKnown ? formatNumber(totalRows, locale) : '—'
   return (
     <nav aria-label={t('Page')} className='@container/pagination min-w-0'>
       <div className='text-ui flex min-w-0 flex-wrap items-center justify-end gap-2 @xl/pagination:gap-4'>
@@ -225,6 +193,75 @@ export function DataTablePagination<TData>({
             <DoubleArrowRightIcon className='size-4' />
           </Button>
         </div>
+      </div>
+    </nav>
+  )
+}
+
+export function CompactPagination({
+  totalRows,
+  summary,
+  pageIndex,
+  totalPages,
+  canPrevious = pageIndex > 0,
+  canNext = pageIndex + 1 < totalPages,
+  onPageChange,
+}: {
+  totalRows?: number
+  summary?: string
+  pageIndex: number
+  totalPages: number
+  canPrevious?: boolean
+  canNext?: boolean
+  onPageChange: (pageIndex: number) => void
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const totalLabel = totalRows == null ? '—' : formatNumber(totalRows, locale)
+  return (
+    <nav
+      aria-label={t('Page')}
+      className='text-ui flex w-full min-w-0 flex-wrap items-center justify-between gap-2'
+    >
+      {summary ? (
+        <span className='text-muted-foreground min-w-0 flex-1 text-sm [overflow-wrap:anywhere]'>
+          {summary}
+        </span>
+      ) : (
+        <span className='text-muted-foreground min-w-0 [overflow-wrap:anywhere]'>
+          {t('Total:')}{' '}
+          <span className='text-foreground font-mono font-medium tabular-nums'>
+            {totalLabel}
+          </span>
+        </span>
+      )}
+      <div className='ms-auto flex max-w-full min-w-0 items-center gap-2'>
+        <Button
+          variant='outline'
+          size='icon'
+          className='size-11'
+          aria-label={t('Go to previous page')}
+          onClick={() => onPageChange(pageIndex - 1)}
+          disabled={!canPrevious}
+        >
+          <ChevronLeftIcon />
+        </Button>
+        <span
+          className='min-w-0 text-center font-mono font-medium [overflow-wrap:anywhere] tabular-nums'
+          aria-live='polite'
+        >
+          {pageIndex + 1} / {Math.max(1, totalPages)}
+        </span>
+        <Button
+          variant='outline'
+          size='icon'
+          className='size-11'
+          aria-label={t('Go to next page')}
+          onClick={() => onPageChange(pageIndex + 1)}
+          disabled={!canNext}
+        >
+          <ChevronRightIcon />
+        </Button>
       </div>
     </nav>
   )

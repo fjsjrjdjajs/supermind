@@ -34,25 +34,6 @@ func normalizeLocale(locale string) (string, bool) {
 	}
 }
 
-func getUpstreamBase() string {
-	return common.GetEnvOrDefaultString("SYNC_UPSTREAM_BASE", "https://basellm.github.io/llm-metadata")
-}
-
-func getUpstreamURLs(locale string) (modelsURL, vendorsURL string) {
-	base := strings.TrimRight(getUpstreamBase(), "/")
-	if l, ok := normalizeLocale(locale); ok && l != "" {
-		return fmt.Sprintf("%s/api/i18n/%s/supermind/models.json", base, l),
-			fmt.Sprintf("%s/api/i18n/%s/supermind/vendors.json", base, l)
-	}
-	return fmt.Sprintf("%s/api/supermind/models.json", base), fmt.Sprintf("%s/api/supermind/vendors.json", base)
-}
-
-type upstreamEnvelope[T any] struct {
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Data    []T    `json:"data"`
-}
-
 type upstreamModel struct {
 	Description string          `json:"description"`
 	Endpoints   json.RawMessage `json:"endpoints"`
@@ -71,10 +52,14 @@ type upstreamVendor struct {
 	Status      int    `json:"status"`
 }
 
+type metadataCacheEntry struct {
+	etag string
+	body []byte
+}
+
 var (
-	etagCache  = make(map[string]string)
-	bodyCache  = make(map[string][]byte)
-	cacheMutex sync.RWMutex
+	metadataCache = make(map[string]metadataCacheEntry)
+	cacheMutex    sync.RWMutex
 )
 
 func newHTTPClient() *http.Client {
@@ -118,111 +103,106 @@ func getHTTPClient() *http.Client {
 	return httpClient
 }
 
-func fetchJSON[T any](ctx context.Context, url string, out *upstreamEnvelope[T]) error {
+type metadataHTTPStatus int
+
+func (s metadataHTTPStatus) Error() string {
+	return fmt.Sprintf("HTTP %d", int(s))
+}
+
+// A mirror can publish a bare array or a BaseLLM envelope. A failed
+// envelope must not turn a missing directory into a successful empty one.
+func decodeMetadata[T any](body []byte) ([]T, error) {
+	if common.GetJsonType(body) == "array" {
+		var rows []T
+		err := common.Unmarshal(body, &rows)
+		return rows, err
+	}
+	var reply struct {
+		Success bool `json:"success"`
+		Data    []T  `json:"data"`
+	}
+	if err := common.Unmarshal(body, &reply); err != nil {
+		return nil, err
+	}
+	if !reply.Success || reply.Data == nil {
+		return nil, errors.New("invalid or unsuccessful metadata response")
+	}
+	return reply.Data, nil
+}
+
+func fetchMetadata[T any](ctx context.Context, url string) ([]T, error) {
 	var lastErr error
 	attempts := max(common.GetEnvOrDefault("SYNC_HTTP_RETRY", 3), 1)
-	baseDelay := 200 * time.Millisecond
-	maxMB := common.GetEnvOrDefault("SYNC_HTTP_MAX_MB", 10)
-	maxBytes := int64(maxMB) << 20
-	for attempt := 0; attempt < attempts; attempt++ {
+	maxBytes := int64(common.GetEnvOrDefault("SYNC_HTTP_MAX_MB", 10)) << 20
+	for attempt := range attempts {
+		if attempt > 0 {
+			// #nosec G404 -- retry jitter, not a secret
+			delay := 200*time.Millisecond*time.Duration(1<<(attempt-1)) + time.Duration(rand.Intn(150))*time.Millisecond
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		// ETag conditional request
+		// Pin the matching response as well as its validator. Another preview
+		// can replace the cache entry before this request returns a 304.
 		cacheMutex.RLock()
-		if et := etagCache[url]; et != "" {
-			req.Header.Set("If-None-Match", et)
-		}
+		cached := metadataCache[url]
 		cacheMutex.RUnlock()
-
+		if cached.etag != "" {
+			req.Header.Set("If-None-Match", cached.etag)
+		}
 		resp, err := getHTTPClient().Do(req)
 		if err != nil {
 			lastErr = err
-			// backoff with jitter
-			sleep := baseDelay * time.Duration(1<<attempt)
-			// #nosec G404 -- retry jitter, not a secret
-			jitter := time.Duration(rand.Intn(150)) * time.Millisecond
-			time.Sleep(sleep + jitter)
 			continue
 		}
-		func() {
-			defer func() { _ = resp.Body.Close() }()
-			switch resp.StatusCode {
-			case http.StatusOK:
-				// read body into buffer for caching and flexible decode
-				limited := io.LimitReader(resp.Body, maxBytes+1)
-				buf, err := io.ReadAll(limited)
-				if err != nil {
-					lastErr = err
-					return
-				}
-				if int64(len(buf)) > maxBytes {
-					lastErr = errors.New("upstream metadata exceeds size limit")
-					return
-				}
-				// cache body and ETag
-				cacheMutex.Lock()
-				if et := resp.Header.Get("ETag"); et != "" {
-					etagCache[url] = et
-				}
-				bodyCache[url] = buf
-				cacheMutex.Unlock()
-
-				// Try decode as envelope first
-				if err := common.Unmarshal(buf, out); err != nil {
-					// Try decode as pure array
-					var arr []T
-					if err2 := common.Unmarshal(buf, &arr); err2 != nil {
-						lastErr = err
-						return
-					}
-					out.Success = true
-					out.Data = arr
-					out.Message = ""
-				} else {
-					if !out.Success && len(out.Data) == 0 && out.Message == "" {
-						out.Success = true
-					}
-				}
-				lastErr = nil
-			case http.StatusNotModified:
-				// use cache
-				cacheMutex.RLock()
-				buf := bodyCache[url]
-				cacheMutex.RUnlock()
-				if len(buf) == 0 {
-					lastErr = errors.New("cache miss for 304 response")
-					return
-				}
-				if err := common.Unmarshal(buf, out); err != nil {
-					var arr []T
-					if err2 := common.Unmarshal(buf, &arr); err2 != nil {
-						lastErr = err
-						return
-					}
-					out.Success = true
-					out.Data = arr
-					out.Message = ""
-				} else {
-					if !out.Success && len(out.Data) == 0 && out.Message == "" {
-						out.Success = true
-					}
-				}
-				lastErr = nil
-			default:
-				lastErr = errors.New(resp.Status)
-			}
-		}()
-		if lastErr == nil {
-			return nil
+		var body []byte
+		if resp.StatusCode == http.StatusOK {
+			body, err = io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 		}
-		sleep := baseDelay * time.Duration(1<<attempt)
-		// #nosec G404 -- retry jitter, not a secret
-		jitter := time.Duration(rand.Intn(150)) * time.Millisecond
-		time.Sleep(sleep + jitter)
+		_ = resp.Body.Close()
+		switch resp.StatusCode {
+		case http.StatusNotModified:
+			if cached.etag == "" {
+				return nil, errors.New("cache miss for 304 response")
+			}
+			body = cached.body
+		case http.StatusNotFound:
+			return nil, metadataHTTPStatus(resp.StatusCode)
+		case http.StatusOK:
+			if err != nil {
+				lastErr = err
+				continue
+			}
+		default:
+			lastErr = metadataHTTPStatus(resp.StatusCode)
+			continue
+		}
+		if int64(len(body)) > maxBytes {
+			return nil, errors.New("upstream metadata exceeds size limit")
+		}
+		rows, err := decodeMetadata[T](body)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode == http.StatusOK {
+			cacheMutex.Lock()
+			if etag := resp.Header.Get("ETag"); etag != "" {
+				metadataCache[url] = metadataCacheEntry{etag: etag, body: body}
+			} else {
+				delete(metadataCache, url)
+			}
+			cacheMutex.Unlock()
+		}
+		return rows, nil
 	}
-	return lastErr
+	return nil, lastErr
 }
 
 type metadataSyncSource struct {
@@ -230,6 +210,38 @@ type metadataSyncSource struct {
 	ModelsURL  string `json:"models_url"`
 	VendorsURL string `json:"vendors_url"`
 	Version    string `json:"version"`
+}
+
+func metadataCatalogSources(locale string) []metadataSyncSource {
+	const officialBase = "https://basellm.github.io/llm-metadata"
+	base := strings.TrimRight(common.GetEnvOrDefaultString("SYNC_UPSTREAM_BASE", officialBase), "/")
+	root := base + "/api/i18n/" + locale
+	// "newapi" is the published BaseLLM format, independent of the console's name.
+	published := metadataSyncSource{
+		Locale:     locale,
+		ModelsURL:  root + "/newapi/models.json",
+		VendorsURL: root + "/newapi/vendors.json",
+	}
+	if base == officialBase {
+		return []metadataSyncSource{published}
+	}
+	// Existing private mirrors may serve their own catalog. Never leave the
+	// configured mirror or fill in just one missing file from another catalog.
+	private := metadataSyncSource{
+		Locale:     locale,
+		ModelsURL:  root + "/supermind/models.json",
+		VendorsURL: root + "/supermind/vendors.json",
+	}
+	return []metadataSyncSource{private, published}
+}
+
+func metadataDownloadError(file, locale string, err error) error {
+	params := map[string]any{"file": file, "locale": locale}
+	if status, ok := err.(metadataHTTPStatus); ok {
+		params["status"] = int(status)
+		return common.NewMessage("Could not load {{file}} for {{locale}} (HTTP {{status}}). Check the metadata source.", params)
+	}
+	return common.NewMessage("Could not load {{file}} for {{locale}}. Check the metadata source and try again.", params)
 }
 
 type metadataSyncField struct {
@@ -256,30 +268,31 @@ func fetchMetadataCatalog(c *gin.Context, locale string) (metadataSyncSource, ma
 	if !valid {
 		return metadataSyncSource{}, nil, nil, errors.New("unsupported metadata language")
 	}
-	modelsURL, vendorsURL := getUpstreamURLs(resolved)
-	source := metadataSyncSource{Locale: resolved, ModelsURL: modelsURL, VendorsURL: vendorsURL}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), time.Duration(common.GetEnvOrDefault("SYNC_HTTP_TIMEOUT_SECONDS", 15))*time.Second)
 	defer cancel()
-	var modelsEnv upstreamEnvelope[upstreamModel]
-	var vendorsEnv upstreamEnvelope[upstreamVendor]
+	var source metadataSyncSource
+	var sourceModels []upstreamModel
+	var sourceVendors []upstreamVendor
 	var modelsErr, vendorsErr error
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); modelsErr = fetchJSON(ctx, modelsURL, &modelsEnv) }()
-	go func() { defer wg.Done(); vendorsErr = fetchJSON(ctx, vendorsURL, &vendorsEnv) }()
-	wg.Wait()
+	for _, candidate := range metadataCatalogSources(resolved) {
+		source = candidate
+		var wg sync.WaitGroup
+		wg.Go(func() { sourceModels, modelsErr = fetchMetadata[upstreamModel](ctx, candidate.ModelsURL) })
+		wg.Go(func() { sourceVendors, vendorsErr = fetchMetadata[upstreamVendor](ctx, candidate.VendorsURL) })
+		wg.Wait()
+		if modelsErr != metadataHTTPStatus(http.StatusNotFound) || vendorsErr != metadataHTTPStatus(http.StatusNotFound) {
+			break
+		}
+	}
 	if modelsErr != nil {
-		return source, nil, nil, fmt.Errorf("fetch models (%s, %s): %w", resolved, modelsURL, modelsErr)
+		return source, nil, nil, metadataDownloadError("models.json", resolved, modelsErr)
 	}
 	if vendorsErr != nil {
-		return source, nil, nil, fmt.Errorf("fetch vendors (%s, %s): %w", resolved, vendorsURL, vendorsErr)
-	}
-	if !modelsEnv.Success || !vendorsEnv.Success {
-		return source, nil, nil, errors.New("upstream metadata source reported failure")
+		return source, nil, nil, metadataDownloadError("vendors.json", resolved, vendorsErr)
 	}
 	models := make(map[string]model.MetadataValues)
 	vendors := make(map[string]model.Vendor)
-	for _, vendor := range vendorsEnv.Data {
+	for _, vendor := range sourceVendors {
 		vendor.Name = strings.TrimSpace(vendor.Name)
 		if vendor.Name == "" {
 			continue
@@ -287,7 +300,7 @@ func fetchMetadataCatalog(c *gin.Context, locale string) (metadataSyncSource, ma
 		vendors[vendor.Name] = model.Vendor{Name: vendor.Name, Description: vendor.Description, Icon: vendor.Icon, Status: vendor.Status}
 	}
 	vendorNames := model.UpstreamVendorNames(vendors)
-	for _, item := range modelsEnv.Data {
+	for _, item := range sourceModels {
 		if strings.TrimSpace(item.ModelName) == "" {
 			continue
 		}
