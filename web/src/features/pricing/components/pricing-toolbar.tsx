@@ -15,7 +15,12 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { ArrowsDownUpIcon, CheckIcon, FunnelIcon } from '@phosphor-icons/react'
+import {
+  ArrowsDownUpIcon,
+  CheckIcon,
+  FunnelIcon,
+  SlidersHorizontalIcon,
+} from '@phosphor-icons/react'
 import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
@@ -34,6 +39,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import {
   Sheet,
   SheetContent,
@@ -41,6 +53,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -84,21 +97,60 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
+  const mobile = useIsMobile()
   const sortLabels = getSortLabels(t)
+
+  const displayControls = (
+    <>
+      <ToggleGroup
+        className={mobile ? 'w-full [&>button]:flex-1' : undefined}
+        value={[props.showRechargePrice ? 'recharge' : 'standard']}
+        onValueChange={(values) => {
+          if (values.length > 0) {
+            props.onRechargePriceChange(values[0] === 'recharge')
+          }
+        }}
+        variant='outline'
+        size='sm'
+        aria-label={t('Price display mode')}
+      >
+        <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
+        <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
+      </ToggleGroup>
+      {mobile && (
+        <span className='text-muted-foreground text-xs'>{t('Token unit')}</span>
+      )}
+      <ToggleGroup
+        className={mobile ? 'w-full [&>button]:flex-1' : undefined}
+        value={[props.tokenUnit]}
+        onValueChange={(values) => {
+          if (values[0] === 'M' || values[0] === 'K') {
+            props.onTokenUnitChange(values[0])
+          }
+        }}
+        variant='outline'
+        size='sm'
+        aria-label={t('Token unit')}
+      >
+        <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
+        <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
+      </ToggleGroup>
+    </>
+  )
 
   return (
     <div className='border-b pb-3'>
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <div className='flex items-center gap-2'>
+      <div className='flex flex-wrap items-center justify-between gap-3 max-md:gap-2'>
+        <div className='flex items-center gap-2 max-md:contents'>
           <Button
             type='button'
             variant='outline'
             size='sm'
             onClick={() => setMobileFiltersOpen(true)}
-            className='gap-1.5 xl:hidden'
+            className='gap-1.5 max-md:order-1 max-md:min-h-8 max-md:px-2 xl:hidden'
           >
             <FunnelIcon className='size-4' />
-            {t('Filter')}
+            <span className='max-md:sr-only'>{t('Filter')}</span>
             {props.activeFilterCount > 0 && (
               <Badge className='text-2xs ml-0.5 size-5 justify-center p-0'>
                 {props.activeFilterCount}
@@ -106,7 +158,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
             )}
           </Button>
 
-          <div className='text-muted-foreground flex items-baseline gap-1 text-sm'>
+          <div className='text-muted-foreground flex items-baseline gap-1 text-sm max-md:me-auto'>
             {/* The count sits inside the sentence, so each language puts the
                 noun in the form its number takes ("Моделей: 12"). */}
             <span>
@@ -134,72 +186,99 @@ export function PricingToolbar(props: PricingToolbarProps) {
           </div>
         </div>
 
-        <div className='flex min-w-0 flex-wrap items-center gap-2'>
-          <ToggleGroup
-            value={[props.showRechargePrice ? 'recharge' : 'standard']}
-            onValueChange={(values) => {
-              if (values.length > 0) {
-                props.onRechargePriceChange(values[0] === 'recharge')
-              }
-            }}
-            variant='outline'
-            size='sm'
-            aria-label={t('Price display mode')}
-          >
-            <ToggleGroupItem value='standard'>{t('Standard')}</ToggleGroupItem>
-            <ToggleGroupItem value='recharge'>{t('Recharge')}</ToggleGroupItem>
-          </ToggleGroup>
-          <ToggleGroup
-            value={[props.tokenUnit]}
-            onValueChange={(values) => {
-              if (values[0] === 'M' || values[0] === 'K') {
-                props.onTokenUnitChange(values[0])
-              }
-            }}
-            variant='outline'
-            size='sm'
-            aria-label={t('Token unit')}
-          >
-            <ToggleGroupItem value='M'>/1M</ToggleGroupItem>
-            <ToggleGroupItem value='K'>/1K</ToggleGroupItem>
-          </ToggleGroup>
-
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type='button'
-                  variant='outline'
-                  size='sm'
-                  className='h-8 gap-1.5 px-3 text-xs'
-                />
-              }
-            >
-              <ArrowsDownUpIcon className='size-3.5' />
-              <span>{sortLabels[props.sortBy as SortOption] || t('Sort')}</span>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-44'>
-              <DropdownMenuGroup>
-                {Object.entries(sortLabels).map(([value, label]) => (
-                  <DropdownMenuItem
-                    key={value}
-                    onClick={() => props.onSortChange(value)}
-                    className='gap-2'
+        <div className='flex min-w-0 flex-wrap items-center gap-2 max-md:order-2'>
+          {mobile ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='icon-sm'
+                    aria-label={t('Display Options')}
+                  />
+                }
+              >
+                <SlidersHorizontalIcon />
+              </PopoverTrigger>
+              <PopoverContent
+                align='end'
+                collisionPadding={16}
+                className='max-w-[calc(100vw-2rem)] gap-2 p-4'
+              >
+                <PopoverTitle>{t('Display Options')}</PopoverTitle>
+                <span className='text-muted-foreground text-xs'>
+                  {t('Price display mode')}
+                </span>
+                {displayControls}
+                <label className='text-muted-foreground grid gap-2 text-xs'>
+                  {t('Sort')}
+                  <NativeSelect
+                    aria-label={t('Sort')}
+                    className='w-full'
+                    value={props.sortBy}
+                    onChange={(event) =>
+                      props.onSortChange(event.currentTarget.value)
+                    }
                   >
-                    <CheckIcon
-                      className={cn(
-                        'size-4 shrink-0',
-                        props.sortBy === value ? 'opacity-100' : 'opacity-0'
-                      )}
+                    {Object.entries(getSortLabels(t, true)).map(
+                      ([value, label]) => (
+                        <NativeSelectOption
+                          key={value}
+                          value={value}
+                          aria-label={sortLabels[value as SortOption]}
+                        >
+                          {label}
+                        </NativeSelectOption>
+                      )
+                    )}
+                  </NativeSelect>
+                </label>
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <>
+              {displayControls}
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type='button'
+                      variant='outline'
+                      size='sm'
+                      className='h-8 gap-1.5 px-3 text-xs'
                     />
-                    {label}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
+                  }
+                >
+                  <ArrowsDownUpIcon className='size-3.5' />
+                  <span>
+                    {sortLabels[props.sortBy as SortOption] || t('Sort')}
+                  </span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='end' className='w-44'>
+                  <DropdownMenuGroup>
+                    {Object.entries(sortLabels).map(([value, label]) => (
+                      <DropdownMenuItem
+                        key={value}
+                        onClick={() => props.onSortChange(value)}
+                        className='gap-2'
+                      >
+                        <CheckIcon
+                          className={cn(
+                            'size-4 shrink-0',
+                            props.sortBy === value ? 'opacity-100' : 'opacity-0'
+                          )}
+                        />
+                        {label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
           <DataTableViewModeToggle
+            mobileList={mobile}
             value={props.viewMode}
             onChange={props.onViewModeChange}
           />

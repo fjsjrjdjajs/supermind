@@ -34,6 +34,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
@@ -296,6 +297,138 @@ test.each([
       search: 'claude',
     })
     expect(router.history.length).toBe(length)
+  }
+)
+
+test('a phone table link opens a compact price list and restores the chosen row after details', async () => {
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const name = `provider/${'x'.repeat(70)}-1204`
+  const router = renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?view=table&search=provider',
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: name,
+          vendor_id: 1,
+          enable_groups: ['default'],
+          tags: 'text',
+          supported_endpoint_types: ['openai', 'anthropic'],
+          billing_mode: 'tiered_expr',
+          billing_expr: 'tier("standard", p * 5 + c * 30 + cr * 1.25)',
+        },
+      ],
+      vendors: [{ id: 1, name: 'Example vendor' }],
+    },
+  })
+  const list = await screen.findByRole('list', { name: 'Models' })
+  const item = within(list).getByRole('listitem')
+  expect(within(item).getByText(/OpenAI Chat Completions/)).toHaveTextContent(
+    'Anthropic Messages'
+  )
+  expect(item).toHaveTextContent('Example vendor')
+  expect(within(item).getByText('Input').parentElement).toHaveTextContent(
+    /^Input\s*5$/
+  )
+  expect(within(item).getByText('Output').parentElement).toHaveTextContent(
+    /^Output\s*30$/
+  )
+  expect(within(item).getByText('Cache Read').parentElement).toHaveTextContent(
+    /1\.25\s*\/\s*1M$/
+  )
+  expect(screen.queryByRole('table')).toBeNull()
+
+  const user = userEvent.setup()
+  const opener = within(item).getByRole('button', { name })
+  await user.click(opener)
+  const drawer = await screen.findByRole('dialog', { name })
+  expect(
+    within(drawer).getByRole('button', { name: 'Copy model name' })
+  ).toBeVisible()
+  expect(within(drawer).getByText('text')).toBeVisible()
+  await act(async () => router.history.back())
+  await waitFor(() => expect(opener).toHaveFocus())
+  expect(router.state.location.search).toEqual({
+    view: 'table',
+    search: 'provider',
+  })
+
+  const settings = screen.getByRole('button', { name: 'Display Options' })
+  await user.click(settings)
+  const panel = await screen.findByRole('dialog', { name: 'Display Options' })
+  await user.selectOptions(
+    within(panel).getByRole('combobox', { name: 'Sort' }),
+    'input-price-low'
+  )
+  expect(
+    within(panel).getByRole('option', { name: 'Input Price: Low to High' })
+  ).toHaveTextContent('Input price ↑')
+  expect(within(panel).getByRole('combobox', { name: 'Sort' })).toHaveValue(
+    'input-price-low'
+  )
+  await user.click(within(panel).getByRole('button', { name: '/1K' }))
+  expect(within(panel).getByRole('button', { name: '/1K' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(settings).toHaveFocus())
+  expect(item).toHaveTextContent('1K')
+})
+
+test.each([
+  { phone: true, close: 'Escape' },
+  { phone: false, close: 'Back' },
+])(
+  'restores focus to the same model after a layout change and $close',
+  async ({ phone, close }) => {
+    const matchMedia = window.matchMedia.bind(window)
+    const changes = new EventTarget()
+    let mobile = phone
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+      const media = matchMedia(query)
+      if (query !== PHONE_LAYOUT_QUERY) return media
+      return {
+        ...media,
+        matches: mobile,
+        addEventListener: changes.addEventListener.bind(changes),
+        removeEventListener: changes.removeEventListener.bind(changes),
+      }
+    })
+    const name = 'provider/model["extended"]'
+    const router = renderCatalog({
+      role: ROLE.USER,
+      initialEntry: '/pricing/?view=table&search=provider',
+      pricing: {
+        data: [
+          { id: 1, model_name: 'provider/first' },
+          { id: 2, model_name: name },
+        ],
+        vendors: [],
+      },
+    })
+    const user = userEvent.setup()
+    const opener = await screen.findByRole('button', { name })
+    await user.click(opener)
+    expect(await screen.findByRole('dialog', { name })).toBeVisible()
+    act(() => {
+      mobile = !mobile
+      changes.dispatchEvent(new Event('change'))
+    })
+    expect(opener).not.toBeInTheDocument()
+    if (close === 'Back') await act(async () => router.history.back())
+    else await user.keyboard('{Escape}')
+    const replacement = await screen.findByRole('button', { name })
+    await waitFor(() => expect(replacement).toHaveFocus())
+    expect(router.state.location.search).toEqual({
+      view: 'table',
+      search: 'provider',
+    })
   }
 )
 

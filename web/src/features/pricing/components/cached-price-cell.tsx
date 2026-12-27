@@ -34,6 +34,7 @@ import type { ModelPriceCellOptions } from './model-price-cell'
 export function CachedPriceCell(props: {
   model: PricingModel
   options: ModelPriceCellOptions
+  inline?: boolean
 }) {
   const { t } = useTranslation()
   const {
@@ -75,6 +76,7 @@ export function CachedPriceCell(props: {
 
   if (dynamicSummary) {
     if (dynamicSummary.isSpecialExpression) {
+      if (props.inline) return null
       return (
         <span className='text-subtle-foreground text-xs'>
           {t('Special billing expression')}
@@ -87,6 +89,7 @@ export function CachedPriceCell(props: {
         entry.field === 'cacheReadPrice' || entry.field === 'imageCachePrice'
     )
     if (!cacheEntries.length) {
+      if (props.inline) return null
       return <span className='text-subtle-foreground text-xs'>—</span>
     }
 
@@ -95,26 +98,36 @@ export function CachedPriceCell(props: {
         {cacheEntries.map((entry) => (
           <div
             key={entry.field}
-            className='flex flex-wrap items-baseline gap-x-1 in-data-[slot=table-cell]:justify-center-safe'
+            className='flex min-w-0 flex-wrap items-baseline gap-x-1 in-data-[slot=table-cell]:justify-center-safe'
           >
-            {(cacheEntries.length > 1 || entry.field === 'imageCachePrice') && (
+            {(props.inline ||
+              cacheEntries.length > 1 ||
+              entry.field === 'imageCachePrice') && (
               <span className='text-muted-foreground text-xs'>
                 {entry.field === 'imageCachePrice'
                   ? t('Image Cache')
                   : t('Cache Read')}
               </span>
             )}
-            <span className='font-mono text-sm tabular-nums'>
+            <span className='min-w-0 font-mono text-sm wrap-anywhere tabular-nums'>
               {stripTrailingZeros(entry.formatted)}
             </span>
+            {props.inline && (
+              <span className='text-subtle-foreground text-xs'>
+                / {tokenUnitLabel}
+              </span>
+            )}
           </div>
         ))}
-        <div className='text-subtle-foreground text-2xs'>
-          / {tokenUnitLabel}
-        </div>
+        {!props.inline && (
+          <div className='text-subtle-foreground text-2xs'>
+            / {tokenUnitLabel}
+          </div>
+        )}
       </div>
     )
   }
 
+  if (props.inline) return null
   return <span className='text-subtle-foreground text-xs'>—</span>
 }

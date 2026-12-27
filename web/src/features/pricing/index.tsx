@@ -46,6 +46,7 @@ export function Pricing() {
     select: (search) => search.detail,
   })
   const opener = useRef<HTMLElement | null>(null)
+  const catalog = useRef<HTMLDivElement>(null)
 
   const {
     models,
@@ -182,7 +183,7 @@ export function Pricing() {
           ))}
         {!isLoading && !catalogUnavailable && (
           <div className='flex flex-col gap-4'>
-            <div className='max-w-3xl'>
+            <div className='hidden max-w-3xl md:block'>
               <p className='text-foreground text-sm font-medium'>
                 {t('This site currently has {{count}} models enabled', {
                   count: models?.length || 0,
@@ -226,7 +227,7 @@ export function Pricing() {
                 className='hover-scrollbar sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto border-e pe-6 xl:block'
               />
 
-              <div className='flex min-w-0 flex-col gap-4'>
+              <div ref={catalog} className='flex min-w-0 flex-col gap-4'>
                 <PricingToolbar
                   filteredCount={filteredModels.length}
                   totalCount={models?.length}
@@ -263,7 +264,17 @@ export function Pricing() {
 
             {selectedModel && (
               <ModelDetailsDrawer
-                finalFocus={opener}
+                finalFocus={() => {
+                  if (!opener.current || opener.current.isConnected) {
+                    return opener.current
+                  }
+                  // A breakpoint change replaces the model's list item with a table row or vice versa.
+                  return (
+                    catalog.current?.querySelector<HTMLButtonElement>(
+                      `[data-pricing-model="${CSS.escape(selectedModel.model_name)}"] button`
+                    ) ?? null
+                  )
+                }}
                 open={Boolean(selectedModel)}
                 onOpenChange={(open) => {
                   if (open) return
