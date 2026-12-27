@@ -22,7 +22,11 @@ import { useTranslation } from 'react-i18next'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -47,17 +51,19 @@ export function RateLimitVisualEditor({
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editData, setEditData] = useState<RateLimitEntry | null>(null)
 
-  const rateLimits = useMemo(() => {
-    if (!value || value.trim() === '') return []
+  const groups = useMemo<Record<string, unknown>>(() => {
+    if (!value.trim()) return {}
 
-    const parsed = safeJsonParseWithValidation<Record<string, unknown>>(value, {
+    return safeJsonParseWithValidation<Record<string, unknown>>(value, {
       fallback: {},
       validator: isObjectRecord,
       validatorMessage: 'Rate limits must be a JSON object',
       context: 'rate limits',
     })
+  }, [value])
 
-    return Object.entries(parsed)
+  const rateLimits = useMemo(() => {
+    return Object.entries(groups)
       .map(([groupName, limits]) => {
         if (
           Array.isArray(limits) &&
@@ -74,7 +80,7 @@ export function RateLimitVisualEditor({
         return null
       })
       .filter((item): item is RateLimitEntry => item !== null)
-  }, [value])
+  }, [groups])
 
   const filteredRateLimits = useMemo(() => {
     if (!searchText) return rateLimits
@@ -85,31 +91,23 @@ export function RateLimitVisualEditor({
   }, [rateLimits, searchText])
 
   const handleSave = (data: RateLimitEntryData) => {
-    const parsed = safeJsonParseWithValidation<Record<string, unknown>>(value, {
-      fallback: {},
-      validator: isObjectRecord,
-      silent: true,
-    })
-
-    if (editData && editData.groupName !== data.groupName) {
-      delete parsed[editData.groupName]
+    const updated = {
+      ...groups,
+      [data.groupName]: [data.maxRequests, data.maxSuccess],
     }
-
-    parsed[data.groupName] = [data.maxRequests, data.maxSuccess]
-
-    onChange(JSON.stringify(parsed, null, 2))
+    onChange(JSON.stringify(updated, null, 2))
+    if (
+      !editData &&
+      !data.groupName.toLowerCase().includes(searchText.toLowerCase())
+    ) {
+      setSearchText('')
+    }
   }
 
   const handleDelete = (groupName: string) => {
-    const parsed = safeJsonParseWithValidation<Record<string, unknown>>(value, {
-      fallback: {},
-      validator: isObjectRecord,
-      silent: true,
-    })
-
-    delete parsed[groupName]
-
-    onChange(JSON.stringify(parsed, null, 2))
+    const updated = { ...groups }
+    delete updated[groupName]
+    onChange(JSON.stringify(updated, null, 2))
   }
 
   const handleEdit = (limit: RateLimitEntry) => {
@@ -125,17 +123,23 @@ export function RateLimitVisualEditor({
   return (
     <div className='min-w-0 space-y-4'>
       <div className='flex min-w-0 flex-wrap items-center gap-2'>
-        <div className='relative min-w-0 flex-[1_1_12rem]'>
-          <MagnifyingGlassIcon className='text-muted-foreground absolute top-2.5 left-2.5 size-4' />
-          <Input
+        <InputGroup className='flex-[1_1_15rem]'>
+          <InputGroupAddon>
+            <MagnifyingGlassIcon aria-hidden='true' />
+          </InputGroupAddon>
+          <InputGroupInput
+            aria-label={t('Search by group name')}
             placeholder={t('Search by group name')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            className='pl-9'
           />
-        </div>
-        <Button onClick={handleAdd}>
-          <PlusIcon className='mr-2 size-4' />
+        </InputGroup>
+        <Button
+          type='button'
+          onClick={handleAdd}
+          className='@max-sm/settings:w-full'
+        >
+          <PlusIcon aria-hidden='true' />
           {t('Add group')}
         </Button>
       </div>
@@ -204,6 +208,7 @@ export function RateLimitVisualEditor({
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSave={handleSave}
+        existingGroupNames={Object.keys(groups)}
         editData={editData}
       />
     </div>

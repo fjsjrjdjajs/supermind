@@ -36,7 +36,7 @@ import {
 import { Input } from '@/components/ui/input'
 
 const rateLimitDialogSchema = z.object({
-  groupName: z.string().min(1, 'Group name is required'),
+  groupName: z.string().trim().min(1, 'Group name is required'),
   maxRequests: z
     .number({ error: 'Enter a whole number' })
     .int('Enter a whole number')
@@ -63,6 +63,7 @@ type RateLimitDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSave: (data: RateLimitEntryData) => void
+  existingGroupNames?: string[]
   editData?: RateLimitEntryData | null
 }
 
@@ -70,6 +71,7 @@ export function RateLimitDialog({
   open,
   onOpenChange,
   onSave,
+  existingGroupNames = [],
   editData,
 }: RateLimitDialogProps) {
   const { t } = useTranslation()
@@ -97,7 +99,19 @@ export function RateLimitDialog({
   }, [editData, form, open])
 
   const handleSubmit = (values: RateLimitDialogFormValues) => {
-    onSave(values)
+    if (
+      !editData &&
+      existingGroupNames.some((name) => name.trim() === values.groupName)
+    ) {
+      form.setError(
+        'groupName',
+        { message: t('Group name already exists') },
+        { shouldFocus: true }
+      )
+      return
+    }
+    // Editing a limit must keep the original group key, including legacy names.
+    onSave(editData ? { ...values, groupName: editData.groupName } : values)
     form.reset()
     onOpenChange(false)
   }
