@@ -225,8 +225,8 @@ export function addTimeToDate(
     return undefined
   }
 
-  const result = new Date(baseDate)
-  result.setMonth(result.getMonth() + months)
+  // Month-end presets stop at the last day in the target month.
+  const result = dayjs(baseDate).add(months, 'month').toDate()
   result.setDate(result.getDate() + days)
   result.setHours(result.getHours() + hours)
 

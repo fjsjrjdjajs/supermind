@@ -968,3 +968,13 @@ it('keeps the wait time but discards the private search request on HTTP 429', as
     translate.mockRestore()
   }
 })
+
+it('distinguishes a one-unit remaining limit from its two-unit total', async () => {
+  renderQuota({ ...key, remain_quota: 1, used_quota: 1 })
+  await userEvent.click(
+    screen.getByRole('button', { name: /Remaining 0.000002/ })
+  )
+  const detail = await screen.findByRole('dialog')
+  expect(within(detail).getAllByText('0.000002')).toHaveLength(2)
+  expect(within(detail).getByText('0.000004')).toBeVisible()
+})

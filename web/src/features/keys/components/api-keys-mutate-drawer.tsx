@@ -83,6 +83,7 @@ import {
   requireServerSuccess,
   translateServerText,
 } from '@/lib/server-error-message'
+import { addTimeToDate } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import {
@@ -93,6 +94,7 @@ import {
 } from '../api'
 import { DEFAULT_GROUP, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
+  apiKeyNameLimit,
   getApiKeyFormSchema,
   type ApiKeyFormValues,
   getApiKeyFormDefaultValues,
@@ -431,17 +433,9 @@ export function ApiKeysMutateDrawer({
   }
 
   const handleSetExpiry = (months: number, days: number, hours: number) => {
-    if (months === 0 && days === 0 && hours === 0) {
-      form.setValue('expired_time', null)
-      return
-    }
-
-    const now = new Date()
-    now.setMonth(now.getMonth() + months)
-    now.setDate(now.getDate() + days)
-    now.setHours(now.getHours() + hours)
-
-    form.setValue('expired_time', now)
+    form.setValue('expired_time', addTimeToDate(months, days, hours) ?? null, {
+      shouldDirty: true,
+    })
   }
 
   const { meta: currencyMeta } = getCurrencyDisplay()
@@ -456,6 +450,7 @@ export function ApiKeysMutateDrawer({
   const submitLabel = isUpdate
     ? { idle: t('Save changes'), busy: t('Saving...') }
     : { idle: t('Create API Key'), busy: t('Creating...') }
+  const keyCount = form.watch('tokenCount') ?? 1
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
 
@@ -501,6 +496,14 @@ export function ApiKeysMutateDrawer({
                     <FormControl>
                       <Input {...field} placeholder={t('Enter a name')} />
                     </FormControl>
+                    {keyCount > 1 && (
+                      <FormDescription>
+                        {t(
+                          'For multiple keys, use up to {{max}} characters. A suffix is added automatically.',
+                          { max: apiKeyNameLimit(keyCount) }
+                        )}
+                      </FormDescription>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -818,13 +821,13 @@ export function ApiKeysMutateDrawer({
                               }))}
                               selected={field.value}
                               onChange={field.onChange}
-                              placeholder={t(
-                                'Select models (empty for allow all)'
-                              )}
+                              placeholder={t('Select models')}
                             />
                           </FormControl>
                           <FormDescription>
-                            {t('Limit which models can be used with this key')}
+                            {t(
+                              'Leave empty to allow all models available to this key.'
+                            )}
                           </FormDescription>
                           <FormMessage />
                         </FormItem>
