@@ -62,23 +62,23 @@ export function usePricingColumns(
         const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 14) : null
 
         return (
-          <div className='flex max-w-full min-w-0 items-center gap-2'>
+          <div className='flex w-max max-w-64 min-w-0 items-center gap-2'>
             {modelIcon}
             {options.onModelClick ? (
               <Button
                 variant='link'
                 size='sm'
-                className='min-w-0 justify-start px-0 font-mono'
+                className='h-auto min-h-7 min-w-0 shrink justify-start px-0 text-start font-mono whitespace-normal'
                 onClick={(event) => {
                   event.stopPropagation()
                   event.currentTarget.focus({ preventScroll: true })
                   options.onModelClick?.(model.model_name)
                 }}
               >
-                <span className='truncate'>{model.model_name}</span>
+                <span className='wrap-anywhere'>{model.model_name}</span>
               </Button>
             ) : (
-              <span className='truncate font-mono text-sm font-medium'>
+              <span className='font-mono text-sm font-medium wrap-anywhere'>
                 {model.model_name}
               </span>
             )}

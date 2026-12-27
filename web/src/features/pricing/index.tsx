@@ -87,6 +87,7 @@ export function Pricing() {
     hasActiveFilters,
     activeFilterCount,
     clearFilters,
+    clearAll,
     clearSearch,
   } = useFilters(models, vendors)
 
@@ -125,18 +126,13 @@ export function Pricing() {
 
   const catalogUnavailable = !isLoading && (models?.length ?? 0) === 0
 
-  const handleClearAll = useCallback(() => {
-    clearFilters()
-    clearSearch()
-  }, [clearFilters, clearSearch])
-
   const renderPricingContent = () => {
     if (filteredModels.length === 0) {
       return (
         <EmptyState
           searchQuery={searchInput}
           hasActiveFilters={hasActiveFilters}
-          onClearFilters={handleClearAll}
+          onClearFilters={clearAll}
         />
       )
     }

@@ -60,7 +60,7 @@ export function PricingTable(props: PricingTableProps) {
     pageSize: DEFAULT_PRICING_PAGE_SIZE,
   })
 
-  const list = useCatalogPageAnchor(pagination.pageIndex)
+  const { list, requestPage } = useCatalogPageAnchor(pagination.pageIndex)
   const columns = usePricingColumns({
     onModelClick,
     tokenUnit,
@@ -116,7 +116,9 @@ export function PricingTable(props: PricingTableProps) {
         )}
       />
 
-      {!isLoading && models.length > 0 && <DataTablePagination table={table} />}
+      {!isLoading && models.length > 0 && (
+        <DataTablePagination table={table} onPageRequest={requestPage} />
+      )}
     </div>
   )
 }

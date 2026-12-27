@@ -17,13 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useLayoutEffect, useRef } from 'react'
 
-export function useCatalogPageAnchor(page: number) {
+export function useCatalogPageAnchor(
+  page: number,
+  setPage?: (page: number) => void
+) {
   const list = useRef<HTMLDivElement>(null)
-  const previous = useRef(page)
+  const requested = useRef<number | null>(null)
+  const requestPage = (next: number) => {
+    requested.current = next
+    setPage?.(next)
+  }
+
   useLayoutEffect(() => {
-    if (previous.current === page) return
-    previous.current = page
-    list.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    // Filtering also resets the table page. Keep the search field in view.
+    if (requested.current === page) {
+      list.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+    }
+    requested.current = null
   }, [page])
-  return list
+  return { list, requestPage }
 }

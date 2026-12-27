@@ -50,6 +50,14 @@ type FilterState = {
   rechargePrice?: boolean
 }
 
+const clearedFilters = {
+  vendor: undefined,
+  group: undefined,
+  quotaType: undefined,
+  endpointType: undefined,
+  tag: undefined,
+}
+
 function normalizeViewMode(value: unknown): ViewMode {
   if (value === VIEW_MODES.TABLE) {
     return VIEW_MODES.TABLE
@@ -75,7 +83,14 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     rechargePrice: search.rechargePrice,
   }))
 
-  const searchInput = search.search ?? ''
+  // Echo edits immediately. Waiting for navigation moves the caret to the
+  // end of the field. Discard the draft once the URL changes, including Back.
+  const query = search.search ?? ''
+  const [draft, setDraft] = useState<{ base: string; value: string } | null>(
+    null
+  )
+  if (draft && draft.base !== query) setDraft(null)
+  const searchInput = draft?.value ?? query
   const debouncedSearchInput = useDebounce(searchInput, 200)
   const sortBy = filterState.sort || SORT_OPTIONS.NAME
   // Links from rankings carry a name. Resolve it as the catalog loads, keeping
@@ -97,27 +112,39 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   const viewMode = normalizeViewMode(filterState.view)
   const showRechargePrice = filterState.rechargePrice === true
 
-  const updateFilters = useCallback((updates: Record<string, unknown>) => {
-    setFilterState((prev) => {
-      const next: Record<string, unknown> = { ...prev, ...updates }
-      for (const key of Object.keys(next)) {
-        if (next[key] === undefined || next[key] === null) {
-          delete next[key]
-        }
-      }
-      return next as FilterState
-    })
-  }, [])
+  const updateFilters = useCallback(
+    (updates: FilterState, clearQuery = false) => {
+      setFilterState((previous) => ({ ...previous, ...updates }))
+
+      // Links seed the filters. A chip can select one of several vendors
+      // with the same name, so retire the old link value rather than writing
+      // a numeric ID into a name filter.
+      const keys = Object.keys(updates) as (keyof FilterState)[]
+      if (!clearQuery && !keys.some((key) => search[key] !== undefined)) return
+      void navigate({
+        search: (previous) => {
+          const next = { ...previous }
+          for (const key of keys) delete next[key]
+          if (clearQuery) delete next.search
+          return next
+        },
+        replace: true,
+        resetScroll: false,
+      })
+    },
+    [navigate, search]
+  )
 
   const setSearchInput = useCallback(
     (v: string) => {
+      setDraft({ base: query, value: v })
       void navigate({
         search: (previous) => ({ ...previous, search: v || undefined }),
         replace: true,
         resetScroll: false,
       })
     },
-    [navigate]
+    [navigate, query]
   )
   const setSortBy = useCallback(
     (v: string) =>
@@ -210,13 +237,12 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   )
 
   const clearFilters = useCallback(() => {
-    updateFilters({
-      vendor: undefined,
-      group: undefined,
-      quotaType: undefined,
-      endpointType: undefined,
-      tag: undefined,
-    })
+    updateFilters(clearedFilters)
+  }, [updateFilters])
+
+  const clearAll = useCallback(() => {
+    setDraft(null)
+    updateFilters(clearedFilters, true)
   }, [updateFilters])
 
   const clearSearch = useCallback(() => {
@@ -249,6 +275,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     hasActiveFilters: activeFilterCount > 0,
     activeFilterCount,
     clearFilters,
+    clearAll,
     clearSearch,
   }
 }

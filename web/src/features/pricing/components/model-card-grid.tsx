@@ -48,7 +48,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 ) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
-  const list = useCatalogPageAnchor(page)
+  const { list, requestPage } = useCatalogPageAnchor(page, setPage)
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(
     1,
@@ -134,7 +134,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage(currentPage - 1)}
+              onClick={() => requestPage(currentPage - 1)}
               disabled={currentPage <= 1}
               className='h-auto min-h-8 min-w-0 gap-1 whitespace-normal'
             >
@@ -145,7 +145,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage(currentPage + 1)}
+              onClick={() => requestPage(currentPage + 1)}
               disabled={currentPage >= totalPages}
               className='h-auto min-h-8 min-w-0 gap-1 whitespace-normal'
             >
