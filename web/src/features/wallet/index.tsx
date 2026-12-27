@@ -243,7 +243,9 @@ export function Wallet(props: WalletProps) {
 
     const success = await redeemCode(redemptionCode)
     if (success) {
-      setRedemptionCode('')
+      setRedemptionCode((current) =>
+        current === redemptionCode ? '' : current
+      )
       await refreshUser()
     }
   }

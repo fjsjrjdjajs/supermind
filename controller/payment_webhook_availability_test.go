@@ -959,13 +959,18 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 
 	// A session the gateway created carries metadata naming the order and is credited without asking Stripe.
 	bound := map[string]string{stripeOrderMetadataKey: "ref_paid"}
-	assert.Equal(t, http.StatusOK, postStripeEvent(t, completed, stripeTestEventObject("cs_bound", "ref_paid", "cus_test", bound)))
+	discounted := stripeTestEventObject("cs_bound", "ref_paid", "cus_test", bound)
+	discounted["amount_total"] = 500
+	assert.Equal(t, http.StatusOK, postStripeEvent(t, completed, discounted))
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("ref_paid").Status)
+	assert.Equal(t, "USD", model.GetTopUpByTradeNo("ref_paid").PaymentCurrency)
+	assert.Equal(t, 5.0, model.GetTopUpByTradeNo("ref_paid").Money, "the receipt shows the discounted checkout total")
 	assert.Equal(t, 10*500000, payerState().Quota)
 	assert.Equal(t, "cus_test", payerState().StripeCustomer)
 	// A replayed event is acknowledged without crediting again.
 	assert.Equal(t, http.StatusOK, postStripeEvent(t, completed, stripeTestEventObject("cs_bound", "ref_paid", "cus_test", bound)))
 	assert.Equal(t, 10*500000, payerState().Quota)
+	assert.Equal(t, 5.0, model.GetTopUpByTradeNo("ref_paid").Money)
 	// A paid order that cannot be settled is not acknowledged, so Stripe retries it.
 	assert.Equal(t, http.StatusInternalServerError, postStripeEvent(t, completed, stripeTestEventObject("cs_full", "ref_full", "cus_full", map[string]string{stripeOrderMetadataKey: "ref_full"})))
 	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo("ref_full").Status)
@@ -1016,6 +1021,7 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 	// configured price at the order's quantity. The payer's Stripe customer is not linked to the owner.
 	assert.Equal(t, http.StatusOK, postStripeEvent(t, completed, stripeTestEventObject("cs_old", "ref_old", "cus_payer", nil)))
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("ref_old").Status)
+	assert.Equal(t, 10.0, model.GetTopUpByTradeNo("ref_old").Money, "use the verified session instead of unbound event fields")
 	assert.Equal(t, 20*500000, payerState().Quota)
 	assert.Equal(t, "cus_test", payerState().StripeCustomer)
 	// A duplicate delivery credits nothing more and does not ask Stripe again.
@@ -1026,11 +1032,21 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 	assert.Equal(t, calls, api.callCount())
 
 	// A delayed payment for an old subscription order is credited when it succeeds.
-	api.put(stripeTestSession("cs_sub_old", "sub_ref_old", stripe.CheckoutSessionModeSubscription, "price_plan", 1))
+	planSession := stripeTestSession("cs_sub_old", "sub_ref_old", stripe.CheckoutSessionModeSubscription, "price_plan", 1)
+	planItem := planSession["line_items"].(map[string]any)["data"].([]any)[0].(map[string]any)
+	for _, item := range []map[string]any{planSession, planItem} {
+		item["currency"], item["amount_subtotal"], item["amount_total"] = "eur", 800, 800
+	}
+	api.put(planSession)
 	for range 2 {
 		assert.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionAsyncPaymentSucceeded, stripeTestEventObject("cs_sub_old", "sub_ref_old", "cus_payer", nil)))
 	}
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetSubscriptionOrderByTradeNo("sub_ref_old").Status)
+	assert.Equal(t, 20.0, model.GetSubscriptionOrderByTradeNo("sub_ref_old").Money)
+	receipt := model.GetTopUpByTradeNo("sub_ref_old")
+	require.NotNil(t, receipt)
+	assert.Equal(t, 8.0, receipt.Money)
+	assert.Equal(t, "EUR", receipt.PaymentCurrency)
 	var subscriptions int64
 	require.NoError(t, db.Model(&model.UserSubscription{}).Where("user_id = ? AND plan_id = ?", payer.Id, plan.Id).Count(&subscriptions).Error)
 	assert.Equal(t, int64(1), subscriptions)
@@ -1045,8 +1061,37 @@ func TestStripeWebhookCreditsBoundSessionsAndUnboundSessionsStripeConfirms(t *te
 	}
 }
 
-// A plan purchase pays for one plan period; the gateway does not settle renewal invoices, so the
-// Stripe subscription its checkout created must end with that period.
+func TestStripeCheckoutTotalsUseChargeUnitsWithoutChangingWalletCredit(t *testing.T) {
+	db := setupStripeWebhookTest(t)
+	user := model.User{Username: "stripe-currency", Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	for i, tc := range []struct {
+		currency string
+		minor    int
+		paid     float64
+	}{
+		{"IDR", 1000000, 10000},
+		{"JPY", 500, 500},
+		{"ISK", 500, 5},
+		{"UGX", 500, 5},
+		{"KWD", 2510, 2.51},
+	} {
+		ref := "ref_" + tc.currency
+		order := &model.TopUp{UserId: user.Id, Amount: 1, Money: 1, TradeNo: ref, PaymentProvider: model.PaymentProviderStripe, Status: common.TopUpStatusPending}
+		require.NoError(t, db.Create(order).Error)
+		event := stripeTestEventObject("cs_"+tc.currency, ref, "", map[string]string{stripeOrderMetadataKey: ref})
+		event["currency"], event["amount_total"] = strings.ToLower(tc.currency), tc.minor
+		require.Equal(t, http.StatusOK, postStripeEvent(t, stripe.EventTypeCheckoutSessionCompleted, event))
+		paid := model.GetTopUpByTradeNo(ref)
+		require.NotNil(t, paid)
+		assert.Equal(t, tc.paid, paid.Money, tc.currency)
+		assert.Equal(t, tc.currency, paid.PaymentCurrency)
+		require.NoError(t, db.First(&user, user.Id).Error)
+		assert.Equal(t, (i+1)*500000, user.Quota)
+	}
+}
+
+// A plan purchase pays for one plan period. The gateway does not settle renewal invoices.
 func TestStripePlanPurchaseTurnsOffSubscriptionRenewal(t *testing.T) {
 	db := setupStripeWebhookTest(t)
 	api := newFakeStripeAPI(t, setting.StripeApiSecret)
@@ -1259,6 +1304,7 @@ func TestAdminVerifyStripePaymentSettlesOnlySessionsStripeConfirms(t *testing.T)
 	success, message := verify("ref_dropped", "cs_dropped")
 	require.True(t, success, message)
 	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo("ref_dropped").Status)
+	assert.Equal(t, "USD", model.GetTopUpByTradeNo("ref_dropped").PaymentCurrency)
 	assert.Equal(t, 10*500000, memberState().Quota)
 	assert.Equal(t, "cus_member", memberState().StripeCustomer)
 	// Verifying the same payment again credits nothing more.

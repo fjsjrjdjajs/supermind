@@ -68,6 +68,8 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   alipay: 'Alipay',
   wxpay: 'WeChat Pay',
   waffo: 'Waffo',
+  waffo_pancake: 'Waffo Pancake',
+  creem: 'Creem',
 }
 
 /**
@@ -79,6 +81,34 @@ export function getPaymentMethodName(
 ): string {
   const name = PAYMENT_METHOD_NAMES[method] || method
   return t ? t(name) : name
+}
+
+const currencyNames =
+  typeof Intl.DisplayNames === 'function'
+    ? new Intl.DisplayNames('en', { type: 'currency', fallback: 'none' })
+    : undefined
+
+/** Use the currency captured for the order, regardless of today's wallet settings. */
+export function formatOrderPayment(
+  amount: number,
+  currency?: string,
+  locale?: string
+): string | null {
+  if (
+    !currency ||
+    currency === 'XXX' ||
+    currency === 'XTS' ||
+    !/^[A-Z]{3}$/.test(currency) ||
+    !currencyNames?.of(currency)
+  ) {
+    return null
+  }
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+    currencyDisplay: 'code',
+    minimumFractionDigits: 0,
+  }).format(amount)
 }
 
 /**

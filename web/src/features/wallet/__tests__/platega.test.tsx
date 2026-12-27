@@ -21,7 +21,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatQuota } from '@/lib/format'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -68,6 +68,8 @@ it.each([
               trade_no: 'SM-usd',
               payment_method: 'platega',
               payment_provider: 'platega',
+              // Older Platega orders stored the RUB amount without a code.
+              payment_currency: rubles === 500 ? undefined : 'RUB',
               create_time: 1,
             },
           ],
@@ -85,7 +87,9 @@ it.each([
     await screen.findByText('SM-usd')
     expect(document.querySelector('#platega-credit')).toHaveTextContent(credit)
     expect(screen.getByText(credit)).toBeInTheDocument()
-    expect(screen.getByText(`${formatNumber(rubles)} ₽`)).toBeInTheDocument()
+    expect(
+      screen.getByText(`RUB ${rubles.toLocaleString('en')}`)
+    ).toBeInTheDocument()
   }
 )
 

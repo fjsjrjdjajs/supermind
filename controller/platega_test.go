@@ -275,6 +275,7 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			request(RequestPlategaPay, usd, user.Id, true)
 			require.Equal(t, 2, attempts)
 			require.Equal(t, 834.82, model.GetTopUpByTradeNo(trade).Money)
+			require.Equal(t, "RUB", model.GetTopUpByTradeNo(trade).PaymentCurrency)
 			quote := storedPlategaQuote()
 			quote.CheckedAt = time.Now().Add(-65 * time.Minute).Unix()
 			storeTestPlategaRate(t, quote)

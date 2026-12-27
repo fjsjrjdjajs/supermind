@@ -71,6 +71,8 @@ export function TransferDialog({
     amount > quotaUnitsToDollars(operationLimit)
   const canTransfer =
     !overLimit &&
+    amount >= minimumAmount &&
+    amount <= maximumAmount &&
     Number.isSafeInteger(transferQuota) &&
     (currencyConfig.quotaDisplayType !== 'TOKENS' ||
       Number.isSafeInteger(amount)) &&
@@ -161,7 +163,7 @@ export function TransferDialog({
             onValueChange={setAmount}
             min={minimumAmount}
             max={maximumAmount}
-            step={minimumAmount}
+            step={currencyConfig.quotaDisplayType === 'TOKENS' ? 1 : 'any'}
             aria-invalid={!canTransfer}
             aria-describedby='transfer-amount-hint'
             className='font-mono text-lg'

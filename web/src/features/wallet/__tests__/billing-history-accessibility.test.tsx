@@ -22,9 +22,12 @@ import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { BillingHistoryDialog } from '@/features/wallet/components/dialogs/billing-history-dialog'
+import { formatOrderPayment } from '@/features/wallet/lib/billing'
+import { toIntlLocale } from '@/i18n/languages'
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
+import { formatUSD } from '@/lib/currency'
 
 const PAGE_SIZE = 10
 const TOTAL_RECORDS = 25
@@ -122,6 +125,14 @@ it('names the billing history buttons in Russian', async () => {
       name: 'Перейти на следующую страницу',
     })
   ).toBeInTheDocument()
+  const pageSize = within(dialog).getByRole('combobox')
+  expect(pageSize).toHaveTextContent('10 на странице')
+  await userEvent.click(pageSize)
+  for (const size of [10, 20, 50, 100]) {
+    expect(
+      screen.getByRole('option', { name: `${size} на странице` })
+    ).toBeVisible()
+  }
 })
 
 it('keeps keyboard focus on the page button while the next page loads', async () => {
@@ -269,4 +280,68 @@ it('shows no skeleton while the first page loads', () => {
   expect(
     baseElement.querySelector('[data-slot=skeleton]')
   ).not.toBeInTheDocument()
+})
+
+it('clears an unmatched order search and restores the original records', async () => {
+  const empty = billingPage(1)
+  empty.data.data.items = []
+  empty.data.data.total = 0
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) =>
+    url.includes('keyword=') ? empty : billingPage(1)
+  )
+  const user = userEvent.setup()
+  renderDialog()
+  await screen.findByText('order-0')
+  await user.type(screen.getByRole('textbox'), 'missing')
+  expect(await screen.findByText('No matching orders')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(await screen.findByText('order-0')).toBeVisible()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+})
+
+it.each([
+  ['en', '$2.5', 'USD 2.5'],
+  ['ru', '2,5 $', '2,5 USD'],
+  ['invalid locale', '$2.5', 'USD 2.5'],
+])(
+  'formats the plan price and captured order currency in %s',
+  (lng, price, payment) => {
+    const locale = toIntlLocale(lng)
+    expect(formatUSD(2.5, locale).replaceAll('\u00a0', ' ')).toBe(price)
+    expect(
+      formatOrderPayment(2.5, 'USD', locale)?.replaceAll('\u00a0', ' ')
+    ).toBe(payment)
+    expect(
+      formatOrderPayment(2.345, 'KWD', 'en')?.replaceAll('\u00a0', ' ')
+    ).toBe('KWD 2.345')
+    for (const currency of [
+      undefined,
+      '',
+      'not currency',
+      'QQQ',
+      'XXX',
+      'XTS',
+    ]) {
+      expect(formatOrderPayment(2.5, currency, locale)).toBeNull()
+    }
+  }
+)
+
+it('keeps the complete Pancake order number available to copy and labels legacy payments', async () => {
+  const page = billingPage(1)
+  const trade = 'WAFFO_PANCAKE-198-1798164457543-abcdef'
+  Object.assign(page.data.data.items[0], {
+    trade_no: trade,
+    payment_method: 'waffo_pancake',
+  })
+  vi.spyOn(api, 'get').mockResolvedValue(page)
+  const user = userEvent.setup()
+  renderDialog()
+  expect(await screen.findByText(trade)).toBeVisible()
+  expect(screen.getByText('Waffo Pancake')).toBeVisible()
+  expect(screen.getAllByText('Currency not recorded')).toHaveLength(PAGE_SIZE)
+  await user.click(
+    screen.getByRole('button', { name: `Copy order number: ${trade}` })
+  )
+  expect(await navigator.clipboard.readText()).toBe(trade)
 })

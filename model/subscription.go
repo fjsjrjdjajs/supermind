@@ -853,14 +853,14 @@ func CompleteSubscriptionOrder(tradeNo string, providerPayload string, expectedP
 		if subscription.PrevUserGroup != "" {
 			upgradeGroup = strings.TrimSpace(subscription.UpgradeGroup)
 		}
+		if providerPayload != "" {
+			order.ProviderPayload = providerPayload
+		}
 		if err := upsertSubscriptionTopUpTx(tx, &order); err != nil {
 			return err
 		}
 		order.Status = common.TopUpStatusSuccess
 		order.CompleteTime = common.GetTimestamp()
-		if providerPayload != "" {
-			order.ProviderPayload = providerPayload
-		}
 		if actualPaymentMethod != "" && order.PaymentMethod != actualPaymentMethod {
 			order.PaymentMethod = actualPaymentMethod
 		}
@@ -895,23 +895,25 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 	}
 	now := common.GetTimestamp()
 	var topup TopUp
-	if err := tx.Where("trade_no = ?", order.TradeNo).First(&topup).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			topup = TopUp{
-				UserId:        order.UserId,
-				Amount:        0,
-				Money:         order.Money,
-				TradeNo:       order.TradeNo,
-				PaymentMethod: order.PaymentMethod,
-				CreateTime:    order.CreateTime,
-				CompleteTime:  now,
-				Status:        common.TopUpStatusSuccess,
-			}
-			return tx.Create(&topup).Error
-		}
+	err := tx.Where("trade_no = ?", order.TradeNo).First(&topup).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		topup = TopUp{UserId: order.UserId, TradeNo: order.TradeNo}
+	} else if err != nil {
 		return err
 	}
 	topup.Money = order.Money
+	switch order.PaymentProvider {
+	case PaymentProviderStripe:
+		var receipt struct {
+			Total    string `json:"amount_total"`
+			Currency string `json:"currency"`
+		}
+		if common.UnmarshalJsonStr(order.ProviderPayload, &receipt) == nil {
+			topup.setStripePayment(receipt.Total, receipt.Currency)
+		}
+	case PaymentProviderCreem, PaymentProviderWaffoPancake:
+		topup.PaymentCurrency = "USD"
+	}
 	if topup.PaymentMethod == "" {
 		topup.PaymentMethod = order.PaymentMethod
 	} else if topup.PaymentMethod != order.PaymentMethod {
@@ -922,6 +924,9 @@ func upsertSubscriptionTopUpTx(tx *gorm.DB, order *SubscriptionOrder) error {
 	}
 	topup.CompleteTime = now
 	topup.Status = common.TopUpStatusSuccess
+	if topup.Id == 0 {
+		return tx.Create(&topup).Error
+	}
 	return tx.Save(&topup).Error
 }
 

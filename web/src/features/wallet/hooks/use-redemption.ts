@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { formatQuota } from '@/lib/format'
@@ -31,13 +31,17 @@ import { redeemTopupCode } from '../api'
 export function useRedemption() {
   const [redeeming, setRedeeming] = useState(false)
 
+  const inFlight = useRef(false)
+
   const redeemCode = useCallback(async (code: string): Promise<boolean> => {
+    if (inFlight.current) return false
     if (!code || code.trim() === '') {
       toast.error(i18next.t('Please enter a redemption code'))
       return false
     }
 
     try {
+      inFlight.current = true
       setRedeeming(true)
       const response = await redeemTopupCode({ key: code })
 
@@ -57,6 +61,7 @@ export function useRedemption() {
       handleServerError(_error, i18next.t('Redemption failed'))
       return false
     } finally {
+      inFlight.current = false
       setRedeeming(false)
     }
   }, [])

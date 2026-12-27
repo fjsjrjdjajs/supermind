@@ -263,6 +263,7 @@ export type TopupStatus =
  * Topup billing record
  */
 export interface TopupRecord {
+  payment_currency?: string
   payment_provider?: string
   /** Record ID */
   id: number

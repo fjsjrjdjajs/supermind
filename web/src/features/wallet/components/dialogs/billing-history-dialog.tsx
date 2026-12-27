@@ -47,11 +47,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
 import {
+  formatOrderPayment,
   getStatusConfig,
   getPaymentMethodName,
   formatTimestamp,
@@ -67,7 +69,8 @@ export function BillingHistoryDialog({
   open,
   onOpenChange,
 }: BillingHistoryDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const {
     records,
     total,
@@ -166,13 +169,23 @@ export function BillingHistoryDialog({
             {loaded && records.length === 0 && (
               <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
                 <p className='text-sm font-medium'>
-                  {t('No billing records found')}
-                </p>
-                <p className='mt-1 text-xs'>
                   {keyword
-                    ? t('Try adjusting your search')
-                    : t('Your transaction history will appear here')}
+                    ? t('No matching orders')
+                    : t('No billing records found')}
                 </p>
+                {keyword ? (
+                  <Button
+                    size='sm'
+                    variant='link'
+                    onClick={() => handleSearch('')}
+                  >
+                    {t('Clear search')}
+                  </Button>
+                ) : (
+                  <p className='mt-1 text-xs'>
+                    {t('Your transaction history will appear here')}
+                  </p>
+                )}
               </div>
             )}
             {records.length > 0 && (
@@ -180,6 +193,11 @@ export function BillingHistoryDialog({
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
                   const platega = record.payment_provider === 'platega'
+                  const payment = formatOrderPayment(
+                    record.money,
+                    record.payment_currency || (platega ? 'RUB' : undefined),
+                    locale
+                  )
                   const formatAmount = platega
                     ? formatQuotaWithCurrency
                     : formatCurrencyFromUSD
@@ -190,9 +208,9 @@ export function BillingHistoryDialog({
                     >
                       {/* Header Row */}
                       <div className='flex items-start justify-between gap-2'>
-                        <div className='flex-1 space-y-1'>
+                        <div className='min-w-0 flex-1 space-y-1'>
                           <div className='flex min-w-0 items-center gap-2'>
-                            <code className='text-foreground truncate font-mono text-sm'>
+                            <code className='text-foreground min-w-0 font-mono text-sm wrap-anywhere'>
                               {record.trade_no}
                             </code>
                             <CopyButton
@@ -201,6 +219,9 @@ export function BillingHistoryDialog({
                               iconClassName='size-3'
                               aria-label={`${t('Copy order number')}: ${record.trade_no}`}
                             />
+                          </div>
+                          <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+                            {formatTimestamp(record.create_time)}
                             {isAdmin && record.user_id != null && (
                               <StatusBadge
                                 label={`${t('User ID')}: ${record.user_id}`}
@@ -210,11 +231,9 @@ export function BillingHistoryDialog({
                               />
                             )}
                           </div>
-                          <div className='text-muted-foreground text-xs'>
-                            {formatTimestamp(record.create_time)}
-                          </div>
                         </div>
                         <StatusBadge
+                          className='h-auto max-w-[65%] shrink-0 [&>span]:whitespace-normal'
                           label={t(statusConfig.label)}
                           variant={statusConfig.variant}
                           showDot
@@ -238,6 +257,7 @@ export function BillingHistoryDialog({
                           </Label>
                           <div className='text-sm font-semibold'>
                             {formatAmount(record.amount, {
+                              locale,
                               digitsLarge: 2,
                               digitsSmall: platega ? 4 : 2,
                               abbreviate: false,
@@ -249,8 +269,12 @@ export function BillingHistoryDialog({
                             {t('Payment')}
                           </Label>
                           <div className='text-destructive text-sm font-semibold'>
-                            {formatNumber(record.money)}
-                            {platega && ' ₽'}
+                            {payment ?? formatNumber(record.money, locale)}
+                            {payment === null && (
+                              <span className='text-muted-foreground block text-xs font-normal'>
+                                {t('Currency not recorded')}
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>

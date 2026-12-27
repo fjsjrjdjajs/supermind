@@ -216,7 +216,7 @@ test('referrals turned on after the cards are shown do not hide them again', asy
   ).toBeVisible()
 })
 
-test('refreshing the balance after a redemption keeps the numbers on screen', async () => {
+test('a delayed redemption keeps the balance visible and preserves the next code', async () => {
   renderWallet()
   await screen.findByRole('heading', { name: 'Add Funds' })
   // From here on every balance read waits until the test answers it.
@@ -228,9 +228,13 @@ test('refreshing the balance after a redemption keeps the numbers on screen', as
     balanceReads.push(read)
     return { data: { success: true, data: await read.promise } }
   })
-  vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: REDEEMED },
-  })
+  const redemption = deferred<number>()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockClear()
+    .mockImplementation(async () => ({
+      data: { success: true, data: await redemption.promise },
+    }))
   let showedLoading = false
   const observer = new MutationObserver(() => {
     showedLoading ||= !!document.querySelector('[aria-busy="true"]')
@@ -241,11 +245,16 @@ test('refreshing the balance after a redemption keeps the numbers on screen', as
     attributes: true,
   })
 
-  await userEvent.type(
-    screen.getByPlaceholderText('Enter your redemption code'),
-    'CODE'
-  )
-  await userEvent.click(screen.getByRole('button', { name: 'Redeem' }))
+  const code = screen.getByPlaceholderText('Enter your redemption code')
+  await userEvent.type(code, 'CODE')
+  await userEvent.keyboard('{Enter}{Enter}')
+  expect(screen.getByRole('button', { name: 'Redeem' })).toBeDisabled()
+  await userEvent.clear(code)
+  await userEvent.type(code, 'NEXT')
+  expect(post).toHaveBeenCalledExactlyOnceWith('/api/user/topup', {
+    key: 'CODE',
+  })
+  await act(async () => redemption.resolve(REDEEMED))
   await vi.waitFor(() => expect(balanceReads).toHaveLength(1))
   expect(screen.getByText(formatQuota(BALANCE))).toBeVisible()
 
@@ -262,6 +271,7 @@ test('refreshing the balance after a redemption keeps the numbers on screen', as
   ).toBeVisible()
   observer.disconnect()
   expect(showedLoading).toBe(false)
+  expect(code).toHaveValue('NEXT')
 })
 
 test('the funding card opens at the minimum amount, never at 0', async () => {
@@ -332,10 +342,8 @@ test('the wallet and the sidebar share one balance read, before and after a rede
   vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: REDEEMED },
   })
-  await userEvent.type(
-    screen.getByPlaceholderText('Enter your redemption code'),
-    'CODE'
-  )
+  const code = screen.getByPlaceholderText('Enter your redemption code')
+  await userEvent.type(code, 'CODE')
   await userEvent.click(screen.getByRole('button', { name: 'Redeem' }))
 
   await vi.waitFor(() =>
@@ -343,6 +351,7 @@ test('the wallet and the sidebar share one balance read, before and after a rede
       String(BALANCE_AFTER_REDEMPTION)
     )
   )
+  expect(code).toHaveValue('')
   expect(screen.getByText(formatQuota(BALANCE_AFTER_REDEMPTION))).toBeVisible()
   expect(balanceReads()).toBe(2)
 })

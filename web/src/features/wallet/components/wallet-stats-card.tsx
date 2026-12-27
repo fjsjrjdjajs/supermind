@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber, formatQuota } from '@/lib/format'
+import { formatNumber, formatWalletAmount } from '@/lib/format'
 
 import type { UserWalletData } from '../types'
 
@@ -47,14 +47,14 @@ export function WalletStatsCard(props: WalletStatsCardProps) {
     {
       icon: WalletIcon,
       label: t('Current Balance'),
-      value: formatQuota(props.user?.quota ?? 0),
+      value: formatWalletAmount(props.user?.quota ?? 0, locale, 6),
       description: t('Available for requests'),
       primary: true,
     },
     {
       icon: CoinsIcon,
       label: t('Total spend'),
-      value: formatQuota(props.user?.used_quota ?? 0),
+      value: formatWalletAmount(props.user?.used_quota ?? 0, locale, 6),
       description: t('Spent on requests, all time'),
     },
     {
