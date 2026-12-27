@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { formatCompactNumber, formatNumber } from '@/lib/format'
 import { PERIOD_LABEL_KEYS } from '@/lib/time'
 
 import type { RankingPeriod } from '../types'
@@ -30,29 +31,30 @@ export const RANKING_PERIOD_LABEL_KEYS: Record<RankingPeriod, string> = {
 // Rankings formatting helpers
 // ----------------------------------------------------------------------------
 
-/** Format a token count as `1.2B`, `42M`, `980K`, or `512`. */
-export function formatTokens(value: number): string {
+/** Preserve the extra digit on million-plus totals while using local compact units. */
+export function formatTokens(value: number, locale?: string): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
-  if (value >= 1_000_000_000_000) {
-    return `${(value / 1_000_000_000_000).toFixed(2)}T`
+  if (value < 1000) return formatNumber(value, locale)
+  if (value < 10000) return formatCompactNumber(value, locale)
+  let digits = 0
+  if (value >= 1e6) {
+    digits =
+      value >= 1e12 || value < 1e7 || (value >= 1e9 && value < 1e10) ? 2 : 1
   }
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(value >= 10_000_000_000 ? 1 : 2)}B`
-  }
-  if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 1 : 2)}M`
-  }
-  if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}K`
-  }
-  return value.toLocaleString()
+  return new Intl.NumberFormat(locale, {
+    notation: 'compact',
+    maximumFractionDigits: digits,
+    minimumFractionDigits: digits,
+  }).format(value)
 }
 
-/** Format a 0..1 share as a percentage with two decimals. */
-export function formatShare(share: number): string {
-  if (!Number.isFinite(share) || share <= 0) return '0%'
-  if (share < 0.001) return '<0.1%'
-  return `${(share * 100).toFixed(share < 0.01 ? 2 : 1)}%`
+export function rankingDateFormatter(period: RankingPeriod, locale?: string) {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    ...(period === 'today'
+      ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+      : { month: 'short', day: 'numeric' }),
+  })
 }
 
 /** Format a release date like `Oct 12, 2025`. */

@@ -19,7 +19,7 @@ import i18next, { type TFunction } from 'i18next'
 import { describe, expect, test } from 'vitest'
 
 import { buildModelHistorySpec } from '../lib/model-history-chart'
-import { openBucketLabel } from '../lib/ranking-period-chart'
+import { openBucketTimestamp } from '../lib/ranking-period-chart'
 import type { ModelHistorySeries, RankingPeriod } from '../types'
 
 const series = ['rgba(1, 1, 1, 1.00)', 'rgba(2, 2, 2, 1.00)']
@@ -54,7 +54,7 @@ const history: ModelHistorySeries = {
     { name: 'alpha', vendor: 'A', total: 900 },
     { name: 'beta', vendor: 'B', total: 500 },
     { name: 'gamma', vendor: 'C', total: 200 },
-    { name: 'Others', vendor: 'Various', total: 50 },
+    { name: 'Others', remainder: true, vendor: 'Various', total: 50 },
   ],
   points: [
     point(DAY_2, 'Dec 9', 'Others', 20),
@@ -104,7 +104,7 @@ describe('Top Models chart', () => {
     const models = [
       { name: 'Other', vendor: 'A', total: 3 },
       { name: 'Other (2)', vendor: 'B', total: 2 },
-      { name: 'Others', vendor: 'Various', total: 5 },
+      { name: 'Others', remainder: true, vendor: 'Various', total: 5 },
     ]
     const spec = specAt('2026-12-10T00:00:00Z', 'week', {
       buckets: 1,
@@ -135,6 +135,33 @@ describe('Top Models chart', () => {
       range: [series[0], 'rgba(5, 5, 5, 0.62)', 'rgba(5, 5, 5, 0.44)'],
       specified: { Other: 'rgba(5, 5, 5, 0.14)' },
     })
+  })
+
+  test('keeps ten distinct rank swatches and separates a literal Others from the remainder', () => {
+    const models = Array.from({ length: 10 }, (_, i) => ({
+      name: i === 0 ? 'Others' : `model-${i}`,
+      vendor: 'Various',
+      total: 20 - i,
+    }))
+    const rows = [
+      ...models,
+      { name: 'Others (2)', vendor: 'Various', total: 3, remainder: true },
+    ]
+    const spec = specAt('2026-12-10', 'week', {
+      models: rows,
+      buckets: 1,
+      points: rows.map((row) => point(DAY_1, 'Dec 8', row.name, row.total)),
+    })
+    expect(spec.data[0].values.map((row) => row.model)).toEqual([
+      ...models.map((row) => row.name),
+      'Other',
+    ])
+    const colors = spec.color as { range: string[] }
+    expect(colors.range[0]).toBe(series[0])
+    expect(new Set(colors.range).size).toBe(10)
+    expect(spec.bar.style.texture({ model: 'model-4' })).toBe('circle')
+    expect(spec.bar.style.texture({ model: 'model-7' })).toBe('vertical-line')
+    expect(spec.bar.style.texture({ model: 'Others' })).toBeUndefined()
   })
 
   test('leaves the colours to the chart theme until the theme is read', () => {
@@ -187,8 +214,8 @@ describe('Top Models chart', () => {
 
   test('hatches the day still under way and names it in the tooltip', () => {
     const spec = specAt('2026-12-09T15:00:00Z')
-    const open = { label: 'Dec 9' }
-    const closed = { label: 'Dec 8' }
+    const open = { ts: DAY_2, label: 'Dec 9' }
+    const closed = { ts: DAY_1, label: 'Dec 8' }
 
     expect(spec.bar.style.texture(open)).toBe('bias-rl')
     expect(spec.bar.style.texture(closed)).toBeUndefined()
@@ -206,15 +233,15 @@ describe('Top Models chart', () => {
   })
 
   test.each([
-    ['today', '2026-12-09T00:59:59Z', 'Dec 9'],
+    ['today', '2026-12-09T00:59:59Z', DAY_2],
     ['today', '2026-12-09T01:00:00Z', undefined],
-    ['month', '2026-12-09T23:59:59Z', 'Dec 9'],
-    ['year', '2026-12-15T23:59:59Z', 'Dec 9'],
+    ['month', '2026-12-09T23:59:59Z', DAY_2],
+    ['year', '2026-12-15T23:59:59Z', DAY_2],
     ['year', '2026-12-16T00:00:00Z', undefined],
   ] as const)(
     'in the %s view, at %s, the open bar is %s',
     (period, now, label) => {
-      expect(openBucketLabel(history, period, Date.parse(now))).toBe(label)
+      expect(openBucketTimestamp(history, period, Date.parse(now))).toBe(label)
     }
   )
 

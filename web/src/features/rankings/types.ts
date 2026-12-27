@@ -96,7 +96,12 @@ export type ModelHistorySeries = {
   /** Flat points ready for VChart, ordered oldest → newest. */
   points: ModelHistoryPoint[]
   /** Models that appear in the series, sorted by total tokens desc. */
-  models: Array<{ name: string; vendor: string; total: number }>
+  models: Array<{
+    name: string
+    vendor: string
+    total: number
+    remainder?: boolean
+  }>
   /** Bucket count (used for sizing axis ticks). */
   buckets: number
 }
@@ -118,7 +123,12 @@ export type VendorShareSeries = {
   /** Flat points ready for VChart, ordered oldest → newest. */
   points: VendorSharePoint[]
   /** Vendors that appear in the series, sorted by aggregate tokens desc. */
-  vendors: Array<{ name: string; total: number; share: number }>
+  vendors: Array<{
+    name: string
+    total: number
+    share: number
+    remainder?: boolean
+  }>
   buckets: number
 }
 

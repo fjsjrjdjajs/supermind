@@ -15,6 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { useTranslation } from 'react-i18next'
+
+import { toIntlLocale } from '@/i18n/languages'
+import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 type GrowthTextProps = {
@@ -28,6 +32,8 @@ type GrowthTextProps = {
  * still aligns inside a tabular column.
  */
 export function GrowthText(props: GrowthTextProps) {
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const v = props.value
   if (!Number.isFinite(v) || v === 0) {
     return (
@@ -37,7 +43,7 @@ export function GrowthText(props: GrowthTextProps) {
           props.className
         )}
       >
-        0%
+        {formatPercent(0, locale)}
       </span>
     )
   }
@@ -51,7 +57,10 @@ export function GrowthText(props: GrowthTextProps) {
       )}
     >
       {isUp ? '↑' : '↓'}
-      {Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 1)}%
+      {formatPercent(
+        Number(Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : 1)),
+        locale
+      )}
     </span>
   )
 }

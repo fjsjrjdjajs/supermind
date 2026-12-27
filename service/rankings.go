@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -71,9 +70,10 @@ type ModelHistoryPoint struct {
 }
 
 type ModelHistoryModel struct {
-	Name   string `json:"name"`
-	Vendor string `json:"vendor"`
-	Total  int64  `json:"total"`
+	Remainder bool   `json:"remainder,omitempty"`
+	Name      string `json:"name"`
+	Vendor    string `json:"vendor"`
+	Total     int64  `json:"total"`
 }
 
 type ModelHistorySeries struct {
@@ -91,9 +91,10 @@ type VendorSharePoint struct {
 }
 
 type VendorShareVendor struct {
-	Name  string  `json:"name"`
-	Total int64   `json:"total"`
-	Share float64 `json:"share"`
+	Remainder bool    `json:"remainder,omitempty"`
+	Name      string  `json:"name"`
+	Total     int64   `json:"total"`
+	Share     float64 `json:"share"`
 }
 
 type VendorShareSeries struct {
@@ -206,8 +207,9 @@ func buildRankingsSnapshot(config rankingPeriodConfig, now time.Time) (*Rankings
 
 	rankedModels := buildRankedModels(currentTotals, totalTokens, previousRankByModel, previousTokensByModel, meta, config.hasPrevious)
 	vendors := buildRankedVendors(currentTotals, previousTotals, totalTokens, meta, config.hasPrevious)
-	modelHistory := buildModelHistory(currentBuckets, currentTotals, meta, config)
-	vendorHistory := buildVendorShareHistory(currentBuckets, vendors, totalTokens, meta, config)
+	bucketStarts := rankingBucketStarts(startTime, endTime, config.bucketSize)
+	modelHistory := buildModelHistory(currentBuckets, currentTotals, meta, config, bucketStarts)
+	vendorHistory := buildVendorShareHistory(currentBuckets, vendors, totalTokens, meta, config, bucketStarts)
 	movers, droppers := buildRankingMovers(rankedModels)
 
 	return &RankingsResponse{
@@ -359,7 +361,7 @@ func ensureVendorAggregate(aggregates map[string]*vendorAggregate, meta rankingM
 	return agg
 }
 
-func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.RankingQuotaTotal, meta map[string]rankingModelMeta, config rankingPeriodConfig) ModelHistorySeries {
+func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.RankingQuotaTotal, meta map[string]rankingModelMeta, config rankingPeriodConfig, bucketStarts []int64) ModelHistorySeries {
 	topModels := make(map[string]struct{})
 	models := make([]ModelHistoryModel, 0, minInt(len(totals), rankingHistoryLimit)+1)
 	otherTotal := int64(0)
@@ -372,32 +374,27 @@ func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.Rankin
 		}
 		otherTotal += item.TotalTokens
 	}
+	otherName := rankingRemainderName(topModels)
 	if otherTotal > 0 {
-		models = append(models, ModelHistoryModel{Name: rankingOthersLabel, Vendor: "Various", Total: otherTotal})
+		models = append(models, ModelHistoryModel{Name: otherName, Remainder: true, Vendor: "Various", Total: otherTotal})
 	}
 
-	bucketSet := make(map[int64]struct{})
 	tokensByBucketAndModel := make(map[int64]map[string]int64)
 	for _, item := range buckets {
 		modelName := item.ModelName
 		if _, ok := topModels[modelName]; !ok {
-			modelName = rankingOthersLabel
+			modelName = otherName
 		}
-		bucketSet[item.Bucket] = struct{}{}
 		if _, ok := tokensByBucketAndModel[item.Bucket]; !ok {
 			tokensByBucketAndModel[item.Bucket] = make(map[string]int64)
 		}
 		tokensByBucketAndModel[item.Bucket][modelName] += item.Tokens
 	}
 
-	sortedBuckets := sortedRankingBuckets(bucketSet)
-	points := make([]ModelHistoryPoint, 0, len(sortedBuckets)*len(models))
-	for _, bucket := range sortedBuckets {
+	points := make([]ModelHistoryPoint, 0, len(bucketStarts)*len(models))
+	for _, bucket := range bucketStarts {
 		for _, historyModel := range models {
 			tokens := tokensByBucketAndModel[bucket][historyModel.Name]
-			if tokens <= 0 {
-				continue
-			}
 			points = append(points, ModelHistoryPoint{
 				Ts:     rankingBucketTs(bucket),
 				Label:  rankingBucketLabel(bucket, config),
@@ -411,11 +408,11 @@ func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.Rankin
 	return ModelHistorySeries{
 		Points:  points,
 		Models:  models,
-		Buckets: len(sortedBuckets),
+		Buckets: len(bucketStarts),
 	}
 }
 
-func buildVendorShareHistory(buckets []model.RankingQuotaBucket, vendors []RankedVendor, totalTokens int64, meta map[string]rankingModelMeta, config rankingPeriodConfig) VendorShareSeries {
+func buildVendorShareHistory(buckets []model.RankingQuotaBucket, vendors []RankedVendor, totalTokens int64, meta map[string]rankingModelMeta, config rankingPeriodConfig, bucketStarts []int64) VendorShareSeries {
 	topVendors := make(map[string]struct{})
 	vendorRows := make([]VendorShareVendor, 0, minInt(len(vendors), rankingVendorLimit)+1)
 	otherTotal := int64(0)
@@ -427,20 +424,19 @@ func buildVendorShareHistory(buckets []model.RankingQuotaBucket, vendors []Ranke
 		}
 		otherTotal += vendor.TotalTokens
 	}
+	otherName := rankingRemainderName(topVendors)
 	if otherTotal > 0 {
-		vendorRows = append(vendorRows, VendorShareVendor{Name: rankingOthersLabel, Total: otherTotal, Share: rankingShare(otherTotal, totalTokens)})
+		vendorRows = append(vendorRows, VendorShareVendor{Name: otherName, Remainder: true, Total: otherTotal, Share: rankingShare(otherTotal, totalTokens)})
 	}
 
-	bucketSet := make(map[int64]struct{})
 	tokensByBucketAndVendor := make(map[int64]map[string]int64)
 	totalsByBucket := make(map[int64]int64)
 	for _, item := range buckets {
 		modelMeta := modelMeta(item.ModelName, meta)
 		vendorName := modelMeta.vendor
 		if _, ok := topVendors[vendorName]; !ok {
-			vendorName = rankingOthersLabel
+			vendorName = otherName
 		}
-		bucketSet[item.Bucket] = struct{}{}
 		if _, ok := tokensByBucketAndVendor[item.Bucket]; !ok {
 			tokensByBucketAndVendor[item.Bucket] = make(map[string]int64)
 		}
@@ -448,14 +444,10 @@ func buildVendorShareHistory(buckets []model.RankingQuotaBucket, vendors []Ranke
 		totalsByBucket[item.Bucket] += item.Tokens
 	}
 
-	sortedBuckets := sortedRankingBuckets(bucketSet)
-	points := make([]VendorSharePoint, 0, len(sortedBuckets)*len(vendorRows))
-	for _, bucket := range sortedBuckets {
+	points := make([]VendorSharePoint, 0, len(bucketStarts)*len(vendorRows))
+	for _, bucket := range bucketStarts {
 		for _, vendor := range vendorRows {
 			tokens := tokensByBucketAndVendor[bucket][vendor.Name]
-			if tokens <= 0 {
-				continue
-			}
 			points = append(points, VendorSharePoint{
 				Ts:     rankingBucketTs(bucket),
 				Label:  rankingBucketLabel(bucket, config),
@@ -469,7 +461,7 @@ func buildVendorShareHistory(buckets []model.RankingQuotaBucket, vendors []Ranke
 	return VendorShareSeries{
 		Points:  points,
 		Vendors: vendorRows,
-		Buckets: len(sortedBuckets),
+		Buckets: len(bucketStarts),
 	}
 }
 
@@ -513,13 +505,23 @@ func buildRankingMovers(models []RankedModel) ([]RankingMover, []RankingMover) {
 	return limitRankingMovers(movers, rankingMoverLimit), limitRankingMovers(droppers, rankingMoverLimit)
 }
 
-func sortedRankingBuckets(bucketSet map[int64]struct{}) []int64 {
-	buckets := make([]int64, 0, len(bucketSet))
-	for bucket := range bucketSet {
-		buckets = append(buckets, bucket)
+// Keep the remainder distinct even when a ranked entity is literally named Others.
+func rankingRemainderName(ranked map[string]struct{}) string {
+	name := rankingOthersLabel
+	for n := 2; ; n++ {
+		if _, used := ranked[name]; !used {
+			return name
+		}
+		name = fmt.Sprintf("%s (%d)", rankingOthersLabel, n)
 	}
-	slices.Sort(buckets)
-	return buckets
+}
+
+func rankingBucketStarts(start, end, size int64) []int64 {
+	var starts []int64
+	for bucket := start - start%size; bucket <= end; bucket += size {
+		starts = append(starts, bucket)
+	}
+	return starts
 }
 
 func rankingBucketTs(bucket int64) string {

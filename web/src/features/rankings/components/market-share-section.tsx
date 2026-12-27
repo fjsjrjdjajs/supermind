@@ -20,7 +20,10 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ChartViewport } from '@/features/dashboard/components/ui/chart-viewport'
+import { formatModelShare } from '@/features/dashboard/lib/charts'
 import { uniqueSeriesLabel } from '@/features/dashboard/lib/text'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatPercent } from '@/lib/format'
 import {
   chartSeriesColors,
   entitySeriesSlots,
@@ -28,7 +31,7 @@ import {
 } from '@/lib/use-chart-theme'
 import { VChart } from '@/lib/vchart'
 
-import { formatShare, formatTokens } from '../lib/format'
+import { rankingDateFormatter, formatTokens } from '../lib/format'
 import { rankingPeriodChart } from '../lib/ranking-period-chart'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { UNKNOWN_VENDOR, VendorLink } from './entity-links'
@@ -42,7 +45,7 @@ const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
 }
 
 // The backend's name for the aggregated remainder of small vendors.
-const OTHER_VENDORS = 'Others'
+const TOP_VENDORS = 5
 
 const MAX_VENDORS_IN_LIST = 12
 
@@ -58,15 +61,19 @@ type MarketShareSectionProps = {
  * vendor list.
  */
 export function MarketShareSection(props: MarketShareSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
 
+  const remainder =
+    props.history.vendors.find((row) => row.remainder)?.name ??
+    props.history.vendors[TOP_VENDORS]?.name
   // A vendor keeps one colour across periods and ranks, so the chart and the
   // list below share one key; the aggregated remainder stays neutral.
   const colourMap = useMemo(() => {
     const names = props.history.vendors
       .map((vendor) => vendor.name)
-      .filter((name) => name !== OTHER_VENDORS)
+      .filter((name) => name !== remainder)
     const slots = entitySeriesSlots(names, colors.series.length)
     const palette = chartSeriesColors(
       colors.series,
@@ -77,38 +84,42 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       ...Object.fromEntries(
         names.map((name, index) => [name, palette[slots[index]]])
       ),
-      [OTHER_VENDORS]: colors.other,
+      ...(remainder && { [remainder]: colors.other }),
     }
-  }, [props.history, colors])
+  }, [props.history, colors, remainder])
 
   const orderedPoints = useMemo(() => {
     const order = new Map(
       props.history.vendors.map((v, idx) => [v.name, idx] as const)
     )
-    return [...props.history.points].sort((a, b) => {
-      const tsCmp = a.ts.localeCompare(b.ts)
-      if (tsCmp !== 0) return tsCmp
-      return (order.get(a.vendor) ?? 999) - (order.get(b.vendor) ?? 999)
-    })
-  }, [props.history])
+    const dates = rankingDateFormatter(props.period, locale)
+    return props.history.points
+      .map((point) => ({ ...point, label: dates.format(new Date(point.ts)) }))
+      .sort((a, b) => {
+        const tsCmp = a.ts.localeCompare(b.ts)
+        if (tsCmp !== 0) return tsCmp
+        return (order.get(a.vendor) ?? 999) - (order.get(b.vendor) ?? 999)
+      })
+  }, [props.history, props.period, locale])
 
   const spec = useMemo(() => {
     if (orderedPoints.length === 0) return null
     // The server's placeholders, in the reader's words, as in the list.
+    const dates = rankingDateFormatter(props.period, locale)
     const vendorNames = new Set(
       props.history.vendors.map((vendor) => vendor.name)
     )
     const otherLabel = uniqueSeriesLabel(t('Other'), vendorNames)
     const vendorName = (datum: Record<string, unknown>) => {
       const name = String(datum?.vendor ?? '')
-      if (name === OTHER_VENDORS) return otherLabel
+      if (name === remainder) return otherLabel
       if (name === UNKNOWN_VENDOR) return t('Unknown')
       return name
     }
     return {
       type: 'bar' as const,
       data: [{ id: 'vendor-share', values: orderedPoints }],
-      xField: 'label',
+      xField: 'ts',
       yField: 'share',
       seriesField: 'vendor',
       stack: true,
@@ -116,7 +127,8 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       legends: { visible: false },
       color: { specified: colourMap },
       ...rankingPeriodChart({
-        history: props.history,
+        history: { points: orderedPoints },
+        locale,
         period: props.period,
         now: Date.now(),
         colors,
@@ -124,12 +136,13 @@ export function MarketShareSection(props: MarketShareSectionProps) {
         seriesName: vendorName,
         otherLabel,
         formatRow: (tokens, datum) =>
-          `${formatShare(Number(datum?.share))} · ${formatTokens(tokens)}`,
+          `${formatModelShare(Number(datum?.share), 1, locale)} · ${formatTokens(tokens, locale)}`,
       }),
       axes: [
         {
           orient: 'bottom',
           label: {
+            formatMethod: (ts: string) => dates.format(new Date(ts)),
             style: { fontSize: 10 },
             autoHide: true,
             autoLimit: true,
@@ -142,7 +155,7 @@ export function MarketShareSection(props: MarketShareSectionProps) {
           max: 1,
           label: {
             formatMethod: (val: number | string) =>
-              `${Math.round(Number(val) * 100)}%`,
+              formatPercent(Number(val) * 100, locale),
             style: { fontSize: 10 },
           },
           grid: {
@@ -153,7 +166,16 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       ],
       animationAppear: { duration: 500 },
     }
-  }, [colourMap, orderedPoints, props.history, props.period, colors, t])
+  }, [
+    colourMap,
+    orderedPoints,
+    props.history,
+    props.period,
+    colors,
+    t,
+    locale,
+    remainder,
+  ])
 
   const visible = props.rows.slice(0, MAX_VENDORS_IN_LIST)
 
@@ -204,7 +226,11 @@ export function MarketShareSection(props: MarketShareSectionProps) {
             </div>
           ) : (
             <div className='px-5 pt-1 pb-4'>
-              <VendorList rows={visible} colourMap={colourMap} />
+              <VendorList
+                rows={visible}
+                colourMap={colourMap}
+                otherColor={colors.other}
+              />
             </div>
           )}
         </div>
@@ -215,8 +241,11 @@ export function MarketShareSection(props: MarketShareSectionProps) {
 
 function VendorList(props: {
   rows: VendorRanking[]
+  otherColor: string
   colourMap: Record<string, string>
 }) {
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
     <ul className='divide-border/70 divide-y'>
       {props.rows.map((vendor) => (
@@ -229,8 +258,7 @@ function VendorList(props: {
             className='bg-subtle-foreground size-2 shrink-0 rounded-full'
             style={{
               backgroundColor:
-                props.colourMap[vendor.vendor] ??
-                props.colourMap[OTHER_VENDORS],
+                props.colourMap[vendor.vendor] ?? props.otherColor,
             }}
           />
           <VendorLink
@@ -241,10 +269,10 @@ function VendorList(props: {
           </VendorLink>
           <div className='shrink-0 text-right'>
             <div className='text-foreground font-mono text-sm font-semibold tabular-nums'>
-              {formatShare(vendor.share)}
+              {formatModelShare(vendor.share, 1, locale)}
             </div>
             <div className='text-muted-foreground text-2xs font-mono tabular-nums'>
-              {formatTokens(vendor.total_tokens)}
+              {formatTokens(vendor.total_tokens, locale)}
             </div>
           </div>
         </li>

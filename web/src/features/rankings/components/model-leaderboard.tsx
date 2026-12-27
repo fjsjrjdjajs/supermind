@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
+import { toIntlLocale } from '@/i18n/languages'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
@@ -66,18 +67,21 @@ function ModelList(props: {
   rows: ModelRanking[]
   variant: 'default' | 'compact'
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const compact = props.variant === 'compact'
   return (
-    <ol start={props.rows[0]?.rank} className='divide-border/70 divide-y'>
+    <ol
+      start={props.rows[0]?.rank}
+      className='divide-border/70 @container/leaders divide-y'
+    >
       {props.rows.map((row) => (
         <li
           key={row.model_name}
-          className={
-            compact
-              ? 'flex items-center gap-3 py-2'
-              : 'flex items-center gap-3 py-2.5'
-          }
+          className={cn(
+            'grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 @sm/leaders:flex @sm/leaders:gap-3',
+            compact ? 'py-2' : 'py-2.5'
+          )}
         >
           <span
             className={cn(
@@ -93,11 +97,10 @@ function ModelList(props: {
           <div className='min-w-0 flex-1'>
             <ModelLink
               modelName={row.model_name}
-              className={
-                compact
-                  ? 'text-foreground block truncate font-mono text-xs font-medium'
-                  : 'text-foreground block truncate font-mono text-sm font-medium'
-              }
+              className={cn(
+                'text-foreground block font-mono text-xs font-medium wrap-anywhere',
+                !compact && '@sm/leaders:text-sm'
+              )}
             >
               {row.model_name}
             </ModelLink>
@@ -108,26 +111,21 @@ function ModelList(props: {
                   : 'text-muted-foreground truncate text-xs'
               }
             >
-              <VendorLink vendor={row.vendor} />
+              <VendorLink vendor={row.vendor} className='block truncate' />
             </p>
           </div>
-          <div className='shrink-0 text-right'>
+          <div className='col-start-3 flex shrink-0 flex-wrap items-baseline gap-x-2 @sm/leaders:block @sm/leaders:text-right'>
             <div
-              className={
-                compact
-                  ? 'text-foreground font-mono text-xs font-semibold tabular-nums'
-                  : 'text-foreground font-mono text-sm font-semibold tabular-nums'
-              }
-            >
-              {formatTokens(row.total_tokens)}
-              {!compact && (
-                <>
-                  {' '}
-                  <span className='text-muted-foreground font-normal'>
-                    {t('tokens')}
-                  </span>
-                </>
+              className={cn(
+                'text-foreground font-mono text-xs font-semibold tabular-nums',
+                !compact && '@sm/leaders:text-sm'
               )}
+            >
+              {compact
+                ? formatTokens(row.total_tokens, locale)
+                : t('Tokens: {{number}}', {
+                    number: formatTokens(row.total_tokens, locale),
+                  })}
             </div>
             {/* A model without usage in the previous period has no growth to
                 compare; the server reports it as 100%, which reads as "doubled". */}
