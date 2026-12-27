@@ -259,6 +259,7 @@ export function getServerErrorMessage(
       'Cannot reach the server. Check your connection and try again.'
     )
   }
+  const status = getServerErrorStatus(value)
   for (const source of sources) {
     if (
       source instanceof Error ||
@@ -272,9 +273,19 @@ export function getServerErrorMessage(
       : messageText(source.error)
     const message =
       getServerMessage(source) || detail || messageText(source.title)
+    if (
+      status === 503 &&
+      /^(?:Service (?:temporarily )?unavailable)\.?$/i.test(message ?? '')
+    ) {
+      return i18next.t(
+        'Service temporarily unavailable. Please try again later.'
+      )
+    }
     if (message) return message
   }
-  const status = getServerErrorStatus(value)
+  if (status === 503) {
+    return i18next.t('Service temporarily unavailable. Please try again later.')
+  }
   if (status === 429) {
     const response = sources.find(
       (source) => isRecord(source.response) && source.response.status === 429

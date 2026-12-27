@@ -195,6 +195,15 @@ describe('unreachable server', () => {
     )
   })
 
+  test.each(['Service temporarily unavailable', 'Service unavailable', ''])(
+    'gives generic 503 responses a localized explanation (%s)',
+    (message) => {
+      expect(
+        getServerErrorMessage({ response: { status: 503, data: { message } } })
+      ).toBe('Service temporarily unavailable. Please try again later.')
+    }
+  )
+
   test('keeps the server message when the server answered', () => {
     const error = new AxiosError('Request failed', 'ERR_BAD_RESPONSE')
     Object.assign(error, {

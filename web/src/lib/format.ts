@@ -69,11 +69,13 @@ export function formatCompactNumber(
 
 export function formatPercent(
   value: number | null | undefined,
-  locales?: Intl.LocalesArgument
+  locales?: Intl.LocalesArgument,
+  minimumFractionDigits: 0 | 1 | 2 = 0
 ): string {
   if (value == null || Number.isNaN(value as number)) return '-'
   return Intl.NumberFormat(locales, {
     style: 'percent',
+    minimumFractionDigits,
     maximumFractionDigits: 2,
   }).format((value as number) / 100)
 }
@@ -91,6 +93,11 @@ export function formatCurrencyUSD(value: number | null | undefined): string {
  * Quota is stored in units where `quotaPerUnit` equals 1 USD.
  */
 export function formatQuota(quota: number): string {
+  // The compact formatter floors tiny balances to 0.0001. Preserve wallet
+  // precision below that threshold, including small negative adjustments.
+  if (quota && Math.abs(quotaUnitsToDollars(quota)) < 0.0001) {
+    return formatWalletAmount(quota, undefined, 6)
+  }
   return formatQuotaWithCurrency(quota, {
     digitsLarge: 2,
     digitsSmall: 4,
@@ -136,13 +143,17 @@ export function parseQuotaFromDollars(amount: number): number {
 export function formatWalletAmount(
   quota: number,
   locale?: Intl.LocalesArgument,
-  fractionDigits?: number
+  fractionDigits?: number,
+  showSymbol = true
 ): string {
   const { config, meta } = getCurrencyDisplay()
   if (meta.kind === 'tokens') {
     return formatNumber(quota, locale)
   }
-  const amount = quotaUnitsToEditableAmount(quota)
+  // A rounded input may buy the same credit yet visibly distort a tiny
+  // balance. Below one currency unit, round only at display precision.
+  const raw = quotaUnitsToDollars(quota)
+  const amount = Math.abs(raw) < 1 ? raw : stableCreditAmount(quota, raw)
   let digits = fractionDigits ?? getCurrencyFractionDigits(amount)
   // Precise credits must distinguish adjacent wallet units. Also keep a
   // tiny credit from being rounded up to the formatter's minimum amount.
@@ -155,12 +166,17 @@ export function formatWalletAmount(
     )
     digits = Math.min(20, Math.max(digits, unitDigits))
   }
-  return formatLocalCurrencyAmount(amount, {
+  const formatted = formatLocalCurrencyAmount(amount, {
     abbreviate: false,
     locale,
+    showSymbol,
     digitsLarge: digits,
     digitsSmall: digits,
   })
+  if (amount !== 0 && Math.abs(amount) < 10 ** -digits) {
+    return `${amount < 0 ? '>' : '<'}${formatted}`
+  }
+  return formatted
 }
 
 // The server enforces the same per-operation limit in common/quota_math.go.
@@ -220,7 +236,10 @@ export function quotaUnitsToDollars(units: number): number {
 // Whole wallet units can turn ¥2,000 into ¥2,000.000002. Show the rounded
 // amount only if re-entering it would give exactly the same credit.
 export function quotaUnitsToEditableAmount(units: number): number {
-  const amount = quotaUnitsToDollars(units)
+  return stableCreditAmount(units, quotaUnitsToDollars(units))
+}
+
+function stableCreditAmount(units: number, amount: number): number {
   if (Number.isInteger(amount)) return amount
   const rounded = Number(amount.toFixed(getCurrencyFractionDigits(amount)))
   return parseQuotaFromDollars(rounded) === units ? rounded : amount
