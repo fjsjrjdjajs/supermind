@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
@@ -685,6 +686,57 @@ export function parseTaskResult() { return {}; }
 				failVendors.Store(true)
 				modelManagementRequest(t, SyncUpstreamPreview, "GET", "/api/models/sync_upstream/preview?locale=zh", nil, &preview)
 				assert.False(t, preview.Success)
+			})
+
+			t.Run("imported_model_ids_that_differ_in_case", func(t *testing.T) {
+				const lower, upper = "matrix-case", "Matrix-Case"
+				var imports []model.MetadataSyncUpdate
+				for _, name := range []string{lower, upper} {
+					imports = append(imports, model.MetadataSyncUpdate{
+						MetadataSyncSelection: model.MetadataSyncSelection{
+							ModelName: name, RecordVersion: model.MetadataRecordVersion(nil, nil, nil), Create: true,
+						},
+						Values: model.MetadataValues{Description: name, Status: 1},
+					})
+				}
+				_, err := model.ApplyMetadataSync(imports, nil)
+				require.NoError(t, err)
+				records, _, err := model.GetMetadataSyncState(db)
+				require.NoError(t, err)
+				require.NotNil(t, records[upper])
+				edit := records[upper]
+				edit.RecordVersion = model.MetadataRecordVersion(edit, nil, nil)
+				edit.Description = "Edited"
+				require.NoError(t, edit.Update())
+				edit.ModelName = lower
+				require.EqualError(t, edit.Update(), "Model name already exists")
+
+				saved, _, err := model.GetMetadataSyncState(db)
+				require.NoError(t, err)
+				require.NotNil(t, saved[upper])
+				require.NotNil(t, saved[lower])
+				assert.Equal(t, "Edited", saved[upper].Description)
+				assert.Equal(t, lower, saved[lower].Description)
+
+				// A prior import may already occupy this same clock tick.
+				stamp := time.Date(2026, 3, 5, 6, 7, 8, 0, time.UTC)
+				archive := model.Model{ModelName: "MATRIX-CASE", DeletedAt: gorm.DeletedAt{Time: stamp, Valid: true}}
+				require.NoError(t, db.Create(&archive).Error)
+				model.DB = db.Session(&gorm.Session{NowFunc: func() time.Time { return stamp }})
+				t.Cleanup(func() { model.DB = db })
+				ids := []int{saved[upper].Id, saved[lower].Id}
+				result, err := model.DeleteModelMetadata(ids, false, false)
+				require.NoError(t, err)
+				assert.Equal(t, 2, result.DeletedCount)
+				var history []model.Model
+				require.NoError(t, db.Unscoped().Where("id IN ?", append(ids, archive.Id)).Find(&history).Error)
+				require.Len(t, history, 3)
+				for _, row := range history {
+					assert.True(t, row.DeletedAt.Valid)
+					if row.Id == archive.Id {
+						assert.True(t, stamp.Equal(row.DeletedAt.Time))
+					}
+				}
 			})
 
 			t.Run("missing_models_can_follow_name_rules", func(t *testing.T) {
