@@ -15,10 +15,17 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { ReactNode } from 'react'
+import { CaretDownIcon, ChartLineIcon } from '@phosphor-icons/react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 
 import { formatTokens } from '../lib/format'
@@ -47,5 +54,37 @@ export function RankingChartHeader(props: {
         <div className='text-muted-foreground text-xs'>{t('Tokens')}</div>
       </div>
     </header>
+  )
+}
+
+// Keep the ranking visible on the first phone screen. The chart and list
+// still use the same period and the same response.
+export function RankingHistory({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  const mobile = useIsMobile()
+  const [expanded, setExpanded] = useState(!mobile)
+
+  return (
+    <Collapsible
+      className='h-full'
+      open={!mobile || expanded}
+      onOpenChange={setExpanded}
+    >
+      {mobile && (
+        <CollapsibleTrigger className='group hover:bg-muted/40 text-muted-foreground text-ui flex min-h-11 w-full items-center gap-2 px-4 py-2 text-start font-medium focus-visible:-outline-offset-2'>
+          <ChartLineIcon className='size-4' />
+          {label}
+          <CaretDownIcon className='ms-auto size-4 group-aria-expanded:rotate-180' />
+        </CollapsibleTrigger>
+      )}
+      <CollapsibleContent className='h-full' keepMounted>
+        {children}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }

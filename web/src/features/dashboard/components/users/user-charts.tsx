@@ -21,6 +21,8 @@ import { useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge } from '@/components/ui/icon-badge'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
 import {
@@ -32,11 +34,15 @@ import {
   saveGranularity,
   processUserChartData,
 } from '@/features/dashboard/lib'
+import { formatChartSpend } from '@/features/dashboard/lib/charts'
 import type { UserChartsFilters } from '@/features/dashboard/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { getPeriodRange, type TimeGranularity } from '@/lib/time'
 import { useChartTheme } from '@/lib/use-chart-theme'
+import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 
 import { ChartHelp } from '../ui/chart-help'
@@ -69,6 +75,7 @@ interface UserChartsProps {
 
 export function UserCharts(props: UserChartsProps) {
   const { t, i18n } = useTranslation()
+  const mobile = useIsMobile()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
 
@@ -155,10 +162,14 @@ export function UserCharts(props: UserChartsProps) {
         <Tabs
           value={String(selectedRange)}
           onValueChange={(value) => handleRangeChange(Number(value))}
-          className='shrink-0 @max-sm/users:w-full'
+          className={mobile ? 'w-full' : 'shrink-0 @max-sm/users:w-full'}
         >
           <TabsList
-            className='@max-sm/users:w-full'
+            className={
+              mobile
+                ? 'w-full group-data-horizontal/tabs:h-10'
+                : '@max-sm/users:w-full'
+            }
             aria-label={t('Time range')}
           >
             {TIME_RANGE_PRESETS.map((preset) => (
@@ -173,52 +184,87 @@ export function UserCharts(props: UserChartsProps) {
           </TabsList>
         </Tabs>
 
-        <Tabs
-          value={timeGranularity}
-          onValueChange={(value) =>
-            handleGranularityChange(value as TimeGranularity)
-          }
-          className='shrink-0 @max-sm/users:w-full'
-        >
-          <TabsList
-            className='@max-sm/users:w-full'
-            aria-label={t('Time Granularity')}
-          >
-            {TIME_GRANULARITY_OPTIONS.map((opt) => (
-              <TabsTrigger
-                key={opt.value}
-                value={opt.value}
-                className='px-2.5 text-xs'
+        {mobile ? (
+          <div className='grid w-full grid-cols-2 gap-2'>
+            <NativeSelect
+              className='w-full'
+              aria-label={t('Time Granularity')}
+              value={timeGranularity}
+              onChange={(event) =>
+                handleGranularityChange(event.target.value as TimeGranularity)
+              }
+            >
+              {TIME_GRANULARITY_OPTIONS.map((option) => (
+                <NativeSelectOption value={option.value} key={option.value}>
+                  {t(option.label)}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <NativeSelect
+              className='w-full'
+              aria-label={t('Top Users')}
+              value={topUserLimit}
+              onChange={(event) =>
+                handleTopUserLimitChange(Number(event.target.value))
+              }
+            >
+              {TOP_USER_LIMIT_OPTIONS.map((limit) => (
+                <NativeSelectOption key={limit} value={limit}>
+                  {t('Top {{count}}', { count: limit })}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
+        ) : (
+          <>
+            {' '}
+            <Tabs
+              value={timeGranularity}
+              onValueChange={(value) =>
+                handleGranularityChange(value as TimeGranularity)
+              }
+              className='shrink-0 @max-sm/users:w-full'
+            >
+              <TabsList
+                className='@max-sm/users:w-full'
+                aria-label={t('Time Granularity')}
               >
-                {t(opt.label)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        <Tabs
-          value={String(topUserLimit)}
-          onValueChange={(value) => handleTopUserLimitChange(Number(value))}
-          className='max-w-full @max-sm/users:w-full'
-        >
-          <TabsList
-            aria-label={t('Top Users')}
-            className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto @max-sm/users:w-full @max-sm/users:gap-y-1'
-          >
-            <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap @max-sm/users:basis-full @max-sm/users:py-1 @max-sm/users:text-center'>
-              {t('Top Users')}
-            </span>
-            {TOP_USER_LIMIT_OPTIONS.map((limit) => (
-              <TabsTrigger
-                key={limit}
-                value={String(limit)}
-                className='px-2.5 text-xs'
+                {TIME_GRANULARITY_OPTIONS.map((opt) => (
+                  <TabsTrigger
+                    key={opt.value}
+                    value={opt.value}
+                    className='px-2.5 text-xs'
+                  >
+                    {t(opt.label)}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <Tabs
+              value={String(topUserLimit)}
+              onValueChange={(value) => handleTopUserLimitChange(Number(value))}
+              className='max-w-full @max-sm/users:w-full'
+            >
+              <TabsList
+                aria-label={t('Top Users')}
+                className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto @max-sm/users:w-full @max-sm/users:gap-y-1'
               >
-                {t('Top {{count}}', { count: limit })}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+                <span className='text-muted-foreground px-2 text-xs font-medium whitespace-nowrap @max-sm/users:basis-full @max-sm/users:py-1 @max-sm/users:text-center'>
+                  {t('Top Users')}
+                </span>
+                {TOP_USER_LIMIT_OPTIONS.map((limit) => (
+                  <TabsTrigger
+                    key={limit}
+                    value={String(limit)}
+                    className='px-2.5 text-xs'
+                  >
+                    {t('Top {{count}}', { count: limit })}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+          </>
+        )}
 
         {isPending && (
           <CircleNotchIcon className='text-muted-foreground size-4 animate-spin' />
@@ -228,6 +274,7 @@ export function UserCharts(props: UserChartsProps) {
       <div className='grid min-w-0 gap-4 2xl:grid-cols-2'>
         {USER_CHARTS.map((chart) => {
           const spec = chartData[chart.specKey]
+          const phoneRank = mobile && chart.value === 'rank'
 
           return (
             <div
@@ -263,9 +310,10 @@ export function UserCharts(props: UserChartsProps) {
 
               <ChartViewport
                 label={t(chart.labelKey)}
-                className={
-                  chart.value === 'rank' ? 'overflow-y-auto' : 'h-80 sm:h-96'
-                }
+                className={cn(
+                  chart.value === 'rank' ? 'overflow-y-auto' : 'h-80 sm:h-96',
+                  phoneRank && 'h-auto max-h-80 p-0 sm:h-auto sm:p-0'
+                )}
                 loading={isPending || !themeReady}
                 empty={!userData?.rows.length}
                 error={isError}
@@ -279,10 +327,46 @@ export function UserCharts(props: UserChartsProps) {
                     accent={colors.series[0]}
                   />
                 )}
-                {themeReady && spec && chart.value === 'rank' && (
+                {phoneRank && (
+                  <ol className='divide-y px-4'>
+                    {chartData.rankedUsers.map(({ User, rawQuota }, index) => (
+                      <li
+                        key={User}
+                        className='flex min-w-0 items-center gap-3 py-3'
+                      >
+                        <span className='text-muted-foreground w-4 shrink-0 text-xs tabular-nums'>
+                          {formatNumber(index + 1, locale)}
+                        </span>
+                        <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                          <div className='text-ui flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
+                            <span className='font-medium wrap-anywhere'>
+                              {User}
+                            </span>
+                            <span className='font-mono text-xs wrap-anywhere tabular-nums'>
+                              {formatChartSpend(rawQuota, locale)}
+                            </span>
+                          </div>
+                          <Progress
+                            aria-hidden='true'
+                            value={rawQuota}
+                            max={chartData.rankedUsers[0].rawQuota || 1}
+                            className={
+                              index === 0
+                                ? undefined
+                                : '[&_[data-slot=progress-indicator]]:bg-subtle-foreground'
+                            }
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {!mobile && themeReady && spec && chart.value === 'rank' && (
                   <VChart
                     key={`user-rank-${topUserLimit}-${resolvedTheme}`}
-                    style={{ minHeight: 40 + chartData.rankedUserCount * 22 }}
+                    style={{
+                      minHeight: 40 + chartData.rankedUsers.length * 22,
+                    }}
                     spec={{
                       ...spec,
                       theme: themeName,

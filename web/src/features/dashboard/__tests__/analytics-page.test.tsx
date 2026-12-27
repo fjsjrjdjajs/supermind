@@ -35,6 +35,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, assert, beforeAll, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { getPeriodRange } from '@/lib/time'
@@ -265,6 +266,35 @@ test('losing the admin role while viewing user analytics returns to the visible 
   expect(screen.queryByRole('tab', { name: 'Users' })).toBeNull()
 })
 
+test('resizing analytics keeps the open filter and its pending changes', async () => {
+  const media = window.matchMedia
+  const changes = new EventTarget()
+  let mobile = true
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    if (query !== PHONE_LAYOUT_QUERY) return media(query)
+    return {
+      ...media(query),
+      matches: mobile,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/models', ROLE.USER)
+  await user.click(await screen.findByRole('button', { name: /^Filter/ }))
+  const preset = screen.getByRole('button', { name: '7 days' })
+  await user.click(preset)
+  for (const next of [false, true]) {
+    act(() => {
+      mobile = next
+      changes.dispatchEvent(new Event('change'))
+    })
+    expect(screen.getByRole('dialog')).toBeVisible()
+    expect(preset).toHaveAttribute('aria-pressed', 'true')
+    expect(preset).toHaveFocus()
+  }
+})
+
 test('saving chart preferences changes only explicitly selected analytics filters', async (ctx) => {
   const now = new Date(2026, 11, 8, 12, 30)
   vi.useFakeTimers({ now, toFake: ['Date'] })
@@ -420,6 +450,75 @@ test('a selected flow point stays visible when all columns fit after rotation', 
   scroller.scrollTop = 480
   act(() => resizePane(340))
   expect(scroller.scrollTop).toBe(480)
+})
+
+test('phone flow opens the full route in place, masks the labels and keeps all filter controls', async () => {
+  const original = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...original(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/flow', ROLE.SUPER_ADMIN, [
+    {
+      user_id: 1,
+      username: 'alex',
+      node_name: 'studio',
+      token_id: 9,
+      token_name: 'team-key',
+      use_group: 'qa-group',
+      model_name: 'test-model',
+      channel_id: 1,
+      channel_name: 'north',
+      count: 3,
+      quota: 1,
+      token_used: 101,
+    },
+  ])
+  const item = await screen.findByRole('button', {
+    name: /test-model/,
+    expanded: false,
+  })
+  const period = screen.getByRole('button', { name: 'Filter 24 hours' })
+  expect(period).toHaveTextContent('24 hours')
+  expect(
+    period.compareDocumentPosition(
+      screen.getByRole('tablist', { name: 'Analytics' })
+    ) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  const pane = screen.getByRole('group', { name: 'Flow' })
+  expect(pane.querySelector('canvas')).not.toBeInTheDocument()
+  expect(item).toHaveTextContent('$0.000002')
+  await user.click(item)
+  const routes = await screen.findByRole('list', { name: 'Routes' })
+  for (const label of [
+    'alex',
+    'studio',
+    'team-key',
+    'qa-group',
+    'test-model',
+    'north',
+  ]) {
+    expect(within(routes).getByText(label)).toBeVisible()
+  }
+  await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(routes).not.toHaveTextContent(/alex|studio|team-key|qa-group|north/)
+  expect(within(routes).getByText('test-model')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'By requests' }))
+  expect(
+    screen.getByRole('button', { name: /test-model/, expanded: true })
+  ).toHaveTextContent('3')
+  await user.click(screen.getByRole('button', { name: 'Flow settings' }))
+  expect(screen.getByRole('button', { name: 'Filter by node' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'API key' }))
+  expect(within(routes).queryByText('API key')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Flow settings' }))
+  await user.click(screen.getByRole('combobox', { name: 'Group by' }))
+  await user.click(await screen.findByRole('option', { name: 'Group' }))
+  expect(screen.queryByRole('list', { name: 'Routes' })).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: /••••/, expanded: false })
+  ).toBeVisible()
 })
 
 test('the flow user filter names the empty selection and the selected count', async () => {

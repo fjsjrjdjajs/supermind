@@ -35,7 +35,7 @@ import { rankingDateFormatter, formatTokens } from '../lib/format'
 import { rankingPeriodChart } from '../lib/ranking-period-chart'
 import type { RankingPeriod, VendorRanking, VendorShareSeries } from '../types'
 import { UNKNOWN_VENDOR, VendorLink } from './entity-links'
-import { RankingChartHeader } from './ranking-chart-header'
+import { RankingChartHeader, RankingHistory } from './ranking-chart-header'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Token share by model author across the last 24 hours',
@@ -193,24 +193,26 @@ export function MarketShareSection(props: MarketShareSectionProps) {
       />
       <div className='xl:grid xl:grid-cols-[minmax(0,1.5fr)_minmax(18rem,1fr)]'>
         <div className='min-w-0'>
-          <ChartViewport
-            label={t('Market Share')}
-            loading={!themeReady && Boolean(spec)}
-            empty={!spec}
-            emptyMessage={t('No history data available')}
-            className='h-56 sm:h-72 xl:h-full'
-          >
-            {themeReady && spec && (
-              <VChart
-                key={`vendor-share-${resolvedTheme}-${props.period}`}
-                spec={{
-                  ...spec,
-                  theme: themeName,
-                  background: 'transparent',
-                }}
-              />
-            )}
-          </ChartViewport>
+          <RankingHistory label={t('Market share over time')}>
+            <ChartViewport
+              label={t('Market Share')}
+              loading={!themeReady && Boolean(spec)}
+              empty={!spec}
+              emptyMessage={t('No history data available')}
+              className='h-56 sm:h-72 xl:h-full'
+            >
+              {themeReady && spec && (
+                <VChart
+                  key={`vendor-share-${resolvedTheme}-${props.period}`}
+                  spec={{
+                    ...spec,
+                    theme: themeName,
+                    background: 'transparent',
+                  }}
+                />
+              )}
+            </ChartViewport>
+          </RankingHistory>
         </div>
 
         {/* Vendor list block ----------------------------------------------- */}
@@ -263,7 +265,7 @@ function VendorList(props: {
           />
           <VendorLink
             vendor={vendor.vendor}
-            className='text-foreground min-w-0 flex-1 truncate text-sm font-medium'
+            className='text-foreground landscape-phone:whitespace-normal! min-w-0 flex-1 text-sm font-medium wrap-anywhere md:truncate'
           >
             {vendor.vendor}
           </VendorLink>

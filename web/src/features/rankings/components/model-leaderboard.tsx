@@ -107,11 +107,14 @@ function ModelList(props: {
             <p
               className={
                 compact
-                  ? 'text-muted-foreground text-2xs truncate'
-                  : 'text-muted-foreground truncate text-xs'
+                  ? 'text-muted-foreground text-2xs'
+                  : 'text-muted-foreground text-xs'
               }
             >
-              <VendorLink vendor={row.vendor} className='block truncate' />
+              <VendorLink
+                vendor={row.vendor}
+                className='landscape-phone:whitespace-normal! block wrap-anywhere md:truncate'
+              />
             </p>
           </div>
           <div className='col-start-3 flex shrink-0 flex-wrap items-baseline gap-x-2 @sm/leaders:block @sm/leaders:text-right'>

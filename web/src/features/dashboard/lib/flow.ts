@@ -21,6 +21,7 @@ import type {
   DashboardFlowGraph,
   DashboardFlowLink,
   DashboardFlowNode,
+  DashboardFlowRoute,
   FlowBuildOptions,
   FlowFilterOptions,
   FlowLinkSelection,
@@ -79,6 +80,7 @@ type FlowGraphOptions = {
   otherNodeLabel?: (kind: FlowNodeKind) => string
   activeNode?: FlowNodeFilter
   activeLink?: FlowLinkSelection
+  routeNodeId?: string
   maskSensitive?: boolean
 }
 
@@ -823,6 +825,9 @@ function buildFlowGraph(
   )
   const overflowMode = options.overflowMode ?? DEFAULT_FLOW_OVERFLOW_MODE
   const preparedPaths: PreparedFlowPath[] = []
+  const routes = options.routeNodeId
+    ? new Map<string, DashboardFlowRoute>()
+    : null
 
   for (const row of rows) {
     const path = applyTopNodeLimit(
@@ -832,7 +837,27 @@ function buildFlowGraph(
       options.otherNodeLabel
     )
     if (!path) continue
-    preparedPaths.push({ path, metrics: rowMetrics(row) })
+    const metrics = rowMetrics(row)
+    preparedPaths.push({ path, metrics })
+
+    // A mobile row represents a whole node, even when opened from a selected
+    // desktop link. Keep only actual routes, after filtering and grouping.
+    if (
+      routes &&
+      metricValue(metrics, metric) > 0 &&
+      path.some((node) => node.id === options.routeNodeId)
+    ) {
+      const nodeIds = path.map((node) => node.id)
+      const key = JSON.stringify(nodeIds)
+      const route = routes.get(key)
+      if (route) {
+        route.requests += metrics.requests
+        route.tokens += metrics.tokens
+        route.quota += metrics.quota
+      } else {
+        routes.set(key, { nodeIds, ...metrics })
+      }
+    }
   }
 
   const nodes = new Map<string, DashboardFlowNode>()
@@ -907,6 +932,9 @@ function buildFlowGraph(
       .filter((node) => connected.has(node.id))
       .sort(byValueThenLabel),
     links: flowLinks,
+    ...(routes && {
+      routes: [...routes.values()].sort((a, b) => b[metric] - a[metric]),
+    }),
   }
 }
 
@@ -1078,6 +1106,7 @@ export function buildDashboardFlowData(
       otherNodeLabel: options.otherNodeLabel,
       activeNode: options.activeNode,
       activeLink: options.activeLink,
+      routeNodeId: options.routeNodeId,
       maskSensitive: options.maskSensitive,
     }),
     filterOptions: {

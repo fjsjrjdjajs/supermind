@@ -43,6 +43,8 @@ import type {
   FlowNodeFilterOption,
   FlowNodeKind,
 } from '@/features/dashboard/types'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 
 interface FlowNodeFilterControlProps {
   maskSensitive: boolean
@@ -62,6 +64,7 @@ function flowNodeFilterKey(filter: FlowNodeFilter): string {
 
 export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
   const { t } = useTranslation()
+  const mobile = useIsMobile()
   const selectedKeys = useMemo(
     () => new Set(props.selectedNodes.map(flowNodeFilterKey)),
     [props.selectedNodes]
@@ -131,13 +134,13 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
             className='w-[min(28rem,calc(100vw-2rem))] p-0'
             align='start'
           >
-            <PopoverHeader className='px-3 pt-3'>
+            <PopoverHeader className='shrink-0 px-3 pt-3 [@media(max-height:30rem)]:sr-only'>
               <PopoverTitle>{t('Node filters')}</PopoverTitle>
               <PopoverDescription>
                 {t('Value metric')}: {props.metricLabel}
               </PopoverDescription>
             </PopoverHeader>
-            <Command>
+            <Command className='h-auto min-h-28'>
               <CommandInput placeholder={t('Search nodes')} />
               <CommandList>
                 <CommandEmpty>{t('No nodes')}</CommandEmpty>
@@ -167,11 +170,26 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                               style={{ backgroundColor: option.color }}
                               aria-hidden='true'
                             />
-                            <span className='min-w-0 flex-1 truncate'>
+                            <span
+                              className={cn(
+                                'min-w-0 flex-1',
+                                mobile
+                                  ? 'wrap-anywhere whitespace-normal'
+                                  : 'truncate'
+                              )}
+                            >
                               {option.label}
                             </span>
-                            <span className='text-muted-foreground flex shrink-0 items-center gap-1 text-xs'>
-                              <span>{props.metricLabel}</span>
+                            <span
+                              className={cn(
+                                'text-muted-foreground flex shrink-0 items-center gap-1 text-xs',
+                                mobile &&
+                                  'max-w-[45%] flex-wrap justify-end wrap-anywhere'
+                              )}
+                            >
+                              <span className={mobile ? 'sr-only' : undefined}>
+                                {props.metricLabel}
+                              </span>
                               <span className='font-mono'>
                                 {option.valueLabel}
                               </span>
@@ -203,9 +221,16 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
         {selectedOptions.map((option) => (
           <Badge
             key={flowNodeFilterKey(option)}
-            className='max-w-[14rem] rounded-sm pr-1'
+            className={cn(
+              'rounded-sm pr-1',
+              mobile
+                ? 'h-auto min-h-7 max-w-full py-1 whitespace-normal'
+                : 'max-w-[14rem]'
+            )}
           >
-            <span className='truncate'>
+            <span
+              className={mobile ? 'min-w-0 wrap-anywhere' : 'min-w-0 truncate'}
+            >
               {t(props.stageLabels[option.kind])}: {option.label}
             </span>
             <button

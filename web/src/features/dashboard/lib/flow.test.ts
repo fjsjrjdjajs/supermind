@@ -113,6 +113,91 @@ const topLimitRows: FlowQuotaDataItem[] = [
 ]
 
 describe('dashboard flow data', () => {
+  test('traces only recorded routes through a shared model and coalesces identical visible paths', () => {
+    const shared = { ...rows[2], model_name: rows[0].model_name }
+    const result = buildDashboardFlowData(
+      [rows[0], rows[1], shared],
+      'requests',
+      {
+        role: 'root',
+        visibleStages: ['user', 'model', 'channel'],
+        routeNodeId: 'model:gpt-4.1',
+      }
+    )
+    expect(result.flow.routes).toEqual(
+      expect.arrayContaining([
+        {
+          nodeIds: ['user:1', 'model:gpt-4.1', 'channel:101'],
+          requests: 2,
+          tokens: 40,
+          quota: 100,
+        },
+        {
+          nodeIds: ['user:1', 'model:gpt-4.1', 'channel:102'],
+          requests: 1,
+          tokens: 20,
+          quota: 50,
+        },
+        {
+          nodeIds: ['user:2', 'model:gpt-4.1', 'channel:101'],
+          requests: shared.count,
+          tokens: 30,
+          quota: 70,
+        },
+      ])
+    )
+    expect(result.flow.routes).toHaveLength(3)
+
+    const hidden = buildDashboardFlowData([rows[0], rows[1], shared], 'quota', {
+      role: 'root',
+      visibleStages: ['user', 'model'],
+      activeLink: { source: 'user:1', target: 'model:gpt-4.1' },
+      routeNodeId: 'model:gpt-4.1',
+    })
+    expect(hidden.flow.routes).toEqual([
+      {
+        nodeIds: ['user:1', 'model:gpt-4.1'],
+        requests: 3,
+        tokens: 60,
+        quota: 150,
+      },
+      {
+        nodeIds: ['user:2', 'model:gpt-4.1'],
+        requests: shared.count,
+        tokens: 30,
+        quota: 70,
+      },
+    ])
+  })
+
+  test('the route breakdown follows the display limit, Other buckets and zero-cost metric', () => {
+    const input = [rows[0], rows[1], { ...rows[2], quota: 0, count: 1 }]
+    const options = {
+      role: 'admin' as const,
+      visibleStages: ['user', 'model'] as FlowNodeKind[],
+      topNodeLimit: 1,
+      routeNodeId: 'model:__other__',
+    }
+    const result = buildDashboardFlowData(input, 'requests', options)
+    expect(result.flow.routes).toEqual([
+      {
+        nodeIds: ['user:__other__', 'model:__other__'],
+        requests: 1,
+        tokens: 30,
+        quota: 0,
+      },
+    ])
+    expect(
+      buildDashboardFlowData(input, 'quota', options).flow.routes ?? []
+    ).toHaveLength(0)
+    expect(
+      buildDashboardFlowData(input, 'requests', {
+        ...options,
+        overflowMode: 'hide',
+      }).flow.routes ?? []
+    ).toHaveLength(0)
+  })
+
   test('omits empty key stages and reconnects the remaining selected stages', () => {
     const noKeys = rows.map((row) => ({ ...row, token_id: 0, token_name: ' ' }))
     const result = buildDashboardFlowData(noKeys, 'requests', {

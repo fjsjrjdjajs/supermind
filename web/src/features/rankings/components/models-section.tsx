@@ -27,7 +27,7 @@ import { useChartTheme } from '@/lib/use-chart-theme'
 import { buildModelHistorySpec } from '../lib/model-history-chart'
 import type { ModelHistorySeries, ModelRanking, RankingPeriod } from '../types'
 import { ModelLeaderboard } from './model-leaderboard'
-import { RankingChartHeader } from './ranking-chart-header'
+import { RankingChartHeader, RankingHistory } from './ranking-chart-header'
 
 const PERIOD_DESCRIPTIONS: Record<RankingPeriod, string> = {
   today: 'Hourly token usage by model across the last 24 hours',
@@ -80,23 +80,25 @@ export function ModelsSection(props: ModelsSectionProps) {
         totalTokens={totalTokens}
       />
 
-      <ChartViewport
-        label={t('Top Models')}
-        loading={!themeReady && Boolean(spec)}
-        empty={!spec}
-        emptyMessage={t('No history data available')}
-        className='h-72 sm:h-80'
-      >
-        {themeReady && spec && (
-          <SeriesChart
-            key={props.period}
-            field='model'
-            spec={spec}
-            theme={themeName}
-            accent={colors.series[0]}
-          />
-        )}
-      </ChartViewport>
+      <RankingHistory label={t('Token usage over time')}>
+        <ChartViewport
+          label={t('Top Models')}
+          loading={!themeReady && Boolean(spec)}
+          empty={!spec}
+          emptyMessage={t('No history data available')}
+          className='h-72 sm:h-80'
+        >
+          {themeReady && spec && (
+            <SeriesChart
+              key={props.period}
+              field='model'
+              spec={spec}
+              theme={themeName}
+              accent={colors.series[0]}
+            />
+          )}
+        </ChartViewport>
+      </RankingHistory>
 
       {/* Leaderboard block ----------------------------------------------- */}
       <div className='border-t'>
