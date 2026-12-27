@@ -19,9 +19,10 @@ func TestRankingsSparseHistoryWithOthers(t *testing.T) {
 	meta := map[string]rankingModelMeta{}
 	for i := range 13 {
 		name := fmt.Sprintf("model-%d", i)
-		if i == 0 {
+		switch i {
+		case 0:
 			name = "Others"
-		} else if i == 1 {
+		case 1:
 			name = "Others (2)"
 		}
 		n := int64(13-i) * 100
