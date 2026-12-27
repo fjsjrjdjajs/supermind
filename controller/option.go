@@ -78,6 +78,32 @@ func UpdateOption(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
+	// A range can move entirely outside its previous bounds. Accept only the
+	// edited check-in fields and commit them together, including enablement.
+	if option.Key == "checkin_setting.rewards" {
+		fields, ok := option.Value.(map[string]any)
+		if !ok || len(fields) == 0 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		changes := make(map[string]string, len(fields))
+		for field, value := range fields {
+			_, number := value.(float64)
+			_, flag := value.(bool)
+			if !(field == "enabled" && flag || (field == "min_quota" || field == "max_quota") && number) {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			changes["checkin_setting."+field] = common.Interface2String(value)
+		}
+		if err := model.UpdateOptionsBulk(changes); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		recordManageAudit(c, "option.update", map[string]any{"key": option.Key})
+		common.ApiSuccess(c, nil)
+		return
+	}
 	switch option.Value.(type) {
 	case bool:
 		option.Value = common.Interface2String(option.Value.(bool))

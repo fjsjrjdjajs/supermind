@@ -241,6 +241,42 @@ func TestBillingBalancesDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestCheckinRewardOptionAcceptsOnlyTypedCheckinFields(t *testing.T) {
+	db := modelManagementDB(t, "sqlite", "")
+	settings := operation_setting.GetCheckinSetting()
+	previous, previousUnit := *settings, common.QuotaPerUnit
+	t.Cleanup(func() { *settings, common.QuotaPerUnit = previous, previousUnit })
+	common.QuotaPerUnit = 500_000
+	*settings = operation_setting.CheckinSetting{MinQuota: 1000, MaxQuota: 2000}
+
+	for _, tc := range []struct {
+		value any
+		ok    bool
+	}{
+		{map[string]any{"min_quota": 2500, "max_quota": 3000, "enabled": true}, true},
+		{map[string]any{"min_quota": 1250, "enabled": "false"}, false},
+		{map[string]any{"min_quota": nil, "max_quota": 4000}, false},
+		{map[string]any{"max_quota": 4000, "unknown": 2}, false},
+		{map[string]any{"enabled": false, "max_quota": 1.5}, false},
+		{map[string]any{}, false},
+		{"{}", false},
+	} {
+		var reply struct{ Success bool }
+		modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{
+			Key: "checkin_setting.rewards", Value: tc.value,
+		}, &reply)
+		require.Equal(t, tc.ok, reply.Success, "submitted %v", tc.value)
+		assert.Equal(t, operation_setting.CheckinSetting{Enabled: true, MinQuota: 2500, MaxQuota: 3000}, *settings)
+	}
+	var saved []model.Option
+	require.NoError(t, db.Find(&saved).Error)
+	assert.ElementsMatch(t, []model.Option{
+		{Key: "checkin_setting.min_quota", Value: "2500"},
+		{Key: "checkin_setting.max_quota", Value: "3000"},
+		{Key: "checkin_setting.enabled", Value: "true"},
+	}, saved)
+}
+
 func TestWalletReferralDisplayOption(t *testing.T) {
 	database := modelManagementDB(t, "sqlite", "")
 	settings := operation_setting.GetGeneralSetting()

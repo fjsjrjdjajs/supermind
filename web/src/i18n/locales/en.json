@@ -6597,6 +6597,7 @@
     "The matching rule refers to a missing vendor.": "The matching rule refers to a missing vendor.",
     "The maximum amount per operation is {{amount}}.": "The maximum amount per operation is {{amount}}.",
     "The metadata at the top of the file is invalid": "The metadata at the top of the file is invalid",
+    "The minimum check-in reward cannot exceed the maximum.": "The minimum check-in reward cannot exceed the maximum.",
     "The minimum transfer is {{min}}": "The minimum transfer is {{min}}",
     "The model returned an empty response.": "The model returned an empty response.",
     "The model service is overloaded (HTTP {{status}}). Try again shortly.": "The model service is overloaded (HTTP {{status}}). Try again shortly.",

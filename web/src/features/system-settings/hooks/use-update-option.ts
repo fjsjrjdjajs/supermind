@@ -25,7 +25,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { updateSystemOption } from '../api'
-import type { SystemOptionsResponse, UpdateOptionRequest } from '../types'
+import type { SystemOptionsResponse, SystemOptionWrite } from '../types'
 
 // These resources have independent caches in addition to the shared status.
 function dependentQueries(key: string): readonly (readonly string[])[] {
@@ -51,7 +51,7 @@ function dependentQueries(key: string): readonly (readonly string[])[] {
 }
 
 type SettingsWrite = {
-  request: UpdateOptionRequest
+  request: SystemOptionWrite
   checkSession: () => void
 }
 
@@ -73,14 +73,24 @@ export function useUpdateOption() {
         ['system-options'],
         (cached) => {
           if (!cached) return cached
-          const nextValue = String(value)
-          const found = cached.data.some((option) => option.key === key)
-          if (!found) return cached
+          const changes =
+            typeof value === 'object'
+              ? new Map(
+                  Object.entries(value).map(([field, next]) => [
+                    `checkin_setting.${field}`,
+                    String(next),
+                  ])
+                )
+              : new Map([[key, String(value)]])
+          if (!cached.data.some((option) => changes.has(option.key))) {
+            return cached
+          }
           return {
             ...cached,
-            data: cached.data.map((option) =>
-              option.key === key ? { ...option, value: nextValue } : option
-            ),
+            data: cached.data.map((option) => {
+              const next = changes.get(option.key)
+              return next === undefined ? option : { ...option, value: next }
+            }),
           }
         }
       )
@@ -108,7 +118,7 @@ export function useUpdateOption() {
     },
   })
 
-  async function mutateAsync(request: UpdateOptionRequest) {
+  async function mutateAsync(request: SystemOptionWrite) {
     const result = await mutation.mutateAsync({
       request,
       checkSession: checkFormSession,
@@ -118,7 +128,7 @@ export function useUpdateOption() {
   }
 
   async function saveOptions(
-    updates: UpdateOptionRequest[],
+    updates: SystemOptionWrite[],
     onSaved?: (key: string) => void
   ) {
     // Every section reports an unchanged save the same way.

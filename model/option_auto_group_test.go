@@ -208,6 +208,65 @@ func TestWalletLimitsDuringOptionRefresh(t *testing.T) {
 	require.NoError(t, (&Redemption{Quota: 5_000_010_000}).ValidateAmount(1))
 }
 
+func TestCheckinRewardRangeDatabaseMatrix(t *testing.T) {
+	const low, high, enabled = "checkin_setting.min_quota", "checkin_setting.max_quota", "checkin_setting.enabled"
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useMatrixDatabase(t, dialect, "checkin_range_", &Option{}, &SystemTask{}, &User{}, &Checkin{})
+			settings := operation_setting.GetCheckinSetting()
+			oldSettings, oldMap, oldUnit, oldRedis := *settings, common.OptionMap, common.QuotaPerUnit, common.RedisEnabled
+			t.Cleanup(func() {
+				*settings, common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = oldSettings, oldMap, oldUnit, oldRedis
+			})
+			common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = map[string]string{}, 500_000, false
+			*settings = operation_setting.CheckinSetting{Enabled: true, MinQuota: 1250, MaxQuota: 2500}
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "1250", high: "2500"}))
+			require.ErrorContains(t, UpdateOption(low, "3001"), "minimum check-in reward")
+			require.Error(t, UpdateOption(high, "1249"))
+			require.Error(t, UpdateOptionsBulk(map[string]string{low: "2", high: "1", enabled: "false"}))
+			require.Error(t, UpdateOptionsBulk(map[string]string{low: "1", high: "5000000001"}))
+			require.Error(t, UpdateOption(enabled, "invalid"))
+			var rows []Option
+			require.NoError(t, db.Order(commonKeyCol).Find(&rows).Error)
+			assert.Equal(t, []Option{{Key: high, Value: "2500"}, {Key: low, Value: "1250"}}, rows)
+			assert.Equal(t, operation_setting.CheckinSetting{Enabled: true, MinQuota: 1250, MaxQuota: 2500}, *settings)
+
+			// A second node may have committed a lower cap since our last refresh.
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", high).Update("value", "1800.000000").Error)
+			require.Error(t, UpdateOption(low, "2000"))
+			require.NoError(t, UpdateOption(low, "1500"))
+			assert.Equal(t, operation_setting.CheckinSetting{Enabled: true, MinQuota: 1500, MaxQuota: 1800}, *settings)
+			assert.Equal(t, "1800.000000", common.OptionMap[high])
+
+			// A site can move both bounds past the old maximum in one save.
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "3001", high: "4000"}))
+			assert.Equal(t, 3001, settings.MinQuota)
+			assert.Equal(t, 4000, settings.MaxQuota)
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "0", high: "0"}))
+			assert.Zero(t, settings.MinQuota)
+			assert.Zero(t, settings.MaxQuota)
+
+			// Previously stored inverted ranges must respect the configured ceiling.
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", low).Update("value", "3001").Error)
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", high).Update("value", "2500").Error)
+			require.NoError(t, LoadOptionsFromDatabase())
+			member := User{Username: "checkin-range"}
+			require.NoError(t, db.Create(&member).Error)
+			reward, err := UserCheckin(member.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 2500, reward.QuotaAwarded)
+			require.NoError(t, db.First(&member, member.Id).Error)
+			assert.Equal(t, 2500, member.Quota)
+			require.NoError(t, UpdateOption(enabled, "false"))
+			require.Error(t, UpdateOption(enabled, "true"))
+			assert.False(t, settings.Enabled)
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "2600", high: "2700"}))
+			require.NoError(t, UpdateOption(enabled, "true"))
+			assert.True(t, settings.Enabled)
+		})
+	}
+}
+
 func TestValidateOptionValueBoundsSystemName(t *testing.T) {
 	assert.Error(t, validateOptionValue("SystemName", strings.Repeat("Ж", 65)))
 	assert.Error(t, validateOptionValue("SystemName", "Super\nMind"))

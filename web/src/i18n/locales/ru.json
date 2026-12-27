@@ -6597,6 +6597,7 @@
     "The matching rule refers to a missing vendor.": "В правиле указан поставщик, которого нет в справочнике.",
     "The maximum amount per operation is {{amount}}.": "Лимит одной операции — {{amount}}.",
     "The metadata at the top of the file is invalid": "Метаданные в начале файла заданы неверно",
+    "The minimum check-in reward cannot exceed the maximum.": "Минимальная награда за отметку не может быть больше максимальной.",
     "The minimum transfer is {{min}}": "Минимальная сумма перевода — {{min}}",
     "The model returned an empty response.": "Модель вернула пустой ответ.",
     "The model service is overloaded (HTTP {{status}}). Try again shortly.": "Сервис модели перегружен (HTTP {{status}}). Повторите тест чуть позже.",
