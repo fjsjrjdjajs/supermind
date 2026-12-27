@@ -92,6 +92,7 @@ export type GroupSettingsSection =
   | 'auto'
 
 type GroupRatioVisualEditorProps = {
+  onDuplicateNamesChange?: (hasDuplicates: boolean) => void
   section: GroupSettingsSection
   onSectionChange: (section: GroupSettingsSection) => void
   defaultUseAutoGroupField: ReactNode
@@ -178,6 +179,18 @@ function buildGroupPricingRows(
     selectable: Object.hasOwn(usableMap, name),
     description: String(usableMap[name] ?? ''),
   }))
+}
+
+function duplicateGroupNames(rows: GroupPricingRow[]): string[] {
+  const names = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (!name) continue
+    if (names.has(name)) duplicates.add(name)
+    names.add(name)
+  }
+  return [...duplicates]
 }
 
 function serializeGroupPricingRows(rows: GroupPricingRow[]) {
@@ -267,6 +280,7 @@ function GroupNameSelect(props: GroupNameSelectProps) {
 }
 
 export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
+  onDuplicateNamesChange,
   section,
   onSectionChange,
   defaultUseAutoGroupField,
@@ -364,6 +378,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
       />
       <TabsContent value='pricing' keepMounted>
         <GroupPricingTable
+          onDuplicateNamesChange={onDuplicateNamesChange}
           groupRatio={groupRatio}
           userUsableGroups={userUsableGroups}
           topupGroupRatio={topupGroupRatio}
@@ -469,6 +484,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
 })
 
 type GroupPricingTableProps = {
+  onDuplicateNamesChange?: (hasDuplicates: boolean) => void
   groupRatio: string
   userUsableGroups: string
   topupGroupRatio: string
@@ -477,6 +493,7 @@ type GroupPricingTableProps = {
 }
 
 function GroupPricingTable({
+  onDuplicateNamesChange,
   groupRatio,
   userUsableGroups,
   topupGroupRatio,
@@ -510,6 +527,8 @@ function GroupPricingTable({
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
       setRows(nextRows)
+      // A map cannot represent both rows until the names are unique.
+      if (duplicateGroupNames(nextRows).length > 0) return
       const serialized = serializeGroupPricingRows(nextRows)
       onChange('GroupRatio', serialized.GroupRatio)
       onChange('UserUsableGroups', serialized.UserUsableGroups)
@@ -560,17 +579,11 @@ function GroupPricingTable({
     [emitRows, rows]
   )
 
-  const duplicateNames = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const row of rows) {
-      const name = row.name.trim()
-      if (!name) continue
-      counts.set(name, (counts.get(name) ?? 0) + 1)
-    }
-    return [...counts.entries()]
-      .filter(([, count]) => count > 1)
-      .map(([name]) => name)
-  }, [rows])
+  const duplicateNames = useMemo(() => duplicateGroupNames(rows), [rows])
+  const hasDuplicates = duplicateNames.length > 0
+  useEffect(() => {
+    onDuplicateNamesChange?.(hasDuplicates)
+  }, [hasDuplicates, onDuplicateNamesChange])
 
   const query = search.trim().toLowerCase()
   const visibleRows = rows.filter(

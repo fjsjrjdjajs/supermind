@@ -12,7 +12,6 @@ import (
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/billing_setting"
 	"github.com/SuperMind/supermind/setting/console_setting"
-	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/SuperMind/supermind/setting/request_plugin_setting"
@@ -77,6 +76,37 @@ func UpdateOption(c *gin.Context) {
 	err := common.DecodeJson(c.Request.Body, &option)
 	if err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	// A range can move entirely outside its previous bounds. Accept only the
+	// edited check-in fields and commit them together, including enablement.
+	if option.Key == "checkin_setting.rewards" {
+		fields, ok := option.Value.(map[string]any)
+		if !ok || len(fields) == 0 {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		changes := make(map[string]string, len(fields))
+		for field, value := range fields {
+			var valid bool
+			switch field {
+			case "enabled":
+				_, valid = value.(bool)
+			case "min_quota", "max_quota":
+				_, valid = value.(float64)
+			}
+			if !valid {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			changes["checkin_setting."+field] = common.Interface2String(value)
+		}
+		if err := model.UpdateOptionsBulk(changes); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		recordManageAudit(c, "option.update", map[string]any{"key": option.Key})
+		common.ApiSuccess(c, nil)
 		return
 	}
 	switch option.Value.(type) {
@@ -163,18 +193,6 @@ func UpdateOption(c *gin.Context) {
 		}
 	case "GroupGroupRatio", "group_ratio_setting.group_group_ratio":
 		err = ratio_setting.CheckGroupGroupRatio(option.Value.(string))
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	case "gemini.safety_settings":
-		err = model_setting.ValidateGeminiSafetySettings(option.Value.(string))
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	case "claude.default_max_tokens":
-		err = model_setting.ValidateClaudeDefaultMaxTokens(option.Value.(string))
 		if err != nil {
 			common.ApiError(c, err)
 			return

@@ -208,6 +208,65 @@ func TestWalletLimitsDuringOptionRefresh(t *testing.T) {
 	require.NoError(t, (&Redemption{Quota: 5_000_010_000}).ValidateAmount(1))
 }
 
+func TestCheckinRewardRangeDatabaseMatrix(t *testing.T) {
+	const low, high, enabled = "checkin_setting.min_quota", "checkin_setting.max_quota", "checkin_setting.enabled"
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useMatrixDatabase(t, dialect, "checkin_range_", &Option{}, &SystemTask{}, &User{}, &Checkin{})
+			settings := operation_setting.GetCheckinSetting()
+			oldSettings, oldMap, oldUnit, oldRedis := *settings, common.OptionMap, common.QuotaPerUnit, common.RedisEnabled
+			t.Cleanup(func() {
+				*settings, common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = oldSettings, oldMap, oldUnit, oldRedis
+			})
+			common.OptionMap, common.QuotaPerUnit, common.RedisEnabled = map[string]string{}, 500_000, false
+			*settings = operation_setting.CheckinSetting{Enabled: true, MinQuota: 1250, MaxQuota: 2500}
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "1250", high: "2500"}))
+			require.ErrorContains(t, UpdateOption(low, "3001"), "minimum check-in reward")
+			require.Error(t, UpdateOption(high, "1249"))
+			require.Error(t, UpdateOptionsBulk(map[string]string{low: "2", high: "1", enabled: "false"}))
+			require.Error(t, UpdateOptionsBulk(map[string]string{low: "1", high: "5000000001"}))
+			require.Error(t, UpdateOption(enabled, "invalid"))
+			var rows []Option
+			require.NoError(t, db.Order(commonKeyCol).Find(&rows).Error)
+			assert.Equal(t, []Option{{Key: high, Value: "2500"}, {Key: low, Value: "1250"}}, rows)
+			assert.Equal(t, operation_setting.CheckinSetting{Enabled: true, MinQuota: 1250, MaxQuota: 2500}, *settings)
+
+			// A second node may have committed a lower cap since our last refresh.
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", high).Update("value", "1800.000000").Error)
+			require.Error(t, UpdateOption(low, "2000"))
+			require.NoError(t, UpdateOption(low, "1500"))
+			assert.Equal(t, operation_setting.CheckinSetting{Enabled: true, MinQuota: 1500, MaxQuota: 1800}, *settings)
+			assert.Equal(t, "1800.000000", common.OptionMap[high])
+
+			// A site can move both bounds past the old maximum in one save.
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "3001", high: "4000"}))
+			assert.Equal(t, 3001, settings.MinQuota)
+			assert.Equal(t, 4000, settings.MaxQuota)
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "0", high: "0"}))
+			assert.Zero(t, settings.MinQuota)
+			assert.Zero(t, settings.MaxQuota)
+
+			// Previously stored inverted ranges must respect the configured ceiling.
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", low).Update("value", "3001").Error)
+			require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", high).Update("value", "2500").Error)
+			require.NoError(t, LoadOptionsFromDatabase())
+			member := User{Username: "checkin-range"}
+			require.NoError(t, db.Create(&member).Error)
+			reward, err := UserCheckin(member.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 2500, reward.QuotaAwarded)
+			require.NoError(t, db.First(&member, member.Id).Error)
+			assert.Equal(t, 2500, member.Quota)
+			require.NoError(t, UpdateOption(enabled, "false"))
+			require.Error(t, UpdateOption(enabled, "true"))
+			assert.False(t, settings.Enabled)
+			require.NoError(t, UpdateOptionsBulk(map[string]string{low: "2600", high: "2700"}))
+			require.NoError(t, UpdateOption(enabled, "true"))
+			assert.True(t, settings.Enabled)
+		})
+	}
+}
+
 func TestValidateOptionValueBoundsSystemName(t *testing.T) {
 	assert.Error(t, validateOptionValue("SystemName", strings.Repeat("Ж", 65)))
 	assert.Error(t, validateOptionValue("SystemName", "Super\nMind"))
@@ -249,4 +308,57 @@ func TestUpdateOptionReportsAFailedSaveAndKeepsTheRunningValue(t *testing.T) {
 	defer common.OptionMapRWMutex.RUnlock()
 	assert.Equal(t, "Before", common.OptionMap["SystemName"])
 	assert.Equal(t, previousName, common.SystemName)
+}
+
+func TestModelJSONOptionWrites(t *testing.T) {
+	for _, tc := range []struct {
+		key     string
+		valid   []string
+		invalid []string
+	}{
+		{
+			key:     "global.thinking_model_blacklist",
+			valid:   []string{"[]", `["name","re:^test-"]`},
+			invalid: []string{`{"name":true}`, `[null]`},
+		},
+		{
+			key:     "global.chat_completions_to_responses_policy",
+			valid:   []string{"{}", `{"enabled":false,"all_channels":true,"channel_ids":[1],"channel_types":[],"model_patterns":["^test-"]}`},
+			invalid: []string{`[]`, `{"enabled":null}`, `{"channel_ids":[null]}`, `{"model_patterns":"test"}`},
+		},
+		{
+			key:     "gemini.safety_settings",
+			valid:   []string{"{}", `{"default":"OFF","test":""}`},
+			invalid: []string{`{"default":"unknown"}`, `{"test":null}`},
+		},
+		{
+			key:     "gemini.version_settings",
+			valid:   []string{"{}", `{"default":"v1beta"}`},
+			invalid: []string{`["v1"]`, `{"default":null}`},
+		},
+		{
+			key:     "gemini.supported_imagine_models",
+			valid:   []string{"[]", `["test"]`},
+			invalid: []string{`{}`, `[123]`},
+		},
+		{
+			key:     "claude.model_headers_settings",
+			valid:   []string{"{}", `{"test":{"X-Test":["a","b"],"X-Empty":[]}}`},
+			invalid: []string{`["test"]`, `{"test":null}`, `{"test":{"X-Test":null}}`, `{"test":{"X-Test":[null]}}`},
+		},
+		{
+			key:     "claude.default_max_tokens",
+			valid:   []string{"{}", `{"default":8192,"test":0}`},
+			invalid: []string{`{"default":-1}`, `{"test":1.5}`, `{"test":null}`},
+		},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			for _, value := range tc.valid {
+				assert.NoError(t, validateOptionValue(tc.key, value), value)
+			}
+			for _, value := range append(tc.invalid, "null", "{") {
+				assert.Error(t, validateOptionValue(tc.key, value), value)
+			}
+		})
+	}
 }

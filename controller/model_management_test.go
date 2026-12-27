@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
@@ -687,6 +688,57 @@ export function parseTaskResult() { return {}; }
 				assert.False(t, preview.Success)
 			})
 
+			t.Run("imported_model_ids_that_differ_in_case", func(t *testing.T) {
+				const lower, upper = "matrix-case", "Matrix-Case"
+				var imports []model.MetadataSyncUpdate
+				for _, name := range []string{lower, upper} {
+					imports = append(imports, model.MetadataSyncUpdate{
+						MetadataSyncSelection: model.MetadataSyncSelection{
+							ModelName: name, RecordVersion: model.MetadataRecordVersion(nil, nil, nil), Create: true,
+						},
+						Values: model.MetadataValues{Description: name, Status: 1},
+					})
+				}
+				_, err := model.ApplyMetadataSync(imports, nil)
+				require.NoError(t, err)
+				records, _, err := model.GetMetadataSyncState(db)
+				require.NoError(t, err)
+				require.NotNil(t, records[upper])
+				edit := records[upper]
+				edit.RecordVersion = model.MetadataRecordVersion(edit, nil, nil)
+				edit.Description = "Edited"
+				require.NoError(t, edit.Update())
+				edit.ModelName = lower
+				require.EqualError(t, edit.Update(), "Model name already exists")
+
+				saved, _, err := model.GetMetadataSyncState(db)
+				require.NoError(t, err)
+				require.NotNil(t, saved[upper])
+				require.NotNil(t, saved[lower])
+				assert.Equal(t, "Edited", saved[upper].Description)
+				assert.Equal(t, lower, saved[lower].Description)
+
+				// A prior import may already occupy this same clock tick.
+				stamp := time.Date(2026, 3, 5, 6, 7, 8, 0, time.UTC)
+				archive := model.Model{ModelName: "MATRIX-CASE", DeletedAt: gorm.DeletedAt{Time: stamp, Valid: true}}
+				require.NoError(t, db.Create(&archive).Error)
+				model.DB = db.Session(&gorm.Session{NowFunc: func() time.Time { return stamp }})
+				t.Cleanup(func() { model.DB = db })
+				ids := []int{saved[upper].Id, saved[lower].Id}
+				result, err := model.DeleteModelMetadata(ids, false, false)
+				require.NoError(t, err)
+				assert.Equal(t, 2, result.DeletedCount)
+				var history []model.Model
+				require.NoError(t, db.Unscoped().Where("id IN ?", append(ids, archive.Id)).Find(&history).Error)
+				require.Len(t, history, 3)
+				for _, row := range history {
+					assert.True(t, row.DeletedAt.Valid)
+					if row.Id == archive.Id {
+						assert.True(t, stamp.Equal(row.DeletedAt.Time))
+					}
+				}
+			})
+
 			t.Run("missing_models_can_follow_name_rules", func(t *testing.T) {
 				// Names start with "mm-" so rows other subtests leave behind do not count.
 				abilities := []model.Ability{
@@ -749,11 +801,18 @@ export function parseTaskResult() { return {}; }
 }
 
 func TestMetadataSyncLocaleAndEndpointValidation(t *testing.T) {
+	t.Setenv("SYNC_UPSTREAM_BASE", "")
 	for _, locale := range []struct{ input, expected string }{{"zh", "zh"}, {"zh-CN", "zh"}, {"en", "en"}, {"ja", "ja"}} {
 		t.Run(locale.input, func(t *testing.T) {
 			normalized, ok := normalizeLocale(locale.input)
-			assert.True(t, ok)
+			require.True(t, ok)
 			assert.Equal(t, locale.expected, normalized)
+			// The catalog publishes both resources under the NewAPI format.
+			sources := metadataCatalogSources(normalized)
+			require.Len(t, sources, 1)
+			base := "https://basellm.github.io/llm-metadata/api/i18n/" + locale.expected + "/newapi/"
+			assert.Equal(t, base+"models.json", sources[0].ModelsURL)
+			assert.Equal(t, base+"vendors.json", sources[0].VendorsURL)
 		})
 	}
 	_, valid := normalizeLocale("invalid")
@@ -761,6 +820,92 @@ func TestMetadataSyncLocaleAndEndpointValidation(t *testing.T) {
 	for _, endpoint := range []string{`1`, `null`, `{"openai":false}`, `{"openai":{"path":"invalid"}}`} {
 		assert.Error(t, model.ValidateModelEndpoints(endpoint))
 	}
+}
+
+func TestMetadataSyncMirrorUsesOneCatalogForBothFiles(t *testing.T) {
+	t.Setenv("SYNC_HTTP_RETRY", "1")
+	var serveLocalModels atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mirror/api/i18n/en/supermind/models.json":
+			if serveLocalModels.Load() {
+				_, _ = w.Write([]byte(`[{"model_name":"private","status":1}]`))
+				return
+			}
+			http.NotFound(w, r)
+		case "/mirror/api/i18n/en/newapi/models.json":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"model_name":"example","vendor_name":"Example","status":1,"endpoints":null}]}`))
+		case "/mirror/api/i18n/en/newapi/vendors.json":
+			_, _ = w.Write([]byte(`{"success":true,"data":[{"name":"Example","status":1}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	t.Setenv("SYNC_UPSTREAM_BASE", upstream.URL+"/mirror/")
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	source, models, vendors, err := fetchMetadataCatalog(c, "en")
+	require.NoError(t, err)
+	assert.Equal(t, upstream.URL+"/mirror/api/i18n/en/newapi/models.json", source.ModelsURL)
+	assert.Equal(t, upstream.URL+"/mirror/api/i18n/en/newapi/vendors.json", source.VendorsURL)
+	assert.Equal(t, "Example", models["example"].Vendor)
+	assert.Contains(t, vendors, "Example")
+
+	// A partial private catalog must not be silently replaced or combined
+	// with a different provider's vendor directory.
+	serveLocalModels.Store(true)
+	_, _, _, err = fetchMetadataCatalog(c, "en")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), upstream.URL)
+	assert.Contains(t, err.Error(), "404")
+}
+
+func TestMetadataSyncRejectsFailedResponsesAndRefreshesTheCache(t *testing.T) {
+	t.Setenv("SYNC_HTTP_RETRY", "1")
+	var revision, revalidated atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/vendors.json") {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		switch revision.Load() {
+		case 0:
+			w.Header().Set("ETag", `"failed"`)
+			_, _ = w.Write([]byte(`{"success":false,"data":[]}`))
+		case 1:
+			_, _ = w.Write([]byte(`{}`))
+		case 2:
+			if r.Header.Get("If-None-Match") == `"first"` {
+				revalidated.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `"first"`)
+			_, _ = w.Write([]byte(`[{"model_name":"first","status":1}]`))
+		case 3:
+			_, _ = w.Write([]byte(`[{"model_name":"second","status":1}]`))
+		}
+	}))
+	defer upstream.Close()
+	t.Setenv("SYNC_UPSTREAM_BASE", upstream.URL)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	for _, step := range []struct {
+		revision int32
+		want     string
+	}{{0, ""}, {1, ""}, {2, "first"}, {2, "first"}, {3, "second"}, {2, "first"}} {
+		revision.Store(step.revision)
+		_, models, _, err := fetchMetadataCatalog(c, "en")
+		if step.want == "" {
+			assert.Error(t, err, "invalid response %d", step.revision)
+			continue
+		}
+		require.NoError(t, err)
+		require.Len(t, models, 1)
+		assert.Contains(t, models, step.want)
+	}
+	assert.Equal(t, int32(1), revalidated.Load(), "only the second fetch of the first revision should reuse its ETag")
 }
 
 func TestVendorManagementDatabaseMatrix(t *testing.T) {

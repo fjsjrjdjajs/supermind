@@ -36,7 +36,9 @@ func EffectiveCheckinSetting() CheckinSetting {
 	s, units := checkinSetting, common.QuotaPerUnit
 	common.OptionMapRWMutex.RUnlock()
 	limit := common.WalletOperationLimitForRate(units)
-	s.MinQuota = min(max(0, s.MinQuota), limit)
-	s.MaxQuota = min(max(s.MinQuota, s.MaxQuota), limit)
+	// Older consoles also allowed an inverted range. Never raise the
+	// configured ceiling to satisfy a minimum entered by mistake.
+	s.MaxQuota = min(max(0, s.MaxQuota), limit)
+	s.MinQuota = min(max(0, s.MinQuota), s.MaxQuota)
 	return s
 }

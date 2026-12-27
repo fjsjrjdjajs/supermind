@@ -23,6 +23,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
@@ -215,23 +216,61 @@ test('a dry run with nothing to record says users see nothing about it', async (
   ).toBeVisible()
 })
 
-test('a body that is not a JSON object is reported before anything is sent', async () => {
+test('an invalid request replaces the last result without running the saved instances', async () => {
   const { post, user } = renderDryRun({
     rejected: null,
     failed: null,
     steps: [],
     body: {},
   })
+  const run = screen.getByRole('button', { name: 'Run' })
+  const editor = screen.getByRole('textbox', { name: 'Request body' })
+  await user.click(run)
+  expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible()
 
-  fireEvent.input(screen.getByRole('textbox', { name: 'Request body' }), {
-    target: { value: '[1, 2]' },
-  })
-  await user.click(screen.getByRole('button', { name: 'Run' }))
-
+  fireEvent.input(editor, { target: { value: '[1, 2]' } })
+  await user.click(run)
   expect(screen.getByRole('alert')).toHaveTextContent(
     'Request body must be a JSON object.'
   )
-  expect(post).not.toHaveBeenCalled()
+  expect(
+    screen.queryByRole('region', { name: 'Result' })
+  ).not.toBeInTheDocument()
+
+  fireEvent.input(editor, { target: { value: '{}' } })
+  const channel = screen.getByRole('textbox', { name: 'Channel ID' })
+  await user.type(channel, '-1')
+  await user.click(run)
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Enter a valid channel ID.'
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+  await user.clear(channel)
+  await user.click(run)
+  expect(await screen.findByRole('region', { name: 'Result' })).toBeVisible()
+  expect(post).toHaveBeenCalledTimes(2)
+})
+
+test('a response arriving after the request was edited does not describe the new input', async () => {
+  const result = { rejected: null, failed: null, steps: [], body: {} }
+  const { post, user } = renderDryRun(result)
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  post.mockImplementationOnce(async () => {
+    await pending
+    return { data: { success: true, data: result } }
+  })
+  const run = screen.getByRole('button', { name: 'Run' })
+  await user.click(run)
+  expect(run).toBeDisabled()
+  await user.type(screen.getByRole('textbox', { name: 'Model' }), '-changed')
+  await act(async () => finish())
+  await waitFor(() => expect(run).toBeEnabled())
+  expect(
+    screen.queryByRole('region', { name: 'Result' })
+  ).not.toBeInTheDocument()
 })
 
 test('all four sample formats follow the language until the body is edited', async () => {

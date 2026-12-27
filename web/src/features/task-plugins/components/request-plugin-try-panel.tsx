@@ -616,12 +616,11 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
     meta: { errorToast: false },
   })
   const instanceKey = props.instance ? JSON.stringify(props.instance) : ''
-  const stale = Boolean(mutation.data && run && run.instance !== instanceKey)
+  const result = run && mutation.data
+  const stale = Boolean(result && run && run.instance !== instanceKey)
 
-  const chooseSample = (index: number) => {
-    setSampleIndex(index)
-    // The result of another sample would read as this one's.
-    mutation.reset()
+  const clearRun = () => {
+    setInputError('')
     setRun(undefined)
   }
 
@@ -637,6 +636,7 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
         body = null
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        setRun(undefined)
         setInputError('Request body must be a JSON object.')
         return
       }
@@ -693,13 +693,24 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
       </div>
       <Tabs
         value={mode}
-        onValueChange={(value) =>
+        onValueChange={(value) => {
+          clearRun()
           setMode(value === 'paste' ? 'paste' : 'sample')
-        }
+        }}
       >
-        <TabsList className='w-full'>
-          <TabsTrigger value='sample'>{t('Sample request')}</TabsTrigger>
-          <TabsTrigger value='paste'>{t('Paste a request')}</TabsTrigger>
+        <TabsList className='grid w-full grid-cols-2 items-stretch group-data-horizontal/tabs:h-auto'>
+          <TabsTrigger
+            value='sample'
+            className='h-auto min-h-7 min-w-0 wrap-anywhere whitespace-normal'
+          >
+            {t('Sample request')}
+          </TabsTrigger>
+          <TabsTrigger
+            value='paste'
+            className='h-auto min-h-7 min-w-0 wrap-anywhere whitespace-normal'
+          >
+            {t('Paste a request')}
+          </TabsTrigger>
         </TabsList>
       </Tabs>
       {mode === 'paste' ? (
@@ -710,7 +721,11 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
               value: item.value,
               label: item.label,
             }))}
-            onValueChange={(value) => value && setFormat(value)}
+            onValueChange={(value) => {
+              if (!value) return
+              clearRun()
+              setFormat(value)
+            }}
           >
             <SelectTrigger
               className='bg-background w-full'
@@ -729,7 +744,10 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
           <JsonCodeEditor
             ariaLabel={t('Request body')}
             value={pasted}
-            onChange={setPasted}
+            onChange={(value) => {
+              clearRun()
+              setPasted(value)
+            }}
             heightClassName='h-48 min-h-48 max-h-48'
           />
           {inputError && <FieldError>{t(inputError)}</FieldError>}
@@ -746,7 +764,10 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
                 value={pastedReply}
                 placeholder={genericReply}
                 className='bg-background min-h-20 text-sm'
-                onChange={(event) => setPastedReply(event.target.value)}
+                onChange={(event) => {
+                  clearRun()
+                  setPastedReply(event.target.value)
+                }}
               />
             </Field>
           )}
@@ -759,7 +780,10 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
               value={[String(chosen)]}
               onValueChange={(value) => {
                 const next = value.find((item) => item !== String(chosen))
-                if (next !== undefined) chooseSample(Number(next))
+                if (next !== undefined) {
+                  clearRun()
+                  setSampleIndex(Number(next))
+                }
               }}
               variant='outline'
               spacing={2}
@@ -777,7 +801,7 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
               ))}
             </ToggleGroup>
           )}
-          {!mutation.data && (
+          {!result && (
             <div className='bg-background space-y-3 rounded-xl border p-3'>
               {sampleTexts.map((item) => (
                 <p
@@ -814,7 +838,7 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
           {t('Fix the settings first, then run.')}
         </p>
       )}
-      {mutation.isError && (
+      {run && mutation.isError && (
         <FieldError className='whitespace-pre-wrap'>
           {getServerErrorMessage(mutation.error)}
         </FieldError>
@@ -828,15 +852,15 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
           {t('The settings changed since this run.')}
         </p>
       )}
-      {mutation.data && run && (
+      {result && run && (
         <TryResult
           plugin={props.plugin}
           sent={run.body}
           sentReply={run.reply}
-          result={mutation.data}
+          result={result}
         />
       )}
-      {!mutation.data && (
+      {!result && (
         <p className='text-muted-foreground text-2xs'>
           {t('Uses the current settings.')}
         </p>

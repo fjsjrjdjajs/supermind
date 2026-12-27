@@ -82,7 +82,7 @@ func GetGeminiSafetySetting(key string) string {
 // ValidateGeminiSafetySettings validates the JSON persisted by the option API.
 // Empty values remain valid because read-time fallback returns the default.
 func ValidateGeminiSafetySettings(value string) error {
-	var settings map[string]string
+	var settings map[string]*string
 	if err := common.UnmarshalJsonStr(value, &settings); err != nil {
 		return fmt.Errorf("gemini safety settings must be a JSON string map: %w", err)
 	}
@@ -90,11 +90,14 @@ func ValidateGeminiSafetySettings(value string) error {
 		return fmt.Errorf("gemini safety settings must be a JSON string map")
 	}
 	for category, threshold := range settings {
-		if threshold == "" {
+		if threshold == nil {
+			return fmt.Errorf("gemini safety settings must be a JSON string map")
+		}
+		if *threshold == "" {
 			continue
 		}
-		if _, ok := validGeminiSafetySettings[threshold]; !ok {
-			return fmt.Errorf("invalid Gemini safety threshold %q for %q", threshold, category)
+		if _, ok := validGeminiSafetySettings[*threshold]; !ok {
+			return fmt.Errorf("invalid Gemini safety threshold %q for %q", *threshold, category)
 		}
 	}
 	return nil

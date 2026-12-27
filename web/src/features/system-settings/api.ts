@@ -24,7 +24,7 @@ import type {
   SystemTaskListResponse,
   SystemTaskFilters,
   SystemTaskResponse,
-  UpdateOptionRequest,
+  SystemOptionWrite,
   UpdateOptionResponse,
   UpstreamChannelsResponse,
   UpstreamRatiosResponse,
@@ -38,7 +38,7 @@ export async function getSystemOptions(signal: AbortSignal) {
   return res.data
 }
 
-export async function updateSystemOption(request: UpdateOptionRequest) {
+export async function updateSystemOption(request: SystemOptionWrite) {
   const res = await api.put<UpdateOptionResponse>('/api/option/', request)
   return res.data
 }

@@ -328,6 +328,24 @@ test('a pasted request runs in the format picked and only its rewritten text is 
   ).toEqual(['+14155550123', '[PHONE]'])
 })
 
+test('an invalid pasted request hides the preceding result and makes no request', async () => {
+  const { post, panel, user } = renderPanel(result({ body: {} }))
+  const run = within(panel).getByRole('button', { name: 'Run' })
+  await user.click(within(panel).getByRole('tab', { name: 'Paste a request' }))
+  const body = within(panel).getByRole('textbox', { name: 'Request body' })
+  fireEvent.input(body, { target: { value: '{}' } })
+  await user.click(run)
+  const outcome = 'No changes. The request is sent as it is.'
+  expect(await within(panel).findByText(outcome)).toBeVisible()
+  fireEvent.input(body, { target: { value: '[]' } })
+  await user.click(run)
+  expect(
+    within(panel).getByText('Request body must be a JSON object.')
+  ).toBeVisible()
+  expect(within(panel).queryByText(outcome)).not.toBeInTheDocument()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
 test('a plugin skipped after it fails says so with its error, not that nothing changed', async () => {
   const { panel, user } = renderPanel(
     result({

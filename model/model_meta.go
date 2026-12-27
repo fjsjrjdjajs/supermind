@@ -2,9 +2,12 @@ package model
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 
@@ -264,11 +267,13 @@ func (mi *Model) validateMetadataWrite(tx *gorm.DB) error {
 	if err := validateModelVendor(tx, mi.VendorID); err != nil {
 		return err
 	}
-	var count int64
-	if err := tx.Model(&Model{}).Where("model_name = ? AND id <> ?", mi.ModelName, mi.Id).Count(&count).Error; err != nil {
+	// A case-insensitive database collation can match more than one imported
+	// model ID. Use the same exact comparison as the catalog and routing rules.
+	var matches []string
+	if err := tx.Model(&Model{}).Where("model_name = ? AND id <> ?", mi.ModelName, mi.Id).Pluck("model_name", &matches).Error; err != nil {
 		return err
 	}
-	if count > 0 {
+	if slices.Contains(matches, mi.ModelName) {
 		return common.NewMessage("Model name already exists")
 	}
 	return nil
@@ -378,6 +383,77 @@ type ModelDeleteResult struct {
 	UpdatedChannels int `json:"updated_channels"`
 }
 
+// MySQL's datetime precision varies across installations. An older column
+// may store only whole seconds, so adding a millisecond would have no effect.
+func mysqlModelDeletionTick(tx *gorm.DB) (time.Duration, error) {
+	columns, err := tx.Migrator().ColumnTypes(&Model{})
+	if err != nil {
+		return 0, err
+	}
+	tick := time.Second
+	for _, column := range columns {
+		if column.Name() != "deleted_at" {
+			continue
+		}
+		if precision, _, ok := column.DecimalSize(); ok {
+			for range min(precision, 6) {
+				tick /= 10
+			}
+		}
+		break
+	}
+	return tick, nil
+}
+
+// MySQL can treat distinct catalog IDs as equal in (model_name, deleted_at).
+// Keep the names and history intact. Each Delete gets at most one row per
+// collation group and a timestamp not already used by an earlier import.
+func softDeleteModelRows(tx *gorm.DB, ids []int, names map[string]struct{}) error {
+	if !common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		return tx.Where("id IN ?", ids).Delete(&Model{}).Error
+	}
+
+	var last Model
+	now := tx.NowFunc()
+	if err := lockForUpdate(tx).Unscoped().Select("deleted_at").
+		Where("model_name IN ? AND deleted_at >= ?", slices.Collect(maps.Keys(names)), now.Truncate(time.Second)).
+		Order("deleted_at DESC").Limit(1).Find(&last).Error; err != nil {
+		return err
+	}
+	var tick time.Duration
+	for remaining := len(ids); remaining > 0; {
+		var batch []int
+		if err := tx.Model(&Model{}).Where("id IN ?", ids).Group("model_name").Pluck("MIN(id)", &batch).Error; err != nil {
+			return err
+		}
+		if len(batch) == 0 || len(batch) > remaining {
+			return ErrModelConflict
+		}
+		if tick == 0 && (last.DeletedAt.Valid || len(batch) < remaining) {
+			var err error
+			tick, err = mysqlModelDeletionTick(tx)
+			if err != nil {
+				return err
+			}
+		}
+		at := now.Truncate(tick)
+		if last.DeletedAt.Valid && !at.After(last.DeletedAt.Time) {
+			at = last.DeletedAt.Time.Add(tick)
+		}
+		result := tx.Session(&gorm.Session{NowFunc: func() time.Time { return at }}).
+			Where("id IN ?", batch).Delete(&Model{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != int64(len(batch)) {
+			return ErrModelConflict
+		}
+		last.DeletedAt = gorm.DeletedAt{Time: at, Valid: true}
+		remaining -= len(batch)
+	}
+	return nil
+}
+
 // DeleteModelMetadata optionally removes exact model names from every channel.
 // Channel removal requires exact-match metadata records. Pricing removal
 // clears the selected names without expanding metadata matching rules.
@@ -441,7 +517,7 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 				result.UpdatedChannels++
 			}
 		}
-		if err := tx.Where("id IN ?", modelIDs).Delete(&Model{}).Error; err != nil {
+		if err := softDeleteModelRows(tx, modelIDs, names); err != nil {
 			return err
 		}
 		result.DeletedCount = len(records)

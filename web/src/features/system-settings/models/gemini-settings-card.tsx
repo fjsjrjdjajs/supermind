@@ -49,55 +49,53 @@ import { useUpdateOption } from '../hooks/use-update-option'
 import {
   formatJsonForTextarea,
   normalizeJsonString,
-  validateJsonString,
+  modelJsonField,
 } from './utils'
 
-const schema = z.object({
-  gemini: z.object({
-    safety_settings: z.string().superRefine((value, ctx) => {
-      const result = validateJsonString(value)
-      if (!result.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: result.message || 'Invalid JSON',
-        })
-      }
-    }),
-    version_settings: z.string().superRefine((value, ctx) => {
-      const result = validateJsonString(value)
-      if (!result.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: result.message || 'Invalid JSON',
-        })
-      }
-    }),
-    supported_imagine_models: z.string().superRefine((value, ctx) => {
-      const result = validateJsonString(value, {
-        predicate: (parsed) =>
-          Array.isArray(parsed) &&
-          parsed.every((item) => typeof item === 'string'),
-        predicateMessage: 'Expected a JSON array of model identifiers',
-      })
-      if (!result.valid) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: result.message || 'Invalid JSON array',
-        })
-      }
-    }),
-    thinking_adapter_enabled: z.boolean(),
-    thinking_adapter_budget_tokens_percentage: z.coerce
-      .number()
-      .min(0.002, { message: 'Must be at least 0.002' })
-      .max(1, { message: 'Must be 1 or less' }),
-    function_call_thought_signature_enabled: z.boolean(),
-    remove_function_response_id_enabled: z.boolean(),
-  }),
-})
+const safetyThreshold = z.enum([
+  '',
+  'OFF',
+  'BLOCK_NONE',
+  'BLOCK_ONLY_HIGH',
+  'BLOCK_MEDIUM_AND_ABOVE',
+  'BLOCK_LOW_AND_ABOVE',
+  'HARM_BLOCK_THRESHOLD_UNSPECIFIED',
+])
 
-type GeminiSettingsFormValues = z.output<typeof schema>
-type GeminiSettingsFormInput = z.input<typeof schema>
+const createSchema = (initial: {
+  safety_settings: string
+  version_settings: string
+  supported_imagine_models: string
+}) =>
+  z.object({
+    gemini: z.object({
+      safety_settings: modelJsonField(
+        initial.safety_settings,
+        z.record(z.string(), safetyThreshold),
+        'Use a JSON object with a valid safety threshold for each category.'
+      ),
+      version_settings: modelJsonField(
+        initial.version_settings,
+        z.record(z.string(), z.string()),
+        'Use a JSON object with a version string for each model.'
+      ),
+      supported_imagine_models: modelJsonField(
+        initial.supported_imagine_models,
+        z.array(z.string()),
+        'Expected a JSON array of model identifiers'
+      ),
+      thinking_adapter_enabled: z.boolean(),
+      thinking_adapter_budget_tokens_percentage: z.coerce
+        .number()
+        .min(0.002, { message: 'Must be at least 0.002' })
+        .max(1, { message: 'Must be 1 or less' }),
+      function_call_thought_signature_enabled: z.boolean(),
+      remove_function_response_id_enabled: z.boolean(),
+    }),
+  })
+
+type GeminiSettingsFormValues = z.output<ReturnType<typeof createSchema>>
+type GeminiSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
 type FlatGeminiSettings = {
   'gemini.safety_settings': string
@@ -161,7 +159,7 @@ export function GeminiSettingsCard({ defaultValues }: GeminiSettingsCardProps) {
     unknown,
     GeminiSettingsFormValues
   >({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(createSchema(defaultValues.gemini)),
     defaultValues: buildFormDefaults(defaultValues),
   })
 

@@ -32,6 +32,7 @@ import { SettingsForm } from '../../components/settings-form-layout'
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { RateLimitDialog } from '../rate-limit-dialog'
 import { RateLimitSection } from '../rate-limit-section'
+import { RateLimitVisualEditor } from '../rate-limit-visual-editor'
 import { TokenLimitSection } from '../token-limit-section'
 
 test.each([
@@ -87,6 +88,42 @@ test.each([
     await waitFor(() => expect(put).toHaveBeenCalledTimes(fields.length))
   }
 )
+
+test('adding a rate limit cannot replace a group hidden by search', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  const limits = { demo: [17, 15], spare: [6, 5] }
+  render(
+    <RateLimitVisualEditor value={JSON.stringify(limits)} onChange={change} />
+  )
+  const search = screen.getByPlaceholderText('Search by group name')
+  await user.type(search, 'spare')
+  expect(screen.queryByText('demo')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Add group' }))
+  const dialog = within(screen.getByRole('dialog'))
+  const name = dialog.getByLabelText('Group Name')
+  const add = dialog.getByRole('button', { name: 'Add' })
+  for (const [draft, error] of [
+    ['demo', 'Group name already exists'],
+    ['  demo ', 'Group name already exists'],
+    ['  ', 'Group name is required'],
+  ]) {
+    await user.clear(name)
+    await user.type(name, draft)
+    await user.click(add)
+    expect(await dialog.findByText(error)).toBeVisible()
+    expect(change).not.toHaveBeenCalled()
+  }
+  await user.clear(name)
+  await user.type(name, ' additional ')
+  await user.click(add)
+  await waitFor(() => expect(change).toHaveBeenCalledTimes(1))
+  expect(JSON.parse(change.mock.calls[0][0])).toEqual({
+    ...limits,
+    additional: [0, 1],
+  })
+  expect(search).toHaveValue('')
+})
 
 test('adding a group never submits unsaved page settings, even if the group is invalid', async () => {
   const user = userEvent.setup()

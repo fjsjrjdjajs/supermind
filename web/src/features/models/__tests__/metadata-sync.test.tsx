@@ -18,9 +18,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 
 import { SyncWizardDialog } from '../components/dialogs/sync-wizard-dialog'
 import type { MetadataSyncCandidate, MetadataSyncPreview } from '../types'
@@ -232,72 +234,94 @@ describe('metadata sync preview', () => {
     client.clear()
   })
 
-  it('allows a new preview to be applied after backing out of a failed confirmation', async () => {
-    vi.spyOn(api, 'get')
-      .mockResolvedValueOnce({ data: { success: true, data: preview } })
-      .mockResolvedValueOnce({
-        data: {
-          success: true,
+  it.each(['Back', 'Preview again'])(
+    'requires a new confirmed preview after a failed apply via %s',
+    async (recovery) => {
+      const get = vi
+        .spyOn(api, 'get')
+        .mockResolvedValueOnce({ data: { success: true, data: preview } })
+        .mockResolvedValueOnce({
           data: {
-            ...preview,
-            source: { ...preview.source, version: 'source-v2' },
+            success: true,
+            data: {
+              ...preview,
+              source: { ...preview.source, version: 'source-v2' },
+            },
           },
-        },
-      })
-    const post = vi
-      .spyOn(api, 'post')
-      .mockResolvedValueOnce({ data: { success: false, message: 'Conflict' } })
-      .mockResolvedValueOnce({
-        data: {
-          success: true,
+        })
+      const post = vi
+        .spyOn(api, 'post')
+        .mockRejectedValueOnce({
+          response: {
+            status: 409,
+            data: { success: false, message: 'Conflict' },
+          },
+        })
+        .mockResolvedValueOnce({
           data: {
-            created_models: ['new-model'],
-            updated_models: [],
-            created_vendors: [],
+            success: true,
+            data: {
+              created_models: ['new-model'],
+              updated_models: [],
+              created_vendors: [],
+            },
           },
-        },
-      })
-    const client = new QueryClient()
-    render(
-      <QueryClientProvider client={client}>
-        <SyncWizardDialog open onOpenChange={() => {}} />
-      </QueryClientProvider>
-    )
-    const user = userEvent.setup()
-    for (const attempt of [1, 2]) {
-      await user.click(
-        screen.getByRole('button', { name: 'Load metadata preview' })
+        })
+      const client = new QueryClient()
+      render(
+        <QueryClientProvider client={client}>
+          <SyncWizardDialog open onOpenChange={() => {}} />
+        </QueryClientProvider>
       )
-      await user.click(
-        await screen.findByRole('checkbox', { name: 'Select new-model' })
-      )
-      await user.click(
-        screen.getByRole('button', { name: 'Preview selected changes' })
-      )
-      await user.click(
-        screen.getByRole('button', { name: 'Review confirmation' })
-      )
-      const confirm = screen.getByRole('button', {
-        name: 'Apply 1 model changes',
-      })
-      expect(confirm).toBeEnabled()
-      await user.click(confirm)
-      if (attempt === 1) {
-        expect(
-          await screen.findByRole('button', { name: 'Preview again' })
-        ).toBeVisible()
-        expect(confirm).toBeDisabled()
-        await user.click(screen.getByRole('button', { name: 'Back' }))
-        await user.click(screen.getByRole('button', { name: 'Back' }))
+      const user = userEvent.setup()
+      for (const attempt of [1, 2]) {
+        if (attempt === 1 || recovery === 'Back') {
+          await user.click(
+            screen.getByRole('button', { name: 'Load metadata preview' })
+          )
+        }
+        await user.click(
+          await screen.findByRole('checkbox', { name: 'Select new-model' })
+        )
+        await user.click(
+          screen.getByRole('button', { name: 'Preview selected changes' })
+        )
+        await user.click(
+          screen.getByRole('button', { name: 'Review confirmation' })
+        )
+        const confirm = screen.getByRole('button', {
+          name: 'Apply 1 model changes',
+        })
+        expect(confirm).toBeEnabled()
+        await user.click(confirm)
+        if (attempt === 1) {
+          expect(
+            await screen.findByRole('button', { name: 'Preview again' })
+          ).toBeVisible()
+          expect(confirm).toBeDisabled()
+          expect(screen.getByRole('alert')).toHaveTextContent(
+            'Model metadata changed. Load a new preview and check your selection.'
+          )
+          await user.click(screen.getByRole('button', { name: recovery }))
+          if (recovery === 'Back') {
+            await user.click(screen.getByRole('button', { name: 'Back' }))
+          } else {
+            await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
+            expect(post).toHaveBeenCalledTimes(1)
+            expect(
+              screen.getByRole('button', { name: 'Preview selected changes' })
+            ).toBeDisabled()
+          }
+        }
       }
+      expect(await screen.findByText('Metadata sync completed')).toBeVisible()
+      expect(post).toHaveBeenLastCalledWith(
+        '/api/models/sync_upstream',
+        expect.objectContaining({ source_version: 'source-v2' })
+      )
+      client.clear()
     }
-    expect(await screen.findByText('Metadata sync completed')).toBeVisible()
-    expect(post).toHaveBeenLastCalledWith(
-      '/api/models/sync_upstream',
-      expect.objectContaining({ source_version: 'source-v2' })
-    )
-    client.clear()
-  })
+  )
 
   it('prioritizes syncable models and selects only eligible records across all pages', async () => {
     const syncable: MetadataSyncCandidate[] = Array.from(
@@ -368,7 +392,7 @@ describe('metadata sync preview', () => {
     expect(screen.getByText('20 selected models')).toBeVisible()
     await user.click(screen.getByRole('checkbox', { name: 'Select z-sync-01' }))
     expect(pageSelection).toBePartiallyChecked()
-    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }))
     expect(screen.getByText('z-sync-21')).toBeVisible()
     expect(screen.getByText('Not found upstream')).toBeVisible()
     for (const item of skipped) {
@@ -401,14 +425,30 @@ describe('metadata sync preview', () => {
     expect(
       screen.queryByRole('button', { name: 'Select all changed fields' })
     ).not.toBeInTheDocument()
+    expect(screen.getByText('z-sync-01')).toBeVisible()
+    expect(screen.queryByText('z-sync-21')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+    expect(screen.getByText('z-sync-21')).toBeVisible()
+    expect(screen.queryByText('z-sync-01')).not.toBeInTheDocument()
+    expect(screen.getByText('21 selected models')).toBeVisible()
     expect(
       screen.getByText(
-        'New models: all metadata shown below will be imported automatically. No selection is needed.'
+        'All fields of each new model will be imported automatically.'
       )
     ).toBeVisible()
     await user.click(
       screen.getByRole('button', { name: 'Review confirmation' })
     )
+    expect(screen.getByText('z-sync-01')).toBeVisible()
+    expect(screen.getByText('z-sync-21')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByText('z-sync-21')).toBeVisible()
+    expect(screen.queryByText('z-sync-01')).not.toBeInTheDocument()
+    await user.click(
+      screen.getByRole('button', { name: 'Review confirmation' })
+    )
+    expect(post).not.toHaveBeenCalled()
     await user.click(
       screen.getByRole('button', { name: 'Apply 21 model changes' })
     )
@@ -594,7 +634,7 @@ describe('metadata sync preview', () => {
     )
     expect(
       screen.getByText(
-        'Existing models: select fields to replace their current values with the values on the right. Unselected fields stay unchanged.'
+        'For existing models, select the fields to update from the catalog. All other fields stay unchanged.'
       )
     ).toBeVisible()
     const review = screen.getByRole('button', { name: 'Review confirmation' })
@@ -748,7 +788,7 @@ describe('metadata sync preview', () => {
         'No models can be synced with the current filters. Adjust the search or sync scope.'
       )
     ).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Go to next page' }))
     expect(screen.getByText('2 / 2')).toBeVisible()
     await user.click(
       screen.getByRole('checkbox', { name: 'Only show syncable models' })
@@ -820,17 +860,13 @@ describe('metadata sync preview', () => {
     client.clear()
   })
 
-  it('keeps the write action unavailable when preview loading fails', async () => {
+  it('shows a preview failure only in the wizard and keeps writes unavailable', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: false, message: 'Upstream unavailable' },
     })
     const post = vi.spyOn(api, 'post')
-    const client = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false },
-        mutations: { retry: false },
-      },
-    })
+    const alert = vi.spyOn(toast, 'error')
+    const client = createAppQueryClient()
     render(
       <QueryClientProvider client={client}>
         <SyncWizardDialog open onOpenChange={() => {}} />
@@ -842,6 +878,7 @@ describe('metadata sync preview', () => {
     await waitFor(() =>
       expect(screen.getByText('Upstream unavailable')).toBeInTheDocument()
     )
+    expect(alert).not.toHaveBeenCalled()
     expect(
       screen.getByRole('button', { name: 'Preview selected changes' })
     ).toBeDisabled()

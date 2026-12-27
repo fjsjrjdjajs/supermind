@@ -43,6 +43,7 @@ import { api } from '@/lib/api'
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
 import { LogsFilterToolbar } from '../logs-filter-toolbar'
+import { TaskLogsFilterBar } from '../task-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 const captureDescriptor = Object.getOwnPropertyDescriptor(
@@ -57,7 +58,7 @@ beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 })
 
-function Fixture() {
+function Fixture(props: { category: 'common' | 'task' | 'drawing' }) {
   const table = useReactTable({
     data: [],
     columns: [],
@@ -65,11 +66,18 @@ function Fixture() {
   })
   return (
     <UsageLogsProvider>
-      <CommonLogsFilterBar table={table} hasLogs />
+      {props.category === 'common' ? (
+        <CommonLogsFilterBar table={table} hasLogs />
+      ) : (
+        <TaskLogsFilterBar table={table} logCategory={props.category} />
+      )}
     </UsageLogsProvider>
   )
 }
-async function renderMobileFilter() {
+async function renderMobileFilter(
+  initialEntry = '/usage-logs/common?page=3&type=%5B%222%22%5D&group=default',
+  category: 'common' | 'task' | 'drawing' = 'common'
+) {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
@@ -92,15 +100,13 @@ async function renderMobileFilter() {
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: Fixture,
+    component: () => <Fixture category={category} />,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
     history: createMemoryHistory({
-      initialEntries: [
-        '/usage-logs/common?page=3&type=%5B%222%22%5D&group=default',
-      ],
+      initialEntries: [initialEntry],
     }),
   })
   render(
@@ -150,6 +156,33 @@ it('applies the selected mobile date range directly and resets pagination while 
     })
   )
 })
+
+it.each(['common', 'task', 'drawing'] as const)(
+  'resets a date-only %s filter restored from the address and keeps the default reset inactive',
+  async (category) => {
+    const start = new Date(2026, 9, 29, 9, 30)
+    const end = new Date(2026, 10, 4, 17, 45)
+    const router = await renderMobileFilter(
+      `/usage-logs/${category}?startTime=${start.getTime()}&endTime=${end.getTime()}`,
+      category
+    )
+    expect(
+      screen.getByRole('button', { name: /2026-10-29 09:30:00/ })
+    ).toHaveAccessibleName(/2026-11-04 17:45:00/)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    const reset = screen.getByRole('button', { name: 'Reset' })
+    expect(reset).toBeEnabled()
+    await user.click(reset)
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('startTime')
+      expect(router.state.location.search).not.toHaveProperty('endTime')
+    })
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+  }
+)
 
 it('applies mobile drawer filters only when Search is pressed', async () => {
   const router = await renderMobileFilter()

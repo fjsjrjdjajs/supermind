@@ -271,24 +271,16 @@ describe('pricing synchronization', () => {
       },
       { id: 9, name: 'Other', base_url: 'https://other.example', status: 2 },
     ]
-    const initialSelection: number[] = []
-    function Sources() {
-      const [endpoints, setEndpoints] = useState<Record<number, string>>({})
-      return (
-        <ChannelSelectorDialog
-          open
-          onOpenChange={vi.fn()}
-          channels={channels}
-          selectedChannelIds={initialSelection}
-          onSelectedChannelIdsChange={vi.fn()}
-          channelEndpoints={endpoints}
-          onChannelEndpointsChange={setEndpoints}
-          onConfirm={confirm}
-        />
-      )
-    }
     const user = userEvent.setup()
-    render(<Sources />)
+    render(
+      <ChannelSelectorDialog
+        onOpenChange={vi.fn()}
+        channels={channels}
+        selectedChannelIds={[]}
+        channelEndpoints={{}}
+        onConfirm={confirm}
+      />
+    )
     const list = screen.getByRole('list', { name: 'Select price sources' })
     const source = within(list).getAllByRole('listitem')[0]
     await user.click(within(source).getByRole('combobox'))
@@ -309,7 +301,7 @@ describe('pricing synchronization', () => {
       within(list).getByRole('checkbox', { name: 'Select Other' })
     )
     await user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
-    expect(confirm).toHaveBeenCalledWith([3, 9])
+    expect(confirm).toHaveBeenCalledWith([3, 9], { 3: '/my/prices' })
   })
 
   it('shows a mobile comparison list and preserves source-wide selection', async () => {
@@ -618,7 +610,20 @@ it('shows a source failure instead of a no-differences result and retries the se
   const post = vi
     .spyOn(api, 'post')
     .mockResolvedValueOnce({
-      data: { success: false, message: 'Source unavailable' },
+      data: {
+        success: true,
+        data: {
+          prices: {},
+          differences: {},
+          test_results: [
+            {
+              name: 'Upstream(7)',
+              status: 'error',
+              error: 'Source unavailable',
+            },
+          ],
+        },
+      },
     })
     .mockResolvedValue({
       data: {
@@ -644,11 +649,18 @@ it('shows a source failure instead of a no-differences result and retries the se
     await screen.findByRole('checkbox', { name: 'Select Upstream' })
   )
   await user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
-  expect(await screen.findByText('Source unavailable')).toBeVisible()
+  expect(
+    await screen.findByText('Upstream(7): Source unavailable')
+  ).toBeVisible()
   expect(
     screen.queryByText('No upstream price differences found')
   ).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Apply Sync' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Select price sources' }))
+  expect(
+    await screen.findByRole('checkbox', { name: 'Select Upstream' })
+  ).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
   await user.click(screen.getByRole('button', { name: 'Retry' }))
   expect(
     await screen.findByText('No upstream price differences found')
@@ -656,6 +668,101 @@ it('shows a source failure instead of a no-differences result and retries the se
   expect(post).toHaveBeenCalledTimes(2)
   expect(post.mock.calls[0]).toEqual(post.mock.calls[1])
 })
+
+it.each(['Cancel', 'Close', 'Escape'])(
+  'discards unconfirmed sources and endpoints across pages on %s',
+  async (dismiss) => {
+    const channels = Array.from({ length: 11 }, (_, i) => ({
+      id: i + 1,
+      name: `Source ${i + 1}`,
+      base_url: `https://source${i + 1}.example`,
+      type: 1,
+      status: 1,
+    }))
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data:
+          url === '/api/ratio_sync/channels'
+            ? channels
+            : {
+                entries: [],
+                empty_version: 'empty',
+                options: pricingOptions({}),
+              },
+      },
+    }))
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: { prices: {}, differences: {}, test_results: [] },
+      },
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <UpstreamRatioSync />
+      </QueryClientProvider>
+    )
+    const user = userEvent.setup()
+    const open = () =>
+      user.click(screen.getByRole('button', { name: 'Select price sources' }))
+    const confirm = () =>
+      user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
+    const next = () =>
+      user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'Go to next page',
+        })
+      )
+
+    await open()
+    await user.click(
+      await screen.findByRole('checkbox', { name: 'Select Source 1' })
+    )
+    const first = within(
+      screen.getByRole('row', { name: /Select Source 1 Source 1 / })
+    )
+    await user.click(first.getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: 'custom' }))
+    await user.type(first.getByRole('textbox'), '/confirmed')
+    await confirm()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(post.mock.calls[0][1]).toMatchObject({
+      upstreams: [{ id: 1, endpoint: '/confirmed' }],
+    })
+
+    await open()
+    await user.clear(screen.getByRole('textbox', { name: 'Sync Endpoint' }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Sync Endpoint' }),
+      '/draft'
+    )
+    await user.click(screen.getByRole('checkbox', { name: 'Select Source 1' }))
+    await next()
+    await user.click(screen.getByRole('checkbox', { name: 'Select Source 11' }))
+    if (dismiss === 'Escape') await user.keyboard('{Escape}')
+    else await user.click(screen.getByRole('button', { name: dismiss }))
+    expect(post).toHaveBeenCalledTimes(1)
+    await open()
+    const prev = within(screen.getByRole('dialog')).getByRole('button', {
+      name: 'Go to previous page',
+    })
+    if (!prev.hasAttribute('disabled')) await user.click(prev)
+    expect(
+      screen.getByRole('checkbox', { name: 'Select Source 1' })
+    ).toBeChecked()
+    expect(screen.getByRole('textbox', { name: 'Sync Endpoint' })).toHaveValue(
+      '/confirmed'
+    )
+    await next()
+    expect(
+      screen.getByRole('checkbox', { name: 'Select Source 11' })
+    ).not.toBeChecked()
+    await confirm()
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+  }
+)
 
 it('preserves upstream expression text so a repeated comparison remains unchanged', () => {
   const source =

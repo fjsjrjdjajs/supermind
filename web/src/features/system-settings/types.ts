@@ -33,6 +33,16 @@ export type UpdateOptionRequest = {
   value: string | boolean | number
 }
 
+export type CheckinChanges = {
+  enabled?: boolean
+  min_quota?: number
+  max_quota?: number
+}
+
+export type SystemOptionWrite =
+  | UpdateOptionRequest
+  | { key: 'checkin_setting.rewards'; value: CheckinChanges }
+
 export type UpdateOptionResponse = {
   success: boolean
   message: string

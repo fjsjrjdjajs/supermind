@@ -190,6 +190,66 @@ describe('group settings workspace', () => {
     expect(saved.AutoGroups).toBe(defaults.AutoGroups)
   })
 
+  it('ignores unnamed draft rows when saving the pricing groups', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn(async (_values: typeof defaults) => {})
+    render(<Fixture onSave={onSave} />)
+    const add = screen.getByRole('button', { name: 'Add group' })
+    await user.click(add)
+    await user.click(add)
+    await user.clear(screen.getByDisplayValue('group_2'))
+    await user.clear(screen.getByDisplayValue('group_1'))
+    await user.click(
+      screen.getByRole('button', { name: 'Save group settings' })
+    )
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const [saved] = onSave.mock.calls[0]
+    expect(JSON.parse(saved.GroupRatio)).toEqual(
+      JSON.parse(defaults.GroupRatio)
+    )
+    expect(JSON.parse(saved.UserUsableGroups)).toEqual(
+      JSON.parse(defaults.UserUsableGroups)
+    )
+    expect(JSON.parse(saved.TopupGroupRatio)).toEqual(
+      JSON.parse(defaults.TopupGroupRatio)
+    )
+  })
+
+  it('keeps both pricing rows until duplicate names are corrected before saving or opening JSON', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn(async (_values: typeof defaults) => {})
+    render(<Fixture onSave={onSave} />)
+    const name = screen.getByDisplayValue('vip')
+    fireEvent.change(name, { target: { value: ' default ' } })
+    expect(name).toHaveAttribute('aria-invalid', 'true')
+
+    await user.click(screen.getByRole('tab', { name: 'Auto group order' }))
+    const save = screen.getByRole('button', { name: 'Save group settings' })
+    await user.click(save)
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getByRole('tab', { name: 'Pricing groups' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    expect(name).toBeVisible()
+    expect(name).toHaveValue(' default ')
+
+    fireEvent.change(name, { target: { value: 'partner' } })
+    await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+    await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
+    expect(screen.getByDisplayValue('partner')).toBeVisible()
+    await user.click(save)
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const [saved] = onSave.mock.calls[0]
+    expect(JSON.parse(saved.GroupRatio)).toEqual({ default: 1, partner: 0.8 })
+    expect(JSON.parse(saved.TopupGroupRatio)).toEqual({ partner: 1.2 })
+    expect(JSON.parse(saved.UserUsableGroups)).toEqual({
+      default: 'Standard access',
+      partner: 'Premium access',
+    })
+  })
+
   it('keeps unfinished visibility rules while switching sections and supports keyboard tabs', async () => {
     const user = userEvent.setup()
     render(

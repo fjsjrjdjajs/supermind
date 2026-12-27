@@ -18,18 +18,32 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 /**
  * Utility functions for usage logs filters
  */
+import { useMemo } from 'react'
+
 import { LOG_CATEGORY_LABELS } from '../constants'
 import type {
+  CommonFilters,
   LogCategory,
   LogFilters,
   CommonLogFilters,
   DrawingLogFilters,
   TaskLogFilters,
 } from '../types'
+import { getDefaultTimeRange } from './utils'
 
 // ============================================================================
 // Filter Building Functions
 // ============================================================================
+
+export function useLogFilterTimeRange(
+  category: LogCategory,
+  { startTime, endTime }: CommonFilters
+) {
+  return useMemo(() => {
+    if (!startTime && !endTime) return getDefaultTimeRange(category)
+    return { start: startTime, end: endTime }
+  }, [startTime, endTime, category])
+}
 
 /**
  * A typed filter value without the spaces a pasted id often carries. The

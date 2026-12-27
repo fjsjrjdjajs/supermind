@@ -142,6 +142,53 @@ test('rejects excessive check-in rewards but allows disabling a legacy reward', 
   client.clear()
 })
 
+test('requires a complete ordered check-in range and sends only edited bounds', async () => {
+  const actions = document.createElement('div')
+  const client = new QueryClient()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <CheckinSettingsSection
+          defaultValues={{ enabled: true, minQuota: 1250, maxQuota: 2500 }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const low = screen.getByLabelText('Minimum check-in reward (quota units)')
+  const high = screen.getByLabelText('Maximum check-in reward (quota units)')
+  const save = within(actions).getByRole('button', {
+    name: 'Save check-in settings',
+  })
+  for (const value of ['3001', '']) {
+    fireEvent.change(low, { target: { value } })
+    fireEvent.click(save)
+    await waitFor(() => expect(low).toHaveAttribute('aria-invalid', 'true'))
+    expect(api.put).not.toHaveBeenCalled()
+  }
+  fireEvent.change(low, { target: { value: '3001' } })
+  fireEvent.change(high, { target: { value: '4000' } })
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'checkin_setting.rewards',
+      value: { min_quota: 3001, max_quota: 4000 },
+    })
+  )
+  expect(api.put).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(save).toHaveTextContent('Save check-in settings'))
+  fireEvent.change(low, { target: { value: '1500' } })
+  await waitFor(() => expect(save).toBeEnabled())
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'checkin_setting.min_quota',
+      value: '1500',
+    })
+  )
+  view.unmount()
+  client.clear()
+})
+
 test('hiding wallet referrals saves only the display option', async () => {
   const user = userEvent.setup()
   await renderSettings()

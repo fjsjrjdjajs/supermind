@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -17,12 +18,14 @@ import (
 	"github.com/SuperMind/supermind/pkg/jsplugin"
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/config"
+	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 	"github.com/SuperMind/supermind/setting/performance_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/SuperMind/supermind/setting/system_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Option struct {
@@ -185,6 +188,8 @@ func InitOptionMap() {
 func LoadOptionsFromDatabase() error {
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
+	checkinOptionMutex.Lock()
+	defer checkinOptionMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
@@ -194,12 +199,18 @@ func LoadOptionsFromDatabase() error {
 			common.SysError(common.LogText("invalid request policy: %s", err.Error()))
 		}
 	}()
+	rewards := make(map[string]string)
 	for _, option := range options {
+		if isCheckinOption(option.Key) {
+			rewards[option.Key] = option.Value
+			continue
+		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
 			common.SysLog(common.LogText("failed to update option map: %s", err.Error()))
 		}
 	}
+	applyCheckinOptions(rewards)
 	return nil
 }
 
@@ -228,7 +239,7 @@ var (
 	}
 	walletRewardOptions = []string{
 		"QuotaForNewUser", "QuotaForInviter", "QuotaForInvitee",
-		"checkin_setting.min_quota", "checkin_setting.max_quota",
+		checkinMin, checkinMax,
 	}
 	minimumTopUpOptions = []string{"MinTopUp", "StripeMinTopUp", "WaffoMinTopUp", "WaffoPancakeMinTopUp"}
 	// Addresses rendered as links or used as callback bases: only http(s).
@@ -279,7 +290,7 @@ func validateNumericOrAddressOption(key string, value string) error {
 	}
 	// Legacy integer options treat an empty string as zero. Check-in's
 	// structured config would ignore it and leave the old reward in effect.
-	if value == "" && key != "checkin_setting.min_quota" && key != "checkin_setting.max_quota" {
+	if value == "" && key != checkinMin && key != checkinMax {
 		return nil
 	}
 	if slices.Contains(nonNegativeNumberOptions, key) {
@@ -331,7 +342,15 @@ func validateNumericOrAddressOption(key string, value string) error {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == checkinEnabled {
+		if _, err := strconv.ParseBool(value); err != nil {
+			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
+		}
+	}
 	if err := validateNumericOrAddressOption(key, value); err != nil {
+		return err
+	}
+	if err := model_setting.ValidateModelJSONOption(key, value); err != nil {
 		return err
 	}
 	// The fetch settings decode this into []string; a value that does not decode
@@ -408,7 +427,72 @@ func validateOptionValue(key string, value string) error {
 	return nil
 }
 
+const (
+	checkinMin     = "checkin_setting.min_quota"
+	checkinMax     = "checkin_setting.max_quota"
+	checkinEnabled = "checkin_setting.enabled"
+)
+
+var checkinOptionMutex sync.Mutex
+
+func isCheckinOption(key string) bool {
+	return key == checkinMin || key == checkinMax || key == checkinEnabled
+}
+
+// Publish both bounds together so a check-in never draws from two ranges.
+func applyCheckinOptions(values map[string]string) {
+	common.OptionMapRWMutex.Lock()
+	defer common.OptionMapRWMutex.Unlock()
+	for key, value := range values {
+		if isCheckinOption(key) {
+			common.OptionMap[key] = value
+			handleConfigUpdate(key, value)
+		}
+	}
+}
+
+func pendingCheckinOptions(tx *gorm.DB, changes map[string]string) (map[string]string, error) {
+	common.OptionMapRWMutex.RLock()
+	rewards := *operation_setting.GetCheckinSetting()
+	common.OptionMapRWMutex.RUnlock()
+	// Use a common row even on the first edit. Two nodes editing different
+	// bounds must validate against the last committed range, not a local cache.
+	anchor := Option{Key: checkinMin, Value: strconv.Itoa(rewards.MinQuota)}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&anchor).Error; err != nil {
+		return nil, err
+	}
+	var stored []Option
+	if err := lockForUpdate(tx).Where(commonKeyCol+" IN ?", []string{checkinMin, checkinMax, checkinEnabled}).Find(&stored).Error; err != nil {
+		return nil, err
+	}
+	pending := make(map[string]string, 3)
+	for _, opt := range stored {
+		pending[opt.Key] = opt.Value
+	}
+	for key, value := range changes {
+		if isCheckinOption(key) {
+			pending[key] = value
+		}
+	}
+	// The runtime decoder also understands older values such as "1250.000000".
+	// Only new values go through strict integer validation before the transaction.
+	if err := config.UpdateConfigFromMap(&rewards, map[string]string{
+		"min_quota": pending[checkinMin], "max_quota": pending[checkinMax], "enabled": pending[checkinEnabled],
+	}); err != nil {
+		return nil, err
+	}
+	_, lowChanged := changes[checkinMin]
+	_, highChanged := changes[checkinMax]
+	if rewards.MinQuota > rewards.MaxQuota && (rewards.Enabled || lowChanged || highChanged) {
+		return nil, common.NewMessage("The minimum check-in reward cannot exceed the maximum.")
+	}
+	return pending, nil
+}
+
 func UpdateOption(key string, value string) error {
+	if isCheckinOption(key) {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
 	}
@@ -445,7 +529,9 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
+	hasCheckin := false
 	for key, value := range values {
+		hasCheckin = hasCheckin || isCheckinOption(key)
 		if err := validateOptionValue(key, value); err != nil {
 			return err
 		}
@@ -470,7 +556,19 @@ func UpdateOptionsBulk(values map[string]string) error {
 		}
 	}
 
+	if hasCheckin {
+		checkinOptionMutex.Lock()
+		defer checkinOptionMutex.Unlock()
+	}
+	var checkin map[string]string
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if hasCheckin {
+			var err error
+			checkin, err = pendingCheckinOptions(tx, values)
+			if err != nil {
+				return err
+			}
+		}
 		for k, v := range values {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
@@ -487,7 +585,13 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return err
 	}
 	BumpSyncTopic(SyncTopicOptions)
+	if checkin != nil {
+		applyCheckinOptions(checkin)
+	}
 	for k, v := range values {
+		if isCheckinOption(k) {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}

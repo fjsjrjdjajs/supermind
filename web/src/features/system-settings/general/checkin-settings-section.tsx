@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import i18next from 'i18next'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -41,20 +42,46 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
+import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
+import type { CheckinChanges } from '../types'
 import { validateWalletSetting } from '../utils/wallet-setting'
 
+const reward = z.union([z.literal(''), z.coerce.number()])
 const schema = z
   .object({
     enabled: z.boolean(),
-    minQuota: z.coerce.number(),
-    maxQuota: z.coerce.number(),
+    minQuota: reward,
+    maxQuota: reward,
   })
   .superRefine((values, ctx) => {
     if (!values.enabled) return
     const limit = getWalletOperationQuotaLimit()
-    validateWalletSetting(ctx, 'minQuota', values.minQuota, limit)
-    validateWalletSetting(ctx, 'maxQuota', values.maxQuota, limit)
+    for (const key of ['minQuota', 'maxQuota'] as const) {
+      const value = values[key]
+      if (value === '') {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: i18next.t('Enter a whole number'),
+        })
+      } else {
+        validateWalletSetting(ctx, key, value, limit)
+      }
+    }
+    if (
+      values.minQuota !== '' &&
+      values.maxQuota !== '' &&
+      values.minQuota > values.maxQuota
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['minQuota'],
+        message: i18next.t(
+          'The minimum check-in reward cannot exceed the maximum.'
+        ),
+      })
+    }
   })
 
 type Values = z.infer<typeof schema>
@@ -80,41 +107,47 @@ export function CheckinSettingsSection({
     },
   })
 
-  const { isDirty, isSubmitting } = form.formState
+  useResetForm(form, defaultValues)
+  const { dirtyFields, isDirty, isSubmitting } = form.formState
   const enabled = form.watch('enabled')
 
   async function onSubmit(values: Values) {
-    const updates: Array<{ key: string; value: string }> = []
-
-    if (values.enabled && values.minQuota !== defaultValues.minQuota) {
-      updates.push({
-        key: 'checkin_setting.min_quota',
-        value: String(values.minQuota),
-      })
+    const changes: CheckinChanges = {}
+    if (values.enabled) {
+      if (
+        dirtyFields.minQuota &&
+        values.minQuota !== '' &&
+        values.minQuota !== defaultValues.minQuota
+      ) {
+        changes.min_quota = values.minQuota
+      }
+      if (
+        dirtyFields.maxQuota &&
+        values.maxQuota !== '' &&
+        values.maxQuota !== defaultValues.maxQuota
+      ) {
+        changes.max_quota = values.maxQuota
+      }
+    }
+    if (dirtyFields.enabled && values.enabled !== defaultValues.enabled) {
+      changes.enabled = values.enabled
     }
 
-    if (values.enabled && values.maxQuota !== defaultValues.maxQuota) {
-      updates.push({
-        key: 'checkin_setting.max_quota',
-        value: String(values.maxQuota),
-      })
-    }
-
-    if (values.enabled !== defaultValues.enabled) {
-      updates.push({
-        key: 'checkin_setting.enabled',
-        value: String(values.enabled),
-      })
-    }
-
-    if (updates.length === 0) {
+    const entries = Object.entries(changes)
+    if (entries.length === 0) {
       toast.info(t('No changes to save'))
       return
     }
 
-    await updateOption.saveOptions(updates)
-
-    form.reset(values.enabled ? values : { ...defaultValues, enabled: false })
+    const [field, value] = entries[0]
+    await updateOption.saveOptions([
+      entries.length === 1
+        ? { key: `checkin_setting.${field}`, value: String(value) }
+        : { key: 'checkin_setting.rewards', value: changes },
+    ])
+    form.reset(
+      values.enabled ? form.getValues() : { ...defaultValues, enabled: false }
+    )
   }
 
   return (
