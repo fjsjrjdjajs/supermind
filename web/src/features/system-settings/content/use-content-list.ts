@@ -38,10 +38,25 @@ export function useContentList<T extends { id: string | number }>(
     try {
       const parsed = JSON.parse(data || '[]')
       if (!Array.isArray(parsed)) return []
-      return parsed.map((item, index) => ({
-        ...item,
-        id: item.id ?? missingId?.(item, index) ?? index + 1,
-      }))
+      // Imported rows may share an ID. Reserve explicit IDs first so a
+      // fallback can't take a later row's key (React stringifies keys).
+      const reserved = new Set(parsed.map((item) => String(item.id)))
+      const seen = new Set<string>()
+      return parsed.map((item, index) => {
+        const key = String(item.id)
+        if (item.id != null && !seen.has(key)) {
+          seen.add(key)
+          return item
+        }
+
+        let id: string | number
+        do {
+          id = missingId?.(item, index) ?? index + 1
+          index++
+        } while (reserved.has(String(id)))
+        reserved.add(String(id))
+        return { ...item, id }
+      })
     } catch {
       return []
     }

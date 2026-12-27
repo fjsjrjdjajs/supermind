@@ -147,6 +147,7 @@ test('publishing a replacement retains old read markers while assigning a fresh 
     type: 'default',
   }
   const old = { ...legacy, id: 1, content: 'Older numeric ID' }
+  const duplicate = { ...old, content: 'Another imported announcement' }
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
@@ -156,7 +157,7 @@ test('publishing a replacement retains old read markers while assigning a fresh 
       <AnnouncementsSection enabled data={data} />
     </QueryClientProvider>
   )
-  const { rerender } = render(view(JSON.stringify([old, legacy])))
+  const { rerender } = render(view(JSON.stringify([old, legacy, duplicate])))
   const user = userEvent.setup()
   const publish = async () => {
     await user.click(screen.getByRole('button', { name: 'Add Announcement' }))
@@ -174,13 +175,15 @@ test('publishing a replacement retains old read markers while assigning a fresh 
       content: string
     }[]
   }
-  const first = await publish()
-  expect(getAnnouncementKey(first[0])).toBe('id:1')
-  expect(getAnnouncementKey(first[1])).toBe(getAnnouncementKey(legacy))
-  expect(first[2].id).toEqual(expect.any(String))
+  const [original, migrated, imported, published] = await publish()
+  expect(getAnnouncementKey(original)).toBe('id:1')
+  expect(getAnnouncementKey(migrated)).toBe(getAnnouncementKey(legacy))
+  expect(imported.id).not.toBe(original.id)
+  expect(getAnnouncementKey(imported)).toBe(getAnnouncementKey(duplicate))
+  expect(published.id).toEqual(expect.any(String))
   rerender(view('[]'))
   const replacement = await publish()
-  expect(replacement[0].id).not.toBe(first[2].id)
+  expect(replacement[0].id).not.toBe(published.id)
   expect(getAnnouncementKey(replacement[0])).not.toBe('id:1')
 })
 

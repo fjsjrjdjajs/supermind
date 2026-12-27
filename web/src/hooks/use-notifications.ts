@@ -43,9 +43,10 @@ function hashString(input: string): string {
 export function getAnnouncementKey(item: Record<string, unknown>): string {
   if (!item) return ''
 
-  // Editing or saving an ID-less legacy entry keeps its existing read marker.
+  // The editor assigns distinct row IDs to missing or duplicate IDs.
+  // Keep the original read marker embedded in each repaired ID.
   if (typeof item.id === 'string') {
-    const legacy = /^legacy-\d+:(hash:[a-z0-9-]+)$/.exec(item.id)
+    const legacy = /^legacy-\d+:(hash:[a-z0-9-]+|id:.*)$/s.exec(item.id)
     if (legacy) return legacy[1]
   }
   if (item.id !== undefined && item.id !== null) {

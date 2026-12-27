@@ -169,6 +169,35 @@ test.each(sections)(
   }
 )
 
+test.each(sections)(
+  '$add keeps imported rows independent when IDs repeat or are missing',
+  async ({ Section, row }) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Section
+          enabled
+          data={JSON.stringify([
+            row(0, 'Alpha'),
+            row(0, 'Beta'),
+            { ...row(3, 'Gamma'), id: undefined },
+            row(3, 'Delta'),
+          ])}
+        />
+      </QueryClientProvider>
+    )
+    const alpha = screen.getByRole('row', { name: /Alpha/ })
+    await userEvent.click(within(alpha).getByRole('checkbox'))
+    await deleteFromRow('Beta')
+    await deleteFromRow('Gamma')
+    expect(screen.queryByRole('row', { name: /Beta|Gamma/ })).toBeNull()
+    expect(
+      within(screen.getByRole('row', { name: /Alpha/ })).getByRole('checkbox')
+    ).toBeChecked()
+    expect(screen.getByRole('row', { name: /Delta/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Delete (1)' })).toBeEnabled()
+  }
+)
+
 test('row and bulk deletion preserve exactly the remaining checked FAQs', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
