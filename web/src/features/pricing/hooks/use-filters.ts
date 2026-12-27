@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useSearch } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -39,7 +39,6 @@ import {
 import type { PricingModel, PricingVendor, TokenUnit } from '../types'
 
 type FilterState = {
-  search?: string
   sort?: string
   vendor?: string | number
   group?: string
@@ -60,9 +59,9 @@ function normalizeViewMode(value: unknown): ViewMode {
 
 export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   const { t } = useTranslation()
+  const navigate = useNavigate({ from: '/pricing/' })
   const search = useSearch({ from: '/_authenticated/pricing/' })
   const [filterState, setFilterState] = useState<FilterState>(() => ({
-    search: search.search,
     sort: search.sort,
     vendor: search.vendor,
     group: search.group,
@@ -76,7 +75,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     rechargePrice: search.rechargePrice,
   }))
 
-  const searchInput = filterState.search || ''
+  const searchInput = search.search ?? ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
   const sortBy = filterState.sort || SORT_OPTIONS.NAME
   // Links from rankings carry a name. Resolve it as the catalog loads, keeping
@@ -111,8 +110,14 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   }, [])
 
   const setSearchInput = useCallback(
-    (v: string) => updateFilters({ search: v || undefined }),
-    [updateFilters]
+    (v: string) => {
+      void navigate({
+        search: (previous) => ({ ...previous, search: v || undefined }),
+        replace: true,
+        resetScroll: false,
+      })
+    },
+    [navigate]
   )
   const setSortBy = useCallback(
     (v: string) =>
@@ -215,8 +220,8 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   }, [updateFilters])
 
   const clearSearch = useCallback(() => {
-    updateFilters({ search: undefined })
-  }, [updateFilters])
+    setSearchInput('')
+  }, [setSearchInput])
 
   return {
     searchInput,

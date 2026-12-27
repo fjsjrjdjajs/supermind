@@ -15,7 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useMemo, useState } from 'react'
+import { useNavigate, useRouter, useSearch } from '@tanstack/react-router'
+import { useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
@@ -38,9 +39,13 @@ import { usePricingData } from './hooks/use-pricing-data'
 
 export function Pricing() {
   const { t } = useTranslation()
-  const [selectedModelName, setSelectedModelName] = useState<string | null>(
-    null
-  )
+  const navigate = useNavigate({ from: '/pricing/' })
+  const router = useRouter()
+  const selectedModelName = useSearch({
+    from: '/_authenticated/pricing/',
+    select: (search) => search.detail,
+  })
+  const opener = useRef<HTMLElement | null>(null)
 
   const {
     models,
@@ -85,9 +90,20 @@ export function Pricing() {
     clearSearch,
   } = useFilters(models, vendors)
 
-  const handleModelClick = useCallback((modelName: string) => {
-    setSelectedModelName(modelName)
-  }, [])
+  const handleModelClick = useCallback(
+    (modelName: string) => {
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+      void navigate({
+        search: (previous) => ({ ...previous, detail: modelName }),
+        state: (previous) => ({ ...previous, pricingDrawer: true }),
+        resetScroll: false,
+      })
+    },
+    [navigate]
+  )
 
   const selectedModel = useMemo(
     () =>
@@ -251,9 +267,22 @@ export function Pricing() {
 
             {selectedModel && (
               <ModelDetailsDrawer
+                finalFocus={opener}
                 open={Boolean(selectedModel)}
                 onOpenChange={(open) => {
-                  if (!open) setSelectedModelName(null)
+                  if (open) return
+                  if ('pricingDrawer' in router.history.location.state) {
+                    router.history.back()
+                    return
+                  }
+                  void navigate({
+                    search: (previous) => ({
+                      ...previous,
+                      detail: undefined,
+                    }),
+                    replace: true,
+                    resetScroll: false,
+                  })
                 }}
                 model={selectedModel}
                 groupRatio={groupRatio || {}}

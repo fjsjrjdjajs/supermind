@@ -381,7 +381,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             variant='link'
             size='sm'
             className='ml-auto px-0 has-data-[icon=inline-end]:pr-0'
-            onClick={() => props.onClick(props.model.model_name || '')}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true })
+              props.onClick(props.model.model_name || '')
+            }}
           >
             {t('Details')}
             <ArrowRightIcon aria-hidden data-icon='inline-end' />

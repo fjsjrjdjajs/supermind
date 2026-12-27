@@ -25,6 +25,7 @@ import {
 } from '@/features/performance-metrics/lib/format'
 import type { SuccessRatePoint } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type ModelPerfBadgeData = {
@@ -69,10 +70,8 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
         .slice(-STATUS_SAMPLE_LIMIT),
     [props.perf?.recent_success_series]
   )
-  const statusLabel =
-    statusSamples.length > 0
-      ? t('Success rate')
-      : t('No performance data available')
+  const rateText = hasSuccessRate ? formatPercent(successRate, locale, 2) : null
+  const hasHistory = statusSamples.length > 0
 
   return (
     <div
@@ -83,7 +82,7 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
       )}
     >
       <dl className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2 text-xs tabular-nums'>
-        <div className='w-24 shrink-0'>
+        <div className='min-w-24 shrink-0'>
           <dt
             title={t(
               'Success rate excludes business rejections and includes the current partial hour.'
@@ -91,19 +90,21 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             className='text-muted-foreground text-2xs flex items-center justify-between gap-1'
           >
             <span>{t('Status')}</span>
-            <span className='text-foreground font-mono'>
-              {hasSuccessRate ? `${successRate.toFixed(2)}%` : '—'}
-            </span>
+            {hasHistory && (
+              <span className='text-foreground font-mono'>
+                {rateText ?? '—'}
+              </span>
+            )}
           </dt>
           <dd className='mt-1'>
-            <span
-              role='img'
-              aria-label={statusLabel}
-              title={statusLabel}
-              className='flex h-3 w-24 items-center gap-px'
-            >
-              {statusSamples.length > 0 ? (
-                statusSamples.map((sample) => (
+            {hasHistory && (
+              <span
+                role='img'
+                aria-label={t('Success rate')}
+                title={t('Success rate')}
+                className='flex h-3 w-24 items-center gap-px'
+              >
+                {statusSamples.map((sample) => (
                   <span
                     key={sample.ts}
                     aria-hidden
@@ -112,11 +113,20 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
                       getSuccessRateDotClass(sample.success_rate)
                     )}
                   />
-                ))
-              ) : (
-                <span className='text-muted-foreground'>—</span>
-              )}
-            </span>
+                ))}
+              </span>
+            )}
+            {!hasHistory && rateText && (
+              <span className='font-mono'>{rateText}</span>
+            )}
+            {!hasHistory && !rateText && (
+              <span
+                className='text-muted-foreground'
+                title={t('No performance data available')}
+              >
+                {t('No data')}
+              </span>
+            )}
           </dd>
         </div>
         {/* A metric without a measurement is left out instead of showing a

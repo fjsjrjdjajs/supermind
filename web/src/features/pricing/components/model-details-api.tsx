@@ -153,6 +153,15 @@ export function ModelDetailsApi(props: {
         </div>
         {code ? (
           <>
+            {address === 'http://localhost:3000' &&
+              address !== window.location.origin && (
+                <p className='text-muted-foreground text-sm'>
+                  {t(
+                    'These examples use the default server address, {{address}}. Check the API address for this installation.',
+                    { address }
+                  )}
+                </p>
+              )}
             <CodeBlock
               showToolbar
               title={title}

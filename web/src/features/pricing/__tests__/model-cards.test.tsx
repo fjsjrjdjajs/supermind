@@ -196,7 +196,8 @@ describe('model cards', () => {
     const metrics = screen.getByLabelText(
       'Performance metrics for the last 24 hours'
     )
-    expect(within(metrics).getAllByText('—')).toHaveLength(2)
+    expect(within(metrics).getByText('No data')).toBeVisible()
+    expect(within(metrics).queryByText('—')).not.toBeInTheDocument()
     expect(within(metrics).queryByText('Latency short')).not.toBeInTheDocument()
     expect(
       within(metrics).queryByText('Throughput short')
@@ -204,11 +205,7 @@ describe('model cards', () => {
     expect(metrics).not.toHaveTextContent('—s')
     expect(metrics).not.toHaveTextContent('t/s')
     expect(within(metrics).queryByText(/100/)).not.toBeInTheDocument()
-    const statusStrip = within(metrics).getByRole('img', {
-      name: 'No performance data available',
-    })
-    expect(statusStrip).toHaveTextContent('—')
-    expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
+    expect(within(metrics).queryByRole('img')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -460,7 +457,7 @@ describe('model cards', () => {
   it.each([
     { success_rate: 0, expected: '0.00%' },
     { success_rate: 99.8, expected: '99.80%' },
-    { success_rate: Number.NaN, expected: '—' },
+    { success_rate: Number.NaN, expected: 'No data' },
   ])(
     'shows $expected for the reported request success rate $success_rate',
     ({ success_rate, expected }) => {
@@ -763,8 +760,8 @@ describe('model cards', () => {
     expect(
       within(
         screen.getByLabelText('Performance metrics for the last 24 hours')
-      ).getAllByText(/^—/)
-    ).toHaveLength(2)
+      ).getByText('No data')
+    ).toBeVisible()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Details' }))
     expect(onModelClick).toHaveBeenCalledWith('example-model')
@@ -784,6 +781,12 @@ describe('model cards', () => {
       </QueryClientProvider>
     )
     const { rerender } = render(grid(models))
+    const scroll = vi.fn()
+    const anchor = screen
+      .getByRole('heading', { name: 'model-1' })
+      .closest('[class*="@container/model-cards"]')
+    if (!anchor) throw new Error('Missing model grid')
+    Object.defineProperty(anchor, 'scrollIntoView', { value: scroll })
     const previous = screen.getByRole('button', { name: 'Previous page' })
     const next = screen.getByRole('button', { name: 'Next page' })
     expect(previous).toBeDisabled()
@@ -805,7 +808,9 @@ describe('model cards', () => {
       })
     }
     expect(next).toBeDisabled()
+    expect(scroll).toHaveBeenCalledTimes(2)
     rerender(grid(models.slice(0, 47)))
+    expect(scroll).toHaveBeenCalledTimes(2)
     expect(screen.getByRole('heading', { name: 'model-47' })).toBeVisible()
     expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(23)
     expect(next).toBeDisabled()
@@ -948,7 +953,7 @@ describe('model cards', () => {
   })
 
   it.each([undefined, [], [{ ts: 3600, success_rate: Number.NaN }]])(
-    'shows an empty state without bars when the series has no valid samples: %j',
+    'keeps the measured rate without invented bars when the series has no valid samples: %j',
     (series) => {
       render(
         <ModelCard
@@ -963,11 +968,12 @@ describe('model cards', () => {
         />
       )
 
-      const statusStrip = screen.getByRole('img', {
-        name: 'No performance data available',
-      })
-      expect(statusStrip).toHaveTextContent('—')
-      expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
+      const metrics = screen.getByLabelText(
+        'Performance metrics for the last 24 hours'
+      )
+      expect(within(metrics).getByText('100.00%')).toBeVisible()
+      expect(within(metrics).queryByRole('img')).not.toBeInTheDocument()
+      expect(within(metrics).queryByText('—')).not.toBeInTheDocument()
     }
   )
 
