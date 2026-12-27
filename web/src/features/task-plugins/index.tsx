@@ -34,6 +34,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { NodeSyncIndicator } from '@/features/system-info/components/node-sync-indicator'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getTaskPluginEnabledOption, setTaskPluginEnabledOption } from './api'
@@ -50,6 +51,7 @@ const route = getRouteApi('/_authenticated/task-plugins/')
 
 export function TaskPlugins() {
   const { t, i18n } = useTranslation()
+  const mobile = useMediaQuery('(max-width: 639px)')
   const queryClient = useQueryClient()
   const search = route.useSearch()
   const navigate = route.useNavigate()
@@ -77,6 +79,54 @@ export function TaskPlugins() {
     setUploadKey(key ?? null)
     setUploadOpen(true)
   }
+  const pluginControls = (
+    <div className='flex items-center gap-2 max-sm:justify-between'>
+      <Switch
+        id='task-plugin-enabled-switch'
+        checked={enabledQuery.data ?? false}
+        disabled={enabledQuery.isLoading || enabledMutation.isPending}
+        onCheckedChange={(checked) => {
+          if (checked) enabledMutation.mutate(true)
+          else setConfirmDisable(true)
+        }}
+      />
+      <Label
+        htmlFor='task-plugin-enabled-switch'
+        className='max-sm:order-first max-sm:me-auto'
+      >
+        {t('Enable plugins')}
+      </Label>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              aria-label={t('Built-in and custom plugins')}
+            />
+          }
+        >
+          <QuestionIcon className='text-muted-foreground' />
+        </PopoverTrigger>
+        <PopoverContent align='end' className='w-80'>
+          <div className='space-y-2 text-sm'>
+            <p className='font-medium'>{t('Enable plugins')}</p>
+            <p className='text-muted-foreground'>
+              {t(
+                'Turn this off to stop plugin tasks and channels. Request processing keeps running.'
+              )}
+            </p>
+            <p className='font-medium'>{t('Built-in and custom plugins')}</p>
+            <p className='text-muted-foreground'>
+              {t(
+                'A custom version replaces the built-in plugin of the same name. Deleting or turning off the custom version brings the built-in one back.'
+              )}
+            </p>
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
+  )
   return (
     <>
       <SectionPageLayout fixedContent>
@@ -91,54 +141,7 @@ export function TaskPlugins() {
               ])
             )}
           />
-          <div className='flex items-center gap-2'>
-            <Switch
-              id='task-plugin-enabled-switch'
-              checked={enabledQuery.data ?? false}
-              disabled={enabledQuery.isLoading || enabledMutation.isPending}
-              onCheckedChange={(checked) => {
-                if (checked) enabledMutation.mutate(true)
-                else setConfirmDisable(true)
-              }}
-            />
-            <Label
-              htmlFor='task-plugin-enabled-switch'
-              className='hidden sm:inline'
-            >
-              {t('Enable plugins')}
-            </Label>
-            <Popover>
-              <PopoverTrigger
-                render={
-                  <Button
-                    variant='ghost'
-                    size='icon-sm'
-                    aria-label={t('Built-in and custom plugins')}
-                  />
-                }
-              >
-                <QuestionIcon className='text-muted-foreground' />
-              </PopoverTrigger>
-              <PopoverContent align='end' className='w-80'>
-                <div className='space-y-2 text-sm'>
-                  <p className='font-medium'>{t('Enable plugins')}</p>
-                  <p className='text-muted-foreground'>
-                    {t(
-                      'Turn this off to stop plugin tasks and channels. Request processing keeps running.'
-                    )}
-                  </p>
-                  <p className='font-medium'>
-                    {t('Built-in and custom plugins')}
-                  </p>
-                  <p className='text-muted-foreground'>
-                    {t(
-                      'A custom version replaces the built-in plugin of the same name. Deleting or turning off the custom version brings the built-in one back.'
-                    )}
-                  </p>
-                </div>
-              </PopoverContent>
-            </Popover>
-          </div>
+          {!mobile && pluginControls}
           {tab === 'installed' && (
             <Button onClick={() => openUpload()}>
               <UploadSimpleIcon />
@@ -153,6 +156,7 @@ export function TaskPlugins() {
             className='flex h-full min-h-0 flex-col gap-4'
           >
             <div className='shrink-0 border-b'>
+              {mobile && pluginControls}
               <TabsList
                 variant='line'
                 className='justify-start gap-4 group-data-horizontal/tabs:h-10'

@@ -345,6 +345,7 @@ export function AnnouncementsSection({
             },
             {
               id: 'publish-date',
+              mobileHalf: true,
               header: t('Publish Date'),
               cell: (announcement) => (
                 <div className='flex flex-col gap-1'>
@@ -365,6 +366,7 @@ export function AnnouncementsSection({
             },
             {
               id: 'type',
+              mobileHalf: true,
               header: t('Type'),
               cell: (announcement) => (
                 <StatusBadge

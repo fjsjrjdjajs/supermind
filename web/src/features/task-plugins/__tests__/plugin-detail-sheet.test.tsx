@@ -408,6 +408,24 @@ test('shows the plugin sort priority and HTTPS website in details', async () => 
   )
 })
 
+test('switches sections from one labeled picker on a phone', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const user = userEvent.setup()
+  renderSheet({})
+  const picker = screen.getByRole('combobox', { name: 'Plugin details' })
+  expect(picker).toHaveTextContent('Overview')
+  expect(screen.queryByRole('tablist')).toBeNull()
+  await user.click(picker)
+  await user.click(
+    await screen.findByRole('option', { name: 'Version history' })
+  )
+  expect(await screen.findByText('No version history')).toBeVisible()
+  expect(picker).toHaveTextContent('Version history')
+})
+
 test('defaults to overview and switches tabs with the keyboard', async () => {
   const user = userEvent.setup()
   renderSheet({})

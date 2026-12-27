@@ -2706,6 +2706,7 @@ export function ChannelMutateDrawer({
                 </div>
                 <FormControl>
                   <Switch
+                    className='after:-right-1'
                     checked={field.value === 1}
                     onCheckedChange={(checked) =>
                       field.onChange(checked ? 1 : 2)
@@ -4992,17 +4993,27 @@ export function ChannelMutateDrawer({
       <Sheet open={open} onOpenChange={handleOpenChange}>
         <SheetContent
           side={drawerSide}
-          className={sideDrawerContentClassName('sm:max-w-7xl')}
+          className={sideDrawerContentClassName(
+            'sm:max-w-7xl [@media(max-height:30rem)]:overflow-y-auto'
+          )}
           // Focus the picker's search through the sheet, not autoFocus: focus
           // moved before the sheet records the opener sends it nowhere on close.
           initialFocus={showProviderPicker ? providerSearchRef : true}
         >
-          <SheetHeader className={sideDrawerHeaderClassName('pr-12 sm:pr-14')}>
+          <SheetHeader
+            className={sideDrawerHeaderClassName(
+              'pr-12 sm:pr-14 [@media(max-height:30rem)]:py-2!'
+            )}
+          >
             <div className='flex flex-col gap-2'>
               <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
                 <div className='flex min-w-0 items-center gap-2 sm:gap-3'>
                   <SheetTitle className='flex shrink-0 items-center gap-2 sm:gap-3'>
-                    <IconBadge tone='neutral' size='title'>
+                    <IconBadge
+                      tone='neutral'
+                      size='title'
+                      className='max-[360px]:hidden'
+                    >
                       <HardDrivesIcon className='size-5' />
                     </IconBadge>
                     <span>
@@ -5021,7 +5032,7 @@ export function ChannelMutateDrawer({
                       }
                       aria-description={providerLabel}
                       title={providerLabel}
-                      className='min-w-0 shrink gap-2 sm:max-w-md'
+                      className='min-w-0 shrink gap-2 max-sm:px-2 sm:max-w-md'
                       disabled={
                         isSubmitting ||
                         (!showProviderPicker &&
@@ -5098,6 +5109,8 @@ export function ChannelMutateDrawer({
                   )}
                   <SheetDescription
                     className={cn(
+                      (!showProviderPicker || !providerTarget) &&
+                        '[@media(max-height:30rem)]:sr-only',
                       showProviderPicker && providerTarget && 'truncate'
                     )}
                     title={
@@ -5191,7 +5204,7 @@ export function ChannelMutateDrawer({
               onSubmit={form.handleSubmit(onSubmit, onInvalid)}
               className={sideDrawerFormClassName(
                 cn(
-                  'gap-5',
+                  'gap-5 [@media(max-height:30rem)]:min-h-40 [@media(max-height:30rem)]:py-2!',
                   (!isEditing ||
                     (!isChannelDetailLoading && channelData?.data)) &&
                     'overflow-hidden',
@@ -5204,7 +5217,14 @@ export function ChannelMutateDrawer({
             </form>
           </Form>
 
-          <SheetFooter className={sideDrawerFooterClassName()}>
+          <SheetFooter
+            className={sideDrawerFooterClassName(
+              cn(
+                '[@media(max-height:30rem)]:py-2!',
+                showProviderPicker && 'max-sm:grid-cols-1'
+              )
+            )}
+          >
             {showProviderPicker && providerTarget ? (
               <Button
                 type='button'

@@ -22,11 +22,12 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { LoadingState } from '@/components/loading-state'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Spinner } from '@/components/ui/spinner'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 
 import { getTaskPlugin } from '../api'
 import {
@@ -307,19 +308,20 @@ function MarketplaceInstallContent(
         onValueChange={setReviewTab}
         className='min-w-0 gap-3'
       >
-        <div className='min-w-0 overflow-x-auto'>
-          <TabsList
-            className='w-full min-w-max'
-            aria-label={t('Plugin details')}
-          >
-            <TabsTrigger value='details'>{t('Plugin details')}</TabsTrigger>
-            {hasInstalledPlugin && (
-              <TabsTrigger value='diff'>{t('Version differences')}</TabsTrigger>
-            )}
-            <TabsTrigger value='source'>{t('Full source')}</TabsTrigger>
-            <TabsTrigger value='changelog'>{t('Changelog')}</TabsTrigger>
-          </TabsList>
-        </div>
+        <ResponsiveTabsList
+          label={t('Plugin details')}
+          value={reviewTab}
+          onValueChange={setReviewTab}
+          listClassName='w-full min-w-max'
+          options={[
+            { value: 'details', label: t('Plugin details') },
+            ...(hasInstalledPlugin
+              ? [{ value: 'diff', label: t('Version differences') }]
+              : []),
+            { value: 'source', label: t('Full source') },
+            { value: 'changelog', label: t('Changelog') },
+          ]}
+        />
         {hasInstalledPlugin && (
           <TabsContent value='diff' className='min-w-0 space-y-2'>
             {sourceStatus}

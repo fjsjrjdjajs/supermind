@@ -31,7 +31,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import type { PricingCurrency } from '@/features/model-pricing/currency'
 import { useDebounce } from '@/hooks/use-debounce'
-import { useMediaQuery } from '@/hooks/use-media-query'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 import type { DifferencesMap, PricingSyncModels } from '../types'
 import type {
@@ -68,7 +68,7 @@ type UpstreamRatioSyncTableProps = {
 }
 export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
   const [search, setSearch] = useState('')
   const [showUnchanged, setShowUnchanged] = useState(false)
   const debouncedSearch = useDebounce(search, 250)
@@ -170,7 +170,7 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
             <SyncSourceHeader key={source} source={source} />
           ))}
         </div>
-        <div className='min-h-0 flex-1 overflow-y-auto'>
+        <div className='min-w-0 md:min-h-0 md:flex-1 md:overflow-y-auto'>
           <MobileCardList table={table} emptyTitle={t('No results found')} />
         </div>
       </>
@@ -212,7 +212,7 @@ export function UpstreamRatioSyncTable(props: UpstreamRatioSyncTableProps) {
         onUnselectPrices: props.onUnselectPrices,
       }}
     >
-      <div className='flex h-full min-h-0 flex-col gap-3'>
+      <div className='flex min-w-0 flex-col gap-3 md:h-full md:min-h-0'>
         <div className='flex shrink-0 flex-wrap items-center gap-2'>
           {props.toolbar}
           <div className='relative min-w-40 flex-1 sm:max-w-72'>

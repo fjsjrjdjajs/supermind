@@ -385,7 +385,7 @@ export function UpstreamRatioSync() {
   const batchAdjustmentDisabled =
     isLoading || selectedModels.length === 0 || rate === null
   return (
-    <div className='flex h-full min-h-0 flex-col gap-3'>
+    <div className='flex h-full min-h-0 flex-col gap-3 max-md:overflow-y-auto max-md:overscroll-contain'>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
         <PriceAdjustmentSelect
           value={null}
@@ -403,7 +403,7 @@ export function UpstreamRatioSync() {
             : t('A valid site exchange rate is required.')}
         </span>
       </div>
-      <div className='min-h-0 flex-1'>
+      <div className='min-w-0 max-md:shrink-0 md:min-h-0 md:flex-1'>
         {fetchMutation.isError ? (
           <ErrorState
             description={fetchMutation.error.message}

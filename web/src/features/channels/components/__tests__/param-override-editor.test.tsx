@@ -17,7 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { afterAll, beforeAll, expect, test, vi } from 'vitest'
+
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
+import ru from '@/i18n/locales/ru.json'
 
 import { ParamOverrideEditorDialog } from '../dialogs/param-override-editor-dialog'
 
@@ -351,4 +355,67 @@ test('prune-object conditions offer Regex and preserve literal and empty pattern
       },
     ],
   })
+})
+
+test('on a phone the rule list can be folded while the selected rule stays editable', async () => {
+  const matchMedia = window.matchMedia.bind(window)
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  try {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    render(
+      <ParamOverrideEditorDialog
+        open
+        value='{"operations":[{"mode":"set","path":"topic","value":"first"},{"mode":"set","path":"title","value":"second"}]}'
+        onOpenChange={vi.fn()}
+        onSave={onSave}
+      />
+    )
+    const list = await screen.findByRole('button', { name: 'Rules' })
+    expect(list).toHaveAttribute('aria-expanded', 'false')
+    await user.click(list)
+    await user.click(screen.getByRole('button', { name: /#2.*title/ }))
+    await user.click(list)
+    expect(screen.getByDisplayValue('title')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Duplicate' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(
+      JSON.parse(onSave.mock.calls[0][0]).operations.map(
+        (rule: { path: string }) => rule.path
+      )
+    ).toEqual(['topic', 'title'])
+  } finally {
+    media.mockRestore()
+  }
+})
+
+test('the mobile rule list and search use the translated operation name', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  const language = i18next.language
+  ctx.onTestFinished(async () => {
+    vi.unstubAllGlobals()
+    await i18next.changeLanguage(language)
+  })
+  i18next.addResourceBundle('ru', 'translation', ru.translation)
+  await i18next.changeLanguage('ru')
+  const user = userEvent.setup()
+  render(
+    <ParamOverrideEditorDialog
+      open
+      value='{"operations":[{"mode":"set","path":"topic","value":"hello"},{"mode":"copy","from":"name","to":"nickname"}]}'
+      onOpenChange={vi.fn()}
+      onSave={vi.fn()}
+    />
+  )
+  await user.click(await screen.findByRole('button', { name: 'Правила' }))
+  expect(screen.queryByText(/Set Field/)).toBeNull()
+  expect(screen.getByText('Установить поле · topic')).toBeVisible()
+  const lookup = screen.getByPlaceholderText('Поиск правил')
+  fireEvent.change(lookup, { target: { value: 'установить поле' } })
+  expect(screen.getByRole('button', { name: /#1.*topic/ })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /#2.*name/ })).toBeNull()
 })

@@ -26,8 +26,9 @@ import * as z from 'zod'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Button } from '@/components/ui/button'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import {
   buildPricingChanges,
   useModelPricing,
@@ -163,6 +164,9 @@ export function RatioSettingsCard({
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [selectedTab, setSelectedTab] = useState<RatioTabId>(
+    visibleTabs[0] ?? 'models'
+  )
 
   const pricingQuery = useModelPricing()
   const savePricing = useSaveModelPricing()
@@ -392,6 +396,7 @@ export function RatioSettingsCard({
     'upstream-sync': 'Upstream price sync',
   }
   const defaultTab = visibleTabs[0] ?? 'models'
+  const activeTab = visibleTabs.includes(selectedTab) ? selectedTab : defaultTab
 
   const renderTabContent = (tab: RatioTabId) => {
     if (tab === 'models' || tab === 'unset-models') {
@@ -446,18 +451,6 @@ export function RatioSettingsCard({
     return <UpstreamRatioSync />
   }
 
-  // The tabs sit above the panel, not in the page title row: there they
-  // squeezed the title into an ellipsis and pushed the page past the edge.
-  const renderTabSwitcher = () => (
-    <TabsList className='max-w-full justify-start overflow-x-auto'>
-      {visibleTabs.map((tab) => (
-        <TabsTrigger key={tab} value={tab} className='flex-none px-3'>
-          {t(tabLabels[tab])}
-        </TabsTrigger>
-      ))}
-    </TabsList>
-  )
-
   return (
     <>
       {visibleTabs.length === 1 ? (
@@ -472,8 +465,22 @@ export function RatioSettingsCard({
           {renderTabContent(defaultTab)}
         </SettingsSection>
       ) : (
-        <Tabs defaultValue={defaultTab} className='h-full min-h-0 gap-6'>
-          {renderTabSwitcher()}
+        <Tabs
+          value={activeTab}
+          onValueChange={(tab) => setSelectedTab(tab as RatioTabId)}
+          className='h-full min-h-0 gap-6'
+        >
+          <ResponsiveTabsList
+            label={t(titleKey)}
+            value={activeTab}
+            onValueChange={setSelectedTab}
+            listClassName='max-w-full justify-start overflow-x-auto'
+            tabClassName='flex-none px-3'
+            options={visibleTabs.map((value) => ({
+              value,
+              label: t(tabLabels[value]),
+            }))}
+          />
 
           <SettingsSection title={t(titleKey)} className='min-h-0 flex-1'>
             {visibleTabs.map((tab) => (

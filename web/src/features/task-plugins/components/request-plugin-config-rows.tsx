@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { FieldDescription, FieldLegend, FieldSet } from '@/components/ui/field'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { cn } from '@/lib/utils'
 
@@ -88,7 +89,8 @@ export function RequestPluginConfigRows(props: RequestPluginConfigRowsProps) {
   const fields = Object.entries(items?.properties ?? {})
   const properties = items?.properties ?? {}
   const required = new Set(items?.required ?? [])
-  const table = requestPluginRowsAsTable(items)
+  const mobile = useIsMobile()
+  const table = !mobile && requestPluginRowsAsTable(items)
   const full =
     props.field.maxItems !== undefined &&
     props.rows.length >= props.field.maxItems

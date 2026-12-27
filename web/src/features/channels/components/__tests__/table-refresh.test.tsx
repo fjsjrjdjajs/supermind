@@ -37,6 +37,7 @@ import { I18nextProvider } from 'react-i18next'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -197,7 +198,7 @@ it('keeps the selected channel actionable in both mobile views', async () => {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   const user = userEvent.setup()
   await renderChannelsPage(async () => {})
@@ -216,7 +217,17 @@ it('keeps the selected channel actionable in both mobile views', async () => {
   await user.click(remove)
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Table view' }))
-  expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked()
+  const table = await screen.findByRole('table')
+  const rowCheckbox = within(table).getByRole('checkbox', {
+    name: 'Select row',
+  })
+  const selectAll = within(table).getByRole('checkbox', { name: 'Select all' })
+  expect(selectAll.closest('th')).toHaveAttribute('data-record-field', 'select')
+  expect(rowCheckbox).toBeChecked()
+  await user.click(selectAll)
+  expect(rowCheckbox).not.toBeChecked()
+  await user.click(selectAll)
+  expect(rowCheckbox).toBeChecked()
   await user.click(screen.getByRole('button', setTag))
   const dialog = await screen.findByRole('dialog')
   expect(dialog).toHaveTextContent('prod')

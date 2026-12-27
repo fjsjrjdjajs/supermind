@@ -314,7 +314,7 @@ function DryRunResult(props: {
           {t('No instance ran for this request.')}
         </p>
       ) : (
-        <Table aria-label={t('Steps')}>
+        <Table className='table-records' aria-label={t('Steps')}>
           <TableHeader>
             <TableRow>
               <TableHead>{t('Instance')}</TableHead>
@@ -333,16 +333,23 @@ function DryRunResult(props: {
               if (step.action === 'unchecked') action = t('Not checked')
               return (
                 <TableRow key={`${step.instance}-${step.stage}`}>
-                  <TableCell className='max-w-48 break-words whitespace-normal'>
+                  <TableCell
+                    data-label={t('Instance')}
+                    className='max-w-48 break-words whitespace-normal'
+                  >
                     {step.name || props.instanceName(step.instance)}
                     <span className='text-muted-foreground block text-xs'>
                       {props.pluginName(step.plugin)}
                     </span>
                   </TableCell>
-                  <TableCell>
+                  <TableCell data-label={t('Stage')} data-half>
                     {t(REQUEST_PLUGIN_STAGE_LABELS[step.stage] ?? step.stage)}
                   </TableCell>
-                  <TableCell className='max-w-56 break-words whitespace-normal'>
+                  <TableCell
+                    data-label={t('Action')}
+                    data-half
+                    className='max-w-56 break-words whitespace-normal'
+                  >
                     {action}
                     {step.error && (
                       <span className='text-destructive block text-xs'>
@@ -350,10 +357,13 @@ function DryRunResult(props: {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell>
+                  <TableCell data-label={t('Changes')}>
                     {formatNumber(step.effects, props.locale)}
                   </TableCell>
-                  <TableCell className='max-w-56 break-words whitespace-normal'>
+                  <TableCell
+                    data-label={t('Findings')}
+                    className='max-w-56 break-words whitespace-normal'
+                  >
                     {step.findings?.length
                       ? step.findings
                           .map(
@@ -363,7 +373,7 @@ function DryRunResult(props: {
                           .join(', ')
                       : '—'}
                   </TableCell>
-                  <TableCell>
+                  <TableCell data-label={t('Duration')}>
                     {t('{{value}} ms', {
                       value: formatNumber(step.duration_ms, props.locale),
                     })}

@@ -59,6 +59,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 // ---------------------------------------------------------------------------
@@ -575,21 +576,9 @@ const isOperationBlank = (operation: ParamOverrideOperation): boolean => {
   )
 }
 
-const getOperationSummary = (
-  operation: ParamOverrideOperation,
-  index: number
-): string => {
-  const mode = operation.mode || 'set'
-  const modeLabel = OPERATION_MODE_LABEL_MAP[mode] || mode
-  if (mode === 'sync_fields') {
-    const from = operation.from.trim()
-    const to = operation.to.trim()
-    return `${index + 1}. ${modeLabel} · ${from || to || '-'}`
-  }
-  const path = operation.path.trim()
-  const from = operation.from.trim()
-  const to = operation.to.trim()
-  return `${index + 1}. ${modeLabel} · ${path || from || to || '-'}`
+function getOperationTarget(operation: ParamOverrideOperation) {
+  const path = operation.mode === 'sync_fields' ? '' : operation.path.trim()
+  return path || operation.from.trim() || operation.to.trim()
 }
 
 const getModeTagTailwind = (mode: string): string => {
@@ -1143,6 +1132,10 @@ export function ParamOverrideEditorDialog(
   props: ParamOverrideEditorDialogProps
 ) {
   const { t } = useTranslation()
+  const phone = useIsMobile()
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
+  const RuleListViewport = phone ? 'div' : ScrollArea
 
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const [visualMode, setVisualMode] = useState<'operations' | 'legacy'>(
@@ -1170,6 +1163,8 @@ export function ParamOverrideEditorDialog(
   // Initialize state when dialog opens
   useEffect(() => {
     if (!props.open) return
+    setRulesOpen(false)
+    setTemplatesOpen(false)
     const state = parseInitialState(props.value)
     setEditMode(state.editMode)
     setVisualMode(state.visualMode)
@@ -1223,6 +1218,7 @@ export function ParamOverrideEditorDialog(
       const searchableText = [
         op.description,
         op.mode,
+        t(OPERATION_MODE_LABEL_MAP[op.mode || 'set'] || op.mode),
         op.path,
         op.from,
         op.to,
@@ -1233,7 +1229,7 @@ export function ParamOverrideEditorDialog(
         .toLowerCase()
       return searchableText.includes(keyword)
     })
-  }, [operationSearch, operations])
+  }, [operationSearch, operations, t])
 
   const selectedOperation = useMemo(
     () => operations.find((o) => o.id === selectedOperationId),
@@ -1769,10 +1765,24 @@ export function ParamOverrideEditorDialog(
       description={t(
         'Create request parameter override rules with a visual editor or raw JSON.'
       )}
-      contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col gap-0 p-0 sm:max-w-5xl'
-      headerClassName='border-b px-6 py-4'
-      footerClassName='border-t px-6 py-4'
-      contentHeight='min(72vh, 720px)'
+      contentClassName={cn(
+        'flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col gap-0 p-0 sm:max-w-5xl',
+        phone &&
+          'max-h-(--dialog-available-height) max-w-[calc(100%-1rem)] px-1 sm:max-w-[calc(100%-1rem)] sm:px-1'
+      )}
+      headerClassName={
+        phone ? 'border-b py-2 ps-3 pe-10' : 'border-b px-6 py-4'
+      }
+      footerClassName={
+        phone
+          ? 'mx-0 mb-0 grid grid-cols-2 px-3 py-2 sm:mx-0 sm:mb-0 sm:px-3 sm:py-2'
+          : 'border-t px-6 py-4'
+      }
+      contentHeight={
+        phone
+          ? 'var(--dialog-available-height, calc(100dvh - 2rem))'
+          : 'min(72vh, 720px)'
+      }
       bodyClassName='space-y-4'
       footer={
         <>
@@ -1791,7 +1801,11 @@ export function ParamOverrideEditorDialog(
     >
       {/* Toolbar */}
       <div className='bg-muted/30 border-b px-4 py-3'>
-        <div className='flex flex-wrap items-center gap-2'>
+        <Collapsible
+          open={!phone || templatesOpen}
+          onOpenChange={setTemplatesOpen}
+          className='flex min-w-0 flex-wrap items-center gap-2'
+        >
           <span className='text-muted-foreground text-xs font-medium'>
             {t('Mode')}
           </span>
@@ -1812,47 +1826,63 @@ export function ParamOverrideEditorDialog(
             {t('JSON Text')}
           </Button>
 
-          <div className='bg-border mx-1 h-5 w-px' />
-
-          <span className='text-muted-foreground text-xs font-medium'>
-            {t('Template')}
-          </span>
-          <Combobox
-            options={templatePresetOptions.map((o) => ({
-              value: o.value,
-              label: t(o.label),
-            }))}
-            value={templatePresetKey}
-            onValueChange={(v) =>
-              setTemplatePresetKey(v || 'operations_default')
+          {phone ? (
+            <CollapsibleTrigger
+              render={<Button type='button' variant='outline' size='sm' />}
+            >
+              {t('Template')}
+              <CaretDownIcon aria-hidden />
+            </CollapsibleTrigger>
+          ) : (
+            <>
+              <div className='bg-border mx-1 h-5 w-px' />
+              <span className='text-muted-foreground text-xs font-medium'>
+                {t('Template')}
+              </span>
+            </>
+          )}
+          <CollapsibleContent
+            className={
+              phone ? 'flex w-full min-w-0 flex-wrap gap-2' : 'contents'
             }
-            className='h-8 w-[220px]'
-          />
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={() => fillTemplate('fill')}
           >
-            {t('Fill Template')}
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            onClick={() => fillTemplate('append')}
-          >
-            {t('Append Template')}
-          </Button>
-          <Button
-            type='button'
-            variant='ghost'
-            size='sm'
-            onClick={resetEditorState}
-          >
-            {t('Reset')}
-          </Button>
-        </div>
+            <Combobox
+              options={templatePresetOptions.map((o) => ({
+                value: o.value,
+                label: t(o.label),
+              }))}
+              value={templatePresetKey}
+              onValueChange={(v) =>
+                setTemplatePresetKey(v || 'operations_default')
+              }
+              className={phone ? 'h-8 w-full' : 'h-8 w-[220px]'}
+            />
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => fillTemplate('fill')}
+            >
+              {t('Fill Template')}
+            </Button>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              onClick={() => fillTemplate('append')}
+            >
+              {t('Append Template')}
+            </Button>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              onClick={resetEditorState}
+            >
+              {t('Reset')}
+            </Button>
+          </CollapsibleContent>
+        </Collapsible>
       </div>
       {/* Content */}
       <div className='min-h-0 flex-1 overflow-hidden'>
@@ -1876,12 +1906,30 @@ export function ParamOverrideEditorDialog(
               </p>
             </div>
           ) : (
-            <div className='flex h-full'>
-              {/* Left sidebar */}
-              <div className='flex w-[280px] flex-shrink-0 flex-col border-r'>
+            <div className={phone ? 'flex min-w-0 flex-col' : 'flex h-full'}>
+              <Collapsible
+                open={!phone || rulesOpen}
+                onOpenChange={setRulesOpen}
+                className={
+                  phone
+                    ? 'min-w-0 border-b'
+                    : 'flex w-[280px] shrink-0 flex-col border-r'
+                }
+              >
                 <div className='flex items-center justify-between border-b px-3 py-2'>
                   <div className='flex items-center gap-2'>
-                    <span className='text-sm font-medium'>{t('Rules')}</span>
+                    {phone ? (
+                      <CollapsibleTrigger
+                        render={
+                          <Button type='button' variant='ghost' size='sm' />
+                        }
+                      >
+                        {t('Rules')}
+                        <CaretDownIcon aria-hidden />
+                      </CollapsibleTrigger>
+                    ) : (
+                      <span className='text-sm font-medium'>{t('Rules')}</span>
+                    )}
                     <Badge>
                       {operationCount}/{operations.length}
                     </Badge>
@@ -1890,147 +1938,171 @@ export function ParamOverrideEditorDialog(
                     type='button'
                     variant='ghost'
                     size='sm'
+                    aria-label={t('Add rule')}
                     onClick={addOperation}
                   >
                     <PlusIcon className='size-4' />
                   </Button>
                 </div>
 
-                {topOperationModes.length > 0 && (
-                  <div className='flex flex-wrap gap-1 border-b px-3 py-2'>
-                    {topOperationModes.map(([mode, count]) => (
-                      <span
-                        key={`mode_stat_${mode}`}
-                        className={cn(
-                          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-2xs font-medium',
-                          getModeTagTailwind(mode)
-                        )}
-                      >
-                        {t(OPERATION_MODE_LABEL_MAP[mode] || mode)} · {count}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                <CollapsibleContent className={phone ? 'min-w-0' : 'contents'}>
+                  {topOperationModes.length > 0 && (
+                    <div className='flex flex-wrap gap-1 border-b px-3 py-2'>
+                      {topOperationModes.map(([mode, count]) => (
+                        <span
+                          key={`mode_stat_${mode}`}
+                          className={cn(
+                            'inline-flex items-center rounded-md border px-1.5 py-0.5 text-2xs font-medium',
+                            getModeTagTailwind(mode)
+                          )}
+                        >
+                          {t(OPERATION_MODE_LABEL_MAP[mode] || mode)} · {count}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
-                <div className='px-3 py-2'>
-                  <div className='relative'>
-                    <MagnifyingGlassIcon className='text-muted-foreground absolute top-2.5 left-2.5 size-3.5' />
-                    <Input
-                      value={operationSearch}
-                      onChange={(e) => setOperationSearch(e.target.value)}
-                      placeholder={t('Search rules')}
-                      className='h-8 pl-8 text-xs'
-                    />
+                  <div className='px-3 py-2'>
+                    <div className='relative'>
+                      <MagnifyingGlassIcon className='text-muted-foreground absolute top-2.5 left-2.5 size-3.5' />
+                      <Input
+                        value={operationSearch}
+                        onChange={(e) => setOperationSearch(e.target.value)}
+                        placeholder={t('Search rules')}
+                        className='h-8 pl-8 text-xs'
+                      />
+                    </div>
                   </div>
-                </div>
 
-                <ScrollArea className='flex-1'>
-                  <div className='flex flex-col gap-1 px-3 pb-3'>
-                    {filteredOperations.length === 0 ? (
-                      <p className='text-muted-foreground py-4 text-center text-xs'>
-                        {t('No matching rules')}
-                      </p>
-                    ) : (
-                      filteredOperations.map((operation) => {
-                        const index = operations.findIndex(
-                          (o) => o.id === operation.id
-                        )
-                        const isActive = operation.id === selectedOperationId
-                        const isDragging = operation.id === draggedOperationId
-                        const isDropTarget =
-                          operation.id === dragOverOperationId &&
-                          draggedOperationId !== '' &&
-                          draggedOperationId !== operation.id
-                        return (
-                          <div
-                            key={operation.id}
-                            role='button'
-                            tabIndex={0}
-                            draggable={operations.length > 1}
-                            onClick={() => setSelectedOperationId(operation.id)}
-                            onDragStart={(e) =>
-                              handleDragStart(e, operation.id)
-                            }
-                            onDragOver={(e) => handleDragOver(e, operation.id)}
-                            onDrop={(e) => handleDrop(e, operation.id)}
-                            onDragEnd={resetDragState}
-                            onKeyDown={(e: KeyboardEvent) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
+                  <RuleListViewport
+                    className={
+                      phone
+                        ? 'max-h-44 overflow-y-auto overscroll-contain'
+                        : 'flex-1'
+                    }
+                  >
+                    <div className='flex flex-col gap-1 px-3 pb-3'>
+                      {filteredOperations.length === 0 ? (
+                        <p className='text-muted-foreground py-4 text-center text-xs'>
+                          {t('No matching rules')}
+                        </p>
+                      ) : (
+                        filteredOperations.map((operation) => {
+                          const target = getOperationTarget(operation)
+                          const index = operations.findIndex(
+                            (o) => o.id === operation.id
+                          )
+                          const isActive = operation.id === selectedOperationId
+                          const isDragging = operation.id === draggedOperationId
+                          const isDropTarget =
+                            operation.id === dragOverOperationId &&
+                            draggedOperationId !== '' &&
+                            draggedOperationId !== operation.id
+                          return (
+                            <div
+                              key={operation.id}
+                              role='button'
+                              tabIndex={0}
+                              draggable={operations.length > 1}
+                              onClick={() =>
                                 setSelectedOperationId(operation.id)
                               }
-                            }}
-                            className={cn(
-                              'focus-ring cursor-pointer rounded-lg border p-2.5 transition-colors focus-visible:-outline-offset-2',
-                              isActive
-                                ? 'border-brand bg-brand-subtle'
-                                : 'hover:bg-muted/50',
-                              isDragging && 'opacity-50',
-                              isDropTarget &&
-                                dragOverPosition === 'before' &&
-                                'border-t-brand border-t-2',
-                              isDropTarget &&
-                                dragOverPosition === 'after' &&
-                                'border-b-brand border-b-2'
-                            )}
-                          >
-                            <div className='flex items-start gap-2'>
-                              <DotsSixVerticalIcon
-                                className={cn(
-                                  'text-muted-foreground mt-0.5 size-3.5 flex-shrink-0',
-                                  operations.length > 1
-                                    ? 'cursor-grab'
-                                    : 'cursor-default'
-                                )}
-                              />
-                              <div className='min-w-0 flex-1'>
-                                <div className='flex items-center justify-between gap-1'>
-                                  <span className='text-xs font-semibold'>
-                                    #{index + 1}
-                                  </span>
-                                  <Badge
-                                    appearance='outline'
-                                    className='text-2xs'
-                                  >
-                                    {operation.conditions.length}
-                                  </Badge>
-                                </div>
-                                <p className='text-muted-foreground text-2xs mt-0.5 line-clamp-1'>
-                                  {getOperationSummary(operation, index)}
-                                </p>
-                                {operation.description.trim() && (
-                                  <p className='text-muted-foreground text-2xs mt-0.5 line-clamp-2'>
-                                    {operation.description}
-                                  </p>
-                                )}
-                                <span
+                              onDragStart={(e) =>
+                                handleDragStart(e, operation.id)
+                              }
+                              onDragOver={(e) =>
+                                handleDragOver(e, operation.id)
+                              }
+                              onDrop={(e) => handleDrop(e, operation.id)}
+                              onDragEnd={resetDragState}
+                              onKeyDown={(e: KeyboardEvent) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  setSelectedOperationId(operation.id)
+                                }
+                              }}
+                              className={cn(
+                                'focus-ring cursor-pointer rounded-lg border p-2.5 transition-colors focus-visible:-outline-offset-2',
+                                isActive
+                                  ? 'border-brand bg-brand-subtle'
+                                  : 'hover:bg-muted/50',
+                                isDragging && 'opacity-50',
+                                isDropTarget &&
+                                  dragOverPosition === 'before' &&
+                                  'border-t-brand border-t-2',
+                                isDropTarget &&
+                                  dragOverPosition === 'after' &&
+                                  'border-b-brand border-b-2'
+                              )}
+                            >
+                              <div className='flex items-start gap-2'>
+                                <DotsSixVerticalIcon
                                   className={cn(
-                                    'mt-1 inline-flex items-center rounded-md border px-1.5 py-0.5 text-2xs font-medium',
-                                    getModeTagTailwind(operation.mode || 'set')
+                                    'text-muted-foreground mt-0.5 size-3.5 flex-shrink-0',
+                                    operations.length > 1
+                                      ? 'cursor-grab'
+                                      : 'cursor-default'
                                   )}
-                                >
-                                  {t(
-                                    OPERATION_MODE_LABEL_MAP[
-                                      operation.mode || 'set'
-                                    ] ||
-                                      operation.mode ||
-                                      'set'
+                                />
+                                <div className='min-w-0 flex-1'>
+                                  <div className='flex items-center justify-between gap-1'>
+                                    <span className='text-xs font-semibold'>
+                                      #{index + 1}
+                                    </span>
+                                    <Badge
+                                      appearance='outline'
+                                      className='text-2xs'
+                                    >
+                                      {operation.conditions.length}
+                                    </Badge>
+                                  </div>
+                                  {target && (
+                                    <p className='text-muted-foreground text-2xs mt-0.5 line-clamp-2 wrap-anywhere'>
+                                      {target}
+                                    </p>
                                   )}
-                                </span>
+                                  {operation.description.trim() && (
+                                    <p className='text-muted-foreground text-2xs mt-0.5 line-clamp-2'>
+                                      {operation.description}
+                                    </p>
+                                  )}
+                                  <span
+                                    className={cn(
+                                      'mt-1 inline-flex items-center rounded-md border px-1.5 py-0.5 text-2xs font-medium',
+                                      getModeTagTailwind(
+                                        operation.mode || 'set'
+                                      )
+                                    )}
+                                  >
+                                    {t(
+                                      OPERATION_MODE_LABEL_MAP[
+                                        operation.mode || 'set'
+                                      ] ||
+                                        operation.mode ||
+                                        'set'
+                                    )}
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        )
-                      })
-                    )}
-                  </div>
-                </ScrollArea>
-              </div>
+                          )
+                        })
+                      )}
+                    </div>
+                  </RuleListViewport>
+                </CollapsibleContent>
+              </Collapsible>
 
-              {/* Right panel - Rule editor */}
-              <div className='flex min-w-0 flex-1 flex-col overflow-y-auto'>
+              <div
+                className={
+                  phone
+                    ? 'min-w-0'
+                    : 'flex min-w-0 flex-1 flex-col overflow-y-auto'
+                }
+              >
                 {selectedOperation ? (
                   <RuleEditor
+                    compact={phone}
                     operation={selectedOperation}
                     operationIndex={selectedOperationIndex}
                     operations={operations}
@@ -2105,6 +2177,7 @@ export function ParamOverrideEditorDialog(
 // ---------------------------------------------------------------------------
 
 type RuleEditorProps = {
+  compact: boolean
   operation: ParamOverrideOperation
   operationIndex: number
   operations: ParamOverrideOperation[]
@@ -2150,8 +2223,11 @@ type RuleEditorProps = {
 
 function RuleEditor(ruleEditorProps: RuleEditorProps) {
   const { t } = useTranslation()
+  const EditorBody = ruleEditorProps.compact ? 'div' : ScrollArea
   const operation = ruleEditorProps.operation
   const mode = operation.mode || 'set'
+  const modeLabel = t(OPERATION_MODE_LABEL_MAP[mode] || mode)
+  const target = getOperationTarget(operation)
   const returnErrorDraft =
     mode === 'return_error' ? ruleEditorProps.returnErrorDraft : null
   const pruneObjectsDraft =
@@ -2164,19 +2240,19 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
     mode === 'sync_fields' ? parseSyncTargetSpec(operation.to) : null
 
   return (
-    <ScrollArea className='flex-1'>
-      <div className='space-y-4 p-4'>
+    <EditorBody className='min-w-0 flex-1'>
+      <div className='min-w-0 space-y-4 p-3 wrap-anywhere sm:p-4 [&_.grid>*]:min-w-0'>
         {/* Header */}
-        <div className='flex items-center justify-between'>
-          <div className='flex items-center gap-2'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <div className='flex min-w-0 items-center gap-2'>
             <Badge appearance='outline'>
               #{ruleEditorProps.operationIndex + 1}
             </Badge>
             <span className='text-muted-foreground line-clamp-1 text-xs'>
-              {getOperationSummary(operation, ruleEditorProps.operationIndex)}
+              {target ? `${modeLabel} · ${target}` : modeLabel}
             </span>
           </div>
-          <div className='flex items-center gap-1'>
+          <div className='flex min-w-0 flex-wrap items-center gap-1'>
             <Button
               type='button'
               variant='ghost'
@@ -2246,7 +2322,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
 
         {/* Description */}
         <div className='space-y-1.5'>
-          <div className='flex items-center justify-between'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
             <label className='text-xs font-medium'>
               {t('Rule Description (optional)')}
             </label>
@@ -2291,7 +2367,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
             )}
             {!returnErrorDraft && !pruneObjectsDraft && (
               <div className='space-y-1.5'>
-                <div className='flex items-center justify-between'>
+                <div className='flex flex-wrap items-center justify-between gap-2'>
                   <label className='text-xs font-medium'>
                     {t(getModeValueLabel(mode))}
                   </label>
@@ -2399,8 +2475,8 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
 
         {/* Conditions */}
         <div className='rounded-lg border p-3'>
-          <div className='mb-2 flex items-center justify-between'>
-            <div className='flex items-center gap-2'>
+          <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
+            <div className='flex min-w-0 flex-wrap items-center gap-2'>
               <span className='text-sm font-medium'>{t('Conditions')}</span>
               <Select
                 items={[
@@ -2415,7 +2491,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
                   })
                 }
               >
-                <SelectTrigger className='h-7 w-[120px] text-xs'>
+                <SelectTrigger className='landscape-phone:w-fit h-7 w-[120px] text-xs max-md:w-fit'>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent alignItemWithTrigger={false}>
@@ -2426,7 +2502,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
                 </SelectContent>
               </Select>
             </div>
-            <div className='flex items-center gap-1'>
+            <div className='flex min-w-0 flex-wrap items-center gap-1'>
               {conditions.length > 0 && (
                 <>
                   <Button
@@ -2493,7 +2569,7 @@ function RuleEditor(ruleEditorProps: RuleEditorProps) {
           )}
         </div>
       </div>
-    </ScrollArea>
+    </EditorBody>
   )
 }
 
@@ -2675,11 +2751,11 @@ function ReturnErrorEditor(returnErrorEditorProps: ReturnErrorEditorProps) {
 
   return (
     <div className='rounded-lg border p-3'>
-      <div className='mb-2 flex items-center justify-between'>
+      <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
         <span className='text-sm font-medium'>
           {t('Custom Error Response')}
         </span>
-        <div className='flex items-center gap-1'>
+        <div className='flex min-w-0 flex-wrap items-center gap-1'>
           <span className='text-muted-foreground text-xs'>{t('Mode')}</span>
           <Button
             type='button'
@@ -2788,7 +2864,7 @@ function ReturnErrorEditor(returnErrorEditorProps: ReturnErrorEditorProps) {
               />
             </div>
           </div>
-          <div className='mt-2 flex items-center gap-2'>
+          <div className='mt-2 flex flex-wrap items-center gap-2'>
             <span className='text-muted-foreground text-xs'>
               {t('Retry Suggestion')}
             </span>
@@ -2897,9 +2973,9 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
 
   return (
     <div className='rounded-lg border p-3'>
-      <div className='mb-2 flex items-center justify-between'>
+      <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
         <span className='text-sm font-medium'>{t('Object Prune Rules')}</span>
-        <div className='flex items-center gap-1'>
+        <div className='flex min-w-0 flex-wrap items-center gap-1'>
           <span className='text-muted-foreground text-xs'>{t('Mode')}</span>
           <Button
             type='button'
@@ -3020,7 +3096,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
           </div>
 
           <div className='bg-muted/30 mt-3 rounded-md border p-2'>
-            <div className='mb-2 flex items-center justify-between'>
+            <div className='mb-2 flex flex-wrap items-center justify-between gap-2'>
               <span className='text-xs font-medium'>
                 {t('Additional Conditions')}
               </span>
@@ -3052,7 +3128,7 @@ function PruneObjectsEditor(pruneObjectsEditorProps: PruneObjectsEditorProps) {
                     key={rule.id}
                     className='bg-background rounded-md border p-2'
                   >
-                    <div className='mb-1 flex items-center justify-between'>
+                    <div className='mb-1 flex flex-wrap items-center justify-between gap-2'>
                       <Badge appearance='outline' className='text-2xs'>
                         R{ruleIndex + 1}
                       </Badge>
@@ -3189,10 +3265,10 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
   return (
     <div className='space-y-3'>
       <label className='text-xs font-medium'>{t('Sync Endpoints')}</label>
-      <div className='grid gap-3 sm:grid-cols-2'>
+      <div className='grid min-w-0 gap-3 sm:grid-cols-2'>
         <div className='space-y-1.5'>
           <label className='text-2xs font-medium'>{t('Source Endpoint')}</label>
-          <div className='flex gap-2'>
+          <div className='landscape-phone:flex-col flex gap-2 max-md:flex-col'>
             <Select
               items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
                 value: o.value,
@@ -3212,7 +3288,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
                 )
               }
             >
-              <SelectTrigger className='h-8 w-[110px] text-xs'>
+              <SelectTrigger className='landscape-phone:w-full h-8 w-[110px] text-xs max-md:w-full'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
@@ -3245,7 +3321,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
         </div>
         <div className='space-y-1.5'>
           <label className='text-2xs font-medium'>{t('Target Endpoint')}</label>
-          <div className='flex gap-2'>
+          <div className='landscape-phone:flex-col flex gap-2 max-md:flex-col'>
             <Select
               items={SYNC_TARGET_TYPE_OPTIONS.map((o) => ({
                 value: o.value,
@@ -3265,7 +3341,7 @@ function SyncFieldsEditor(syncFieldsEditorProps: SyncFieldsEditorProps) {
                 )
               }
             >
-              <SelectTrigger className='h-8 w-[110px] text-xs'>
+              <SelectTrigger className='landscape-phone:w-full h-8 w-[110px] text-xs max-md:w-full'>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>

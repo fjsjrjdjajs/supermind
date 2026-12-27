@@ -82,7 +82,6 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { useMediaQuery } from '@/hooks/use-media-query'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -355,7 +354,7 @@ function ChannelTestDialogContent({
   currentRow,
 }: ChannelTestDialogContentProps) {
   const { t } = useTranslation()
-  const compact = useMediaQuery('(max-width: 640px)')
+  const compact = useIsMobile()
   const queryClient = useQueryClient()
   const currentChannelId = currentRow.id
   const batchStopRequestedRef = useRef(false)

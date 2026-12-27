@@ -36,6 +36,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { RequestPluginInstance } from '@/features/task-plugins/types'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { createAppQueryClient } from '@/lib/query-client'
 import { ROLE } from '@/lib/roles'
@@ -48,11 +49,13 @@ import {
   CHANNEL_TYPE_VLLM,
 } from '../../constants'
 import { channelsQueryKeys } from '../../lib'
+import type { ChannelConfigurationSection } from '../../lib/channel-configuration'
 import { channelSchema, type Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelsProvider, useChannels } from '../channels-provider'
 import { EditTagDialog } from '../dialogs/edit-tag-dialog'
 import { TagBatchEditDialog } from '../dialogs/tag-batch-edit-dialog'
+import { ChannelConfiguration } from '../drawers/channel-configuration'
 import { ChannelMutateDrawer } from '../drawers/channel-mutate-drawer'
 
 const originalAuth = useAuthStore.getState().auth
@@ -4290,3 +4293,108 @@ test.each([true, false])(
     }
   }
 )
+
+test('phone section picker shows current and available section states and keeps channel drafts', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  function Draft() {
+    const [section, changeSection] =
+      useState<ChannelConfigurationSection>('connection')
+    return (
+      <ChannelConfiguration
+        section={section}
+        onSectionChange={changeSection}
+        statuses={{
+          connection: 'idle',
+          routing: 'error',
+          request: 'configured',
+          other: 'ready',
+        }}
+        badges={{ routing: { count: 2, label: '2 model mappings' } }}
+        connection={<input aria-label='Channel draft' defaultValue='First' />}
+        models={null}
+        quickOptions={null}
+        routing={<input aria-label='Routing draft' />}
+        request='request'
+        other='other'
+      />
+    )
+  }
+  const user = userEvent.setup()
+  render(<Draft />)
+  const pick = screen.getByRole('combobox', { name: 'Channel configuration' })
+  expect(pick).toHaveTextContent('Incomplete')
+  const name = screen.getByRole('textbox', { name: 'Channel draft' })
+  await user.type(name, ' draft')
+  await user.click(pick)
+  expect(
+    screen.getByRole('option', { name: /Request & Response.*Configured/ })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('option', { name: /Other Settings.*Ready/ })
+  ).toBeVisible()
+  const routing = screen.getByRole('option', { name: /Routing & Mapping/ })
+  expect(routing).toHaveTextContent('Error')
+  expect(within(routing).getByLabelText('2 model mappings')).toHaveTextContent(
+    '2'
+  )
+  await user.click(routing)
+  expect(pick).toHaveTextContent('Error')
+  expect(within(pick).getByLabelText('2 model mappings')).toBeVisible()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Routing draft' }),
+    'second draft'
+  )
+  await user.click(pick)
+  await user.click(screen.getByRole('option', { name: /Connection & Models/ }))
+  expect(name).toHaveValue('First draft')
+  await user.click(pick)
+  await user.click(screen.getByRole('option', { name: /Routing & Mapping/ }))
+  expect(screen.getByRole('textbox', { name: 'Routing draft' })).toHaveValue(
+    'second draft'
+  )
+})
+
+test('phone model source picker retains draft selections and full plugin names', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const longName = 'Vendor model extension for multilingual video inference'
+  pluginOptions = [
+    { ...soraPlugin, channelTypes: [1], models: ['custom-model', 'sora-2'] },
+    { ...plugins[0], name: longName, channelTypes: [1], models: ['video-a-1'] },
+  ]
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  const extensions = within(
+    await screen.findByRole('group', { name: 'Plugin extensions' })
+  )
+  await user.click(
+    extensions.getByRole('button', { name: 'Sora Selected 1 / 2' })
+  )
+  const dialog = within(
+    screen.getByRole('dialog', { name: 'Configure Models' })
+  )
+  const pick = dialog.getByRole('combobox', { name: 'Models' })
+  expect(pick).toHaveTextContent('Sora')
+  expect(dialog.getByText('Selected 1 / 2')).toBeVisible()
+  await user.click(dialog.getByRole('checkbox', { name: 'sora-2' }))
+  await user.click(pick)
+  await user.click(screen.getByRole('option', { name: longName }))
+  expect(pick).toHaveTextContent(longName)
+  expect(dialog.getByText('Selected 0 / 1')).toBeVisible()
+  await user.click(dialog.getByRole('checkbox', { name: 'video-a-1' }))
+  await user.click(pick)
+  await user.click(screen.getByRole('option', { name: 'All' }))
+  expect(dialog.getByRole('checkbox', { name: 'sora-2' })).toBeChecked()
+  expect(dialog.getByRole('checkbox', { name: 'video-a-1' })).toBeChecked()
+  await user.click(dialog.getByRole('button', { name: 'Apply' }))
+  expect(
+    extensions.getByRole('button', { name: 'Sora Selected 2 / 2' })
+  ).toBeVisible()
+})

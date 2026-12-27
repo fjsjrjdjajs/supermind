@@ -33,6 +33,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -349,7 +350,7 @@ test('mobile view controls stay available with the filter panel collapsed', asyn
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   await mount('card', false)
   const user = userEvent.setup()
@@ -371,6 +372,15 @@ test('mobile view controls stay available with the filter panel collapsed', asyn
   expect(
     await screen.findByRole('menuitemcheckbox', { name: 'Weight' })
   ).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Drag mode' }))
+  const handle = await screen.findByRole('button', {
+    name: 'Reorder channel 3',
+  })
+  fireEvent.keyDown(handle, { key: 'ArrowUp' })
+  await waitFor(() =>
+    expect(orderInView()).toEqual(['channel:1', 'channel:3', 'channel:2'])
+  )
 })
 
 function pointerGeometry(cardColumns = 3) {

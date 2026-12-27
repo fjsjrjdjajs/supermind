@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { MagnifyingGlassIcon } from '@phosphor-icons/react'
-import type {
-  ColumnDef,
-  RowSelectionState,
-  Table as TanstackTable,
+import {
+  flexRender,
+  type ColumnDef,
+  type RowSelectionState,
+  type Table as TanstackTable,
 } from '@tanstack/react-table'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -44,6 +45,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useDebounce } from '@/hooks/use-debounce'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 
 import type { UpstreamChannel } from '../types'
 import {
@@ -71,6 +74,68 @@ function isOfficialChannel(channel: UpstreamChannel): boolean {
   return channel.id === MODELS_DEV_PRESET_ID
 }
 
+// Keep the column renderer mounted while a custom endpoint is being typed.
+const ChannelEndpointsContext = createContext<Pick<
+  ChannelSelectorDialogProps,
+  'channelEndpoints' | 'onChannelEndpointsChange'
+> | null>(null)
+
+function SyncEndpointPicker({ channelId }: { channelId: number }) {
+  const { t } = useTranslation()
+  const endpoints = useContext(ChannelEndpointsContext)
+  if (!endpoints) throw new Error('Missing channel endpoint settings')
+  const endpoint = endpoints.channelEndpoints[channelId] ?? DEFAULT_ENDPOINT
+  const endpointType = ENDPOINT_OPTIONS.some(
+    (option) => option.value === endpoint
+  )
+    ? endpoint
+    : 'custom'
+  const updateEndpoint = (value: string) =>
+    endpoints.onChannelEndpointsChange({
+      ...endpoints.channelEndpoints,
+      [channelId]: value,
+    })
+  return (
+    <div className='flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch'>
+      <Select
+        items={ENDPOINT_OPTIONS.map((option) => ({
+          value: option.value,
+          label: option.label,
+        }))}
+        value={endpointType}
+        onValueChange={(value) => {
+          if (value !== null) updateEndpoint(value === 'custom' ? '' : value)
+        }}
+      >
+        <SelectTrigger
+          aria-label={t('Sync Endpoint')}
+          className='h-8 w-full md:w-32'
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {ENDPOINT_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {endpointType === 'custom' && (
+        <Input
+          aria-label={t('Sync Endpoint')}
+          value={endpoint}
+          onChange={(event) => updateEndpoint(event.target.value)}
+          placeholder={t('/your/endpoint')}
+          className='h-8 min-w-0 font-mono text-xs md:flex-1'
+        />
+      )}
+    </div>
+  )
+}
+
 export function ChannelSelectorDialog({
   open,
   onOpenChange,
@@ -82,6 +147,7 @@ export function ChannelSelectorDialog({
   onConfirm,
 }: ChannelSelectorDialogProps) {
   const { t } = useTranslation()
+  const mobile = useIsMobile()
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 200)
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
@@ -103,21 +169,6 @@ export function ChannelSelectorDialog({
 
     setRowSelection(newSelection)
   }, [selectedChannelIds, channels])
-
-  const updateEndpoint = useCallback(
-    (channelId: number, endpoint: string) => {
-      onChannelEndpointsChange({
-        ...channelEndpoints,
-        [channelId]: endpoint,
-      })
-    },
-    [channelEndpoints, onChannelEndpointsChange]
-  )
-
-  const getEndpointType = (endpoint: string) => {
-    const option = ENDPOINT_OPTIONS.find((opt) => opt.value === endpoint)
-    return option ? endpoint : 'custom'
-  }
 
   const columns = useMemo<ColumnDef<UpstreamChannel>[]>(
     () => [
@@ -149,8 +200,8 @@ export function ChannelSelectorDialog({
           const isOfficial = isOfficialChannel(channel)
 
           return (
-            <div className='flex items-center gap-2'>
-              <span className='font-medium'>{name}</span>
+            <div className='flex min-w-0 items-center gap-2 max-md:flex-wrap'>
+              <span className='font-medium max-md:wrap-anywhere'>{name}</span>
               {isOfficial && (
                 <StatusBadge
                   label={t('Official')}
@@ -172,7 +223,7 @@ export function ChannelSelectorDialog({
           const url = row.getValue('base_url') as string
           return (
             <span
-              className='text-muted-foreground block max-w-xs truncate font-mono text-xs'
+              className='text-muted-foreground block max-w-xs font-mono text-xs max-md:wrap-anywhere md:truncate'
               title={url}
             >
               {url}
@@ -216,84 +267,37 @@ export function ChannelSelectorDialog({
         header: t('Sync Endpoint'),
         size: 460,
         minSize: 360,
-        cell: ({ row }) => {
-          const channel = row.original
-          const currentEndpoint =
-            channelEndpoints[channel.id] || DEFAULT_ENDPOINT
-          const endpointType = getEndpointType(currentEndpoint)
-
-          const handleTypeChange = (value: string) => {
-            if (value === 'custom') {
-              updateEndpoint(channel.id, '')
-            } else {
-              updateEndpoint(channel.id, value)
-            }
-          }
-
-          return (
-            <div className='flex min-w-0 items-center gap-2'>
-              <Select
-                items={ENDPOINT_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                }))}
-                value={endpointType}
-                onValueChange={(v) => v !== null && handleTypeChange(v)}
-              >
-                <SelectTrigger className='h-8 w-32'>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent alignItemWithTrigger={false}>
-                  <SelectGroup>
-                    {ENDPOINT_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {endpointType === 'custom' && (
-                <Input
-                  value={currentEndpoint}
-                  onChange={(e) => updateEndpoint(channel.id, e.target.value)}
-                  placeholder={t('/your/endpoint')}
-                  className='h-8 min-w-0 flex-1 font-mono text-xs'
-                />
-              )}
-            </div>
-          )
-        },
+        cell: ({ row }) => <SyncEndpointPicker channelId={row.original.id} />,
       },
     ],
-    [channelEndpoints, t, updateEndpoint]
+    [t]
   )
 
-  const filteredChannels = useMemo(() => {
-    if (!debouncedSearch.trim()) return channels
-
-    const searchLower = debouncedSearch.toLowerCase()
-    return channels.filter(
-      (ch) =>
-        getUpstreamDisplayName(ch.name, t)
-          .toLowerCase()
-          .includes(searchLower) ||
-        ch.base_url.toLowerCase().includes(searchLower)
-    )
-  }, [channels, debouncedSearch, t])
-
   const sortedChannels = useMemo(() => {
-    return [...filteredChannels].sort((a, b) => {
+    return [...channels].sort((a, b) => {
       const aIsOfficial = isOfficialChannel(a)
       const bIsOfficial = isOfficialChannel(b)
       if (aIsOfficial && !bIsOfficial) return -1
       if (!aIsOfficial && bIsOfficial) return 1
       return 0
     })
-  }, [filteredChannels])
+  }, [channels])
+
+  const filteredChannels = useMemo(() => {
+    if (!debouncedSearch.trim()) return sortedChannels
+
+    const searchLower = debouncedSearch.toLowerCase()
+    return sortedChannels.filter(
+      (ch) =>
+        getUpstreamDisplayName(ch.name, t)
+          .toLowerCase()
+          .includes(searchLower) ||
+        ch.base_url.toLowerCase().includes(searchLower)
+    )
+  }, [sortedChannels, debouncedSearch, t])
 
   const { table } = useDataTable({
-    data: sortedChannels,
+    data: filteredChannels,
     columns,
     rowSelection,
     getRowId: (row) => row.id.toString(),
@@ -305,70 +309,126 @@ export function ChannelSelectorDialog({
   })
 
   const handleConfirm = () => {
-    const selectedRows = table.getSelectedRowModel().rows
-    const selectedIds = selectedRows.map((row) => row.original.id)
+    const selectedIds = sortedChannels
+      .filter((channel) => rowSelection[channel.id])
+      .map((channel) => channel.id)
     onSelectedChannelIdsChange(selectedIds)
     onOpenChange(false)
     onConfirm(selectedIds)
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={onOpenChange}
-      title={t('Select price sources')}
-      contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-[calc(100%-2rem)] flex-col sm:max-w-[90vw] xl:max-w-[1400px]'
-      contentHeight='min(72vh, 720px)'
-      bodyClassName='flex h-full min-h-0 flex-col overflow-hidden'
-      footer={
-        <>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
-            {t('Cancel')}
-          </Button>
-          <Button onClick={handleConfirm}>{t('Confirm Selection')}</Button>
-        </>
-      }
+    <ChannelEndpointsContext.Provider
+      value={{ channelEndpoints, onChannelEndpointsChange }}
     >
-      <div className='flex h-full min-h-0 flex-col gap-4 overflow-hidden'>
-        <div className='flex shrink-0 items-center gap-2'>
-          <div className='relative flex-1'>
-            <MagnifyingGlassIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
-            <Input
-              placeholder={t('Search by name or URL')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className='ps-9'
+      <Dialog
+        open={open}
+        onOpenChange={onOpenChange}
+        title={t('Select price sources')}
+        contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-[calc(100%-2rem)] flex-col sm:max-w-[90vw] xl:max-w-[1400px]'
+        contentHeight='min(72vh, 720px)'
+        footerClassName='max-md:grid max-md:grid-cols-2 max-md:gap-2 max-md:[&>button]:h-auto max-md:[&>button]:min-h-9 max-md:[&>button]:py-1.5 max-md:[&>button]:whitespace-normal'
+        bodyClassName='flex min-w-0 flex-col md:h-full md:min-h-0 md:overflow-hidden'
+        footer={
+          <>
+            <Button variant='outline' onClick={() => onOpenChange(false)}>
+              {t('Cancel')}
+            </Button>
+            <Button onClick={handleConfirm}>{t('Confirm Selection')}</Button>
+          </>
+        }
+      >
+        <div className='flex min-w-0 flex-col gap-4 md:h-full md:min-h-0 md:overflow-hidden'>
+          <div className='flex shrink-0 items-center gap-2'>
+            <div className='relative flex-1'>
+              <MagnifyingGlassIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
+              <Input
+                aria-label={t('Search by name or URL')}
+                placeholder={t('Search by name or URL')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className='ps-9'
+              />
+            </div>
+          </div>
+
+          {mobile ? (
+            <div className='min-w-0 space-y-2'>
+              <label className='flex items-center gap-2 text-sm'>
+                <DataTableSelectAllCheckbox table={table} labelledByParent />
+                {t('Select all')}
+              </label>
+              <ul
+                aria-label={t('Select price sources')}
+                className='bg-card divide-y rounded-md border'
+              >
+                {table.getRowModel().rows.map((row) => (
+                  <li
+                    key={row.id}
+                    className='grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1.5 px-3 py-3'
+                  >
+                    {row.getVisibleCells().map((cell) => {
+                      const id = cell.column.id
+                      return (
+                        <div
+                          key={id}
+                          className={cn(
+                            'min-w-0',
+                            (id === 'base_url' || id === 'status') &&
+                              'col-start-2',
+                            id === 'endpoint' && 'col-span-full grid gap-1 pt-1'
+                          )}
+                        >
+                          {id === 'endpoint' && (
+                            <span className='text-muted-foreground text-xs'>
+                              {t('Sync Endpoint')}
+                            </span>
+                          )}
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext()
+                          )}
+                        </div>
+                      )
+                    })}
+                  </li>
+                ))}
+              </ul>
+              {table.getRowModel().rows.length === 0 && (
+                <p className='text-muted-foreground py-4 text-center text-sm'>
+                  {t('No channels found')}
+                </p>
+              )}
+            </div>
+          ) : (
+            <DataTableView
+              table={table}
+              containerClassName='min-h-0 flex-1 rounded-md'
+              tableContainerClassName='h-full min-h-0'
+              tableHeaderClassName='[background-color:var(--table-header)]'
+              splitHeaderScrollClassName='h-full'
+              bodyContainerClassName='[scrollbar-gutter:stable]'
+              splitHeader
+              // Columns keep their share of the dialog, so choosing Custom, which
+              // swaps in a URL field, does not move the other columns.
+              colgroup={<ProportionalColgroup table={table} />}
+              getColumnClassName={(columnId, part) => {
+                if (columnId === 'select') {
+                  return 'w-11 text-center align-middle'
+                }
+                return part === 'header' ? 'h-11 align-middle' : 'align-middle'
+              }}
+              emptyContent={t('No channels found')}
+              emptyCellClassName='h-24 text-center'
             />
+          )}
+
+          <div className='shrink-0'>
+            <DataTablePagination table={table} />
           </div>
         </div>
-
-        <DataTableView
-          table={table}
-          containerClassName='min-h-0 flex-1 rounded-md'
-          tableContainerClassName='h-full min-h-0'
-          tableHeaderClassName='[background-color:var(--table-header)]'
-          splitHeaderScrollClassName='h-full'
-          bodyContainerClassName='[scrollbar-gutter:stable]'
-          splitHeader
-          // Columns keep their share of the dialog, so choosing Custom, which
-          // swaps in a URL field, does not move the other columns.
-          colgroup={<ProportionalColgroup table={table} />}
-          getColumnClassName={(columnId, part) => {
-            if (columnId === 'select') return 'w-11 text-center align-middle'
-            if (columnId === 'status') {
-              return part === 'header' ? 'h-11 align-middle' : 'align-middle'
-            }
-            return part === 'header' ? 'h-11 align-middle' : 'align-middle'
-          }}
-          emptyContent={t('No channels found')}
-          emptyCellClassName='h-24 text-center'
-        />
-
-        <div className='shrink-0'>
-          <DataTablePagination table={table} />
-        </div>
-      </div>
-    </Dialog>
+      </Dialog>
+    </ChannelEndpointsContext.Provider>
   )
 }
 

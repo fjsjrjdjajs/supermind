@@ -26,6 +26,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -123,6 +124,36 @@ async function renderEditor(fixture: EditorFixture = {}) {
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   return { ...view, queryClient }
 }
+
+it('opens and selects distinct models from the phone price list', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: [PHONE_LAYOUT_QUERY, '(max-width: 1279px)'].includes(query),
+  }))
+  await renderEditor()
+  const list = screen.getByRole('list', { name: 'Model prices' })
+  const user = userEvent.setup()
+  const selected = within(list).getByRole('checkbox', {
+    name: 'Select gpt-4.1-mini',
+  })
+  await user.click(selected)
+  await user.click(screen.getByRole('button', { name: 'Model name' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Desc' }))
+  expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent(
+    'gpt-4.1-mini'
+  )
+  expect(selected).toBeChecked()
+  const other = within(list).getAllByRole('listitem')[1]
+  expect(within(other).getByRole('checkbox')).not.toBeChecked()
+  await user.click(within(other).getByRole('button', { name: 'Edit' }))
+  const drawer = await screen.findByRole('dialog', {
+    name: 'Edit model pricing',
+  })
+  expect(within(drawer).getByLabelText('Model name')).toHaveValue(
+    'claude-sonnet'
+  )
+})
 
 // A drag-select ends with mousedown/mouseup inside the row and the browser
 // then fires `click` on the row. Only that final `click` is dispatched here so

@@ -227,6 +227,10 @@ test('the page shows its title and each instance in order with its scope and plu
   expect(scroller).toHaveClass('overflow-x-auto')
   expect(scroller).toHaveAttribute('tabindex', '0')
   const rows = within(scroller).getAllByRole('row').slice(1)
+  expect(within(scroller).getByRole('table')).toHaveClass('table-records')
+  expect(rows[1].querySelector('[data-label="Applies to"]')).toHaveTextContent(
+    'vip, svip'
+  )
   expect(
     rows.map((row) => within(row).getAllByRole('cell')[1].textContent)
   ).toEqual(['Block secrets', 'VIP filter', 'Channel filter'])

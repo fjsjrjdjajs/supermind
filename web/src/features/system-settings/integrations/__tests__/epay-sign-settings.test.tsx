@@ -21,6 +21,7 @@ import userEvent from '@testing-library/user-event'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -537,4 +538,36 @@ it('keeps the active store quote separate from the reference and tolerates a mis
   await screen.findByText('Cached rate')
   expect(screen.getByText('850.00 ₽')).toBeVisible()
   expect(screen.getByText('+4.94%')).toBeVisible()
+})
+
+it('switches payment sections on a phone without submitting the payment form', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const request = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PaymentFixture values={defaults} />
+    </QueryClientProvider>
+  )
+  const picker = screen.getByRole('combobox', { name: 'Payment Gateway' })
+  await user.click(picker)
+  expect(
+    screen.getAllByRole('option').map((option) => option.textContent)
+  ).toEqual([
+    'General',
+    'Epay',
+    'Stripe',
+    'Creem',
+    'Waffo Pancake',
+    'Waffo',
+    'Platega',
+  ])
+  await user.click(screen.getByRole('option', { name: 'Epay' }))
+  expect(screen.getByRole('tabpanel', { name: 'Epay' })).toBeVisible()
+  expect(picker).toHaveTextContent('Epay')
+  expect(request).not.toHaveBeenCalled()
 })

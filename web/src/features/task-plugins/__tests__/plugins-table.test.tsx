@@ -26,6 +26,7 @@ import {
   MODEL_PRICING_ISSUES_QUERY_KEY,
   type ModelPricingIssue,
 } from '@/features/system-settings/models/pricing-issues'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 
 import { PluginsTable } from '../components/plugins-table'
@@ -103,6 +104,26 @@ function renderPlugins(
   )
   return screen.getAllByRole('switch', { name: 'Enable plugin example' })[0]
 }
+
+test('a saved table on a phone keeps plugin sorting and one active control per entry', () => {
+  const matchMedia = window.matchMedia.bind(window)
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const toggle = renderPlugins(true, 'table')
+  const table = screen.getByRole('table')
+  expect(table).toHaveClass('table-records')
+  expect(toggle.closest('td')).toHaveAttribute('data-label', 'Enabled')
+  expect(
+    screen.getAllByRole('switch', { name: 'Enable plugin example' })
+  ).toHaveLength(1)
+  for (const name of ['Plugin', 'Active version']) {
+    expect(
+      within(table).getByRole('button', { name }).closest('th')
+    ).toHaveAttribute('data-record-sortable')
+  }
+})
 
 test.each(['card', 'table'] as const)(
   '%s search filters installed plugins and counts matching rows',
