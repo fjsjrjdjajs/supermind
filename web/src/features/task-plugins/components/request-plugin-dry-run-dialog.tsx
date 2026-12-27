@@ -103,13 +103,25 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
   const [editedBody, setBody] = useState<string | null>(null)
   const body =
     editedBody ?? JSON.stringify(requestPluginDryRunExample(format, t), null, 2)
-  const [inputError, setInputError] = useState('')
-  const [sentBody, setSentBody] = useState('')
+  const input = { format, model, group, channelId, body }
+  const [attempt, setAttempt] = useState<{
+    input: typeof input
+    error?: string
+  }>()
+  const currentAttempt =
+    attempt?.input.body === body &&
+    attempt.input.format === format &&
+    attempt.input.model === model &&
+    attempt.input.group === group &&
+    attempt.input.channelId === channelId
+      ? attempt
+      : undefined
   const mutation = useMutation({
     mutationFn: dryRunRequestPlugins,
     meta: { errorToast: false },
   })
-  const result = mutation.data
+  const showResponse = currentAttempt !== undefined && !currentAttempt.error
+  const result = showResponse ? mutation.data : undefined
 
   const run = () => {
     let parsed: unknown
@@ -119,16 +131,15 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
       parsed = null
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      setInputError('Request body must be a JSON object.')
+      setAttempt({ input, error: 'Request body must be a JSON object.' })
       return
     }
     const channel = channelId.trim() ? Number(channelId) : undefined
     if (channel !== undefined && !(Number.isInteger(channel) && channel > 0)) {
-      setInputError('Enter a valid channel ID.')
+      setAttempt({ input, error: 'Enter a valid channel ID.' })
       return
     }
-    setInputError('')
-    setSentBody(JSON.stringify(parsed, null, 2))
+    setAttempt({ input })
     mutation.mutate({
       format,
       path: requestPluginDryRunPath(format, model.trim()),
@@ -238,7 +249,9 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
           onChange={setBody}
           heightClassName='h-56 min-h-56 max-h-56'
         />
-        {inputError && <FieldError>{t(inputError)}</FieldError>}
+        {currentAttempt?.error && (
+          <FieldError>{t(currentAttempt.error)}</FieldError>
+        )}
       </Field>
       <div className='flex justify-end'>
         <Button disabled={mutation.isPending || !model.trim()} onClick={run}>
@@ -250,7 +263,7 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
           {t('Run')}
         </Button>
       </div>
-      {mutation.isError && (
+      {showResponse && mutation.isError && (
         <FieldError className='whitespace-pre-wrap'>
           {getServerErrorMessage(mutation.error)}
         </FieldError>
@@ -258,7 +271,7 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
       {result && (
         <DryRunResult
           result={result}
-          sentBody={sentBody}
+          sentBody={JSON.stringify(mutation.variables?.body, null, 2)}
           instanceName={instanceName}
           pluginName={pluginName}
           locale={locale}

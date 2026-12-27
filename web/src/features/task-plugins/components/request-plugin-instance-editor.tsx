@@ -382,6 +382,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
         if (!props.saving) props.onOpenChange(open)
       }}
       title={title}
+      titleClassName='pe-8'
       description={
         plugin
           ? resolveLocalizedText(plugin.description, i18n.language)
@@ -431,7 +432,9 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
     >
       <div
         className={
-          plugin ? 'grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]' : 'space-y-7'
+          plugin
+            ? 'grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_360px]'
+            : 'space-y-7'
         }
       >
         <form
