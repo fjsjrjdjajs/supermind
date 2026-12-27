@@ -173,6 +173,7 @@ export function RateLimitDialog({
                       max={2147483647}
                       step={1}
                       {...field}
+                      onEmpty={() => field.onChange('')}
                       onValueChange={field.onChange}
                     />
                   </FormControl>
@@ -201,7 +202,7 @@ export function RateLimitDialog({
                       max={2147483647}
                       step={1}
                       {...field}
-                      emptyValue={1}
+                      onEmpty={() => field.onChange('')}
                       onValueChange={field.onChange}
                     />
                   </FormControl>

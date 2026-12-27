@@ -39,7 +39,10 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const tokenLimitSchema = z.object({
   token_setting: z.object({
-    max_user_tokens: z.number().int().min(1),
+    max_user_tokens: z
+      .number({ error: 'Enter a whole number' })
+      .int('Enter a whole number')
+      .min(1, 'Must be ≥ 1'),
   }),
 })
 
@@ -108,7 +111,7 @@ export function TokenLimitSection({ defaultValues }: TokenLimitSectionProps) {
                     min={1}
                     step={1}
                     {...field}
-                    emptyValue={1}
+                    onEmpty={() => field.onChange('')}
                     onValueChange={field.onChange}
                   />
                 </FormControl>

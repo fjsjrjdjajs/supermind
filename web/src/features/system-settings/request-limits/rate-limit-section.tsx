@@ -66,12 +66,16 @@ const isValidJSON = (value: string | undefined) => {
   }
 }
 
+const wholeNumber = z
+  .number({ error: 'Enter a whole number' })
+  .int('Enter a whole number')
+
 const createRateLimitSchema = (t: (key: string) => string) =>
   z.object({
     ModelRequestRateLimitEnabled: z.boolean(),
-    ModelRequestRateLimitDurationMinutes: z.number().int().min(0),
-    ModelRequestRateLimitCount: z.number().int().min(0).max(100000000),
-    ModelRequestRateLimitSuccessCount: z.number().int().min(1).max(100000000),
+    ModelRequestRateLimitDurationMinutes: wholeNumber.min(0),
+    ModelRequestRateLimitCount: wholeNumber.min(0).max(100000000),
+    ModelRequestRateLimitSuccessCount: wholeNumber.min(1).max(100000000),
     ModelRequestRateLimitGroup: z
       .string()
       .optional()
@@ -157,6 +161,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         min={0}
                         step={1}
                         {...field}
+                        onEmpty={() => field.onChange('')}
                         onValueChange={field.onChange}
                       />
                     </FormControl>
@@ -185,6 +190,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         max={100000000}
                         step={1}
                         {...field}
+                        onEmpty={() => field.onChange('')}
                         onValueChange={field.onChange}
                       />
                     </FormControl>
@@ -213,7 +219,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         max={100000000}
                         step={1}
                         {...field}
-                        emptyValue={1}
+                        onEmpty={() => field.onChange('')}
                         onValueChange={field.onChange}
                       />
                     </FormControl>
