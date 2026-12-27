@@ -337,3 +337,26 @@ test('plans are rows of one list inside a single panel, next to the add-funds co
   expect(funds?.parentElement).toHaveClass('xl:grid-cols-2')
   expect(funds?.nextElementSibling).toBe(panel)
 })
+
+test('accepts fractional USD transfers and rejects amounts below the minimum', async () => {
+  const confirm = vi.fn().mockResolvedValue(false)
+  render(
+    <TransferDialog
+      open
+      onOpenChange={vi.fn()}
+      availableQuota={1000000}
+      transferring={false}
+      onConfirm={confirm}
+    />
+  )
+  const field = screen.getByLabelText('Transfer Amount')
+  const button = screen.getByRole('button', { name: 'Transfer' })
+  fireEvent.change(field, { target: { value: '0.9999999' } })
+  expect(field).toBeInvalid()
+  expect(button).toBeDisabled()
+  fireEvent.change(field, { target: { value: '1.50' } })
+  expect(field).toBeValid()
+  expect(button).toBeEnabled()
+  await userEvent.click(button)
+  expect(confirm).toHaveBeenCalledWith(750000)
+})

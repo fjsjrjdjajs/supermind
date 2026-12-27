@@ -27,29 +27,45 @@ type ListKey = {
   [K in keyof ContentSettings]: ContentSettings[K] extends string ? K : never
 }[keyof ContentSettings]
 
-export function useContentList<T extends { id: number }>(
+export function useContentList<T extends { id: string | number }>(
   data: string,
   key: ListKey,
   updateOption: ReturnType<typeof useUpdateOption>,
-  successMessage: string
+  successMessage: string,
+  missingId?: (item: Record<string, unknown>, index: number) => T['id']
 ) {
   const saved = useMemo<T[]>(() => {
     try {
       const parsed = JSON.parse(data || '[]')
       if (!Array.isArray(parsed)) return []
-      return parsed.map((item, index) => ({
-        ...item,
-        id: item.id || index + 1,
-      }))
+      // Imported rows may share an ID. Reserve explicit IDs first so a
+      // fallback can't take a later row's key (React stringifies keys).
+      const reserved = new Set(parsed.map((item) => String(item.id)))
+      const seen = new Set<string>()
+      return parsed.map((item, index) => {
+        const key = String(item.id)
+        if (item.id != null && !seen.has(key)) {
+          seen.add(key)
+          return item
+        }
+
+        let id: string | number
+        do {
+          id = missingId?.(item, index) ?? index + 1
+          index++
+        } while (reserved.has(String(id)))
+        reserved.add(String(id))
+        return { ...item, id }
+      })
     } catch {
       return []
     }
-  }, [data])
+  }, [data, missingId])
   const [draft, setDraft] = useState<T[] | null>(null)
   const saving = useRef(false)
   const items = draft ?? saved
   const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items])
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [selectedIds, setSelectedIds] = useState<Set<T['id']>>(() => new Set())
 
   // Forget removed IDs before a later addition can reuse them.
   const remaining = [...selectedIds].filter((id) => itemIds.has(id))
@@ -61,7 +77,7 @@ export function useContentList<T extends { id: number }>(
     setSelectedIds(checked ? itemIds : new Set())
   }
 
-  function toggleSelectOne(id: number, checked: boolean) {
+  function toggleSelectOne(id: T['id'], checked: boolean) {
     setSelectedIds((previous) => {
       const next = new Set(previous)
       if (checked) next.add(id)

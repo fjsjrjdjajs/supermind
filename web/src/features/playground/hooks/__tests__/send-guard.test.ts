@@ -41,6 +41,7 @@ const HISTORY: Message[] = [
 ]
 
 function renderConversation(canSend: boolean, messages = HISTORY) {
+  const forkAndRegenerate = vi.fn().mockResolvedValue(true)
   const sendChat = vi.fn()
   const updateMessages = vi.fn()
   const { result } = renderHook(() =>
@@ -48,10 +49,11 @@ function renderConversation(canSend: boolean, messages = HISTORY) {
       messages,
       updateMessages,
       sendChat,
+      forkAndRegenerate,
       canSend,
     })
   )
-  return { result, sendChat, updateMessages }
+  return { result, sendChat, updateMessages, forkAndRegenerate }
 }
 
 afterEach(() => {
@@ -125,4 +127,52 @@ test('retrying a long saved prompt keeps later replies and the open editor', () 
   expect(sendChat).toHaveBeenCalledTimes(1)
   act(() => result.current.handleSendMessage('Another question'))
   expect(sendChat).toHaveBeenCalledTimes(2)
+})
+
+test('resubmitting the last unanswered question only branches when it has saved versions', async () => {
+  for (const withHistory of [false, true]) {
+    const versions = [...HISTORY[0].versions]
+    if (withHistory) versions.push({ id: 'old', content: 'Old draft' })
+    const prompt = { ...HISTORY[0], versions }
+    const { result, sendChat, updateMessages, forkAndRegenerate } =
+      renderConversation(true, [prompt])
+    act(() => result.current.handleEditMessage(prompt))
+    await act(async () => result.current.applyEdit('Updated', true))
+    const expected = [
+      expect.objectContaining({
+        versions: [expect.objectContaining({ content: 'Updated' })],
+      }),
+      expect.objectContaining({ status: 'loading' }),
+    ]
+    if (withHistory) {
+      expect(forkAndRegenerate).toHaveBeenCalledExactlyOnceWith(expected)
+      expect(updateMessages).not.toHaveBeenCalled()
+      expect(sendChat).not.toHaveBeenCalled()
+    } else {
+      expect(forkAndRegenerate).not.toHaveBeenCalled()
+      expect(updateMessages).toHaveBeenCalledExactlyOnceWith(expected)
+      expect(sendChat).toHaveBeenCalledExactlyOnceWith(expected)
+    }
+  }
+})
+
+test('retrying the last answer with saved versions leaves every version in the original conversation', async () => {
+  const versions = [
+    { id: 'first', content: 'First answer' },
+    { id: 'older', content: 'Older answer' },
+  ]
+  const saved = [HISTORY[0], { ...HISTORY[1], versions }]
+  const { result, sendChat, updateMessages, forkAndRegenerate } =
+    renderConversation(true, saved)
+  await act(async () => result.current.handleRegenerateMessage(saved[1]))
+  expect(updateMessages).not.toHaveBeenCalled()
+  expect(sendChat).not.toHaveBeenCalled()
+  expect(forkAndRegenerate).toHaveBeenCalledExactlyOnceWith([
+    HISTORY[0],
+    expect.objectContaining({ status: 'loading' }),
+  ])
+  expect(saved[1].versions.map((v) => v.content)).toEqual([
+    'First answer',
+    'Older answer',
+  ])
 })

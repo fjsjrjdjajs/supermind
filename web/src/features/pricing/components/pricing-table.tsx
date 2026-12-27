@@ -27,6 +27,7 @@ import {
 } from '@/components/data-table'
 
 import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
+import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
 import type { PricingModel, TokenUnit } from '../types'
 import { usePricingColumns } from './pricing-columns'
 
@@ -59,7 +60,9 @@ export function PricingTable(props: PricingTableProps) {
     pageSize: DEFAULT_PRICING_PAGE_SIZE,
   })
 
+  const { list, requestPage } = useCatalogPageAnchor(pagination.pageIndex)
   const columns = usePricingColumns({
+    onModelClick,
     tokenUnit,
     priceRate,
     usdExchangeRate,
@@ -87,7 +90,7 @@ export function PricingTable(props: PricingTableProps) {
   )
 
   return (
-    <div className='space-y-4'>
+    <div ref={list} className='scroll-mt-4 space-y-4'>
       <DataTableView
         table={table}
         isLoading={isLoading}
@@ -103,12 +106,19 @@ export function PricingTable(props: PricingTableProps) {
             key={row.id}
             row={row}
             className='hover:bg-muted/30 cursor-pointer transition-colors'
-            onClick={() => handleRowClick(row.original)}
+            onClick={(event) => {
+              event.currentTarget
+                .querySelector('button')
+                ?.focus({ preventScroll: true })
+              handleRowClick(row.original)
+            }}
           />
         )}
       />
 
-      {!isLoading && models.length > 0 && <DataTablePagination table={table} />}
+      {!isLoading && models.length > 0 && (
+        <DataTablePagination table={table} onPageRequest={requestPage} />
+      )}
     </div>
   )
 }

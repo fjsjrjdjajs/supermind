@@ -68,7 +68,7 @@ import { SystemBrand } from './system-brand'
  */
 export function AppSidebar() {
   const { key, view, navGroups } = useSidebarView()
-  const { state, isMobile } = useSidebar()
+  const { state, isMobile, setOpenMobile } = useSidebar()
   const rail = !isMobile && state === 'collapsed'
   const docsLink = useSystemConfigStore((s) => s.config.docsLink?.trim())
   // Budget for every group open so folding one never moves the other links
@@ -129,7 +129,10 @@ export function AppSidebar() {
         <SidebarFooter className='shrink-0 gap-2 px-3 py-1.5 group-data-[collapsible=icon]:px-1.5'>
           {docsLink && <DocumentationLink href={docsLink} rail={rail} />}
           <div className='border-t pt-1.5'>
-            <ProfileDropdown variant='sidebar' />
+            <ProfileDropdown
+              variant='sidebar'
+              onNavigate={isMobile ? () => setOpenMobile(false) : undefined}
+            />
           </div>
         </SidebarFooter>
 

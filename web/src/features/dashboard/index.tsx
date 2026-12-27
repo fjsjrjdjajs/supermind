@@ -46,6 +46,7 @@ import {
   getSavedGranularity,
   saveChartPreferences,
 } from './lib'
+import { PERIOD_SHAPE, type OverviewPeriod } from './lib/overview'
 import {
   type DashboardSectionId,
   DASHBOARD_DEFAULT_SECTION,
@@ -199,6 +200,15 @@ const SECTION_META: Record<DashboardSectionId, { titleKey: string }> = {
 }
 
 export function Dashboard() {
+  const { section } = route.useParams()
+  const { period } = route.useSearch()
+  const drillPeriod = section === 'models' ? period : undefined
+  return (
+    <DashboardPage key={drillPeriod ?? 'default'} drillPeriod={drillPeriod} />
+  )
+}
+
+function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const params = route.useParams()
@@ -212,9 +222,18 @@ export function Dashboard() {
   })
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
-  const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
-    buildDefaultDashboardFilters(getSavedChartPreferences())
-  )
+  const [modelFilters, setModelFilters] = useState<DashboardFilters>(() => {
+    const defaults = buildDefaultDashboardFilters(getSavedChartPreferences())
+    if (!drillPeriod) return defaults
+    const { days, granularity } = PERIOD_SHAPE[drillPeriod]
+    const range = getPeriodRange(days)
+    return {
+      ...defaults,
+      start_timestamp: range.start,
+      end_timestamp: range.end,
+      time_granularity: granularity,
+    }
+  })
   const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
     () => {
       const granularity = getSavedGranularity()

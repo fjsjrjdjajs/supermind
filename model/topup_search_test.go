@@ -25,6 +25,7 @@ func testTopUpSearchLimit(t *testing.T) {
 	for i := range orders {
 		orders[i] = TopUp{UserId: 87, CreateTime: now, TradeNo: "history-" + strconv.Itoa(i), Amount: 5}
 	}
+	orders[len(orders)-3].PaymentCurrency = "RUB"
 	require.NoError(t, DB.CreateInBatches(&orders, 100).Error)
 	page := &common.PageInfo{Page: 2, PageSize: 2}
 	for _, scope := range []string{"user", "admin"} {
@@ -41,6 +42,8 @@ func testTopUpSearchLimit(t *testing.T) {
 			assert.EqualValues(t, searchTopUpCountHardLimit, total)
 			require.Len(t, rows, 2)
 			assert.Equal(t, orders[len(orders)-3].TradeNo, rows[0].TradeNo)
+			assert.Equal(t, "RUB", rows[0].PaymentCurrency)
+			assert.Empty(t, rows[1].PaymentCurrency)
 			assert.EqualValues(t, 5, rows[1].Amount)
 		})
 	}

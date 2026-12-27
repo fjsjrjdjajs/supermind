@@ -52,9 +52,8 @@ export function filterBySearch(
   query: string,
   t: TFunction
 ): PricingModel[] {
-  if (!query) return models
-
-  const lowerQuery = query.toLowerCase()
+  const lowerQuery = query.trim().toLowerCase()
+  if (!lowerQuery) return models
   return models.filter(
     (m) =>
       m.model_name?.toLowerCase().includes(lowerQuery) ||

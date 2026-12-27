@@ -123,6 +123,26 @@ describe('ConversationList', () => {
     expect(openButton('New chat', earlier)).toBeInTheDocument()
   })
 
+  test('distinguishes identical titles and times when opening or deleting branches', async () => {
+    const user = userEvent.setup()
+    const { onSelect, onDelete } = renderList({
+      conversations: [{ ...TODAY, id: 31 }, TODAY],
+    })
+    await user.click(
+      screen.getByRole('button', { name: /^Refund policy draft #31/ })
+    )
+    expect(onSelect).toHaveBeenCalledWith(31)
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Delete conversation: Refund policy draft #30',
+      })
+    )
+    const dialog = screen.getByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Refund policy draft #30')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(onDelete).toHaveBeenCalledWith(30)
+  })
+
   test('opens a conversation and starts a new one', async () => {
     const user = userEvent.setup()
     const { onSelect, onNew } = renderList()

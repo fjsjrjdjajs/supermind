@@ -38,10 +38,10 @@ const BUCKET_MS: Record<RankingPeriod, number> = {
 }
 
 /**
- * The bar label of the period that holds `now`, if the data reaches it:
+ * The timestamp of the period that holds `now`, if the data reaches it:
  * that bar is still filling up, so it is drawn hatched and named so.
  */
-export function openBucketLabel(
+export function openBucketTimestamp(
   history: { points: Array<{ ts: string; label: string }> },
   period: RankingPeriod,
   now: number
@@ -53,7 +53,7 @@ export function openBucketLabel(
   if (!last) return undefined
   const start = Date.parse(last.ts)
   if (!Number.isFinite(start)) return undefined
-  return now < start + BUCKET_MS[period] ? last.label : undefined
+  return start <= now && now < start + BUCKET_MS[period] ? last.ts : undefined
 }
 
 type Datum = Record<string, unknown>
@@ -65,19 +65,21 @@ export function rankingPeriodChart(options: {
   now: number
   colors: DashboardChartColors
   t: TFunction
+  locale?: string
   seriesName: (datum: Datum) => string
   otherLabel?: string
+  seriesTexture?: (datum: Datum) => 'circle' | 'vertical-line' | undefined
   formatRow?: (tokens: number, datum?: Datum) => string
 }) {
   const { colors, t, seriesName } = options
+  const tokensText = (value: number) => formatTokens(value, options.locale)
   const look = dashboardChartLook(colors)
-  const openLabel = openBucketLabel(
+  const openTs = openBucketTimestamp(
     options.history,
     options.period,
     options.now
   )
-  const isOpen = (datum: Datum) =>
-    openLabel !== undefined && datum?.label === openLabel
+  const isOpen = (datum: Datum) => openTs !== undefined && datum?.ts === openTs
   const otherLabel = options.otherLabel ?? t('Other')
   return {
     ...look.bandCrosshair,
@@ -85,10 +87,12 @@ export function rankingPeriodChart(options: {
     bar: {
       style: {
         ...look.separator,
-        texture: (datum: Datum) => (isOpen(datum) ? 'bias-rl' : undefined),
+        texture: (datum: Datum) =>
+          isOpen(datum) ? 'bias-rl' : options.seriesTexture?.(datum),
         textureColor: colors.surface || undefined,
         textureSize: 6,
-        texturePadding: 0,
+        texturePadding: (datum: Datum) =>
+          isOpen(datum) || !options.seriesTexture?.(datum) ? 0 : 2,
       },
       state: {
         hover: { stroke: colors.text, lineWidth: 1 },
@@ -105,7 +109,7 @@ export function rankingPeriodChart(options: {
           return seriesName(params.datum)
         },
         'tokens',
-        formatTokens,
+        tokensText,
         t('Remaining series'),
         Infinity
       ),
@@ -130,10 +134,10 @@ export function rankingPeriodChart(options: {
               Number(b.value) - Number(a.value)
           )
           return [
-            { key: t('Total:'), value: formatTokens(total) },
+            { key: t('Total:'), value: tokensText(total) },
             ...sorted.map((row) => ({
               ...row,
-              value: (options.formatRow ?? formatTokens)(
+              value: (options.formatRow ?? tokensText)(
                 Number(row.value),
                 row.datum
               ),

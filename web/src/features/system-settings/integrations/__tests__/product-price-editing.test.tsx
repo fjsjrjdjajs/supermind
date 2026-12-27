@@ -15,11 +15,41 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
 import { CreemProductDialog } from '../creem-product-dialog'
+
+test('a product needs a price in cents and a whole number of credits before it can be added', async () => {
+  const user = userEvent.setup()
+  const onSave = vi.fn()
+  render(<CreemProductDialog open onOpenChange={vi.fn()} onSave={onSave} />)
+
+  const add = screen.getByRole('button', { name: 'Add' })
+  await user.click(add)
+  expect(await screen.findByText('Product name is required')).toBeVisible()
+  expect(screen.getByText('Price must be at least 0.01')).toBeVisible()
+  const [name, id] = screen.getAllByRole('textbox')
+  await user.type(name, 'Test')
+  await user.type(id, 'test-product')
+  const [price, quota] = screen.getAllByRole('spinbutton')
+  fireEvent.change(price, { target: { value: '1.155' } })
+  fireEvent.change(quota, { target: { value: '2.5' } })
+  await user.click(add)
+  expect(
+    await screen.findByText('Use at most two decimal places.')
+  ).toBeVisible()
+  expect(screen.getByText('Enter a whole number')).toBeVisible()
+  expect(onSave).not.toHaveBeenCalled()
+  fireEvent.change(price, { target: { value: '1.15' } })
+  fireEvent.change(quota, { target: { value: '2' } })
+  await user.click(add)
+  expect(onSave).toHaveBeenCalledOnce()
+  expect(onSave).toHaveBeenCalledWith(
+    expect.objectContaining({ price: 1.15, quota: 2 })
+  )
+})
 
 test('a cleared product price cannot save the old price and can be replaced with a fraction', async () => {
   const user = userEvent.setup()

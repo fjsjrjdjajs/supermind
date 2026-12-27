@@ -990,6 +990,18 @@ describe('dashboard flow data', () => {
     const result = buildDashboardFlowData(rows.slice(0, 1), 'quota', {
       role: 'root',
     })
+    const mobileSpec = buildFlowSankeySpec(
+      result.flow,
+      'Flow',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      120,
+      true
+    )
+    expect(mobileSpec.crossNodeAlign).toBe('start')
     const flowSpec = buildFlowSankeySpec(result.flow, 'Flow')
     const values = flowSpec.data[0].values[0]
     const aliceNode = values.nodes.find(
@@ -1081,7 +1093,8 @@ describe('dashboard flow data', () => {
       topNodeLimit: 50,
     })
     const spec = buildFlowSankeySpec(flow, 'Flow')
-    const { minWidth, height } = getFlowChartSize(flow.nodes)
+    const { minWidth, height, densestStage } = getFlowChartSize(flow.nodes)
+    expect(densestStage).toBe('model')
     const lane = spec.label.limit + spec.nodeWidth
     expect(spec.label.position).toBe('right')
     expect(spec.label.overlap).toBe(false)

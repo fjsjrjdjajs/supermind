@@ -22,13 +22,14 @@ import {
   type DashboardChartColors,
 } from '@/features/dashboard/lib/charts'
 import { uniqueSeriesLabel } from '@/features/dashboard/lib/text'
+import { withAlpha } from '@/lib/use-chart-theme'
 
 import type { ModelHistorySeries, RankingPeriod } from '../types'
-import { formatTokens } from './format'
+import { formatTokens, rankingDateFormatter } from './format'
 import { rankingPeriodChart } from './ranking-period-chart'
 
 /** The server's name for the models past the top ten, added together. */
-export const OTHER_MODELS = 'Others'
+const TOP_MODELS = 10
 
 type ChartPoint = {
   ts: string
@@ -49,23 +50,28 @@ export function buildModelHistorySpec(options: {
   period: RankingPeriod
   colors: DashboardChartColors
   t: TFunction
+  locale?: string
   now: number
 }) {
   const { history, colors, t } = options
   if (history.points.length === 0) return null
 
+  const remainder =
+    history.models.find((row) => row.remainder)?.name ??
+    history.models[TOP_MODELS]?.name
+  const dates = rankingDateFormatter(options.period, options.locale)
   const otherLabel = uniqueSeriesLabel(
     t('Other'),
     new Set(history.models.map((model) => model.name))
   )
   const displayName = (model: string) =>
-    model === OTHER_MODELS ? otherLabel : model
+    model === remainder ? otherLabel : model
   const look = dashboardChartLook(colors)
 
   // The server lists the top models by total, largest first, then the
   // remainder; the stacks keep that order from the bottom up.
   const ranked = history.models
-    .filter((model) => model.name !== OTHER_MODELS)
+    .filter((model) => model.name !== remainder)
     .map((model) => model.name)
   const order = new Map(
     history.models.map((model, index) => [displayName(model.name), index])
@@ -73,7 +79,7 @@ export function buildModelHistorySpec(options: {
   const values: ChartPoint[] = history.points
     .map((point) => ({
       ts: point.ts,
-      label: point.label,
+      label: dates.format(new Date(point.ts)),
       model: displayName(point.model),
       tokens: point.tokens,
     }))
@@ -84,24 +90,44 @@ export function buildModelHistorySpec(options: {
           (order.get(b.model) ?? Number.MAX_SAFE_INTEGER)
     )
 
+  const color = look.colorFor(ranked, remainder ? otherLabel : undefined)
+  if (color.range && ranked.length > 5) {
+    // The full top ten needs more than the four standard context shades.
+    color.range = ranked.map((_, index) => {
+      if (index === 0) return colors.series[0]
+      const tier = Math.floor((index - 1) / 3)
+      const shade = (index - 1) % 3
+      return withAlpha(colors.neutral, 0.84 - shade * 0.23 - tier * 0.025)
+    })
+  }
   return {
     type: 'bar' as const,
     data: [{ id: 'models-history', values }],
-    xField: 'label',
+    xField: 'ts',
     yField: 'tokens',
     seriesField: 'model',
     stack: true,
-    color: look.colorFor(ranked, otherLabel),
+    color,
     legends: { visible: false },
     ...rankingPeriodChart({
       ...options,
+      history: { points: values },
       seriesName: (datum) => String(datum?.model ?? ''),
       otherLabel,
+      seriesTexture: (datum) => {
+        const name = String(datum?.model ?? '')
+        const rank = order.get(name) ?? 0
+        if (ranked.length <= 5 || name === otherLabel || rank < 4) {
+          return undefined
+        }
+        return rank < 7 ? 'circle' : 'vertical-line'
+      },
     }),
     axes: [
       {
         orient: 'bottom',
         label: {
+          formatMethod: (ts: string) => dates.format(new Date(ts)),
           style: { fontSize: 10 },
           autoHide: true,
           autoLimit: true,
@@ -111,7 +137,8 @@ export function buildModelHistorySpec(options: {
       {
         orient: 'left',
         label: {
-          formatMethod: (val: number | string) => formatTokens(Number(val)),
+          formatMethod: (val: number | string) =>
+            formatTokens(Number(val), options.locale),
           style: { fontSize: 10 },
         },
         grid: {

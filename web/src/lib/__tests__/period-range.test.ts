@@ -18,11 +18,35 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import dayjs from '@/lib/dayjs'
-import { formatChartTime, getPeriodRange, getPeriodStart } from '@/lib/time'
+import {
+  addTimeToDate,
+  formatChartTime,
+  getPeriodRange,
+  getPeriodStart,
+} from '@/lib/time'
 
 // 2026-12-08 18:40:20 local time
 const NOW = dayjs('2026-12-08T18:40:20').unix()
 const local = (unix: number) => dayjs.unix(unix).format('YYYY-MM-DD HH:mm:ss')
+
+describe('expiration presets', () => {
+  it.each([
+    ['2027-01-31', '2027-02-28'],
+    ['2028-01-31', '2028-02-29'],
+    ['2027-04-15', '2027-05-15'],
+    ['2027-12-31', '2028-01-31'],
+  ])('adds one calendar month to %s without overflowing', (from, to) => {
+    const base = new Date(`${from}T12:34:56`)
+    const result = addTimeToDate(1, 0, 0, base)
+    expect(result).toEqual(new Date(`${to}T12:34:56`))
+    expect(base).toEqual(new Date(`${from}T12:34:56`))
+  })
+  it('keeps no expiry distinct from a short expiry', () => {
+    const base = new Date(2027, 0, 31, 23)
+    expect(addTimeToDate(0, 0, 0, base)).toBeUndefined()
+    expect(addTimeToDate(0, 0, 1, base)).toEqual(new Date(2027, 1, 1))
+  })
+})
 
 describe('getPeriodStart', () => {
   it('counts 24 hours as 24 whole hours, the current one still open', () => {

@@ -20,6 +20,7 @@ import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { SubscriptionsMutateDrawer } from '../components/subscriptions-mutate-drawer'
 import { SubscriptionsProvider } from '../components/subscriptions-provider'
@@ -28,7 +29,8 @@ import { PLAN_FORM_DEFAULTS } from '../lib'
 function renderPlanEditor(
   groups: string[] = [],
   downgradeGroup = '',
-  title = 'Basic'
+  title = 'Basic',
+  allowance = 0
 ) {
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => ({
     data: { success: true, data: url === '/api/group' ? groups : [] },
@@ -46,6 +48,7 @@ function renderPlanEditor(
           plan: {
             ...PLAN_FORM_DEFAULTS,
             id: 7,
+            total_amount: allowance,
             title,
             currency: 'USD',
             allow_balance_pay: true,
@@ -117,6 +120,46 @@ test('keeps an unavailable plan group visible without offering it as an upgrade'
   expect(downgrade).toHaveValue('Main group (Unavailable)')
 })
 
+test('a small positive allowance never turns into an unlimited plan', async () => {
+  const { put, user } = renderPlanEditor([], '', 'Basic', 500000)
+  const field = screen.getByRole('spinbutton', { name: /^Plan allowance/ })
+  const save = screen.getByRole('button', { name: 'Save changes' })
+  await user.clear(field)
+  await user.type(field, '0.0000005')
+  await user.click(save)
+  expect(await screen.findByText(/This allowance rounds to zero/)).toBeVisible()
+  await user.clear(field)
+  await user.type(field, '9007199254740992')
+  await user.click(save)
+  expect(
+    await screen.findByText(/allowance exceeds the supported limit/)
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  await user.clear(field)
+  await user.type(field, '0.000002')
+  await user.click(save)
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+      plan: expect.objectContaining({ total_amount: 1 }),
+    })
+  )
+})
+
+test('leaves legacy allowances beyond JavaScript precision on the server', async () => {
+  const { put, user } = renderPlanEditor([], '', 'Basic', 2 ** 53)
+  await user.type(screen.getByRole('textbox', { name: 'Plan Title' }), ' plan')
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+      keep_total_amount: true,
+      plan: expect.objectContaining({
+        title: 'Basic plan',
+        total_amount: undefined,
+      }),
+    })
+  )
+})
+
 test.each([
   ['0.25', '1.50', 0.25, 750000],
   ['0', '', 0, 0],
@@ -146,6 +189,32 @@ test.each([
     )
   }
 )
+
+test('only a genuinely empty plan field shows its zero default on blur', async () => {
+  const { user } = renderPlanEditor([], '', 'Basic', 500000)
+  for (const name of [
+    'Plan Price',
+    /^Plan allowance/,
+    'Purchase Limit',
+    'Sort Order',
+  ]) {
+    const field = screen.getByRole<HTMLInputElement>('spinbutton', { name })
+    await user.clear(field)
+    await user.tab()
+    expect(field).toHaveValue(0)
+    await user.clear(field)
+    await user.type(field, '15e')
+    // jsdom exposes an empty value for an unfinished exponent but does not
+    // set the badInput flag exposed by browsers.
+    const badInput = vi
+      .spyOn(field.validity, 'badInput', 'get')
+      .mockReturnValue(true)
+    await user.tab()
+    expect(field).toHaveValue(null)
+    badInput.mockRestore()
+  }
+  expect(screen.getByRole('button', { name: '+ Create' })).toBeDisabled()
+})
 
 test('creates a Pancake product only with a valid new product name and payable price', async () => {
   const maxTitle = '🚀'.repeat(40)
@@ -250,3 +319,40 @@ test('rejects a custom period of 0 seconds and a price over 9999, as the server 
   ])
   expect(issues({ price_amount: 9999 })).toEqual([])
 })
+
+test.each([
+  [505000, 84.0825],
+  [9_007_199_254_740_989, 1_499_698_675_914.3748],
+])(
+  'renames a plan while preserving %s raw allowance units at a fractional exchange rate',
+  async (raw, display) => {
+    const { config, setConfig } = useSystemConfigStore.getState()
+    setConfig({
+      currency: {
+        ...config.currency,
+        quotaDisplayType: 'CUSTOM',
+        quotaPerUnit: 500000,
+        customCurrencyExchangeRate: 83.25,
+      },
+    })
+    try {
+      const { user, put } = renderPlanEditor([], '', 'Basic', raw)
+      const allowance = screen.getByRole('spinbutton', {
+        name: /^Plan allowance/,
+      })
+      expect(allowance).toHaveValue(display)
+      expect(allowance).toBeValid()
+      const title = screen.getByRole('textbox', { name: 'Plan Title' })
+      await user.clear(title)
+      await user.type(title, 'Pro')
+      await user.click(screen.getByRole('button', { name: 'Save changes' }))
+      await waitFor(() =>
+        expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+          plan: expect.objectContaining({ title: 'Pro', total_amount: raw }),
+        })
+      )
+    } finally {
+      setConfig(config)
+    }
+  }
+)

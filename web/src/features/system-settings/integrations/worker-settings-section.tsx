@@ -137,7 +137,7 @@ export function WorkerSettingsSection({
                   <Input
                     type='url'
                     inputMode='url'
-                    placeholder={t('https://worker.example.workers.dev')}
+                    placeholder='https://worker.example'
                     autoComplete='off'
                     {...field}
                     onChange={(event) => field.onChange(event.target.value)}

@@ -22,7 +22,10 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
+import i18n from 'i18next'
 import { expect, test, vi } from 'vitest'
+
+import { getModelsSectionNavItems } from '@/features/models/section-registry'
 
 import type { NavGroup } from '../../types'
 import { HeaderBreadcrumbs } from '../header-breadcrumbs'
@@ -55,7 +58,23 @@ const navGroups: NavGroup[] = [
 ]
 
 vi.mock('@/hooks/use-sidebar-view', () => ({
-  useSidebarView: () => ({ key: '__root', view: null, navGroups }),
+  useSidebarView: () => ({
+    key: '__root',
+    view: null,
+    navGroups: [
+      ...navGroups,
+      {
+        title: 'Admin',
+        items: [
+          {
+            title: 'Model metadata',
+            url: '/models/metadata',
+            tabs: getModelsSectionNavItems(i18n.t.bind(i18n)),
+          },
+        ],
+      },
+    ],
+  }),
 }))
 
 async function renderAt(path: string) {
@@ -123,3 +142,18 @@ test('shows no path for a page outside the navigation', async () => {
     screen.queryByRole('navigation', { name: 'Breadcrumb' })
   ).not.toBeInTheDocument()
 })
+
+test.each([
+  ['/models/vendors#content', 'Vendors'],
+  ['/models/metadata?filter=test#content', 'Models'],
+])(
+  'the active metadata tab retains its breadcrumb at %s',
+  async (path, title) => {
+    const items = await trailAt(path)
+    expect(items.map((item) => item.textContent)).toEqual([
+      'Admin',
+      '/Model metadata',
+      `/${title}`,
+    ])
+  }
+)

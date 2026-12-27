@@ -31,6 +31,11 @@ import { isContentSizedColumn } from './content-sized-columns'
 import { DetailColumnsContext } from './detail-columns'
 import type { DataTableColumnClassName } from './types'
 
+const sortDirections: Record<string, 'ascending' | 'descending' | undefined> = {
+  asc: 'ascending',
+  desc: 'descending',
+}
+
 type DataTableHeaderProps<TData> = {
   table: TanstackTable<TData>
   applyHeaderSize?: boolean
@@ -64,6 +69,7 @@ export function DataTableHeader<TData>({
               <TableHead
                 key={header.id}
                 colSpan={header.colSpan}
+                aria-sort={sortDirections[String(header.column.getIsSorted())]}
                 data-column-id={header.column.id}
                 className={cn(
                   'relative',

@@ -19,7 +19,9 @@ import { useTranslation } from 'react-i18next'
 
 import { QuotaDetailsPopover } from '@/components/quota-details-popover'
 import { StatusBadge } from '@/components/status-badge'
-import { formatQuotaWithCurrency, getCurrencyDisplay } from '@/lib/currency'
+import { toIntlLocale } from '@/i18n/languages'
+import { getCurrencyDisplay } from '@/lib/currency'
+import { formatWalletAmount } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -29,7 +31,8 @@ type UserQuotaCellProps = {
 }
 
 export function UserQuotaCell(props: UserQuotaCellProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   useSystemConfigStore((state) => state.config.currency)
 
   const { meta: currency } = getCurrencyDisplay()
@@ -40,8 +43,8 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
       : t('Balance')
   const hasQuota = props.remaining !== 0 || props.used !== 0
   // With the currency sign, as every other admin table shows money.
-  const formattedRemaining = formatQuotaWithCurrency(props.remaining)
-  const formattedUsed = formatQuotaWithCurrency(props.used)
+  const formattedRemaining = formatWalletAmount(props.remaining, locale, 6)
+  const formattedUsed = formatWalletAmount(props.used, locale, 6)
 
   return (
     <QuotaDetailsPopover
@@ -58,7 +61,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
       ]}
     >
       {hasQuota ? (
-        <span className='grid min-w-0 grid-cols-1 gap-y-1 text-sm tabular-nums'>
+        <span className='grid min-w-0 grid-cols-1 gap-y-1 text-sm wrap-anywhere whitespace-normal tabular-nums'>
           <span
             className={cn(
               props.remaining < 0 && 'text-destructive',
@@ -72,7 +75,7 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
               flex layout does not render them. */}
           <span
             data-table-text='secondary'
-            className='text-muted-foreground flex items-baseline gap-1 text-xs font-normal in-data-[slot=table-cell]:flex-wrap in-data-[slot=table-cell]:justify-center-safe'
+            className='text-muted-foreground flex flex-wrap items-baseline gap-x-1 text-xs font-normal in-data-[slot=table-cell]:justify-center-safe'
           >
             <span>{t('Used amount')}</span> <span>{formattedUsed}</span>
           </span>

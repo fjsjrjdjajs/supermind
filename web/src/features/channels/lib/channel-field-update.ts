@@ -28,12 +28,12 @@ const browserTimers: ChannelFieldUpdateTimers = {
   clearTimeout: (id) => window.clearTimeout(id),
 }
 
-export function createChannelFieldUpdateScheduler(
-  onUpdate: (value: number) => void,
+export function createChannelFieldUpdateScheduler<T = number>(
+  onUpdate: (value: T) => void,
   timers: ChannelFieldUpdateTimers = browserTimers
 ) {
   let timeoutId: number | undefined
-  let pendingValue: number | undefined
+  let pendingValue: T | undefined
 
   const clearPendingTimer = () => {
     if (timeoutId === undefined) return
@@ -51,7 +51,7 @@ export function createChannelFieldUpdateScheduler(
   }
 
   return {
-    schedule(value: number) {
+    schedule(value: T) {
       clearPendingTimer()
       pendingValue = value
       timeoutId = timers.setTimeout(

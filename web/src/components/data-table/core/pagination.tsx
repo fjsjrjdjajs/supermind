@@ -40,6 +40,8 @@ import { getPageNumbers } from '@/lib/utils'
 type DataTablePaginationProps<TData> = {
   table: Table<TData>
   compact?: boolean
+  totalKnown?: boolean
+  onPageRequest?: (pageIndex: number) => void
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100] as const
@@ -51,6 +53,8 @@ const PAGE_SIZE_SELECT_ITEMS = PAGE_SIZE_OPTIONS.map((pageSize) => ({
 export function DataTablePagination<TData>({
   table,
   compact = false,
+  totalKnown = true,
+  onPageRequest,
 }: DataTablePaginationProps<TData>) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -65,6 +69,13 @@ export function DataTablePagination<TData>({
     key: page === '...' ? `gap-after-${pageNumbers[index - 1]}` : String(page),
   }))
 
+  const goToPage = (index: number) => {
+    if (index === pagination.pageIndex) return
+    onPageRequest?.(index)
+    table.setPageIndex(index)
+  }
+  const totalLabel = totalKnown ? formatNumber(totalRows, locale) : '—'
+
   if (compact) {
     return (
       <nav
@@ -74,7 +85,7 @@ export function DataTablePagination<TData>({
         <span className='text-muted-foreground min-w-0 [overflow-wrap:anywhere]'>
           {t('Total:')}{' '}
           <span className='text-foreground font-mono font-medium tabular-nums'>
-            {formatNumber(totalRows, locale)}
+            {totalLabel}
           </span>
         </span>
         <div className='ms-auto flex max-w-full min-w-0 items-center gap-2'>
@@ -83,7 +94,7 @@ export function DataTablePagination<TData>({
             size='icon'
             className='size-11'
             aria-label={t('Go to previous page')}
-            onClick={() => table.previousPage()}
+            onClick={() => goToPage(pagination.pageIndex - 1)}
             disabled={!table.getCanPreviousPage()}
           >
             <ChevronLeftIcon />
@@ -99,7 +110,7 @@ export function DataTablePagination<TData>({
             size='icon'
             className='size-11'
             aria-label={t('Go to next page')}
-            onClick={() => table.nextPage()}
+            onClick={() => goToPage(pagination.pageIndex + 1)}
             disabled={!table.getCanNextPage()}
           >
             <ChevronRightIcon />
@@ -115,7 +126,7 @@ export function DataTablePagination<TData>({
         <div className='me-auto flex min-w-0 flex-wrap items-baseline gap-x-1.5'>
           <span className='text-muted-foreground'>{t('Total:')}</span>
           <span className='text-foreground font-mono font-medium [overflow-wrap:anywhere] tabular-nums'>
-            {formatNumber(totalRows, locale)}
+            {totalLabel}
           </span>
         </div>
 
@@ -153,7 +164,7 @@ export function DataTablePagination<TData>({
             variant='ghost'
             size='icon'
             className='text-muted-foreground @max-lg/pagination:hidden'
-            onClick={() => table.setPageIndex(0)}
+            onClick={() => goToPage(0)}
             disabled={!table.getCanPreviousPage()}
           >
             <span className='sr-only'>{t('Go to first page')}</span>
@@ -163,7 +174,7 @@ export function DataTablePagination<TData>({
             variant='ghost'
             size='icon'
             className='text-muted-foreground'
-            onClick={() => table.previousPage()}
+            onClick={() => goToPage(pagination.pageIndex - 1)}
             disabled={!table.getCanPreviousPage()}
           >
             <span className='sr-only'>{t('Go to previous page')}</span>
@@ -172,7 +183,7 @@ export function DataTablePagination<TData>({
 
           {pageItems.map(({ page: pageNumber, key }) => (
             <div key={key} className='flex items-center'>
-              {pageNumber === '...' ? (
+              {typeof pageNumber !== 'number' ? (
                 <span
                   className='text-subtle-foreground px-0.5 @lg/pagination:px-1'
                   aria-hidden='true'
@@ -185,7 +196,7 @@ export function DataTablePagination<TData>({
                   aria-current={currentPage === pageNumber ? 'page' : undefined}
                   variant='ghost'
                   className='text-muted-foreground aria-[current=page]:border-brand-border aria-[current=page]:bg-brand-subtle aria-[current=page]:text-signal min-w-8 px-1.5 font-mono tabular-nums aria-[current=page]:font-semibold'
-                  onClick={() => table.setPageIndex((pageNumber as number) - 1)}
+                  onClick={() => goToPage(pageNumber - 1)}
                 >
                   {pageNumber}
                 </Button>
@@ -197,7 +208,7 @@ export function DataTablePagination<TData>({
             variant='ghost'
             size='icon'
             className='text-muted-foreground'
-            onClick={() => table.nextPage()}
+            onClick={() => goToPage(pagination.pageIndex + 1)}
             disabled={!table.getCanNextPage()}
           >
             <span className='sr-only'>{t('Go to next page')}</span>
@@ -207,7 +218,7 @@ export function DataTablePagination<TData>({
             variant='ghost'
             size='icon'
             className='text-muted-foreground @max-lg/pagination:hidden'
-            onClick={() => table.setPageIndex(table.getPageCount() - 1)}
+            onClick={() => goToPage(totalPages - 1)}
             disabled={!table.getCanNextPage()}
           >
             <span className='sr-only'>{t('Go to last page')}</span>

@@ -191,7 +191,12 @@ export function useChatHandler({
   )
 
   const failRequest = useCallback(
-    (request: ActiveRequest, error: string, errorCode?: string) => {
+    (
+      request: ActiveRequest,
+      error: string,
+      errorCode?: string,
+      retryAt?: number
+    ) => {
       if (request !== activeRequest.current) return
       if (errorCode === 'model_not_found') {
         onModelUnavailable?.(config.group, config.model)
@@ -207,6 +212,7 @@ export function useChatHandler({
             errorCode,
             title
           )
+          if (retryAt !== undefined) return { ...failed, retryAt }
           return errorCode === 'model_not_found'
             ? { ...failed, requestedModel: config.model }
             : failed
@@ -270,7 +276,8 @@ export function useChatHandler({
           },
           onComplete: () =>
             finishAnswer(request, completeAssistantMessage, 'received'),
-          onError: (error, code) => failRequest(request, error, code),
+          onError: (error, code, retryAt) =>
+            failRequest(request, error, code, retryAt),
         })
         return
       }
@@ -298,8 +305,9 @@ export function useChatHandler({
         })
         .catch((error: unknown) => {
           if (request !== activeRequest.current) return
-          const { errorCode, errorMessage } = parseRequestErrorDetails(error)
-          failRequest(request, errorMessage, errorCode)
+          const { errorCode, errorMessage, retryAt } =
+            parseRequestErrorDetails(error)
+          failRequest(request, errorMessage, errorCode, retryAt)
         })
     },
     [

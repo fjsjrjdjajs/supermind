@@ -259,7 +259,9 @@ function AnnouncementsContent({
 
                     {absoluteTime ? (
                       <div className='text-subtle-foreground text-xs tabular-nums'>
-                        {relativeTime ? `${relativeTime} • ` : null}
+                        {relativeTime && relativeTime !== absoluteTime
+                          ? `${relativeTime} • `
+                          : null}
                         {absoluteTime}
                       </div>
                     ) : null}

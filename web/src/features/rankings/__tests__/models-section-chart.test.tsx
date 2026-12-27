@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -39,16 +39,29 @@ type Spec = Record<string, unknown> & {
   tooltip: Tooltip
 }
 
-const drawn = vi.hoisted(() => ({ specs: [] as Spec[], setSelected: vi.fn() }))
+const drawn = vi.hoisted(() => ({
+  specs: [] as Spec[],
+  setSelected: vi.fn(),
+  hideTooltip: vi.fn(),
+  tap: undefined as ((event: { datum: object }) => void) | undefined,
+}))
 const accent = 'rgba(200, 0, 80, 1.00)'
 
 vi.mock('@/lib/vchart', () => ({
   VChart: (props: {
     spec: Spec
-    onReady?: (chart: { setSelected: typeof drawn.setSelected }) => void
+    onPointerTap?: (event: { datum: object }) => void
+    onReady?: (chart: {
+      setSelected: typeof drawn.setSelected
+      hideTooltip: typeof drawn.hideTooltip
+    }) => void
   }) => {
     drawn.specs.push(props.spec)
-    props.onReady?.({ setSelected: drawn.setSelected })
+    drawn.tap = props.onPointerTap
+    props.onReady?.({
+      setSelected: drawn.setSelected,
+      hideTooltip: drawn.hideTooltip,
+    })
     return null
   },
 }))
@@ -85,6 +98,7 @@ afterEach(async () => {
   i18next.removeResourceBundle('ru', 'translation')
   drawn.specs.length = 0
   drawn.setSelected.mockClear()
+  drawn.hideTooltip.mockClear()
   await i18next.changeLanguage('en')
 })
 
@@ -138,7 +152,7 @@ test('previewing a model in the legend targets its bar in every period without f
   const legendItem = screen.getByRole('button', { name: 'beta' })
   await user.hover(legendItem)
   expect(drawn.setSelected).toHaveBeenLastCalledWith(
-    days.map(({ label }) => expect.objectContaining({ model: 'beta', label }))
+    days.map(({ ts }) => expect.objectContaining({ model: 'beta', ts }))
   )
   expect(screen.getByRole('button', { name: 'All models' })).toHaveAttribute(
     'aria-pressed',
@@ -146,6 +160,42 @@ test('previewing a model in the legend targets its bar in every period without f
   )
   await user.unhover(legendItem)
   expect(drawn.setSelected).toHaveBeenLastCalledWith(null)
+  act(() => drawn.tap?.({ datum: { model: 'beta' } }))
+  expect(drawn.hideTooltip).toHaveBeenCalledOnce()
+  expect(legendItem).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('changing interface language updates token totals and UTC bucket labels', async () => {
+  const tokens = 1_405_000
+  const history = {
+    buckets: 1,
+    points: [{ ...point, model: 'alpha', vendor: 'A', tokens }],
+    models: [{ name: 'alpha', vendor: 'A', total: tokens }],
+  }
+  render(<ModelsSection history={history} rows={[]} period='week' />)
+  expect(screen.getByText('1.41M')).toBeVisible()
+  expect(screen.getByText(/UTC/)).toBeVisible()
+  expect(drawn.specs.at(-1)?.data[0].values[0].label).toBe('Dec 8')
+
+  i18next.addResourceBundle('ru', 'translation', { Tokens: 'Токены' })
+  await act(async () => {
+    await i18next.changeLanguage('ru')
+  })
+  expect(screen.getByText(/1,41\sмлн/)).toBeVisible()
+  expect(drawn.specs.at(-1)?.data[0].values[0].label).toMatch(/8\sдек/)
+
+  await act(async () => {
+    await i18next.changeLanguage('invalid_language')
+  })
+  expect(
+    screen.getByText(
+      new Intl.NumberFormat(undefined, {
+        notation: 'compact',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(tokens)
+    )
+  ).toBeVisible()
 })
 
 test('names the server’s vendor placeholders in the reader’s language in the Market Share tooltip', async () => {
@@ -168,7 +218,7 @@ test('names the server’s vendor placeholders in the reader’s language in the
         vendors: [
           { name: 'OpenAI', total: 5, share: 0.5 },
           { name: 'Unknown', total: 3, share: 0.3 },
-          { name: 'Others', total: 2, share: 0.2 },
+          { name: 'Others', remainder: true, total: 2, share: 0.2 },
         ],
       }}
     />
@@ -191,6 +241,7 @@ test.each(['model', 'vendor'] as const)(
     ]
     const names = points.map((p) => ({
       name: p.model,
+      remainder: p.model === 'Others',
       vendor: p.vendor,
       total: p.tokens,
       share: p.share,
@@ -245,7 +296,7 @@ test.each(['model', 'vendor'] as const)(
       { key: 'Total:', value: '100' },
       {
         key: 'Other',
-        value: field === 'model' ? '10' : '10.0% · 10',
+        value: field === 'model' ? '10' : '10% · 10',
         keyStyle: emphasis,
         valueStyle: emphasis,
       },

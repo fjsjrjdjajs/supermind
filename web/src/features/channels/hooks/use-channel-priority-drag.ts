@@ -31,6 +31,8 @@ import {
   type PointerEvent,
 } from 'react'
 
+import { scrollParent } from '@/lib/dom-utils'
+
 import {
   previewPriorityDrop,
   type PriorityDrop,
@@ -38,15 +40,6 @@ import {
 } from '../lib/channel-priority-order'
 import type { Channel } from '../types'
 import type { useChannelPriorityOrder } from './use-channel-priority-order'
-
-function scrollParent(element: HTMLElement): HTMLElement {
-  let parent = element.parentElement
-  while (parent) {
-    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent
-    parent = parent.parentElement
-  }
-  return document.documentElement
-}
 
 function animateDragTransform(
   element: HTMLElement,

@@ -126,7 +126,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                 'Edit group settings as JSON. Changes are shared with the visual editor.'
               )}
         </p>
-        <div className='flex shrink-0 gap-2'>
+        <div className='flex min-w-0 flex-wrap gap-2'>
           <Button
             variant='outline'
             size='sm'
@@ -135,16 +135,25 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             <QuestionIcon className='mr-2 size-4' />
             {t('Usage guide')}
           </Button>
-          <Button variant='outline' size='sm' onClick={toggleEditMode}>
+          <Button
+            variant='outline'
+            size='sm'
+            onClick={toggleEditMode}
+            aria-label={
+              editMode === 'visual'
+                ? t('Switch to JSON')
+                : t('Switch to Visual')
+            }
+          >
             {editMode === 'visual' ? (
               <>
                 <CodeIcon className='mr-2 size-4' />
-                {t('Switch to JSON')}
+                {t('JSON Mode')}
               </>
             ) : (
               <>
                 <EyeIcon className='mr-2 size-4' />
-                {t('Switch to Visual')}
+                {t('Visual Mode')}
               </>
             )}
           </Button>

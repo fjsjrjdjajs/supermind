@@ -19,11 +19,30 @@ import { afterEach, expect, test } from 'vitest'
 
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
-import { formatWalletAmount, parseQuotaFromDollars } from '../format'
+import {
+  formatQuota,
+  formatWalletAmount,
+  parseQuotaFromDollars,
+} from '../format'
 
 const original = useSystemConfigStore.getState().config
 afterEach(() => {
   useSystemConfigStore.getState().setConfig(original)
+})
+
+test('compact quotas do not round a single unit up to fifty units', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...original.currency,
+      quotaPerUnit: 500_000,
+      quotaDisplayType: 'USD',
+    },
+  })
+  expect(formatQuota(1)).toBe('$0.000002')
+  expect(formatQuota(-1)).toBe('-$0.000002')
+  expect(formatQuota(49)).toBe('$0.000098')
+  expect(formatQuota(52_632)).toBe('$0.1053')
+  expect(formatQuota(0)).toBe('$0')
 })
 
 test('converts an entered decimal amount to whole wallet units with just one rounding step', () => {
@@ -61,6 +80,21 @@ test('hides conversion noise only when the displayed amount buys the same credit
   expect(formatWalletAmount(5_000_000_001, 'en-US', 6)).toBe('¥ 72,000.000014')
 })
 
+test('a small converted balance is rounded once at display precision', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...original.currency,
+      quotaPerUnit: 500_000,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencySymbol: '₽',
+      customCurrencyExchangeRate: 83.25,
+    },
+  })
+  expect(formatWalletAmount(1, 'en', 6)).toBe('₽ 0.000167')
+  expect(formatWalletAmount(-1, 'en', 6)).toBe('₽ -0.000167')
+  expect(formatWalletAmount(1, 'en', 7)).toBe('₽ 0.0001665')
+})
+
 test('keeps credits a single unit apart distinct even at a low exchange rate', () => {
   useSystemConfigStore.getState().setConfig({
     currency: {
@@ -93,4 +127,19 @@ test('supports fractional units per dollar and keeps raw token amounts unscaled'
     Number.MAX_SAFE_INTEGER
   )
   expect(parseQuotaFromDollars(1.2)).toBe(1)
+})
+
+test('marks amounts below the precision limit instead of raising them to that limit', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...original.currency,
+      quotaDisplayType: 'CUSTOM',
+      quotaPerUnit: 500000,
+      customCurrencyExchangeRate: 1e-18,
+      customCurrencySymbol: '¤',
+    },
+  })
+  expect(formatWalletAmount(1, 'en', 6)).toBe('<¤ 0.00000000000000000001')
+  expect(formatWalletAmount(-1, 'en', 6)).toBe('>¤ -0.00000000000000000001')
+  expect(formatWalletAmount(0, 'en', 6)).toBe('¤ 0')
 })

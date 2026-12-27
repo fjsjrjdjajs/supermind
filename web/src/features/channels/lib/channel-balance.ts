@@ -19,10 +19,11 @@ import i18next from 'i18next'
 
 import {
   formatCurrencyFromUSD,
+  formatLocalCurrencyAmount,
+  getCurrencyDisplay,
   getCurrencyFractionDigits,
   type CurrencyFormatOptions,
 } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
 
 import type { ChannelBalanceResult, ChannelBalanceWindow } from '../types'
 
@@ -38,21 +39,34 @@ export function formatChannelBalanceAmount(
   options: CurrencyFormatOptions = {}
 ): string {
   const code = currency?.trim() || 'USD'
-  if (code.toUpperCase() === 'USD') {
-    return formatCurrencyFromUSD(amount, options)
+  const usd = code.toUpperCase() === 'USD'
+  const { meta } = getCurrencyDisplay()
+  const rate = meta.kind === 'tokens' ? meta.quotaPerUnit : meta.exchangeRate
+  const magnitude = Math.abs(usd ? amount * rate : amount)
+  // Compact notation keeps only one decimal. A long fractional amount must
+  // retain its precision even when the row asks for a shorter label.
+  const format = {
+    ...options,
+    compact: options.compact && magnitude >= 1000,
+    digitsSmall:
+      options.digitsSmall ??
+      (magnitude > 0 && magnitude < 1e-6
+        ? Math.min(20, 1 - Math.floor(Math.log10(magnitude)))
+        : 6),
   }
+  if (usd) return formatCurrencyFromUSD(amount, format)
   try {
     return new Intl.NumberFormat(options.locale, {
       style: 'currency',
       currency: code,
-      notation: options.compact ? 'compact' : 'standard',
+      notation: format.compact ? 'compact' : 'standard',
       minimumFractionDigits: 0,
-      maximumFractionDigits: options.compact
+      maximumFractionDigits: format.compact
         ? 1
-        : getCurrencyFractionDigits(amount, options),
+        : getCurrencyFractionDigits(amount, format),
     }).format(amount)
   } catch {
-    return `${formatNumber(amount, options.locale)} ${code}`
+    return `${formatLocalCurrencyAmount(amount, { ...format, showSymbol: false })} ${code}`
   }
 }
 
@@ -86,5 +100,5 @@ export function formatChannelBalanceSummary(
   if (result && percent !== null) {
     return i18next.t('{{percent}}% used', { percent })
   }
-  return formatCurrencyFromUSD(usdBalance, options)
+  return formatChannelBalanceAmount(usdBalance, 'USD', options)
 }

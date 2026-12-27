@@ -84,6 +84,20 @@ import {
   type CurrencyDisplayType,
 } from '@/stores/system-config-store'
 
+/** Prices denominated in USD, independent of wallet display settings. */
+export function formatUSD(
+  amount: number,
+  locale?: Intl.LocalesArgument
+): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: 'USD',
+    currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 20,
+  }).format(amount)
+}
+
 export interface CurrencyFormatOptions {
   /** Fraction digits to use when |value| >= 1 */
   digitsLarge?: number

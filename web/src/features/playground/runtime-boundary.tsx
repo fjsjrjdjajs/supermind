@@ -50,6 +50,8 @@ export function ChatRuntimeBoundary({ children }: { children: ReactNode }) {
     if (
       visiting ||
       !runtime ||
+      // A confirmed retry may still be reserving its new conversation.
+      runtime.isLoadingMessages ||
       runtime.isGenerating ||
       runtime.conversations.issue
     ) {

@@ -18,9 +18,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { createContext, type Dispatch, type ReactNode } from 'react'
 
 import type { useChatHandler, usePlaygroundState } from './hooks'
+import type { Message } from './types'
 
 export type ChatRuntime = ReturnType<typeof usePlaygroundState> &
-  ReturnType<typeof useChatHandler>
+  ReturnType<typeof useChatHandler> & {
+    forkAndRegenerate: (messages: Message[]) => Promise<boolean>
+  }
 
 export type ChatRuntimeAction =
   | { type: 'visit'; owner: ReactNode }

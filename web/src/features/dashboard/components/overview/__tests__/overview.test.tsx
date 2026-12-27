@@ -357,13 +357,15 @@ test('a period longer than the log range is not offered, even from the address',
   expect(screen.queryByRole('tab', { name: '30 days' })).not.toBeInTheDocument()
 })
 
-test('the spend chart leads to the analytics', async () => {
+test('the weekly spend chart carries its period to analytics', async () => {
   const router = await renderOverview({ role: ROLE.USER })
 
-  const chart = screen.getByRole('region', { name: 'Spend by hour' })
+  await userEvent.click(screen.getByRole('tab', { name: '7 days' }))
+  const chart = screen.getByRole('region', { name: 'Spend by day' })
   await userEvent.click(within(chart).getByRole('link', { name: 'Analytics' }))
 
   expect(router.state.location.pathname).toBe('/dashboard/models')
+  expect(router.state.location.search).toEqual({ period: '7d' })
 })
 
 test('with usage statistics off the spend chart offers no analytics', async () => {
@@ -394,6 +396,19 @@ test('spend by model lists each positive amount instead of a combined remainder 
   expect(rows[0]).toHaveTextContent('test-model-11')
   expect(rows.at(-1)).toHaveTextContent('test-model-0')
   expect(panel.queryByText('Other')).toBeNull()
+})
+
+test('the overview distinguishes tiny positive shares from zero and a near-total from 100%', async () => {
+  const usage = [
+    { ...CURRENT_USAGE[0], quota: 999999 },
+    { ...CURRENT_USAGE[1], quota: 1 },
+  ]
+  await renderOverview({ role: ROLE.USER, usage })
+  const panel = within(
+    await screen.findByRole('region', { name: 'Spend by model' })
+  )
+  expect(await panel.findByText('<0.01%')).toBeVisible()
+  expect(panel.getByText('>99.99%')).toBeVisible()
 })
 
 test('with the analytics hidden from the sidebar the spend chart offers no analytics', async () => {

@@ -610,7 +610,7 @@ function GroupPricingTable({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               aria-label={t('Search groups by name or description')}
-              placeholder={t('Search groups by name or description')}
+              placeholder={t('Name or description')}
             />
             {search && (
               <InputGroupAddon align='inline-end'>
@@ -626,30 +626,13 @@ function GroupPricingTable({
           </InputGroup>
           <StaticDataTable
             tableClassName='min-w-[760px]'
-            tableProps={{ 'aria-label': t('Pricing groups') }}
+            scrollLabel={t('Pricing groups')}
             data={visibleRows}
             getRowKey={(row) => row._id}
-            emptyClassName='text-muted-foreground h-20 text-sm'
-            emptyContent={
-              <EmptyState
-                className='min-h-40'
-                title={
-                  query
-                    ? t('No results found')
-                    : t('No groups yet. Add a group to get started.')
-                }
-                action={
-                  query ? (
-                    <Button
-                      variant='outline'
-                      size='sm'
-                      onClick={() => setSearch('')}
-                    >
-                      {t('Clear search')}
-                    </Button>
-                  ) : undefined
-                }
-              />
+            emptyTitle={
+              query
+                ? t('No results found')
+                : t('No groups yet. Add a group to get started.')
             }
             columns={[
               {

@@ -61,6 +61,8 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
     >
       <div
         data-slot='data-table-frame'
+        inert={props.table.options.meta?.isPlaceholderData}
+        aria-busy={props.table.options.meta?.isPlaceholderData}
         className={cn(
           '@container/table bg-card min-w-0 max-w-full overflow-hidden rounded-lg border',
           props.containerClassName
@@ -138,6 +140,7 @@ function SplitHeaderTableView<TData>({
       )}
     >
       <div
+        data-slot='data-table-scroll'
         className={cn(
           'visible-scrollbar relative isolate min-h-0 flex-1 overflow-auto',
           '**:data-[slot=table-header]:[--table-header-bg:var(--table-header)]',

@@ -73,6 +73,7 @@ async function renderChat(options: {
   models: string[]
   unavailableModels?: string[]
   savedChat?: boolean
+  laterExchange?: boolean
   savedAnswer?: () => string
   secondChat?: boolean
   delayOpen?: Promise<void>
@@ -191,6 +192,22 @@ async function renderChat(options: {
               status: 'complete',
               requestId: options.charge ? 'req-8' : undefined,
             },
+            ...(options.laterExchange
+              ? [
+                  {
+                    key: 'q2',
+                    from: 'user',
+                    versions: [{ id: 'u2', content: 'Later question' }],
+                    status: 'complete',
+                  },
+                  {
+                    key: 'a2',
+                    from: 'assistant',
+                    versions: [{ id: 'v2', content: 'Later answer' }],
+                    status: 'complete',
+                  },
+                ]
+              : []),
           ],
         }
       }
@@ -491,12 +508,16 @@ test.each(['Other', 'New chat', 'Edit', 'Channels', 'Regenerate'])(
       expect(prompt).toHaveValue('Composer draft')
     }
     await request()
-    await user.click(await screen.findByRole('button', { name: 'Leave' }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: action === 'Regenerate' ? 'Regenerate' : 'Leave',
+      })
+    )
     await vi.waitFor(() => expect(editor).not.toBeInTheDocument())
     if (action === 'Regenerate') {
       await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
       expect(api.put).toHaveBeenCalledExactlyOnceWith(
-        '/api/playground/conversations/8',
+        '/api/playground/conversations/17',
         expect.objectContaining({ revision: 1, title: 'Earlier question' }),
         expect.anything()
       )
@@ -1093,3 +1114,323 @@ test('returning after an idle departure opens the current server revision', asyn
   expect(screen.queryByText('First revision')).not.toBeInTheDocument()
   expect(SSE).not.toHaveBeenCalled()
 })
+
+test('leaving the chat prompts for a private composer draft', async () => {
+  const user = userEvent.setup()
+  await renderChat({ role: ROLE.USER, models: ['gpt-a'] })
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Private question')
+  expect(prompt()).toHaveValue('Private question')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(prompt()).toHaveValue('Private question')
+  expect(JSON.stringify(localStorage)).not.toContain('Private question')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  expect(await screen.findByRole('heading', { name: 'Channels' })).toBeVisible()
+})
+
+async function openTwoExchanges() {
+  const user = userEvent.setup()
+  const chat = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    laterExchange: true,
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const original = await history.findByRole('button', { name: /^Earlier/ })
+  await vi.waitFor(() => expect(original).toBeEnabled())
+  await user.click(original)
+  await screen.findByText('Later answer')
+  const log = within(screen.getByRole('log'))
+  return { ...chat, user, original, log }
+}
+
+async function editFirstQuestion() {
+  const chat = await openTwoExchanges()
+  await chat.user.click(chat.log.getAllByRole('button', { name: 'Edit' })[0])
+  const editor = chat.log.getByRole('textbox', { name: 'Edit' })
+  await chat.user.click(within(editor).getByRole('textbox'))
+  await chat.user.keyboard('{Control>}a{/Control}')
+  await chat.user.paste('Changed question')
+  await vi.waitFor(() =>
+    expect(chat.log.getByRole('button', { name: 'Save' })).toBeEnabled()
+  )
+  return {
+    ...chat,
+    prompt: screen.getByRole('textbox', { name: 'Ask anything' }),
+  }
+}
+
+test('resubmitting an edit protects both drafts until a new chat is saved', async () => {
+  const { user, log, prompt, post, put } = await editFirstQuestion()
+  await user.type(prompt, 'My next prompt')
+  const submit = () =>
+    user.click(log.getByRole('button', { name: 'Save & Submit' }))
+  const decision = async (name: string) => {
+    const dialog = within(await screen.findByRole('alertdialog'))
+    await user.click(dialog.getByRole('button', { name }))
+  }
+
+  await submit()
+  await decision('Stay')
+  expect(post).not.toHaveBeenCalled()
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+  post.mockRejectedValueOnce(new Error('Storage full'))
+  await submit()
+  await decision('Send')
+  await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
+  expect(await log.findByRole('textbox', { name: 'Edit' })).toHaveTextContent(
+    'Changed question'
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(prompt).toHaveValue('My next prompt')
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+
+  await submit()
+  await decision('Send')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  expect(post.mock.lastCall?.[1]).toMatchObject({
+    messages: [{ from: 'user', versions: [{ content: 'Changed question' }] }],
+  })
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload).messages).toEqual([
+    { role: 'user', content: 'Changed question' },
+  ])
+  expect(put.mock.calls.map(([url]) => url)).not.toContain(
+    '/api/playground/conversations/8'
+  )
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toHaveValue('')
+})
+
+test('an edit stays protected while the server is reserving a new conversation', async () => {
+  const { user, log, post, put } = await editFirstQuestion()
+  let reject!: (error: Error) => void
+  post.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail
+      })
+  )
+  await user.click(log.getByRole('button', { name: 'Save & Submit' }))
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Send',
+    })
+  )
+  await screen.findByText('Loading conversation...')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  await act(async () => reject(new Error('Storage full')))
+  expect(await log.findByRole('textbox', { name: 'Edit' })).toHaveTextContent(
+    'Changed question'
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('reloading a conflicted conversation asks before discarding a separate draft', async () => {
+  const { user, log, prompt, put } = await editFirstQuestion()
+  put.mockRejectedValueOnce({
+    response: { status: 409, data: { code: 'PLAYGROUND_CONVERSATION_STALE' } },
+  })
+  await user.click(log.getByRole('button', { name: 'Save' }))
+  const reload = await screen.findByRole('button', { name: 'Reload' })
+  expect(put.mock.lastCall?.[0]).toBe('/api/playground/conversations/8')
+  expect(log.getByText('Later answer')).toBeVisible()
+  await user.type(prompt, 'Unsent')
+  await user.click(reload)
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(prompt).toHaveValue('Unsent')
+  expect(log.getByText('Changed question')).toBeVisible()
+  await user.click(reload)
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(await log.findByText('Earlier question')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toHaveValue('')
+  expect(put).toHaveBeenCalledOnce()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('submitting an open editor cannot interrupt a reply already in progress', async () => {
+  const { user, log, prompt } = await editFirstQuestion()
+  await user.type(prompt, 'Another question{Enter}')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const editor = log.getByRole('textbox', { name: 'Edit' })
+  expect(log.getByRole('button', { name: 'Save & Submit' })).toBeDisabled()
+  await user.click(within(editor).getByRole('textbox'))
+  await user.keyboard('{Control>}{Enter}{/Control}')
+  expect(editor).toHaveTextContent('Changed question')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(SSE).toHaveBeenCalledOnce()
+  expect(log.getByText('Another question')).toBeVisible()
+})
+
+test('confirming regeneration never approves a competing navigation', async () => {
+  const { user, log, router } = await openTwoExchanges()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Ask anything' }),
+    'Unsent'
+  )
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    void router.navigate({ to: '/channels' })
+  })
+  await user.click(dialog.getByRole('button', { name: 'Regenerate' }))
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  expect(router.state.location.pathname).toBe('/chat')
+})
+
+test.each(['navigate', 'switch account'])(
+  'a confirmed branch still waiting for storage respects the account when leaving to %s',
+  async (action) => {
+    const { user, log, post, put, stored } = await openTwoExchanges()
+    let release!: () => void
+    post.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return { data: { success: true, data: stored } }
+    })
+    await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    )
+    await vi.waitFor(() => expect(release).toBeDefined())
+    await user.click(screen.getByRole('link', { name: 'Channels' }))
+    await screen.findByRole('heading', { name: 'Channels' })
+    expect(SSE).not.toHaveBeenCalled()
+    if (action === 'switch account') {
+      act(() =>
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 2, username: 'bob', role: ROLE.USER })
+      )
+    }
+    await act(async () => release())
+    if (action === 'switch account') {
+      expect(SSE).not.toHaveBeenCalled()
+      expect(put).not.toHaveBeenCalled()
+      return
+    }
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+    const source = createSource.mock.results[0].value
+    act(() => {
+      source.dispatchEvent(
+        new MessageEvent('message', {
+          data: '{"choices":[{"delta":{"content":"Background reply"}}]}',
+        })
+      )
+      source.dispatchEvent(new MessageEvent('message', { data: '[DONE]' }))
+    })
+    await vi.waitFor(() =>
+      expect(stored.messages[1]).toMatchObject({
+        status: 'complete',
+        versions: [expect.objectContaining({ content: 'Background reply' })],
+      })
+    )
+    expect(put.mock.calls.map(([url]) => url)).not.toContain(
+      '/api/playground/conversations/8'
+    )
+  }
+)
+
+test.each(['success', '429', 'stop', 'save failure'])(
+  'regenerating an older answer preserves the original history on %s',
+  async (outcome) => {
+    const { user, log, original, put, post, stored } = await openTwoExchanges()
+    const retry = log.getAllByRole('button', { name: 'Regenerate' })[1]
+    await user.click(retry)
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(SSE).not.toHaveBeenCalled()
+    expect(post).not.toHaveBeenCalled()
+    if (outcome === 'save failure') {
+      post.mockRejectedValueOnce(new Error('Storage full'))
+    }
+    await user.click(retry)
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    )
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    if (outcome === 'save failure') {
+      await screen.findByText('Later answer')
+      expect(put).not.toHaveBeenCalled()
+      expect(SSE).not.toHaveBeenCalled()
+      return
+    }
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+    const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+    expect(JSON.parse(request.payload).messages).toEqual([
+      { role: 'user', content: 'Earlier question' },
+    ])
+    const source = createSource.mock.results[0].value
+    if (outcome === 'stop') {
+      await user.click(screen.getAllByRole('button', { name: 'Stop' })[0])
+    } else if (outcome === '429') {
+      act(() => {
+        source.dispatchEvent(
+          Object.assign(new Event('open'), {
+            headers: { 'retry-after': ['Sun, 01 Jan 2090 12:00:00 GMT'] },
+          })
+        )
+        source.dispatchEvent(
+          Object.assign(new Event('error'), {
+            responseCode: 429,
+            data: '{"error":{"code":"rate_limit_exceeded","message":"Please retry later"}}',
+          })
+        )
+      })
+      await screen.findByText('Too many requests')
+    } else {
+      act(() => {
+        source.dispatchEvent(
+          new MessageEvent('message', {
+            data: '{"choices":[{"delta":{"content":"New answer"}}]}',
+          })
+        )
+        source.dispatchEvent(new MessageEvent('message', { data: '[DONE]' }))
+      })
+      await screen.findByText('New answer')
+    }
+    await vi.waitFor(() =>
+      expect(stored.messages[1]).toMatchObject(
+        outcome === 'stop'
+          ? { stoppedByUser: true }
+          : { status: outcome === '429' ? 'error' : 'complete' }
+      )
+    )
+    if (outcome === '429') {
+      expect(stored.messages[1].retryAt).toBe(Date.UTC(2090, 0, 1, 12))
+    }
+    expect(
+      put.mock.calls.every(
+        ([url]) => url === '/api/playground/conversations/17'
+      )
+    ).toBe(true)
+    await user.click(original)
+    for (const text of [
+      'Earlier question',
+      'Earlier answer',
+      'Later question',
+      'Later answer',
+    ]) {
+      expect(
+        await within(screen.getByRole('log')).findByText(text)
+      ).toBeVisible()
+    }
+    expect(SSE).toHaveBeenCalledTimes(1)
+  }
+)

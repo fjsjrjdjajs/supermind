@@ -353,32 +353,40 @@ func (purchase stripeOrderPurchase) failedCheck(s *stripe.CheckoutSession, trade
 	return ""
 }
 
+type verifiedStripeSession struct {
+	subscriptionId string
+	total          string
+	currency       string
+}
+
 // verifyStripeCheckoutSession reads the Checkout Session sessionId back from Stripe and checks that it
 // pays for the pending Stripe order tradeNo. It returns the name of the first failed check, or "" when
 // the session pays for the order. err is set only when the order or the session could not be read, so
 // the caller can retry instead of guessing.
-func verifyStripeCheckoutSession(tradeNo string, sessionId string) (failedCheck string, subscriptionId string, err error) {
+func verifyStripeCheckoutSession(tradeNo string, sessionId string) (failedCheck string, verified verifiedStripeSession, err error) {
 	purchase, found, err := pendingStripeOrderPurchase(tradeNo)
 	if err != nil {
-		return "", "", err
+		return "", verified, err
 	}
 	if !found {
-		return "pending_order", "", nil
+		return "pending_order", verified, nil
 	}
 	if sessionId == "" {
-		return "session_id", "", nil
+		return "session_id", verified, nil
 	}
 	params := &stripe.CheckoutSessionParams{}
 	params.AddExpand("line_items")
 	client := session.Client{B: stripe.GetBackend(stripe.APIBackend), Key: setting.StripeApiSecret}
 	checkoutSession, err := client.Get(sessionId, params)
 	if err != nil {
-		return "", "", err
+		return "", verified, err
 	}
 	if checkoutSession.Subscription != nil {
-		subscriptionId = checkoutSession.Subscription.ID
+		verified.subscriptionId = checkoutSession.Subscription.ID
 	}
-	return purchase.failedCheck(checkoutSession, tradeNo), subscriptionId, nil
+	verified.total = strconv.FormatInt(checkoutSession.AmountTotal, 10)
+	verified.currency = strings.ToUpper(string(checkoutSession.Currency))
+	return purchase.failedCheck(checkoutSession, tradeNo), verified, nil
 }
 
 // stopStripeSubscriptionRenewal makes the Stripe subscription that a plan checkout created end
@@ -404,6 +412,8 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
 	subscriptionId := event.GetObjectValue("subscription")
+	total := event.GetObjectValue("amount_total")
+	currency := strings.ToUpper(event.GetObjectValue("currency"))
 	if !stripeEventBindsOrder(event, referenceId) {
 		// Orders created before sessions carried the binding, and Payment Links or Pricing Tables
 		// that let the customer choose client_reference_id, reach here. Such a session pays for the
@@ -412,7 +422,7 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		if event.Data != nil {
 			sessionId, _ = event.Data.Object["id"].(string)
 		}
-		failedCheck, verifiedSubscriptionId, err := verifyStripeCheckoutSession(referenceId, sessionId)
+		failedCheck, verified, err := verifyStripeCheckoutSession(referenceId, sessionId)
 		if err != nil {
 			logger.LogError(ctx, common.LogText("Stripe order completion could not verify the session, Stripe will retry trade_no=%s session_id=%s event_type=%s client_ip=%s error=%q", referenceId, sessionId, string(event.Type), callerIp, err.Error()))
 			return err
@@ -424,7 +434,8 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		logger.LogInfo(ctx, common.LogText("Stripe session without order binding verified with Stripe trade_no=%s session_id=%s event_type=%s client_ip=%s", referenceId, sessionId, string(event.Type), callerIp))
 		// Whoever paid this session need not own the order, so their Stripe customer is not linked to it.
 		customerId = ""
-		subscriptionId = verifiedSubscriptionId
+		subscriptionId = verified.subscriptionId
+		total, currency = verified.total, verified.currency
 	}
 	// Renewal goes off before the order settles: a settled order is no longer pending, so a retry
 	// of this event could not reach a renewal that failed to turn off after it.
@@ -434,8 +445,8 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 	}
 	return settleStripeOrder(ctx, referenceId, customerId, map[string]string{
 		"customer":     customerId,
-		"amount_total": event.GetObjectValue("amount_total"),
-		"currency":     strings.ToUpper(event.GetObjectValue("currency")),
+		"amount_total": total,
+		"currency":     currency,
 		"event_type":   string(event.Type),
 	}, callerIp)
 }
@@ -473,13 +484,13 @@ func settleStripeOrder(ctx context.Context, tradeNo string, customerId string, p
 		return nil
 	}
 
-	if err := model.Recharge(tradeNo, customerId, callerIp); err != nil {
+	if err := model.RechargeStripe(tradeNo, customerId, callerIp, payload["amount_total"], payload["currency"]); err != nil {
 		logger.LogError(ctx, common.LogText("Stripe top-up processing failed trade_no=%s event_type=%s client_ip=%s error=%q", tradeNo, eventType, callerIp, err.Error()))
 		return err
 	}
 
 	total, _ := strconv.ParseFloat(payload["amount_total"], 64)
-	logger.LogInfo(ctx, common.LogText("Stripe top-up succeeded trade_no=%s amount_total=%.2f currency=%s event_type=%s client_ip=%s", tradeNo, total/100, payload["currency"], eventType, callerIp))
+	logger.LogInfo(ctx, common.LogText("Stripe top-up succeeded trade_no=%s amount_total_minor=%.0f currency=%s event_type=%s client_ip=%s", tradeNo, total, payload["currency"], eventType, callerIp))
 	return nil
 }
 
@@ -516,7 +527,7 @@ func AdminVerifyStripePayment(c *gin.Context) {
 	ctx := c.Request.Context()
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
-	failedCheck, subscriptionId, err := verifyStripeCheckoutSession(req.TradeNo, req.SessionId)
+	failedCheck, verified, err := verifyStripeCheckoutSession(req.TradeNo, req.SessionId)
 	if err != nil {
 		logger.LogError(ctx, common.LogText("Stripe payment verification by administrator could not read the session trade_no=%s session_id=%s admin_id=%d error=%q", req.TradeNo, req.SessionId, c.GetInt("id"), err.Error()))
 		common.ApiErrorT(c, "Failed to verify the payment with Stripe")
@@ -531,9 +542,12 @@ func AdminVerifyStripePayment(c *gin.Context) {
 		common.ApiErrorT(c, "The Checkout Session does not pay for this order ({{check}})", map[string]any{"check": failedCheck})
 		return
 	}
-	payload := map[string]string{"session_id": req.SessionId, "event_type": "admin_verification"}
-	if err := stopStripeSubscriptionRenewal(subscriptionId); err != nil {
-		logger.LogError(ctx, common.LogText("Stripe subscription renewal could not be turned off during administrator verification trade_no=%s subscription_id=%s admin_id=%d error=%q", req.TradeNo, subscriptionId, c.GetInt("id"), err.Error()))
+	payload := map[string]string{
+		"session_id": req.SessionId, "event_type": "admin_verification",
+		"currency": verified.currency, "amount_total": verified.total,
+	}
+	if err := stopStripeSubscriptionRenewal(verified.subscriptionId); err != nil {
+		logger.LogError(ctx, common.LogText("Stripe subscription renewal could not be turned off during administrator verification trade_no=%s subscription_id=%s admin_id=%d error=%q", req.TradeNo, verified.subscriptionId, c.GetInt("id"), err.Error()))
 		common.ApiErrorT(c, "Failed to verify the payment with Stripe")
 		return
 	}

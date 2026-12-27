@@ -168,7 +168,8 @@ func AdminListSubscriptionPlans(c *gin.Context) {
 }
 
 type AdminUpsertSubscriptionPlanRequest struct {
-	Plan model.SubscriptionPlan `json:"plan"`
+	Plan            model.SubscriptionPlan `json:"plan"`
+	KeepTotalAmount bool                   `json:"keep_total_amount"`
 }
 
 const (
@@ -281,6 +282,10 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
+	if req.Plan.TotalAmount > common.MaxWalletQuota {
+		common.ApiErrorT(c, "The plan allowance exceeds the supported limit.")
+		return
+	}
 	req.Plan.UpgradeGroup = strings.TrimSpace(req.Plan.UpgradeGroup)
 	if req.Plan.UpgradeGroup != "" {
 		if _, ok := ratio_setting.GetGroupRatioCopy()[req.Plan.UpgradeGroup]; !ok {
@@ -359,6 +364,10 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Total quota cannot be negative")
 		return
 	}
+	if !req.KeepTotalAmount && req.Plan.TotalAmount > common.MaxWalletQuota {
+		common.ApiErrorT(c, "The plan allowance exceeds the supported limit.")
+		return
+	}
 	req.Plan.UpgradeGroup = strings.TrimSpace(req.Plan.UpgradeGroup)
 	if req.Plan.UpgradeGroup != "" {
 		if _, ok := ratio_setting.GetGroupRatioCopy()[req.Plan.UpgradeGroup]; !ok {
@@ -393,7 +402,6 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 			"creem_product_id":           req.Plan.CreemProductId,
 			"waffo_pancake_product_id":   req.Plan.WaffoPancakeProductId,
 			"max_purchase_per_user":      req.Plan.MaxPurchasePerUser,
-			"total_amount":               req.Plan.TotalAmount,
 			"upgrade_group":              req.Plan.UpgradeGroup,
 			"downgrade_group":            req.Plan.DowngradeGroup,
 			"quota_reset_period":         req.Plan.QuotaResetPeriod,
@@ -402,6 +410,9 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		}
 		if err := req.validateText(tx, updateMap); err != nil {
 			return err
+		}
+		if !req.KeepTotalAmount {
+			updateMap["total_amount"] = req.Plan.TotalAmount
 		}
 		if req.Plan.AllowBalancePay != nil {
 			updateMap["allow_balance_pay"] = *req.Plan.AllowBalancePay

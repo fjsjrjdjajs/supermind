@@ -190,9 +190,14 @@ export function SettingsForm({
         'bg-card rounded-lg border p-4 @3xl/settings:p-6 [&>*:not([data-slot=form-item])]:col-span-full',
         className
       )}
-      // A failed save has already shown its error toast.
       onSubmit={
-        onSubmit && ((event) => ignoreHandledServerError(onSubmit(event)))
+        onSubmit &&
+        ((event) => {
+          // A dialog rendered in a portal can bubble its own submit through
+          // this React tree. Only an explicit page submission saves settings.
+          if (event.target !== event.currentTarget) return
+          ignoreHandledServerError(onSubmit(event))
+        })
       }
       {...props}
     />

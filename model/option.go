@@ -250,7 +250,26 @@ func ParseEmailDomainWhitelist(value string) []string {
 	return domains
 }
 
+// A duration overflow would turn a long retention period into a cutoff in
+// the future, or turn the flush loop into a busy loop.
+func metricIntervalBounds(key string) (int, int, bool) {
+	switch key {
+	case "perf_metrics_setting.retention_days":
+		return 0, int(math.MaxInt64 / (24 * time.Hour)), true
+	case "perf_metrics_setting.flush_interval":
+		return 1, int(math.MaxInt64 / time.Minute), true
+	}
+	return 0, 0, false
+}
+
 func validateNumericOrAddressOption(key string, value string) error {
+	if low, high, ok := metricIntervalBounds(key); ok {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < low || n > high {
+			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
+		}
+		return nil
+	}
 	if key == "QuotaPerUnit" {
 		number, err := strconv.ParseFloat(value, 64)
 		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number <= 0 {
@@ -487,6 +506,15 @@ var removedPricingOptionKeys = []string{
 }
 
 func updateOptionMap(key string, value string) (err error) {
+	if low, high, ok := metricIntervalBounds(key); ok {
+		// Older consoles saved fractional days and minutes. Round them up on
+		// read so cleanup never runs earlier than the configured duration.
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(n) || n < 0 || math.Ceil(n) < float64(low) || n > float64(high) {
+			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
+		}
+		value = strconv.Itoa(int(math.Ceil(n)))
+	}
 	if key == setting.TaskPluginMarketplaceSourcesKey {
 		var sources []setting.TaskPluginMarketplaceSource
 		if common.UnmarshalJsonStr(value, &sources) == nil && setting.IsPresetTaskPluginMarketplaceSources(sources) {

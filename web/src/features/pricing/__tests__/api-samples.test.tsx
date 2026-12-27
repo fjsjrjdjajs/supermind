@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+// @vitest-environment-options {"url":"https://console.test"}
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,15 +23,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ModelDetailsApi } from '../components/model-details-api'
 import type { PricingModel } from '../types'
 
+const server = vi.hoisted(() => ({ address: 'https://gateway.test/' }))
 vi.mock('@/hooks/use-status', () => ({
   useStatus: () => ({
-    status: { server_address: 'https://gateway.test/' },
+    status: { server_address: server.address },
     loading: false,
     error: null,
   }),
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  server.address = 'https://gateway.test/'
+})
 
 function pricingModel(
   modelName: string,
@@ -70,6 +75,17 @@ function parameterNames(): string[] {
     .map((row) => row.querySelector('td:first-child code')?.textContent ?? '')
     .filter(Boolean)
 }
+
+it('keeps the configured URL and explains a default server address on a different origin', () => {
+  server.address = 'http://localhost:3000/'
+  const { container } = renderApiTab(pricingModel('demo', ['openai']))
+  expect(
+    screen.getByText(/These examples use the default server address/)
+  ).toBeVisible()
+  expect(container).toHaveTextContent(
+    'http://localhost:3000/v1/chat/completions'
+  )
+})
 
 describe('API tab of a rerank model', () => {
   const rerank = pricingModel('BAAI/bge-reranker-v2-m3', ['jina-rerank'])

@@ -61,9 +61,12 @@ function collapseRepeats(trail: string[]): string[] {
 export function getNavTrail(navGroups: NavGroup[], href: string): string[] {
   const entries = listEntries(navGroups)
   const active = entries.find((entry) => checkIsActive(href, entry.link))
-  if (active) return collapseRepeats(active.trail)
-
   const pathname = normalizeHref(href)
+  if (active) {
+    const tab = active.link.tabs?.find((tab) => tab.url === pathname)
+    return collapseRepeats(tab ? [...active.trail, tab.title] : active.trail)
+  }
+
   let parent: { entry: NavEntry; length: number } | undefined
   for (const entry of entries) {
     const base = entryPath(entry)

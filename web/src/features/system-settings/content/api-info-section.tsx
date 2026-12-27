@@ -26,7 +26,6 @@ import * as z from 'zod'
 import { BadgeCell } from '@/components/data-table/core/badge-cell'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import {
   AlertDialog,
@@ -65,6 +64,7 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentEditorDialog } from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -149,6 +149,8 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     },
   })
 
+  const dialogDirty = form.formState.isDirty
+
   const handleAdd = () => {
     setEditingApiInfo(null)
     form.reset({
@@ -226,7 +228,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
 
   return (
     <SettingsSection title={t('API Addresses')}>
-      <FormNavigationGuard when={hasChanges} />
+      <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -263,14 +265,15 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
         </div>
 
         <StaticDataTable
+          emptyTitle={t('No API Domains yet. Click "Add API" to create one.')}
           data={apiInfoList}
           getRowKey={(apiInfo) => apiInfo.id}
-          emptyContent={t('No API Domains yet. Click "Add API" to create one.')}
           columns={[
             {
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all')}
                   checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
@@ -278,6 +281,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               className: 'w-12',
               cell: (apiInfo) => (
                 <Checkbox
+                  aria-label={t('Select {{name}}', { name: apiInfo.route })}
                   checked={selectedIds.has(apiInfo.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(apiInfo.id, checked)
@@ -353,27 +357,14 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
         />
       </div>
 
-      <Dialog
+      <ContentEditorDialog
         open={showDialog}
         onOpenChange={setShowDialog}
         title={editingApiInfo ? t('Edit API Shortcut') : t('Add API Shortcut')}
         description={t('Configure API documentation links for the dashboard')}
-        contentHeight='auto'
-        bodyClassName='space-y-4'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setShowDialog(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button type='submit' form={API_INFO_FORM_ID}>
-              {editingApiInfo ? t('Update') : t('Add')}
-            </Button>
-          </>
-        }
+        formId={API_INFO_FORM_ID}
+        dirty={dialogDirty}
+        editing={Boolean(editingApiInfo)}
       >
         <Form {...form}>
           <form
@@ -478,7 +469,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
             />
           </form>
         </Form>
-      </Dialog>
+      </ContentEditorDialog>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>

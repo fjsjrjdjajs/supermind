@@ -56,7 +56,7 @@ import type {
   UserSubscriptionRecord,
 } from '@/features/subscriptions/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatQuotaWithCurrency } from '@/lib/currency'
+import { formatUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import {
   formatQuota,
   formatTimestampToDate,
@@ -539,7 +539,7 @@ export function SubscriptionPlansCard({
               const plan = p?.plan
               if (!plan) return null
               const totalAmount = Number(plan.total_amount || 0)
-              const price = Number(plan.price_amount || 0).toFixed(2)
+              const price = formatUSD(Number(plan.price_amount || 0), locale)
               const isPopular = index === 0 && plans.length > 1
               const limit = Number(plan.max_purchase_per_user || 0)
               const count = planPurchaseCountMap.get(plan.id) || 0
@@ -600,7 +600,7 @@ export function SubscriptionPlansCard({
 
                   <div className='flex flex-wrap items-center justify-between gap-2 @lg/plans:justify-end @lg/plans:gap-4'>
                     <span className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
-                      ${price}
+                      {price}
                     </span>
                     {reached ? (
                       <Tooltip>

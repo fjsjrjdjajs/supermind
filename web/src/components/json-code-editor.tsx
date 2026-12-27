@@ -342,7 +342,7 @@ export function JsonCodeEditor({
       >
         <div
           ref={mountRef}
-          className='json-code-editor-yace text-foreground h-full font-mono text-xs leading-5'
+          className='json-code-editor-yace text-foreground [&_.yace-line]:text-muted-foreground h-full font-mono text-xs leading-5 [&_.yace-line]:opacity-100!'
         />
       </div>
     </div>

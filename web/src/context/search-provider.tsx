@@ -40,14 +40,24 @@ export function SearchProvider({ children }: SearchProviderProps) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat) return
       if (!isPrimaryShortcut(event, COMMAND_MENU_SHORTCUT)) return
-      // The browser would otherwise move focus to its own search field.
+      // Keep focus in the app rather than starting a browser search.
       event.preventDefault()
+      // Modal forms own their focus and their unsaved-changes confirmation.
+      // The palette itself still accepts its shortcut to close.
+      if (
+        !open &&
+        document.querySelector(
+          '[aria-modal="true"], [role="dialog"][data-open], [role="alertdialog"][data-open], [role="dialog"][data-state="open"], dialog[open]'
+        )
+      ) {
+        return
+      }
       setOpen((current) => !current)
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
+  }, [open])
 
   return (
     <SearchContext.Provider value={{ open, setOpen }}>

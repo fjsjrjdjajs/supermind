@@ -35,9 +35,9 @@ type PluginKindSwitchProps = {
 
 /** A segmented switch, drawn like the tab list: the chosen item is filled. */
 export const SEGMENTED_SWITCH_CLASS =
-  'h-8 max-w-full shrink-0 overflow-x-auto rounded-md border p-[3px]'
+  'min-h-8 max-w-full shrink-0 flex-wrap rounded-md border p-[3px]'
 export const SEGMENTED_SWITCH_ITEM_CLASS =
-  'text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground h-full gap-1.5 rounded-md px-2.5 hover:bg-transparent'
+  'text-muted-foreground hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground h-auto min-h-6 max-w-full grow gap-1.5 rounded-md px-2.5 whitespace-normal hover:bg-transparent'
 
 /** Task / Provider / Request processing, each with its plugin count. */
 export function PluginKindSwitch(props: PluginKindSwitchProps) {

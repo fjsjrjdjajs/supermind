@@ -109,3 +109,30 @@ test('a proxy timeout keeps its HTML out of the saved answer', async () => {
   expect(message?.errorCode).toBe('request_timeout')
   expect(message?.versions.at(-1)?.content).not.toContain('<html>')
 })
+
+test.each([
+  '',
+  { error: { code: 'too_many_requests', message: 'Please retry later.' } },
+])(
+  'HTTP 429 keeps the server retry time with the answer for %j',
+  async (data) => {
+    const retryDate = 'Wed, 21 Oct 2037 07:28:00 GMT'
+    const message = await sendRejected({
+      response: { status: 429, headers: { 'retry-after': retryDate }, data },
+    })
+    expect(message).toMatchObject({
+      errorCode: 'rate_limit_exceeded',
+      retryAt: Date.parse(retryDate),
+    })
+  }
+)
+
+test('a provider quota error keeps its specific code even with status 429', async () => {
+  const message = await sendRejected({
+    response: {
+      status: 429,
+      data: { error: { code: 'insufficient_quota', message: 'No balance' } },
+    },
+  })
+  expect(message?.errorCode).toBe('insufficient_quota')
+})

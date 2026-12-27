@@ -107,13 +107,17 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         return {
           name,
           color: palette.get(name),
+          texture:
+            field === 'model'
+              ? spec.bar?.style?.texture?.({ model: name })
+              : undefined,
           total,
           display: spend
             ? formatChartSpend(total, locale)
             : formatNumber(total, locale),
         }
       })
-  }, [data, field, spec.color, spend, locale])
+  }, [data, field, spec, spend, locale])
 
   const hasMultipleModels = field === 'Model' && series.length > 1
   const leader = series[0]
@@ -477,8 +481,26 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
       )}
       <div className='min-h-0 flex-1'>
         <VChart
-          key={`${theme}-${chartKind}`}
+          // VChart caches the last hovered column by date even after its
+          // dataset changes. A filtered ranking needs a fresh tooltip cache.
+          key={`${theme}-${chartKind}-${field === 'model' ? (selected ?? '') : ''}`}
           spec={view}
+          onPointerTap={
+            field === 'model'
+              ? ({ datum }: { datum?: { model?: string } }) => {
+                  const name = datum?.model
+                  if (!name) return
+                  // A stationary pointer would keep the previous stack's total
+                  // visible even after the chart switches to one model.
+                  chart.current?.hideTooltip()
+                  if (selected === name) clearSelection()
+                  else {
+                    centerSearchResult.current = true
+                    select(name)
+                  }
+                }
+              : undefined
+          }
           onReady={(instance: IVChart) => {
             chart.current = instance
           }}
@@ -523,7 +545,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                 : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
             )}
           >
-            {visibleSeries.map(({ name, color, total, display }) => {
+            {visibleSeries.map(({ name, color, total, display, texture }) => {
               // Keep variant IDs readable when several models share a long prefix.
               const suffix =
                 field === 'Model' && name.length > 16
@@ -557,7 +579,13 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                   ) : (
                     <span
                       aria-hidden='true'
-                      className='bg-subtle-foreground size-2 shrink-0 rounded-sm'
+                      className={cn(
+                        'bg-subtle-foreground size-2 shrink-0 rounded-sm',
+                        texture === 'circle' &&
+                          'size-3 bg-[radial-gradient(var(--card)_1px,transparent_1px)] bg-size-[4px_4px]',
+                        texture === 'vertical-line' &&
+                          'size-3 bg-[repeating-linear-gradient(90deg,transparent_0_3px,var(--card)_3px_4px)]'
+                      )}
                       style={{ backgroundColor: dot }}
                     />
                   )}

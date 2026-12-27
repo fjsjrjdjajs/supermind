@@ -22,10 +22,19 @@ import { ModelPerfBadge } from '../components/model-perf-badge'
 
 // A dd may only hold the definition; overriding its role breaks the list.
 it('keeps the success-rate chart inside a plain definition of the metrics list', () => {
-  render(<ModelPerfBadge perf={undefined} />)
+  render(
+    <ModelPerfBadge
+      perf={{
+        avg_latency_ms: 0,
+        avg_tps: 0,
+        success_rate: 0,
+        recent_success_series: [{ ts: 1, success_rate: 0 }],
+      }}
+    />
+  )
 
   const chart = screen.getByRole('img', {
-    name: 'No performance data available',
+    name: 'Success rate',
   })
   const definition = chart.closest('dd')
   expect(definition).not.toBeNull()

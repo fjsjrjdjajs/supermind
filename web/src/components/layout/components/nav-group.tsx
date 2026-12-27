@@ -200,6 +200,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
         render={
           <Link
             to={item.url}
+            aria-current={isActive ? 'location' : undefined}
             preload={isMobile ? false : undefined}
             onClick={() => setOpenMobile(false)}
           />
@@ -284,6 +285,7 @@ function SidebarMenuSubLink({
         render={
           <Link
             to={item.url}
+            aria-current={isActive ? 'location' : undefined}
             preload={isMobile ? false : undefined}
             onClick={() => setOpenMobile(false)}
           />
@@ -335,6 +337,9 @@ function SidebarMenuCollapsedDropdown({
                 render={
                   <Link
                     to={sub.url}
+                    aria-current={
+                      checkIsActive(href, sub) ? 'location' : undefined
+                    }
                     className={checkIsActive(href, sub) ? 'bg-accent' : ''}
                   />
                 }

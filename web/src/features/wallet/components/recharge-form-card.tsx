@@ -551,7 +551,13 @@ export function RechargeFormCard({
           <Label htmlFor='redemption-code' className={sectionLabel}>
             {t('Have a Code?')}
           </Label>
-          <div className='grid gap-2 @sm/funds:grid-cols-[minmax(0,1fr)_auto]'>
+          <form
+            className='grid gap-2 @sm/funds:grid-cols-[minmax(0,1fr)_auto]'
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (!redeeming && redemptionCode.trim()) onRedeem()
+            }}
+          >
             <Input
               id='redemption-code'
               value={redemptionCode}
@@ -560,7 +566,7 @@ export function RechargeFormCard({
               className='min-w-0'
             />
             <Button
-              onClick={onRedeem}
+              type='submit'
               disabled={redeeming || redemptionCode.trim() === ''}
               variant='outline'
             >
@@ -569,7 +575,7 @@ export function RechargeFormCard({
               )}
               {t('Redeem')}
             </Button>
-          </div>
+          </form>
           {topupLink && (
             <p className='text-muted-foreground text-xs'>
               {t('Need a redemption code?')}{' '}

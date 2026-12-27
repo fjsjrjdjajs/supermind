@@ -1253,8 +1253,16 @@ export function getFlowChartSize(
   for (const node of nodes) {
     counts.set(node.kind, (counts.get(node.kind) ?? 0) + 1)
   }
-  const rows = Math.max(0, ...counts.values())
+  let rows = 0
+  let densestStage: FlowNodeKind | undefined
+  for (const [kind, count] of counts) {
+    if (count > rows) {
+      rows = count
+      densestStage = kind
+    }
+  }
   return {
+    densestStage,
     minWidth:
       FLOW_PADDING.left +
       counts.size * (FLOW_NODE_WIDTH + labelWidth + FLOW_LABEL_PADDING),
@@ -1322,7 +1330,8 @@ export function buildFlowSankeySpec(
   // The theme's hairline color, outlining nodes at rest.
   outlineColor?: string,
   surfaceColor?: string,
-  labelWidth = FLOW_LABEL_WIDTH
+  labelWidth = FLOW_LABEL_WIDTH,
+  scrollable = false
 ): VChartSpec {
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
@@ -1400,7 +1409,7 @@ export function buildFlowSankeySpec(
     nodeKey: 'key',
     direction: 'horizontal',
     nodeAlign: 'justify',
-    crossNodeAlign: 'middle',
+    crossNodeAlign: scrollable ? 'start' : 'middle',
     // Relaxation pulls sparse columns toward the highest-volume model.
     iterations: 0,
     nodeSortBy: (a: { key: string }, b: { key: string }) =>

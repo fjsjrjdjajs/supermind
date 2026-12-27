@@ -24,6 +24,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -124,6 +125,7 @@ function renderCatalog(options: {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return router
 }
 
 test('an empty catalog tells a client that no model is available yet and offers nothing to filter', async () => {
@@ -175,6 +177,208 @@ test.each(['/pricing/', '/pricing/chat-model/'])(
     expect(pane).toContainElement(screen.getByRole('table'))
   }
 )
+
+test('a table search replaces history, trims comparisons, and Back returns focus to the model', async () => {
+  const user = userEvent.setup()
+  const router = renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?view=table&search=first',
+    pricing: {
+      data: ['first', 'second'].map((model_name, index) => ({
+        id: index + 1,
+        model_name,
+        enable_groups: ['default'],
+        supported_endpoint_types: ['openai'],
+      })),
+      vendors: [],
+    },
+  })
+  const input = await screen.findByRole('textbox', { name: 'Search models' })
+  const length = router.history.length
+  await user.clear(input)
+  await user.type(input, ' second ')
+  const name = await screen.findByRole('button', { name: 'second' })
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'first' })).toBeNull()
+  )
+  expect(input).toHaveValue(' second ')
+  expect(router.state.location.search).toMatchObject({
+    view: 'table',
+    search: ' second ',
+  })
+  expect(router.history.length).toBe(length)
+
+  name.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(router.state.location.search).toMatchObject({ detail: 'second' })
+  expect(router.history.length).toBe(length + 1)
+  await act(async () => router.history.back())
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(name).toHaveFocus())
+  expect(input).toHaveValue(' second ')
+  await user.click(screen.getByRole('button', { name: 'Clear search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ view: 'table' })
+  )
+})
+
+test('editing inside the model search keeps the caret in place across URL updates', async () => {
+  const user = userEvent.setup()
+  const router = renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?search=gpt-mini',
+    pricing: { data: [{ id: 1, model_name: 'gpt-4o-mini' }], vendors: [] },
+  })
+  const input = await screen.findByRole<HTMLInputElement>('textbox', {
+    name: 'Search models',
+  })
+  await user.click(input)
+  input.setSelectionRange(4, 4)
+  await user.keyboard('4o-')
+  expect(input).toHaveValue('gpt-4o-mini')
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ search: 'gpt-4o-mini' })
+  )
+  expect(input.selectionStart).toBe(7)
+  await user.keyboard('{Backspace}{Backspace}')
+  expect(input).toHaveValue('gpt-4mini')
+  expect(input.selectionStart).toBe(5)
+})
+
+test.each([
+  ['Reset', 'gpt', { search: 'gpt' }],
+  ['Clear all filters', 'claude', {}],
+] as const)(
+  '%s removes stale linked filters without changing display options',
+  async (action, search, kept) => {
+    const user = userEvent.setup()
+    const router = renderCatalog({
+      role: ROLE.USER,
+      initialEntry: `/pricing/?view=table&tokenUnit=K&vendor=OpenAI&group=default&search=${search}`,
+      pricing: {
+        data: [
+          {
+            id: 1,
+            model_name: 'gpt',
+            vendor_id: 7,
+            enable_groups: ['default'],
+          },
+          {
+            id: 2,
+            model_name: 'claude',
+            vendor_id: 8,
+            enable_groups: ['default'],
+          },
+        ],
+        vendors: [
+          { id: 7, name: 'OpenAI' },
+          { id: 8, name: 'Anthropic' },
+        ],
+      },
+    })
+    const length = router.history.length
+    await user.click(await screen.findByRole('button', { name: action }))
+    const input = screen.getByRole('textbox', { name: 'Search models' })
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({
+        view: 'table',
+        tokenUnit: 'K',
+        ...kept,
+      })
+    )
+    await user.clear(input)
+    await user.type(input, 'claude')
+    expect(await screen.findByRole('button', { name: 'claude' })).toBeVisible()
+    expect(router.state.location.search).toEqual({
+      view: 'table',
+      tokenUnit: 'K',
+      search: 'claude',
+    })
+    expect(router.history.length).toBe(length)
+  }
+)
+
+test('a long ID wraps inside the model column and still opens the exact model', async () => {
+  const user = userEvent.setup()
+  const name = `provider/${'x'.repeat(70)}-1204`
+  const router = renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?view=table',
+    pricing: {
+      data: [
+        { id: 1, model_name: 'mini' },
+        { id: 2, model_name: name },
+      ],
+      vendors: [],
+    },
+  })
+  const model = await screen.findByRole('button', { name })
+  expect(model.parentElement).toHaveClass('max-w-64')
+  expect(model).toHaveClass('shrink', 'h-auto', 'whitespace-normal')
+  expect(within(model).getByText(name)).toHaveClass('wrap-anywhere')
+  await user.click(model)
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  expect(router.state.location.search).toMatchObject({ detail: name })
+})
+
+test('advancing the catalog table scrolls only on explicit page requests', async () => {
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?view=table',
+    pricing: {
+      data: Array.from({ length: 21 }, (_, i) => ({
+        id: i + 1,
+        model_name: `item-${String(i + 1).padStart(2, '0')}`,
+        enable_groups: ['default'],
+        supported_endpoint_types: ['openai'],
+      })),
+      vendors: [],
+    },
+  })
+  const pager = await screen.findByRole('navigation', { name: 'Page' })
+  const scroll = vi.fn()
+  if (!pager.parentElement) throw new Error('Missing pricing list')
+  Object.defineProperty(pager.parentElement, 'scrollIntoView', {
+    value: scroll,
+  })
+  await user.click(
+    within(pager).getByRole('button', { name: 'Go to next page' })
+  )
+  expect(await screen.findByRole('button', { name: 'item-21' })).toBeVisible()
+  expect(scroll).toHaveBeenCalledOnce()
+  expect(scroll).toHaveBeenCalledWith({ block: 'start', inline: 'nearest' })
+  const input = screen.getByRole('textbox', { name: 'Search models' })
+  await user.type(input, 'item-01')
+  expect(await screen.findByRole('button', { name: 'item-01' })).toBeVisible()
+  expect(input).toHaveFocus()
+  expect(scroll).toHaveBeenCalledOnce()
+})
+
+test('closing a shared drawer link keeps the catalog open', async () => {
+  const user = userEvent.setup()
+  const router = renderCatalog({
+    role: ROLE.USER,
+    initialEntry: '/pricing/?detail=chat-model&search=chat',
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: 'chat-model',
+          enable_groups: ['default'],
+          supported_endpoint_types: ['openai'],
+        },
+      ],
+      vendors: [],
+    },
+  })
+  await screen.findByRole('dialog')
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(router.state.location.search).toEqual({ search: 'chat' })
+  expect(router.history.length).toBe(1)
+})
 
 test('a direct link to a missing model still allows returning to the catalog', async () => {
   const user = userEvent.setup()
@@ -297,9 +501,9 @@ test('a vendor named all stays selected after loading, clears, and can be select
 
 test('legacy vendor links match both namesakes while individual buttons count and filter by ID', async () => {
   const user = userEvent.setup()
-  renderCatalog({
+  const router = renderCatalog({
     role: ROLE.USER,
-    initialEntry: '/pricing/?vendor=Legacy',
+    initialEntry: '/pricing/?vendor=Legacy&tokenUnit=K',
     pricing: {
       data: [
         { id: 1, model_name: 'first', vendor_id: 5 },
@@ -321,6 +525,9 @@ test('legacy vendor links match both namesakes while individual buttons count an
   expect(screen.getByText('first')).toBeVisible()
   expect(screen.queryByText('second')).toBeNull()
   expect(second).toHaveAttribute('aria-pressed', 'false')
+  await waitFor(() =>
+    expect(router.state.location.search).toEqual({ tokenUnit: 'K' })
+  )
   await user.click(second)
   expect(screen.queryByText('first')).toBeNull()
   expect(screen.getByText('second')).toBeVisible()

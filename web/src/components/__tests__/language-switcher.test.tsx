@@ -80,7 +80,9 @@ async function renderSwitcher(
 
 async function chooseLanguage(label: RegExp) {
   await userEvent.click(screen.getByRole('button', { name: /language|язык/i }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: label }))
+  await userEvent.click(
+    await screen.findByRole('menuitemradio', { name: label })
+  )
 }
 
 test('a language that loads becomes the interface language and is saved to the account', async () => {

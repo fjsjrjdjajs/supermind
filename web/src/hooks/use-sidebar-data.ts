@@ -41,6 +41,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { getModelsSectionNavItems } from '@/features/models/section-registry'
 import { ROLE } from '@/lib/roles'
 
 import { useTaskLogNavigation } from './use-sidebar-config'
@@ -150,6 +151,7 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             // Distinct from the user-facing "Models" catalog entry above.
             title: t('Model metadata'),
             url: '/models/metadata',
+            tabs: getModelsSectionNavItems(t),
             icon: StackIcon,
           },
           {

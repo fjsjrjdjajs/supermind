@@ -115,9 +115,43 @@ test('the page shows the log modules in order, each with its own controls', asyn
     within(cleanup).getByRole('button', { name: 'Clean logs' })
   ).toBeVisible()
   const server = screen.getByRole('group', { name: 'Server Log Management' })
+  const mode = await within(server).findByRole('combobox', {
+    name: 'Cleanup Mode',
+  })
+  expect(mode).toHaveTextContent('By file count')
+  expect(
+    within(server).getByRole('spinbutton', { name: 'Files to Retain' })
+  ).toBeVisible()
   expect(
     await within(server).findByRole('button', { name: 'Clean Up Log Files' })
   ).toBeVisible()
+})
+
+test('log cleanup requires whole counts and validates the limit for the selected mode', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  const field = await screen.findByRole('spinbutton', {
+    name: 'Files to Retain',
+  })
+  const clean = screen.getByRole('button', { name: 'Clean Up Log Files' })
+  for (const value of ['', '1.5', '0', '1001']) {
+    fireEvent.change(field, { target: { value } })
+    expect(clean).toBeDisabled()
+    expect(field).toHaveAccessibleDescription(
+      'Enter a whole number from 1 to 1000.'
+    )
+  }
+  await user.click(screen.getByRole('combobox', { name: 'Cleanup Mode' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Retain last N days' })
+  )
+  expect(clean).toBeEnabled()
+  fireEvent.change(field, { target: { value: '3651' } })
+  expect(clean).toBeDisabled()
+  fireEvent.change(field, { target: { value: '3650' } })
+  await user.click(clean)
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('3650')
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
 })
 
 test('confirming a history cleanup starts the task and shows its progress in that module', async () => {

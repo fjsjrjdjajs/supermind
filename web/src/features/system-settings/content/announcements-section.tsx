@@ -26,7 +26,6 @@ import * as z from 'zod'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { DateTimePicker } from '@/components/datetime-picker'
-import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import {
   AlertDialog,
@@ -59,6 +58,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { getAnnouncementKey } from '@/hooks/use-notifications'
 import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampRelative } from '@/lib/format'
@@ -68,15 +68,20 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentEditorDialog } from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
 type Announcement = {
-  id: number
+  id: number | string
   content: string
   publishDate: string
   type: 'default' | 'ongoing' | 'success' | 'warning' | 'error'
   extra?: string
+}
+
+function legacyAnnouncementId(item: Record<string, unknown>, index: number) {
+  return `legacy-${index}:${getAnnouncementKey(item)}`
 }
 
 type AnnouncementsSectionProps = {
@@ -89,12 +94,12 @@ const announcementSchema = z.object({
     .string()
     .trim()
     .min(1, 'Content is required')
-    .max(500, 'Content must be less than 500 characters'),
+    .max(500, 'Content must be 500 characters or fewer'),
   publishDate: z.string().min(1, 'Publish date is required'),
   type: z.enum(['default', 'ongoing', 'success', 'warning', 'error']),
   extra: z
     .string()
-    .max(100, 'Extra must be less than 100 characters')
+    .max(100, 'Extra notes must be 100 characters or fewer')
     .optional(),
 })
 
@@ -155,7 +160,8 @@ export function AnnouncementsSection({
     data,
     'console_setting.announcements',
     updateOption,
-    t('Announcements saved successfully')
+    t('Announcements saved successfully'),
+    legacyAnnouncementId
   )
   const visibility = useContentVisibility(
     'console_setting.announcements_enabled',
@@ -177,6 +183,8 @@ export function AnnouncementsSection({
       extra: '',
     },
   })
+
+  const dialogDirty = form.formState.isDirty
 
   const handleAdd = () => {
     setEditingAnnouncement(null)
@@ -244,7 +252,10 @@ export function AnnouncementsSection({
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
     } else {
-      const newId = Math.max(...announcements.map((item) => item.id), 0) + 1
+      const newId = Array.from(
+        crypto.getRandomValues(new Uint8Array(16)),
+        (byte) => byte.toString(16).padStart(2, '0')
+      ).join('')
       setAnnouncements([...announcements, { id: newId, ...values }])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
@@ -261,7 +272,7 @@ export function AnnouncementsSection({
 
   return (
     <SettingsSection title={t('Announcements')}>
-      <FormNavigationGuard when={hasChanges} />
+      <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -298,16 +309,17 @@ export function AnnouncementsSection({
         </div>
 
         <StaticDataTable
-          data={sortedAnnouncements}
-          getRowKey={(announcement) => announcement.id}
-          emptyContent={t(
+          emptyTitle={t(
             'No announcements yet. Click "Add Announcement" to create one.'
           )}
+          data={sortedAnnouncements}
+          getRowKey={(announcement) => announcement.id}
           columns={[
             {
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all')}
                   checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
@@ -315,6 +327,9 @@ export function AnnouncementsSection({
               className: 'w-12',
               cell: (announcement) => (
                 <Checkbox
+                  aria-label={t('Select {{name}}', {
+                    name: announcement.content,
+                  })}
                   checked={selectedIds.has(announcement.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(announcement.id, checked)
@@ -388,7 +403,7 @@ export function AnnouncementsSection({
         />
       </div>
 
-      <Dialog
+      <ContentEditorDialog
         open={showDialog}
         onOpenChange={setShowDialog}
         title={
@@ -397,23 +412,9 @@ export function AnnouncementsSection({
         description={t(
           'Create or update system announcements for the dashboard'
         )}
-        contentClassName='max-w-2xl'
-        contentHeight='auto'
-        bodyClassName='space-y-4'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setShowDialog(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button type='submit' form={ANNOUNCEMENT_FORM_ID}>
-              {editingAnnouncement ? t('Update') : t('Add')}
-            </Button>
-          </>
-        }
+        formId={ANNOUNCEMENT_FORM_ID}
+        dirty={dialogDirty}
+        editing={Boolean(editingAnnouncement)}
       >
         <Form {...form}>
           <form
@@ -537,7 +538,7 @@ export function AnnouncementsSection({
             />
           </form>
         </Form>
-      </Dialog>
+      </ContentEditorDialog>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>

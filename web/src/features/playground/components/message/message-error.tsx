@@ -35,6 +35,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
+import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -67,6 +68,26 @@ export function MessageError({
 
   if (!errorState) {
     return null
+  }
+
+  if (message.errorCode === 'rate_limit_exceeded') {
+    return (
+      <Alert tone='warning' className={className}>
+        <WarningIcon />
+        <AlertTitle>{t('Too many requests')}</AlertTitle>
+        <AlertDescription className='flex flex-col items-start gap-1'>
+          <span>
+            {message.retryAt && message.retryAt > Date.now()
+              ? t('Try again after {{time}}.', {
+                  time: formatTimestampToDate(message.retryAt, 'milliseconds'),
+                })
+              : t('Try the request again in a moment.')}
+          </span>
+          <RequestDetails details={errorState.content} />
+          {actions}
+        </AlertDescription>
+      </Alert>
+    )
   }
 
   if (errorState.retryTitle) {

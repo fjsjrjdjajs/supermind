@@ -39,7 +39,7 @@ function Command({
     <CommandPrimitive
       data-slot='command'
       className={cn(
-        'bg-popover text-popover-foreground flex size-full flex-col overflow-hidden rounded-lg! p-1',
+        'bg-popover text-popover-foreground flex size-full min-h-0 flex-col overflow-hidden rounded-lg! p-1',
         className
       )}
       {...props}
@@ -65,7 +65,7 @@ function CommandDialog({
     <Dialog {...props}>
       <DialogContent
         className={cn(
-          'top-1/3 z-[70] translate-y-0 overflow-hidden rounded-xl! p-0',
+          'z-[70] flex flex-col overflow-hidden [@media(min-height:40rem)]:top-1/3 [@media(min-height:40rem)]:translate-y-0 rounded-xl! p-0',
           className
         )}
         showCloseButton={showCloseButton}
@@ -87,7 +87,7 @@ function CommandInput({
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
-    <div data-slot='command-input-wrapper' className='p-1 pb-0'>
+    <div data-slot='command-input-wrapper' className='shrink-0 p-1 pb-0'>
       <InputGroup className='border-border h-8! bg-transparent *:data-[slot=input-group-addon]:pl-2!'>
         <CommandPrimitive.Input
           data-slot='command-input'

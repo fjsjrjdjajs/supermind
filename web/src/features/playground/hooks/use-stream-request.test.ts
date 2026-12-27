@@ -297,6 +297,21 @@ describe('stream termination', () => {
     ])
   })
 
+  test('recognizes a provider rate limit alias in an HTTP 429 stream rejection', async () => {
+    const { source, events } = await startStream()
+    source.emit(
+      'error',
+      JSON.stringify({
+        error: {
+          code: 'too_many_requests',
+          message: 'Please retry later.',
+        },
+      }),
+      429
+    )
+    expect(events).toEqual(['error:Please retry later.:rate_limit_exceeded'])
+  })
+
   test('preserves a named SSE error and its code after a text delta', async () => {
     const { source, events } = await startStream()
     source.emit(

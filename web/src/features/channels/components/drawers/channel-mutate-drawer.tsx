@@ -55,6 +55,7 @@ import { type SubmitErrorHandler, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import {
   sideDrawerContentClassName,
@@ -516,6 +517,7 @@ export function ChannelMutateDrawer({
   const [providerTarget, setProviderTarget] =
     useState<ChannelProviderTarget | null>(null)
   const [choosingProvider, setChoosingProvider] = useState(true)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const providerSearchRef = useRef<HTMLInputElement>(null)
   const [configurationSection, setConfigurationSection] =
     useState<ChannelConfigurationSection>('connection')
@@ -1090,6 +1092,7 @@ export function ChannelMutateDrawer({
   // Load channel data into form when editing
   useEffect(() => {
     if (!open) {
+      setConfirmDiscard(false)
       setModelConfiguration(null)
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       loadedForm.current = null
@@ -1646,6 +1649,7 @@ export function ChannelMutateDrawer({
     currentRow,
     isEditing,
     isMultiKeyChannel,
+    initialRouting: form.formState.defaultValues,
     onSuccess: handleSuccess,
   })
 
@@ -1855,7 +1859,7 @@ export function ChannelMutateDrawer({
     return () => window.cancelAnimationFrame(frame)
   }, [pendingErrorFocus, configurationSection, showProviderPicker])
 
-  // Handle drawer close
+  const isDirty = form.formState.isDirty
   const handleOpenChange = useCallback<
     NonNullable<ComponentProps<typeof Sheet>['onOpenChange']>
   >(
@@ -1871,13 +1875,26 @@ export function ChannelMutateDrawer({
         setChoosingProvider(false)
         return
       }
+      if (!v && !isEditing && isDirty) {
+        details.cancel()
+        setConfirmDiscard(true)
+        return
+      }
       onOpenChange(v)
       if (!v) {
         form.reset(CHANNEL_FORM_DEFAULT_VALUES)
         setClipboardConnectionInfo(null)
       }
     },
-    [onOpenChange, form, isSubmitting, showProviderPicker, providerTarget]
+    [
+      onOpenChange,
+      form,
+      isSubmitting,
+      showProviderPicker,
+      providerTarget,
+      isDirty,
+      isEditing,
+    ]
   )
 
   const proxyFields = (
@@ -5311,6 +5328,21 @@ export function ChannelMutateDrawer({
       )}
 
       <SecureVerificationDialog {...verification.dialogProps} />
+
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title={t('Discard unsaved changes?')}
+        cancelBtnText={t('Stay')}
+        desc={t('Your changes have not been saved.')}
+        confirmText={t('Discard changes')}
+        destructive
+        handleConfirm={() => {
+          setConfirmDiscard(false)
+          setClipboardConnectionInfo(null)
+          onOpenChange(false)
+        }}
+      />
 
       {/* Missing Models Confirmation Dialog */}
       <MissingModelsConfirmationDialog

@@ -41,6 +41,7 @@ type UseChannelMutateFormParams = {
   currentRow?: Channel | null
   isEditing: boolean
   isMultiKeyChannel: boolean
+  initialRouting?: Pick<ChannelFormValues, 'priority' | 'weight'>
   onSuccess: () => void
 }
 
@@ -66,6 +67,10 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
   )
 
   return useMutation({
+    scope:
+      props.isEditing && props.currentRow
+        ? { id: `channel-fields-${props.currentRow.id}` }
+        : undefined,
     mutationFn: async (
       data: ChannelFormValues
     ): Promise<{ messageKey: string; channelId?: number }> => {
@@ -74,6 +79,14 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
           data,
           props.currentRow.id
         )
+        // Inline edits can finish while this form is open. Do not write a
+        // stale routing value back when saving an unrelated field.
+        if (props.initialRouting?.priority === data.priority) {
+          delete payload.priority
+        }
+        if (props.initialRouting?.weight === data.weight) {
+          delete payload.weight
+        }
         if (!data.key?.trim()) {
           delete payload.key
         }

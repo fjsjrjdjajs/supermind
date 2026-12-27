@@ -19,12 +19,15 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import z from 'zod'
 
 import { Users } from '@/features/users'
+import { USER_SORT_FIELDS } from '@/features/users/types'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 const usersSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(undefined),
+  sort_by: z.enum(USER_SORT_FIELDS).optional().catch(undefined),
+  sort_order: z.enum(['asc', 'desc']).optional().catch(undefined),
   filter: z.string().optional().catch(''),
   status: z
     .array(z.enum(['-1', '1', '2']))

@@ -114,6 +114,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			if relayFormat != types.RelayFormatOpenAIRealtime {
 				c.Header("Content-Type", "application/json; charset=utf-8")
+				if hint := service.PlaygroundRetryAfter(c, newAPIError); hint != "" && !c.Writer.Written() {
+					c.Header("Retry-After", hint)
+				}
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:

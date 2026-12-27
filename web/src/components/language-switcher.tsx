@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { TranslateIcon, CheckIcon } from '@phosphor-icons/react'
+import { TranslateIcon } from '@phosphor-icons/react'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,7 +24,8 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
@@ -32,7 +33,6 @@ import {
   normalizeInterfaceLanguage,
 } from '@/i18n/languages'
 import { api } from '@/lib/api'
-import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 // The language picked last in any language menu. A pick still loading when a
@@ -76,18 +76,19 @@ export function LanguageMenuItems() {
     [i18n, t, user]
   )
 
-  return INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
-    <DropdownMenuItem
-      key={lang.code}
-      onClick={() => handleChangeLanguage(lang.code)}
+  return (
+    <DropdownMenuRadioGroup
+      aria-label={t('Language')}
+      value={currentLanguage}
+      onValueChange={handleChangeLanguage}
     >
-      {lang.label}
-      <CheckIcon
-        size={14}
-        className={cn('ms-auto', currentLanguage !== lang.code && 'hidden')}
-      />
-    </DropdownMenuItem>
-  ))
+      {INTERFACE_LANGUAGE_OPTIONS.map((lang) => (
+        <DropdownMenuRadioItem key={lang.code} value={lang.code} closeOnClick>
+          {lang.label}
+        </DropdownMenuRadioItem>
+      ))}
+    </DropdownMenuRadioGroup>
+  )
 }
 
 export function LanguageSwitcher() {

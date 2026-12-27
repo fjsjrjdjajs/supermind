@@ -15,6 +15,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+export function scrollParent(element: HTMLElement): HTMLElement {
+  let parent = element.parentElement
+  while (parent) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent
+    parent = parent.parentElement
+  }
+  return document.documentElement
+}
+
 export function applyFaviconToDom(url: string) {
   if (typeof document === 'undefined' || !url) return
   try {

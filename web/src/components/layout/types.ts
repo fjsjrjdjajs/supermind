@@ -26,6 +26,8 @@ type BaseNavItem = {
   title: string
   badge?: string
   icon?: Icon
+  /** Tabs that share one sidebar entry and name their own breadcrumb. */
+  tabs?: { title: string; url: string }[]
   activeUrls?: (LinkProps['to'] | (string & {}))[]
   /**
    * Minimum role required to see this item in the sidebar. When set, the item

@@ -40,9 +40,15 @@ function hashString(input: string): string {
  * Generate a unique key for an announcement
  * Prefer backend id, fall back to a content hash so edits register
  */
-function getAnnouncementKey(item: Record<string, unknown>): string {
+export function getAnnouncementKey(item: Record<string, unknown>): string {
   if (!item) return ''
 
+  // The editor assigns distinct row IDs to missing or duplicate IDs.
+  // Keep the original read marker embedded in each repaired ID.
+  if (typeof item.id === 'string') {
+    const legacy = /^legacy-\d+:(hash:[a-z0-9-]+|id:.*)$/s.exec(item.id)
+    if (legacy) return legacy[1]
+  }
   if (item.id !== undefined && item.id !== null) {
     return `id:${item.id}`
   }

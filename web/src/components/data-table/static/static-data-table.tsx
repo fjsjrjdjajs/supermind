@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import * as React from 'react'
 
+import { EmptyState } from '@/components/empty-state'
 import {
   Table,
   TableBody,
@@ -50,6 +51,7 @@ type StaticDataTableDataProps<TData = unknown> = StaticDataTableBaseProps & {
   renderRow?: (row: TData, index: number) => React.ReactNode
   empty?: boolean
   emptyContent?: React.ReactNode
+  emptyTitle?: string
   emptyClassName?: string
   headerRowClassName?: string
 }
@@ -76,6 +78,13 @@ export function StaticDataTable<TData = unknown>(
   props: StaticDataTableProps<TData>
 ) {
   const { className, tableClassName, containerProps, tableProps } = props
+  if (
+    props.columns &&
+    props.emptyTitle &&
+    (props.empty ?? props.data.length === 0)
+  ) {
+    return <EmptyState compact bordered title={props.emptyTitle} />
+  }
 
   return (
     <div

@@ -106,6 +106,40 @@ func TestSubscriptionPlanTextLimits(t *testing.T) {
 	}
 }
 
+func TestSubscriptionPlanAllowancePrecision(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}, &model.SystemTask{}))
+	legacy := model.SubscriptionPlan{Title: "Old plan", TotalAmount: common.MaxWalletQuota + 2}
+	require.NoError(t, db.Create(&legacy).Error)
+	for _, tc := range []struct {
+		name, body string
+		success    bool
+		want       int64
+	}{
+		{"oversized update", `{"plan":{"title":"New plan","total_amount":9007199254740992}}`, false, legacy.TotalAmount},
+		{"rename legacy", `{"keep_total_amount":true,"plan":{"title":"New plan"}}`, true, legacy.TotalAmount},
+		{"largest exact allowance", `{"plan":{"title":"New plan","total_amount":9007199254740991}}`, true, common.MaxWalletQuota},
+		{"explicit unlimited", `{"plan":{"title":"New plan","total_amount":0}}`, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(legacy.Id)}}
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/", strings.NewReader(tc.body))
+			AdminUpdateSubscriptionPlan(ctx)
+			var result struct{ Success bool }
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+			require.Equal(t, tc.success, result.Success, rec.Body.String())
+			var stored model.SubscriptionPlan
+			require.NoError(t, db.First(&stored, legacy.Id).Error)
+			assert.Equal(t, tc.want, stored.TotalAmount)
+			if tc.success {
+				assert.Equal(t, "New plan", stored.Title)
+			}
+		})
+	}
+}
+
 func TestPancakeProductRespectsPlanLimitsBeforeContactingProvider(t *testing.T) {
 	for _, tc := range []struct{ name, amount, message string }{
 		{strings.Repeat("я", 41), "12.00", "Plan title must be 40 characters or fewer"},

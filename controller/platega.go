@@ -363,7 +363,8 @@ func RequestPlategaPay(c *gin.Context) {
 		err = model.ReservePlatega(order, &model.TopUp{
 			UserId: id, Amount: int64(quota), Money: decimal.New(kopecks, -2).InexactFloat64(), TradeNo: trade,
 			PaymentMethod: model.PaymentMethodPlatega, PaymentProvider: model.PaymentProviderPlatega,
-			CreateTime: now, Status: common.TopUpStatusPending,
+			PaymentCurrency: "RUB",
+			CreateTime:      now, Status: common.TopUpStatusPending,
 		})
 	} else if err == nil {
 		top := model.GetTopUpByTradeNo(trade)

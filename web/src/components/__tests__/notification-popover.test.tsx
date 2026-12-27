@@ -34,6 +34,7 @@ import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import * as api from '@/lib/api'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { formatDateTimeObject } from '@/lib/time'
 import { useNotificationStore } from '@/stores/notification-store'
 
 import {
@@ -124,6 +125,11 @@ async function renderAnnouncements(language: string) {
             content: 'Weeks',
             publishDate: new Date(NOW.getTime() - 22 * DAY),
           },
+          {
+            id: 5,
+            content: 'Archive',
+            publishDate: new Date('2022-01-02T03:04:05Z'),
+          },
         ]}
       />
     </I18nextProvider>
@@ -152,6 +158,8 @@ test.each([
     for (const age of expected) {
       expect(await screen.findByText(new RegExp(`^${age} •`))).toBeVisible()
     }
+    const absolute = formatDateTimeObject(new Date('2022-01-02T03:04:05Z'))
+    await waitFor(() => expect(screen.getByText(absolute)).toBeVisible())
   }
 )
 

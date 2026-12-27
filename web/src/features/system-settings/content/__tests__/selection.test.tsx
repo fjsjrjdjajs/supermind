@@ -48,7 +48,7 @@ const faqRow = (id: number, question: string) => ({
   answer: 'Answer',
 })
 
-test.each([
+const sections = [
   {
     add: 'Add FAQ',
     Section: FAQSection,
@@ -100,7 +100,41 @@ test.each([
       ['Status Page Slug', 'status'],
     ],
   },
-])(
+]
+
+test.each(sections)(
+  '$add keeps the draft after Escape, until discard is confirmed',
+  async ({ Section, add, fields }) => {
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Section enabled data='[]' />
+      </QueryClientProvider>
+    )
+    await user.click(screen.getByRole('button', { name: add }))
+    const [label, value] = fields[0]
+    const field = within(await screen.findByRole('dialog')).getByLabelText(
+      label
+    )
+    await user.type(field, value)
+    await user.keyboard('{Escape}')
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(field).toHaveValue(value)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: add }))
+    expect(
+      within(await screen.findByRole('dialog')).getByLabelText(label)
+    ).toHaveValue('')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  }
+)
+
+test.each(sections)(
   '$add leaves the replacement unselected after a row-menu deletion',
   async ({ Section, row, add, fields }) => {
     render(
@@ -116,9 +150,7 @@ test.each([
     await deleteFromRow('Beta')
     expect(screen.queryByRole('row', { name: /Beta/ })).not.toBeInTheDocument()
     expect(
-      within(screen.getByRole('columnheader', { name: '' })).getByRole(
-        'checkbox'
-      )
+      within(screen.getAllByRole('columnheader')[0]).getByRole('checkbox')
     ).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Delete (0)' })).toBeDisabled()
 
@@ -137,6 +169,35 @@ test.each([
   }
 )
 
+test.each(sections)(
+  '$add keeps imported rows independent when IDs repeat or are missing',
+  async ({ Section, row }) => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Section
+          enabled
+          data={JSON.stringify([
+            row(0, 'Alpha'),
+            row(0, 'Beta'),
+            { ...row(3, 'Gamma'), id: undefined },
+            row(3, 'Delta'),
+          ])}
+        />
+      </QueryClientProvider>
+    )
+    const alpha = screen.getByRole('row', { name: /Alpha/ })
+    await userEvent.click(within(alpha).getByRole('checkbox'))
+    await deleteFromRow('Beta')
+    await deleteFromRow('Gamma')
+    expect(screen.queryByRole('row', { name: /Beta|Gamma/ })).toBeNull()
+    expect(
+      within(screen.getByRole('row', { name: /Alpha/ })).getByRole('checkbox')
+    ).toBeChecked()
+    expect(screen.getByRole('row', { name: /Delta/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Delete (1)' })).toBeEnabled()
+  }
+)
+
 test('row and bulk deletion preserve exactly the remaining checked FAQs', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -150,6 +211,10 @@ test('row and bulk deletion preserve exactly the remaining checked FAQs', async 
       />
     </QueryClientProvider>
   )
+  expect(
+    screen.getByRole('checkbox', { name: 'Select all questions' })
+  ).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'Select Alpha' })).toBeVisible()
   for (const label of ['Alpha', 'Gamma']) {
     await userEvent.click(
       within(screen.getByRole('row', { name: new RegExp(label) })).getByRole(

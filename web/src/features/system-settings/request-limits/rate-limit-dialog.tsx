@@ -38,13 +38,13 @@ import { Input } from '@/components/ui/input'
 const rateLimitDialogSchema = z.object({
   groupName: z.string().min(1, 'Group name is required'),
   maxRequests: z
-    .number()
-    .int()
+    .number({ error: 'Enter a whole number' })
+    .int('Enter a whole number')
     .min(0, 'Must be ≥ 0')
     .max(2147483647, 'Must be ≤ 2,147,483,647'),
   maxSuccess: z
-    .number()
-    .int()
+    .number({ error: 'Enter a whole number' })
+    .int('Enter a whole number')
     .min(1, 'Must be ≥ 1')
     .max(2147483647, 'Must be ≤ 2,147,483,647'),
 })
@@ -133,6 +133,7 @@ export function RateLimitDialog({
       <Form {...form}>
         <form
           id={RATE_LIMIT_FORM_ID}
+          noValidate
           onSubmit={form.handleSubmit(handleSubmit)}
           className='space-y-4'
         >
@@ -172,6 +173,7 @@ export function RateLimitDialog({
                       max={2147483647}
                       step={1}
                       {...field}
+                      onEmpty={() => field.onChange('')}
                       onValueChange={field.onChange}
                     />
                   </FormControl>
@@ -200,7 +202,7 @@ export function RateLimitDialog({
                       max={2147483647}
                       step={1}
                       {...field}
-                      emptyValue={1}
+                      onEmpty={() => field.onChange('')}
                       onValueChange={field.onChange}
                     />
                   </FormControl>

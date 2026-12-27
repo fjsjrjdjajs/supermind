@@ -26,7 +26,7 @@ import {
   WalletIcon,
 } from '@phosphor-icons/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -55,8 +55,9 @@ import { useIsMobile } from '@/hooks/use-mobile'
 import { selfQueryOptions, useSelfQuery } from '@/hooks/use-self-query'
 import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useUserDisplay } from '@/hooks/use-user-display'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatQuota } from '@/lib/format'
+import { formatWalletAmount } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -70,11 +71,11 @@ type ProfileDropdownProps = {
    * longer carries those switches.
    */
   variant?: 'avatar' | 'sidebar'
+  onNavigate?: () => void
 }
 
 export function ProfileDropdown(props: ProfileDropdownProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const [open, setOpen] = useDialogState()
   const user = useAuthStore((state) => state.auth.user)
   const { displayName, roleLabel } = useUserDisplay(user)
@@ -154,21 +155,27 @@ export function ProfileDropdown(props: ProfileDropdownProps) {
           <DropdownMenuSeparator />
 
           {isVisible('/profile') && (
-            <DropdownMenuItem onClick={() => navigate({ to: '/profile' })}>
+            <DropdownMenuItem
+              render={<Link to='/profile' onClick={props.onNavigate} />}
+            >
               <UserIcon className='size-4' />
               {t('Profile')}
             </DropdownMenuItem>
           )}
 
           {isVisible('/security') && (
-            <DropdownMenuItem onClick={() => navigate({ to: '/security' })}>
+            <DropdownMenuItem
+              render={<Link to='/security' onClick={props.onNavigate} />}
+            >
               <ShieldCheckIcon className='size-4' />
               {t('Security')}
             </DropdownMenuItem>
           )}
 
           {isVisible('/wallet') && (
-            <DropdownMenuItem onClick={() => navigate({ to: '/wallet' })}>
+            <DropdownMenuItem
+              render={<Link to='/wallet' onClick={props.onNavigate} />}
+            >
               <WalletIcon className='size-4' />
               {t('Wallet')}
             </DropdownMenuItem>
@@ -176,11 +183,12 @@ export function ProfileDropdown(props: ProfileDropdownProps) {
 
           {isSuperAdmin && isVisible('/system-settings/site') && (
             <DropdownMenuItem
-              onClick={() =>
-                navigate({
-                  to: '/system-settings/site/$section',
-                  params: { section: 'system-info' },
-                })
+              render={
+                <Link
+                  to='/system-settings/site/$section'
+                  params={{ section: 'system-info' }}
+                  onClick={props.onNavigate}
+                />
               }
             >
               <GearSixIcon className='size-4' />
@@ -236,12 +244,20 @@ function SidebarAccountTrigger(props: {
   avatarFallback: string
   avatarStyle: React.CSSProperties
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const router = useRouter()
   const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.auth.user)
   const selfQuery = useSelfQuery({ staleTime: 30 * 1000 })
   const quota = selfQuery.data?.quota ?? user?.quota
+  const balance =
+    quota != null
+      ? formatWalletAmount(
+          Number(quota),
+          toIntlLocale(i18n.resolvedLanguage || i18n.language),
+          6
+        )
+      : null
 
   useEffect(
     () =>
@@ -279,11 +295,15 @@ function SidebarAccountTrigger(props: {
             <span className='text-foreground truncate font-medium'>
               {props.displayName}
             </span>
-            {quota != null && (
-              <span className='text-subtle-foreground truncate text-xs'>
-                {t('Balance')}{' '}
-                <span className='font-mono tabular-nums'>
-                  {formatQuota(Number(quota))}
+            {balance != null && (
+              <span
+                className='text-subtle-foreground flex h-[1lh] min-w-0 flex-wrap content-end gap-x-1 overflow-hidden text-xs'
+                title={`${t('Balance')} ${balance}`}
+              >
+                {/* If the label and amount need separate lines, keep the amount visible. */}
+                <span>{t('Balance')}</span>{' '}
+                <span className='max-w-full truncate font-mono tabular-nums'>
+                  {balance}
                 </span>
               </span>
             )}

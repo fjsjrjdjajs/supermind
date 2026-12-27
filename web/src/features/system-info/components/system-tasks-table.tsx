@@ -152,7 +152,10 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                 )}
               </TableCell>
               <TableCell
-                className='text-destructive max-w-[220px] truncate py-3 pr-4 align-middle text-xs'
+                className={cn(
+                  'max-w-[220px] truncate py-3 pr-4 align-middle text-xs',
+                  task.error ? 'text-destructive' : 'text-muted-foreground'
+                )}
                 title={task.error || undefined}
               >
                 {task.error || '-'}

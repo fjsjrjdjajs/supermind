@@ -25,6 +25,7 @@ import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
 import type { ModelPerfBadgeData } from './model-perf-badge'
@@ -47,6 +48,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
 ) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
+  const { list, requestPage } = useCatalogPageAnchor(page, setPage)
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const totalPages = Math.max(
     1,
@@ -96,7 +98,10 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   }
 
   return (
-    <div className='@container/model-cards flex flex-col gap-4 sm:gap-5'>
+    <div
+      ref={list}
+      className='@container/model-cards flex scroll-mt-4 flex-col gap-4 sm:gap-5'
+    >
       {/* Columns follow the width left beside the filters, not the window:
           a card keeps at least 17rem, so a name and its prices fit, and
           35rem and 53rem are two and three such cards with their gaps. */}
@@ -124,14 +129,14 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               total: totalPages,
             })}
           </p>
-          <div className='flex items-center gap-2'>
+          <div className='grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto'>
             <Button
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage(currentPage - 1)}
+              onClick={() => requestPage(currentPage - 1)}
               disabled={currentPage <= 1}
-              className='gap-1.5'
+              className='h-auto min-h-8 min-w-0 gap-1 whitespace-normal'
             >
               <CaretLeftIcon className='size-4' />
               {t('Previous page')}
@@ -140,9 +145,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
               type='button'
               variant='outline'
               size='sm'
-              onClick={() => setPage(currentPage + 1)}
+              onClick={() => requestPage(currentPage + 1)}
               disabled={currentPage >= totalPages}
-              className='gap-1.5'
+              className='h-auto min-h-8 min-w-0 gap-1 whitespace-normal'
             >
               {t('Next page')}
               <CaretRightIcon className='size-4' />

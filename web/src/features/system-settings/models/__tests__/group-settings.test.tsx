@@ -138,6 +138,10 @@ describe('group settings workspace', () => {
     )
     await user.type(search, 'missing')
     expect(screen.getByText('No results found')).toBeVisible()
+    expect(
+      screen.queryByRole('table', { name: 'Pricing groups' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Add group' }))
     expect(search).toHaveValue('')
     expect(

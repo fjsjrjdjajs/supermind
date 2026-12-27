@@ -23,7 +23,10 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
-import { renderQuotaCompat } from '@/features/dashboard/lib/charts'
+import {
+  formatModelShare,
+  renderQuotaCompat,
+} from '@/features/dashboard/lib/charts'
 import { rankModelSpend } from '@/features/dashboard/lib/overview'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
@@ -50,10 +53,6 @@ export function ModelSpendPanel(props: {
     () => rankModelSpend(rows ?? [], undefined, t('Unknown model')),
     [rows, t]
   )
-  const percent = new Intl.NumberFormat(locale, {
-    style: 'percent',
-    maximumFractionDigits: 0,
-  })
   const barColors = accentSeriesColors(
     colors.series[0] ?? '',
     colors.neutral,
@@ -114,7 +113,7 @@ export function ModelSpendPanel(props: {
                     {renderQuotaCompat(entry.quota, 2, locale)}
                   </span>
                   <span className='text-muted-foreground min-w-10 text-end'>
-                    {percent.format(entry.share)}
+                    {formatModelShare(entry.quota, ranking.total, locale)}
                   </span>
                 </span>
               </div>

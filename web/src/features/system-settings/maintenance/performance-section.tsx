@@ -456,9 +456,6 @@ export function PerformanceSection(props: Props) {
                   <FormLabel>{t('Cache Directory')}</FormLabel>
                   <FormControl>
                     <Input
-                      placeholder={t(
-                        'Leave empty to use system temp directory'
-                      )}
                       value={field.value ?? ''}
                       onChange={(event) => field.onChange(event.target.value)}
                       name={field.name}
@@ -467,6 +464,9 @@ export function PerformanceSection(props: Props) {
                       disabled={!diskEnabled}
                     />
                   </FormControl>
+                  <FormDescription>
+                    {t('Leave empty to use system temp directory')}
+                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

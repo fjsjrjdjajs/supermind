@@ -30,6 +30,10 @@ import type { ApiKey, ApiKeyFormData } from '../types'
 const API_KEY_NAME_MAX_CHARS = 50
 const API_KEY_BATCH_SUFFIX_CHARS = 7
 
+export function apiKeyNameLimit(count = 1): number {
+  return API_KEY_NAME_MAX_CHARS - (count > 1 ? API_KEY_BATCH_SUFFIX_CHARS : 0)
+}
+
 export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
   const autoGroupLimit =
     Number.isInteger(maxAutoGroups) && maxAutoGroups > 0 ? maxAutoGroups : 5
@@ -56,9 +60,7 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
     .superRefine((data, ctx) => {
       // The server limits names to 50 characters (code points, as Go counts
       // runes); batch keys after the first get a 7-character "-xxxxxx" suffix.
-      const batchSuffixChars =
-        (data.tokenCount ?? 1) > 1 ? API_KEY_BATCH_SUFFIX_CHARS : 0
-      if ([...data.name].length + batchSuffixChars > API_KEY_NAME_MAX_CHARS) {
+      if ([...data.name].length > apiKeyNameLimit(data.tokenCount)) {
         ctx.addIssue({
           code: 'custom',
           path: ['name'],

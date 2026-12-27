@@ -179,7 +179,13 @@ export function SubscriptionsMutateDrawer({
   const onSubmit = async (values: PlanFormValues) => {
     setIsSubmitting(true)
     try {
-      const payload = formValuesToPlanPayload(values)
+      const payload = formValuesToPlanPayload(
+        values,
+        isEdit &&
+          values.total_amount === form.formState.defaultValues?.total_amount
+          ? currentRow?.plan.total_amount
+          : undefined
+      )
       if (isEdit && currentRow?.plan?.id) {
         const res = await updatePlan(currentRow.plan.id, payload)
         if (res.success) {
@@ -373,6 +379,7 @@ export function SubscriptionsMutateDrawer({
                           {...field}
                           step='0.01'
                           min={0}
+                          keepInvalidDraftOnBlur
                           onValueChange={field.onChange}
                         />
                       </FormControl>
@@ -400,7 +407,8 @@ export function SubscriptionsMutateDrawer({
                         <DraftNumberInput
                           {...field}
                           min={0}
-                          step={tokensOnly ? 1 : 0.01}
+                          step={tokensOnly ? 1 : 'any'}
+                          keepInvalidDraftOnBlur
                           placeholder={
                             tokensOnly
                               ? t('Enter an amount in tokens')
@@ -487,6 +495,7 @@ export function SubscriptionsMutateDrawer({
                         <DraftNumberInput
                           {...field}
                           min={0}
+                          keepInvalidDraftOnBlur
                           onValueChange={field.onChange}
                         />
                       </FormControl>
@@ -508,6 +517,7 @@ export function SubscriptionsMutateDrawer({
                     <FormControl>
                       <DraftNumberInput
                         {...field}
+                        keepInvalidDraftOnBlur
                         onValueChange={field.onChange}
                       />
                     </FormControl>

@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ChartViewport } from '@/features/dashboard/components/ui/chart-viewport'
 import { SeriesChart } from '@/features/dashboard/components/ui/series-chart'
+import { toIntlLocale } from '@/i18n/languages'
 import { useChartTheme } from '@/lib/use-chart-theme'
 
 import { buildModelHistorySpec } from '../lib/model-history-chart'
@@ -47,7 +48,8 @@ type ModelsSectionProps = {
  * chart anchors the eye while the leaderboard provides the detailed key.
  */
 export function ModelsSection(props: ModelsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { themeName, themeReady, colors } = useChartTheme()
 
   const totalTokens = useMemo(
@@ -61,10 +63,11 @@ export function ModelsSection(props: ModelsSectionProps) {
         history: props.history,
         period: props.period,
         colors,
+        locale,
         t,
         now: Date.now(),
       }),
-    [props.history, props.period, colors, t]
+    [props.history, props.period, colors, locale, t]
   )
 
   return (

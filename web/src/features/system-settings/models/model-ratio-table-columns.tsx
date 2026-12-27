@@ -52,6 +52,7 @@ const PRICE_SUMMARY_INLINE_CLASS = '@min-[33rem]/model-list:hidden'
 export function getModelPriceColumnClassName(
   columnId: string
 ): string | undefined {
+  if (columnId === 'name') return 'overflow-hidden'
   return columnId === 'priceSummary' ? PRICE_SUMMARY_COLUMN_CLASS : undefined
 }
 
@@ -126,7 +127,7 @@ export function buildModelRatioColumns({
           : ''
 
         return (
-          <div className='flex min-w-0 flex-col gap-0.5'>
+          <div className='flex max-w-full min-w-0 flex-col gap-0.5'>
             <div className='flex min-w-0 items-center gap-2 font-medium'>
               <span
                 className={cn(
@@ -156,7 +157,7 @@ export function buildModelRatioColumns({
             {inlineSummary ? (
               <span
                 className={cn(
-                  'text-muted-foreground truncate text-xs',
+                  'text-muted-foreground max-w-full text-xs wrap-anywhere whitespace-normal text-pretty',
                   row.original.isDraftDeleted && 'line-through',
                   PRICE_SUMMARY_INLINE_CLASS
                 )}

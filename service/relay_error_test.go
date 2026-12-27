@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/model"
+	relaycommon "github.com/SuperMind/supermind/relay/common"
 	kitdto "github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/setting/system_setting"
@@ -23,6 +25,40 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestPlaygroundRetryAfterFollowsOnlyTheFinalUpstreamRejection(t *testing.T) {
+	const date = "Wed, 21 Oct 2026 07:28:00 GMT"
+	for _, tt := range []struct {
+		name, header, want string
+		playground         bool
+	}{
+		{"delay", "35", "35", true},
+		{"date", date, date, true},
+		{"invalid", "35 seconds", "", true},
+		{"negative", "-10", "", true},
+		{"missing", "", "", true},
+		{"regular API", "35", "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/pg/chat/completions", nil)
+			info := &relaycommon.RelayInfo{IsPlayground: tt.playground}
+			resp := &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Retry-After": {tt.header}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"rate_limit_exceeded","message":"Please retry later."}}`)),
+			}
+			rejection := ChatUpstreamError(c, info, resp)
+			require.NotNil(t, rejection)
+			assert.Equal(t, tt.want, PlaygroundRetryAfter(c, rejection))
+			assert.Empty(t, PlaygroundRetryAfter(c, nil))
+			nextAttempt := *rejection
+			assert.Empty(t, PlaygroundRetryAfter(c, &nextAttempt))
+			rejection.StatusCode = http.StatusBadGateway
+			assert.Empty(t, PlaygroundRetryAfter(c, rejection))
+		})
+	}
+}
 
 func TestShouldRetryRelayErrorHonorsChannelPinOnChannelError(t *testing.T) {
 	err := types.NewError(errors.New("channel failed"), types.ErrorCodeChannelNoAvailableKey)

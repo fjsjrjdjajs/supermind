@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"strconv"
+	"strings"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/text/currency"
 	"gorm.io/gorm"
 )
 
@@ -17,6 +21,7 @@ type TopUp struct {
 	UserId          int     `json:"user_id" gorm:"index"`
 	Amount          int64   `json:"amount"`
 	Money           float64 `json:"money"`
+	PaymentCurrency string  `json:"payment_currency,omitempty" gorm:"type:varchar(3)"`
 	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
@@ -54,6 +59,41 @@ var (
 	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up quota limit exceeded")
 	ErrWalletQuotaLimitExceeded error = common.NewMessage("Wallet quota limit exceeded")
 )
+
+// PaymentCurrencyCode records the unit of Money only when the order supplies it.
+// Never infer a historical payment currency from today's display settings.
+func PaymentCurrencyCode(raw string) string {
+	unit, err := currency.ParseISO(strings.TrimSpace(raw))
+	if err != nil || unit.String() == "XXX" || unit.String() == "XTS" {
+		return ""
+	}
+	return unit.String()
+}
+
+// Stripe's final checkout total includes discounts and taxes. Only associate
+// the currency with that total, never with the plan price or the units credited.
+func (topUp *TopUp) setStripePayment(total, code string) {
+	code = PaymentCurrencyCode(code)
+	if code == "" {
+		return
+	}
+	// Event.GetObjectValue may format large integral amounts in exponent notation.
+	minor, err := strconv.ParseFloat(total, 64)
+	if err != nil || minor < 0 || minor > common.MaxWalletQuota || math.Trunc(minor) != minor {
+		return
+	}
+	// Stripe's charge units differ from display precision (e.g. IDR, ISK,
+	// UGX). Use the provider's rules at https://docs.stripe.com/currencies.
+	scale := int32(2)
+	switch code {
+	case "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "MGA", "PYG", "RWF", "VND", "VUV", "XAF", "XOF", "XPF":
+		scale = 0
+	case "BHD", "JOD", "KWD", "OMR", "TND":
+		scale = 3
+	}
+	topUp.Money = decimal.New(int64(minor), -scale).InexactFloat64()
+	topUp.PaymentCurrency = code
+}
 
 func (topUp *TopUp) Insert() error {
 	var err = DB.Create(topUp).Error
@@ -246,7 +286,11 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 	return false, nil
 }
 
-func Recharge(referenceId string, customerId string, callerIp string) (err error) {
+func Recharge(referenceId, customerId, callerIp string) error {
+	return RechargeStripe(referenceId, customerId, callerIp, "", "")
+}
+
+func RechargeStripe(referenceId, customerId, callerIp, total, code string) (err error) {
 	if referenceId == "" {
 		return errors.New("payment order number not provided")
 	}
@@ -273,6 +317,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 			return errors.New("invalid top-up order status")
 		}
 
+		topUp.setStripePayment(total, code)
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		err = tx.Save(topUp).Error

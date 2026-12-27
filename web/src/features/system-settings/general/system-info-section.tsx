@@ -197,7 +197,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     <FormLabel>{t('Logo URL')}</FormLabel>
                     <FormControl>
                       <Input
-                        placeholder={t('https://example.com/logo.png')}
+                        placeholder='https://site.test/logo.svg'
                         {...field}
                       />
                     </FormControl>
@@ -235,10 +235,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                   <FormItem>
                     <FormLabel>{t('Async Task Public Address')}</FormLabel>
                     <FormControl>
-                      <Input
-                        placeholder='https://media.example.com/tasks'
-                        {...field}
-                      />
+                      <Input placeholder='https://cdn.test/tasks' {...field} />
                     </FormControl>
                     <FormDescription>
                       {t(

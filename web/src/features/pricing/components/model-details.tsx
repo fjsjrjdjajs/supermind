@@ -547,7 +547,7 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
   }
 
   cells.push(
-    <CatalogInfoCell key='type' label={t('Type')}>
+    <CatalogInfoCell key='type' label={t('Pricing Type')}>
       <ModelBillingModeBadge model={model} />
     </CatalogInfoCell>
   )
@@ -592,7 +592,7 @@ function ModelBackendProviderSection(props: { model: PricingModel }) {
   return (
     <section>
       <SectionTitle>{t('Model')}</SectionTitle>
-      <div className='bg-border grid grid-cols-1 gap-px overflow-hidden rounded-lg border sm:grid-cols-2'>
+      <div className='bg-border grid grid-cols-1 gap-px overflow-hidden rounded-lg border sm:grid-cols-2 sm:[&>:last-child:nth-child(odd)]:col-span-2'>
         {cells}
       </div>
     </section>
@@ -1419,6 +1419,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 // ----------------------------------------------------------------------------
 
 export interface ModelDetailsDrawerProps extends ModelDetailsContentProps {
+  finalFocus?: React.ComponentProps<typeof SheetContent>['finalFocus']
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -1428,11 +1429,12 @@ const detailsScrollClassName =
 
 export function ModelDetailsDrawer(props: ModelDetailsDrawerProps) {
   const { t } = useTranslation()
-  const { open, onOpenChange, ...contentProps } = props
+  const { open, onOpenChange, finalFocus, ...contentProps } = props
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        finalFocus={finalFocus}
         side='right'
         className={sideDrawerContentClassName(
           'sm:max-w-2xl lg:max-w-3xl xl:max-w-4xl 2xl:max-w-5xl'

@@ -50,6 +50,7 @@ test('says a reset is unavailable instead of offering one when the site cannot s
   renderPage()
 
   expect(screen.getByText(/This site cannot send email/)).toBeInTheDocument()
+  expect(screen.queryByText(/Enter your registered email/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Send reset email' })).toBeNull()
 })
 
@@ -58,6 +59,7 @@ test('offers the reset form when the site can send email', () => {
   renderPage()
 
   expect(screen.getByRole('textbox', { name: 'Email' })).toBeInTheDocument()
+  expect(screen.getByText(/Enter your registered email/)).toBeVisible()
   expect(
     screen.getByRole('button', { name: 'Send reset email' })
   ).toBeInTheDocument()
