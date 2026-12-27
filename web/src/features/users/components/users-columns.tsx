@@ -50,7 +50,7 @@ import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { UserQuotaCell } from './user-quota-cell'
 
-export function useUsersColumns(): ColumnDef<User>[] {
+export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
@@ -104,6 +104,25 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const displayName = row.original.display_name
           const remark = row.original.remark
 
+          if (isMobile) {
+            return (
+              <div className='min-w-0 space-y-0.5'>
+                <span className='block font-medium wrap-anywhere'>
+                  {username}
+                </span>
+                {displayName && displayName !== username && (
+                  <span className='text-muted-foreground block text-xs wrap-anywhere'>
+                    {displayName}
+                  </span>
+                )}
+                {remark && (
+                  <LongText lines={2} className='text-muted-foreground text-xs'>
+                    {remark}
+                  </LongText>
+                )}
+              </div>
+            )
+          }
           return (
             <div className='flex min-w-0 flex-col gap-1'>
               <div className='flex flex-wrap items-center gap-1.5'>
@@ -341,6 +360,6 @@ export function useUsersColumns(): ColumnDef<User>[] {
     ],
     // formatQuota reads the currency configuration from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, locale, balanceHeader, currencyConfig]
+    [t, locale, balanceHeader, currencyConfig, isMobile]
   )
 }

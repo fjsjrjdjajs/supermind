@@ -1826,6 +1826,7 @@
     "Custom duration must be greater than 0 seconds": "Пользовательский срок должен быть больше 0 секунд",
     "Custom endpoints": "Пользовательские конечные точки",
     "Custom Error Response": "Пользовательский ответ с ошибкой",
+    "Custom expiry": "Свой срок",
     "Custom Home Page": "Пользовательская домашняя страница",
     "Custom message shown when access is denied": "Пользовательское сообщение, отображаемое при отказе в доступе",
     "Custom model (comma-separated)": "Пользовательская модель (через запятую)",

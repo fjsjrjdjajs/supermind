@@ -35,6 +35,7 @@ import {
   formatTimestampToDate,
 } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
+import { cn } from '@/lib/utils'
 
 import { SOURCE_ICONS } from '../constants'
 import type { UsageLog } from '../data/schema'
@@ -233,7 +234,11 @@ export function CommonLogMobileCard<TData>(props: {
         <div className='grid min-w-0 grid-cols-2 gap-x-3 gap-y-0.5 border-t pt-1.5'>
           {visibleMetadata.map((id) => {
             const field = fields[id]
-            let fieldContent = <span className='truncate'>{field.value}</span>
+            let fieldContent = (
+              <span className='line-clamp-2 min-w-0 wrap-anywhere whitespace-normal'>
+                {field.value}
+              </span>
+            )
             if (id === 'group') {
               fieldContent = (
                 <GroupBadge
@@ -248,12 +253,15 @@ export function CommonLogMobileCard<TData>(props: {
                   label={field.value}
                   copyable={false}
                   icon={SOURCE_ICONS[source.kind]}
-                  className={
-                    source.kind === 'key'
-                      ? 'text-foreground max-w-full font-mono text-xs'
-                      : 'text-foreground max-w-full text-xs'
-                  }
-                />
+                  className={cn(
+                    'text-foreground h-auto min-h-5 max-w-full px-1 text-xs',
+                    source.kind === 'key' && 'font-mono'
+                  )}
+                >
+                  <span className='line-clamp-2 min-w-0 wrap-anywhere whitespace-normal'>
+                    {field.value}
+                  </span>
+                </StatusBadge>
               )
             }
             return (

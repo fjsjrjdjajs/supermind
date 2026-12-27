@@ -34,6 +34,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { Route as UsersRoute } from '@/routes/_authenticated/users/index'
 import { useAuthStore } from '@/stores/auth-store'
@@ -59,12 +60,12 @@ afterEach(() => {
 async function renderUsers(
   initialEntry = '/users/',
   groups = ['default', 'premium'],
-  total = 1
+  total = 1,
+  names = { username: 'premium-user', display_name: '' }
 ) {
   const account = {
     id: 2,
-    username: 'premium-user',
-    display_name: '',
+    ...names,
     role: 1,
     status: 1,
     quota: 0,
@@ -117,7 +118,7 @@ async function renderUsers(
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByText('premium-user')
+  await screen.findByText(names.username)
   return { get, router, account }
 }
 
@@ -296,7 +297,7 @@ it.each(['desktop', 'mobile'])(
     const matchMedia = window.matchMedia.bind(window)
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...matchMedia(query),
-      matches: layout === 'mobile' && query === '(max-width: 640px)',
+      matches: layout === 'mobile' && query === PHONE_LAYOUT_QUERY,
     }))
     const { get } = await renderUsers()
     expect(screen.getByText('Team monthly')).toBeVisible()
@@ -365,4 +366,77 @@ it('preserves a new user draft when dismissal is cancelled and clears it after d
   expect(await screen.findByRole('textbox', { name: 'Username' })).toHaveValue(
     ''
   )
+})
+
+it('wraps both account names in a phone card', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const names = {
+    username: 'platform_operations',
+    display_name: 'Северный отдел ИИ',
+  }
+  await renderUsers('/users/', undefined, 1, names)
+  for (const name of Object.values(names)) {
+    expect(screen.getByText(name)).toHaveClass('wrap-anywhere')
+    expect(screen.getByText(name)).not.toHaveClass('truncate')
+  }
+})
+
+it('changes server ordering on a phone while retaining the search and restoring the previous page on Back', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const user = userEvent.setup()
+  const { get, router } = await renderUsers(
+    '/users/?page=2&filter=premium&group=%5B%22premium%22%5D&sort_by=username&sort_order=asc',
+    undefined,
+    60
+  )
+  const sort = screen.getByRole('button', { name: /^Sort/ })
+  await user.click(sort)
+  expect(
+    screen.getByRole('menuitemradio', { name: 'Username' })
+  ).toHaveAttribute('aria-checked', 'true')
+  expect(
+    screen.getByRole('menuitemradio', { name: 'Ascending' })
+  ).toHaveAttribute('aria-checked', 'true')
+  await user.click(screen.getByRole('menuitemradio', { name: 'Last Login' }))
+  expect(
+    await screen.findByRole('menuitemradio', { name: 'Last Login' })
+  ).toHaveAttribute('aria-checked', 'true')
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/user/search?keyword=premium&group=premium&p=1&page_size=10&sort_by=last_login_at&sort_order=asc'
+    )
+  )
+  await user.click(screen.getByRole('menuitemradio', { name: 'Descending' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/user/search?keyword=premium&group=premium&p=1&page_size=10&sort_by=last_login_at&sort_order=desc'
+    )
+  )
+  expect(router.state.location.search).toMatchObject({
+    filter: 'premium',
+    group: ['premium'],
+    sort_by: 'last_login_at',
+    sort_order: 'desc',
+  })
+  router.history.back()
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ sort_order: 'asc' })
+  )
+  router.history.back()
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      page: 2,
+      sort_by: 'username',
+      sort_order: 'asc',
+    })
+  )
+  expect(sort).toHaveAccessibleName(/Username.*Ascending/)
 })

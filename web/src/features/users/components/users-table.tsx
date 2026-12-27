@@ -25,9 +25,10 @@ import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
+  DataTableSortMenu,
   useDataTable,
 } from '@/components/data-table'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { getAccountGroupOptions } from '@/lib/group-options'
 import {
@@ -42,7 +43,7 @@ import {
   getUserRoleOptions,
   isUserDeleted,
 } from '../constants'
-import { USER_SORT_FIELDS, type User } from '../types'
+import { USER_SORT_FIELDS, type User, type UserSortBy } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useUsersColumns } from './users-columns'
 import { useUsers } from './users-provider'
@@ -55,9 +56,18 @@ function isDisabledUserRow(user: User) {
 
 export function UsersTable() {
   const { t } = useTranslation()
-  const columns = useUsersColumns()
+  const isMobile = useIsMobile()
+  const columns = useUsersColumns(isMobile)
+  const sortLabels: Record<UserSortBy, string> = {
+    id: t('ID'),
+    username: t('Username'),
+    quota: t('Available Balance'),
+    group: t('Group'),
+    created_at: t('Created At'),
+    last_login_at: t('Last Login'),
+  }
+
   const { refreshTrigger } = useUsers()
-  const isMobile = useMediaQuery('(max-width: 640px)')
   const search = route.useSearch()
   const navigate = route.useNavigate()
   const sorting: SortingState =
@@ -244,6 +254,17 @@ export function UsersTable() {
       getColumnClassName={centeredColumnClassName}
       toolbarProps={{
         collapsibleOnMobile: true,
+        preActions: isMobile && (
+          <DataTableSortMenu
+            options={USER_SORT_FIELDS.map((id) => ({
+              id,
+              label: sortLabels[id],
+            }))}
+            field={search.sort_order && search.sort_by ? search.sort_by : 'id'}
+            descending={sorting[0]?.desc ?? true}
+            onChange={(id, desc) => table.setSorting([{ id, desc }])}
+          />
+        ),
         searchPlaceholder: t('Search by username, name, or email'),
         searchDebounceMs: 500,
         filters: [

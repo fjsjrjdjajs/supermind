@@ -34,7 +34,7 @@ export const ACCESS_TOKEN_EXPIRY_OPTIONS = [
   { value: '90d', labelKey: '90 days' },
   { value: '180d', labelKey: '180 days' },
   { value: '1y', labelKey: '1 year' },
-  { value: 'custom', labelKey: 'Custom' },
+  { value: 'custom', labelKey: 'Custom expiry' },
   { value: 'never', labelKey: 'Never expires' },
 ] as const
 

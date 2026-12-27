@@ -1826,6 +1826,7 @@
     "Custom duration must be greater than 0 seconds": "Custom duration must be greater than 0 seconds",
     "Custom endpoints": "Custom endpoints",
     "Custom Error Response": "Custom Error Response",
+    "Custom expiry": "Custom expiry",
     "Custom Home Page": "Custom Home Page",
     "Custom message shown when access is denied": "Custom message shown when access is denied",
     "Custom model (comma-separated)": "Custom model (comma-separated)",

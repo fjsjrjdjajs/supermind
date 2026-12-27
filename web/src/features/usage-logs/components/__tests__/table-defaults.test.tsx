@@ -33,6 +33,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -120,7 +121,7 @@ function emulatePhoneWidth() {
   const desktop = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...desktop(query),
-    matches: query === '(max-width: 640px)' || desktop(query).matches,
+    matches: query === PHONE_LAYOUT_QUERY || desktop(query).matches,
   }))
 }
 

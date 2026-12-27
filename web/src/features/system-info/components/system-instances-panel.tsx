@@ -30,6 +30,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StaticDataTable } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
+import { HelpPopover } from '@/components/help-popover'
 import { Badge, type BadgeTone } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -206,30 +207,37 @@ type ResourceCellProps = {
 }
 
 function ResourceCell(props: ResourceCellProps) {
+  const { t } = useTranslation()
   const percent =
     typeof props.value === 'number' && !Number.isNaN(props.value)
       ? Math.max(0, Math.min(100, props.value))
       : null
   const content = (
-    <div className='flex items-center justify-center-safe gap-2'>
+    <span className='flex items-center justify-center-safe gap-2'>
       <RingProgress percent={percent} />
       <span className='text-2xs font-mono tabular-nums'>
         {formatPercent(props.value)}
       </span>
-    </div>
+    </span>
   )
 
   if (!props.tooltip) return content
 
   return (
-    <TooltipProvider delay={100}>
-      <Tooltip>
-        <TooltipTrigger className='focus-ring block w-full rounded-sm text-left'>
+    <HelpPopover
+      label={t('Storage')}
+      trigger={
+        <button
+          type='button'
+          aria-label={`${t('Storage')}: ${formatPercent(props.value)}`}
+          className='focus-ring rounded-sm md:w-full'
+        >
           {content}
-        </TooltipTrigger>
-        <TooltipContent className='max-w-80'>{props.tooltip}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+        </button>
+      }
+    >
+      {props.tooltip}
+    </HelpPopover>
   )
 }
 
@@ -267,9 +275,10 @@ function SyncCell(props: SyncCellProps) {
   const state = nodeSyncState(node, topics)
 
   return (
-    <TooltipProvider delay={100}>
-      <Tooltip>
-        <TooltipTrigger className='focus-ring inline-flex shrink-0 rounded-full'>
+    <HelpPopover
+      label={t('Sync status')}
+      trigger={
+        <button type='button' className='focus-ring inline-flex rounded-full'>
           <Badge tone={SYNC_BADGE_TONE[state]} className='gap-1.5'>
             {state === 'updating' ? (
               <Spinner aria-hidden='true' />
@@ -286,34 +295,33 @@ function SyncCell(props: SyncCellProps) {
             )}
             {stateText[state]}
           </Badge>
-        </TooltipTrigger>
-        <TooltipContent className='max-w-80'>
-          <ul className='space-y-1.5 text-xs'>
-            {topics.map((topic) => {
-              const entry = node.topics[topic]
-              return (
-                <li key={topic}>
-                  <div className='flex justify-between gap-6'>
-                    <span>{syncTopicLabel(topic, t)}</span>
-                    <span className='font-medium'>
-                      {stateText[nodeSyncState(node, [topic])]}
-                    </span>
-                  </div>
-                  {entry?.error && (
-                    <div className='break-words opacity-70'>{entry.error}</div>
-                  )}
-                  {Object.entries(entry?.errors ?? {}).map(([key, message]) => (
-                    <div key={key} className='break-words opacity-70'>
-                      {key}: {message}
-                    </div>
-                  ))}
-                </li>
-              )
-            })}
-          </ul>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+        </button>
+      }
+    >
+      <ul className='space-y-1.5 text-xs'>
+        {topics.map((topic) => {
+          const entry = node.topics[topic]
+          return (
+            <li key={topic}>
+              <div className='flex justify-between gap-6'>
+                <span>{syncTopicLabel(topic, t)}</span>
+                <span className='font-medium'>
+                  {stateText[nodeSyncState(node, [topic])]}
+                </span>
+              </div>
+              {entry?.error && (
+                <div className='break-words opacity-70'>{entry.error}</div>
+              )}
+              {Object.entries(entry?.errors ?? {}).map(([key, message]) => (
+                <div key={key} className='break-words opacity-70'>
+                  {key}: {message}
+                </div>
+              ))}
+            </li>
+          )
+        })}
+      </ul>
+    </HelpPopover>
   )
 }
 
@@ -331,7 +339,7 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
   return (
     <StaticDataTable
       scrollLabel={t('Instances')}
-      tableClassName='min-w-[1240px]'
+      tableClassName='table-records md:min-w-[1240px]'
     >
       <TableHeader>
         <TableRow className='bg-muted/40 hover:bg-muted/40'>
@@ -371,7 +379,10 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
             props.deletingNodeName === instance.node_name
           return (
             <TableRow key={instance.node_name} className='hover:bg-muted/30'>
-              <TableCell className='px-4 py-2.5 align-middle'>
+              <TableCell
+                data-record-field='title'
+                className='px-4 py-2.5 align-middle'
+              >
                 <div className='flex min-w-0 items-center gap-2'>
                   <span
                     className={cn(
@@ -398,7 +409,10 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                               />
                             </Badge>
                           </PopoverTrigger>
-                          <PopoverContent align='start' className='w-80'>
+                          <PopoverContent
+                            align='start'
+                            className='w-[min(20rem,calc(100vw-2rem))]'
+                          >
                             <PopoverHeader>
                               <PopoverTitle>
                                 {t('Configure NODE_NAME')}
@@ -428,13 +442,23 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                         </Popover>
                       )}
                     </div>
-                    <div className='text-muted-foreground text-2xs truncate font-mono'>
+                    <div
+                      className={cn(
+                        'text-muted-foreground text-2xs truncate font-mono',
+                        instance.info?.host?.hostname ===
+                          getNodeName(instance) &&
+                          'max-md:hidden landscape-phone:hidden'
+                      )}
+                    >
                       {instance.info?.host?.hostname || '-'}
                     </div>
                   </div>
                 </div>
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-record-field='badge'
+                className='py-2.5 align-middle'
+              >
                 <Badge tone={STATUS_TONE[instance.status]} className='gap-1.5'>
                   <span
                     className={cn(
@@ -446,31 +470,52 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                   {t(instance.status)}
                 </Badge>
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
-                <TooltipProvider delay={100}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      className='focus-ring inline-flex shrink-0 rounded-full'
+              <TableCell
+                data-record-field='metric'
+                data-label={t('Role')}
+                className='py-2.5 align-middle'
+              >
+                <HelpPopover
+                  label={t('Node role')}
+                  trigger={
+                    <button
+                      type='button'
+                      className='focus-ring rounded-full'
                       aria-label={t('Node role')}
                     >
                       <Badge appearance='outline'>{roleLabel(instance)}</Badge>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t(roleDescriptionKey(instance))}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                    </button>
+                  }
+                >
+                  {t(roleDescriptionKey(instance))}
+                </HelpPopover>
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-record-field='title'
+                data-label={t('Sync status')}
+                className='py-2.5 align-middle'
+              >
                 <SyncCell instance={instance} sync={props.sync} />
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-label={t('CPU')}
+                data-record-field='metric'
+                className='py-2.5 align-middle'
+              >
                 <ResourceCell value={resources?.cpu?.usage_percent} />
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-label={t('Memory')}
+                data-record-field='metric'
+                className='py-2.5 align-middle'
+              >
                 <ResourceCell value={resources?.memory?.usage_percent} />
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-label={t('Storage')}
+                data-record-field='metric'
+                className='py-2.5 align-middle'
+              >
                 <ResourceCell
                   value={storage?.used_percent}
                   tooltip={
@@ -501,15 +546,24 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                   }
                 />
               </TableCell>
-              <TableCell className='py-2.5 align-middle'>
+              <TableCell
+                data-half
+                data-label={t('Runtime')}
+                className='py-2.5 align-middle'
+              >
                 <div className='truncate font-mono text-xs'>
                   {runtimeLabel(instance)}
                 </div>
               </TableCell>
-              <TableCell className='text-muted-foreground py-2.5 align-middle text-xs whitespace-nowrap'>
+              <TableCell
+                data-half
+                data-label={t('Started')}
+                className='text-muted-foreground py-2.5 align-middle text-xs whitespace-nowrap'
+              >
                 {formatTimestampToDate(instance.started_at)}
               </TableCell>
               <TableCell
+                data-label={t('Last Seen')}
                 className='text-muted-foreground py-2.5 align-middle text-xs whitespace-nowrap'
                 title={formatTimestampToDate(instance.last_seen_at)}
               >
@@ -518,8 +572,16 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                   'seconds',
                   toIntlLocale(i18n.language)
                 )}
+                <span className='text-muted-foreground block md:hidden'>
+                  {formatTimestampToDate(instance.last_seen_at)}
+                </span>
               </TableCell>
-              <TableCell className='py-2.5 pr-4 text-right align-middle'>
+              <TableCell
+                data-record-field={
+                  instance.status === 'stale' ? 'actions' : 'empty'
+                }
+                className='py-2.5 pr-4 text-right align-middle'
+              >
                 {instance.status === 'stale' ? (
                   <TooltipProvider delay={100}>
                     <Tooltip>
@@ -529,6 +591,7 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                             type='button'
                             variant='destructive'
                             size='icon-xs'
+                            className='max-md:h-9 max-md:w-auto max-md:px-3'
                             onClick={() =>
                               props.onDeleteStaleInstance(instance)
                             }
@@ -548,6 +611,9 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                                 aria-hidden='true'
                               />
                             )}
+                            <span className='md:hidden'>
+                              {t('Delete stale instance')}
+                            </span>
                           </Button>
                         }
                       />

@@ -36,6 +36,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 
@@ -72,7 +73,7 @@ async function renderMobileFilter() {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
@@ -223,7 +224,7 @@ it('keeps Search visible while loading and prevents repeated searches', async ()
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   const onSearch = vi.fn()
   const user = userEvent.setup()
@@ -322,6 +323,29 @@ it.each([{ language: 'ru', resources: ru.translation }])(
     })
   }
 )
+
+it('keeps both dates and confirmation reachable on narrow, short screens', async () => {
+  const user = userEvent.setup()
+  render(
+    <CompactDateTimeRangePicker
+      start={new Date(2026, 8, 7, 9, 30, 15)}
+      end={new Date(2026, 8, 8, 17, 45, 59)}
+      onChange={vi.fn()}
+    />
+  )
+  const trigger = screen.getByRole('button', { name: /^2026/ })
+  await user.click(trigger)
+  const confirm = screen.getByRole('button', { name: 'Confirm' })
+  const popup = confirm.closest('[data-slot=popover-content]')
+  expect(popup).toHaveClass('max-h-(--available-height)', 'overflow-y-auto')
+  for (const label of ['Start Time', 'End Time']) {
+    const field = screen.getByLabelText(label)
+    expect(popup).toContainElement(field)
+    expect(field.parentElement).toHaveClass('min-w-0')
+  }
+  await user.keyboard('{Escape}')
+  expect(trigger).toHaveFocus()
+})
 
 it('keeps the seconds of the current range when it is confirmed again', async () => {
   const user = userEvent.setup()

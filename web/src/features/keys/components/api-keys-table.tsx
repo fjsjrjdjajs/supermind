@@ -33,6 +33,7 @@ import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
+  DataTableSelectAllCheckbox,
   useDebouncedColumnFilter,
   useDataTable,
 } from '@/components/data-table'
@@ -145,8 +146,15 @@ function ApiKeysMobileList({
 
   return (
     <div className='min-w-0 space-y-3'>
+      <label className='text-muted-foreground flex min-h-8 items-center gap-2 px-3.5 text-xs font-medium'>
+        <DataTableSelectAllCheckbox table={table} labelledByParent />
+        {t('Select all')}
+      </label>
       {rows.map((row) => {
         const apiKey = row.original
+        const selection = row
+          .getAllCells()
+          .find((cell) => cell.column.id === 'select')
         const statusConfig = API_KEY_STATUSES[row.getValue<number>('status')]
         const groupCell = row
           .getAllCells()
@@ -158,14 +166,20 @@ function ApiKeysMobileList({
         return (
           <div
             key={row.id}
+            data-state={row.getIsSelected() ? 'selected' : undefined}
             className={cn(
-              'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4',
+              'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4 data-[state=selected]:border-brand data-[state=selected]:bg-brand-subtle',
               isDisabledApiKeyRow(row) && DISABLED_ROW_MOBILE
             )}
           >
             <div className='flex items-start justify-between gap-3'>
-              <div className='min-w-0'>
-                <div className='text-sm leading-5 font-semibold break-words'>
+              <div className='flex min-w-0 items-start gap-2'>
+                {selection &&
+                  flexRender(
+                    selection.column.columnDef.cell,
+                    selection.getContext()
+                  )}
+                <div className='min-w-0 text-sm leading-5 font-semibold wrap-anywhere'>
                   {apiKey.name}
                 </div>
               </div>
@@ -174,7 +188,7 @@ function ApiKeysMobileList({
                   label={t(statusConfig.label)}
                   variant={statusConfig.variant}
                   copyable={false}
-                  className='shrink-0 px-0 text-xs font-normal'
+                  className='shrink-0 text-xs font-normal'
                 />
               )}
             </div>
@@ -202,16 +216,10 @@ function ApiKeysMobileList({
               <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
             </div>
 
-            <div className='grid grid-cols-3 items-start gap-3 border-t pt-2'>
-              <div className='col-span-2 min-w-0'>
-                <ApiKeyActivityCell
-                  apiKey={apiKey}
-                  now={now}
-                  layout='columns'
-                />
-              </div>
-              <div className='min-w-0 space-y-1 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal'>
-                <div className='text-muted-foreground'>{t('Expires')}</div>
+            <div className='grid grid-cols-3 items-start gap-x-3 gap-y-1 border-t pt-2 [&>dl]:col-span-2 [&>dl]:row-span-2 [&>dl]:grid-rows-subgrid'>
+              <ApiKeyActivityCell apiKey={apiKey} now={now} layout='columns' />
+              <div className='text-muted-foreground'>{t('Expires')}</div>
+              <div className='min-w-0 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal [&_time]:wrap-anywhere [&_time]:whitespace-normal'>
                 {expiryCell &&
                   flexRender(
                     expiryCell.column.columnDef.cell,
@@ -491,6 +499,7 @@ export function ApiKeysTable() {
       getRowClassName={(row) =>
         isDisabledApiKeyRow(row) ? DISABLED_ROW_DESKTOP : undefined
       }
+      showMobileBulkActions
       bulkActions={<DataTableBulkActions table={table} />}
     />
   )

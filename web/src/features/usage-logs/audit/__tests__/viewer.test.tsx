@@ -30,6 +30,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
@@ -179,7 +180,7 @@ it.each([false, true])(
     const matchMedia = window.matchMedia.bind(window)
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...matchMedia(query),
-      matches: mobile && query === '(max-width: 640px)',
+      matches: mobile && query === PHONE_LAYOUT_QUERY,
     }))
     const name = 'production-europe-primary-customer-routing-token'
     vi.spyOn(api, 'get').mockResolvedValue({
@@ -758,13 +759,39 @@ it('mobile access history keeps pagination visible and puts result filters in a 
     const matchMedia = window.matchMedia.bind(window)
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...matchMedia(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === PHONE_LAYOUT_QUERY,
     }))
     const get = vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: {
+        success: true,
+        data: {
+          items: [
+            {
+              event_id: 'access-record',
+              created_at: 1788600600,
+              category: 'access_token',
+              action: 'access_token.request',
+              method: 'GET',
+              route: '/api/user/self',
+              status: 200,
+              success: false,
+              request_id: 'mobile-audit-request',
+            },
+          ],
+          total: 1,
+        },
+      },
     })
     renderViewer()
     const user = userEvent.setup()
+    const details = await screen.findByRole('button', { name: 'Details' })
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByText('/api/user/self')).toBeVisible()
+    await user.click(details)
+    const record = await screen.findByRole('dialog', { name: 'Log Details' })
+    expect(within(record).getByText('mobile-audit-request')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(details).toHaveFocus())
     expect(
       screen.getByRole('button', { name: 'Go to next page' })
     ).toBeVisible()

@@ -153,13 +153,13 @@ export function AccessTokenCreateDialog(props: AccessTokenCreateDialogProps) {
                   aria-label={t('Expiration')}
                   variant='outline'
                   spacing={2}
-                  className='grid w-full grid-cols-2 gap-2 sm:grid-cols-3'
+                  className='grid w-full grid-cols-2 items-stretch gap-2 sm:grid-cols-3'
                 >
                   {ACCESS_TOKEN_EXPIRY_OPTIONS.map((option) => (
                     <ToggleGroupItem
                       key={option.value}
                       value={option.value}
-                      className='h-auto min-h-8 w-full py-1 leading-tight whitespace-normal'
+                      className='h-auto min-h-8 w-full py-1 leading-tight wrap-anywhere whitespace-normal'
                     >
                       {t(option.labelKey)}
                     </ToggleGroupItem>

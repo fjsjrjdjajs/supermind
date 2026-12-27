@@ -39,6 +39,7 @@ import {
 } from '@/features/model-pricing/api'
 import { modelPricingDisplay } from '@/features/model-pricing/pricing'
 import { ModelPriceCell } from '@/features/pricing/components/model-price-cell'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
@@ -65,6 +66,7 @@ export function useModelsColumns(
 ): ColumnDef<Model>[] {
   const { t } = useTranslation()
   const canPrice = useCanEditModelPricing()
+  const mobile = useIsMobile()
   const { setCurrentRow, setOpen } = useModels()
   const vendorMap = useMemo(
     () => new Map(vendors.map((vendor) => [vendor.id, vendor])),
@@ -76,6 +78,9 @@ export function useModelsColumns(
     [pricing]
   )
   return useMemo<ColumnDef<Model>[]>(() => {
+    const nameClass = mobile
+      ? 'min-w-0 wrap-anywhere whitespace-normal'
+      : 'truncate'
     const rules = getNameRuleConfig(t)
     const vendorName = (model: Model) => {
       const choice = modelVendorChoice(model)
@@ -122,7 +127,7 @@ export function useModelsColumns(
             (automatic ? model.display_vendor?.icon : vendor?.icon) ||
             model.model_name[0]
           return (
-            <div className='flex max-w-80 min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit @max-[75rem]/table:max-w-60 @max-[54rem]/table:max-w-48'>
+            <div className='flex max-w-80 min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit @max-[75rem]/table:in-data-[slot=table-cell]:max-w-60 @max-[54rem]/table:in-data-[slot=table-cell]:max-w-48'>
               <span className='mt-1 flex size-6 shrink-0 items-center justify-center'>
                 {getLobeIcon(iconKey, 24)}
               </span>
@@ -130,14 +135,14 @@ export function useModelsColumns(
                 <div className='flex min-w-0 items-center gap-1'>
                   <Button
                     variant='link'
-                    className='text-foreground h-auto min-w-0 shrink justify-start p-0 font-mono text-sm'
+                    className='text-foreground h-auto min-w-0 shrink justify-start p-0 text-start font-mono text-sm'
                     title={model.model_name}
                     onClick={() => {
                       setCurrentRow(model)
                       setOpen('update-model')
                     }}
                   >
-                    <span className='truncate'>{model.model_name}</span>
+                    <span className={nameClass}>{model.model_name}</span>
                   </Button>
                   <CopyButton
                     value={model.model_name}
@@ -148,7 +153,7 @@ export function useModelsColumns(
                   {!model.id && (
                     <span className='shrink-0'>{t('Missing metadata')}</span>
                   )}
-                  <span className='truncate' title={label}>
+                  <span className={nameClass} title={label}>
                     {label}
                   </span>
                   {model.name_rule !== 0 && (
@@ -407,5 +412,14 @@ export function useModelsColumns(
         meta: { mobileHidden: true },
       },
     ]
-  }, [t, canPrice, vendorMap, priceMap, pricingState, setCurrentRow, setOpen])
+  }, [
+    t,
+    mobile,
+    canPrice,
+    vendorMap,
+    priceMap,
+    pricingState,
+    setCurrentRow,
+    setOpen,
+  ])
 }

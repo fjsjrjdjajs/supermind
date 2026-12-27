@@ -630,6 +630,32 @@ it.each([true, false])(
   }
 )
 
+it('selects keys on a phone without revealing secrets or submitting on cancel', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const { post } = await renderKeysPage()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('checkbox', { name: 'Select all' }))
+  expect(screen.getByRole('checkbox', { name: 'Select row' })).toBeChecked()
+  expect(
+    screen.getByRole('button', { name: 'Copy selected keys' })
+  ).toBeVisible()
+  await user.click(
+    screen.getByRole('button', { name: 'Delete selected API keys' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent(key.name)
+  expect(dialog).not.toHaveTextContent(key.key)
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+  expect(
+    screen.queryByRole('button', { name: 'Copy selected keys' })
+  ).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
 it('keeps full mobile information without group or quota section headings', async () => {
   const matchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({

@@ -60,10 +60,10 @@ export function ApiKeysPrimaryButtons() {
       ]
 
   return (
-    <div className='flex flex-wrap gap-2'>
+    <div className='flex max-w-full flex-wrap gap-2 max-sm:grid max-sm:grid-cols-[minmax(0,9fr)_minmax(0,11fr)] max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-9 max-sm:[&>button]:px-2 max-sm:[&>button]:whitespace-normal'>
       <Popover>
         <PopoverTrigger render={<Button variant='outline' />}>
-          <GlobeIcon aria-hidden='true' />
+          <GlobeIcon className='max-[370px]:hidden' aria-hidden='true' />
           {t('API Addresses')}
           <CaretDownIcon aria-hidden='true' />
         </PopoverTrigger>
@@ -112,7 +112,7 @@ export function ApiKeysPrimaryButtons() {
         </PopoverContent>
       </Popover>
       <Button onClick={() => setOpen('create')}>
-        <PlusIcon className='size-4' />
+        <PlusIcon className='size-4 max-[370px]:hidden' />
         {t('Create API Key')}
       </Button>
     </div>

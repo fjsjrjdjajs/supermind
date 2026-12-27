@@ -48,6 +48,7 @@ import type {
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { usePricingColumns } from '@/features/pricing/components/pricing-columns'
 import type { PricingModel } from '@/features/pricing/types'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -536,7 +537,7 @@ it('keeps prices and channel explanations readable in the mobile card and detail
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   await renderList([metadata], {
     pricing: [
@@ -709,7 +710,7 @@ it('opens a long translated reason by touch in the mobile card without requiring
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   await renderList([metadata])
   await act(async () => {

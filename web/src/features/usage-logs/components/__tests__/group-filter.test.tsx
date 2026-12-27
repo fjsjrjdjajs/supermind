@@ -37,6 +37,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
@@ -101,7 +102,7 @@ async function renderFilter(
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  if (window.matchMedia('(max-width: 640px)').matches) {
+  if (window.matchMedia(PHONE_LAYOUT_QUERY).matches) {
     await userEvent.click(
       await screen.findByRole('button', { name: /^Filter/ })
     )
@@ -358,7 +359,7 @@ it('lets mobile users select a long group name inside the filter drawer and subm
   const originalMatchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...originalMatchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   const longGroup = 'enterprise-team-with-a-long-group-name'
   const router = await renderFilter('/usage-logs/common', {

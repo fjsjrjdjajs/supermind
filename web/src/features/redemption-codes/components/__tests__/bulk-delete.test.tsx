@@ -180,6 +180,102 @@ test('invalid-code cleanup stays disabled until the server finds a match and ref
   expect(success).not.toHaveBeenCalled()
 })
 
+async function renderCodePage(client: QueryClient, entry: string) {
+  const root = createRootRoute()
+  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
+  const page = createRoute({
+    getParentRoute: () => auth,
+    path: 'redemption-codes/',
+    component: RedemptionsTable,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([auth.addChildren([page])]),
+    history: createMemoryHistory({
+      initialEntries: [entry],
+    }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <RedemptionsProvider>
+          <RedemptionsPrimaryButtons />
+          <RouterProvider router={router} />
+        </RedemptionsProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  )
+}
+
+test('phone cards keep code details and target only the checked codes', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const user = userEvent.setup()
+  const items = codes.map((code, index) => ({
+    ...code,
+    key: `abcdefgh-keep-the-middle-private-${code.id}`,
+    used_user_id: index === 1 ? 93 : 0,
+    redeemed_time: index === 1 ? 100 : 0,
+    status: index === 1 ? 3 : 1,
+  }))
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/redemption/invalid'
+          ? { has_invalid: true, next_expiry_in: 0 }
+          : { items, total: items.length },
+    },
+  }))
+  const post = vi
+    .spyOn(api, 'post')
+    .mockRejectedValue(new Error('unexpected write'))
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  await renderCodePage(client, '/redemption-codes/')
+  await screen.findByText('code-22')
+  const filters = screen.getByRole('button', {
+    name: 'Filters',
+    expanded: false,
+  })
+  await user.click(filters)
+  expect(
+    screen.getByRole('textbox', { name: 'Search by name or ID' })
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Status' })).toBeEnabled()
+  await user.click(filters)
+  expect(screen.queryByText(/keep-the-middle-private/)).toBeNull()
+  expect(screen.getAllByText('Expires')).toHaveLength(3)
+  await user.click(screen.getAllByRole('button', { name: 'Details' })[1])
+  expect(screen.getByText('User 93')).toBeVisible()
+  expect(screen.getByText('Created')).toBeVisible()
+  for (const n of [1, 3]) {
+    await user.click(screen.getByRole('checkbox', { name: `Select row ${n}` }))
+  }
+  await user.click(screen.getByRole('button', { name: 'Copy selected codes' }))
+  await waitFor(async () =>
+    expect(await navigator.clipboard.readText()).toBe(
+      [items[0], items[2]].map((item) => `${item.name}\t${item.key}`).join('\n')
+    )
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Delete selected redemption codes' })
+  )
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Delete 2 redemption codes?',
+  })
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(post).not.toHaveBeenCalled()
+  expect(
+    screen.getByRole('checkbox', { name: 'Select row 2' })
+  ).not.toBeChecked()
+})
+
 test('a cleanup in another session removes the obsolete row when the status refreshes', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const client = new QueryClient({
@@ -200,30 +296,7 @@ test('a cleanup in another session removes the obsolete row when the status refr
       },
     }
   })
-  const root = createRootRoute()
-  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
-  const page = createRoute({
-    getParentRoute: () => auth,
-    path: 'redemption-codes/',
-    component: RedemptionsTable,
-  })
-  const router = createRouter({
-    routeTree: root.addChildren([auth.addChildren([page])]),
-    history: createMemoryHistory({
-      initialEntries: ['/redemption-codes/?filter=code-11'],
-    }),
-  })
-  await router.load()
-  render(
-    <QueryClientProvider client={client}>
-      <TooltipProvider>
-        <RedemptionsProvider>
-          <RedemptionsPrimaryButtons />
-          <RouterProvider router={router} />
-        </RedemptionsProvider>
-      </TooltipProvider>
-    </QueryClientProvider>
-  )
+  await renderCodePage(client, '/redemption-codes/?filter=code-11')
   const button = screen.getByRole('button', { name: 'Delete Invalid' })
   await screen.findByText('code-11')
   await waitFor(() => expect(button).toBeEnabled())
