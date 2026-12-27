@@ -118,17 +118,20 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const [hasDraft, setHasDraft] = useState(false)
   const [dirtyEditor, setDirtyEditor] =
     useState<RefObject<HTMLElement | null> | null>(null)
+  const [savingEdit, setSavingEdit] = useState(false)
   const [pendingAction, setPendingAction] = useState<
-    | { conversationId: number | null }
-    | { edit: Message }
-    | { regenerate: Message; fork: boolean }
+    | { kind: 'switch'; conversationId: number | null }
+    | { kind: 'edit'; message: Message }
+    | { kind: 'regenerate'; message: Message; fork: boolean }
+    | { kind: 'submit-edit'; content: string }
+    | { kind: 'discard' }
     | null
   >(null)
   const blocker = useBlocker({
-    disabled: !dirtyEditor && !hasDraft,
+    disabled: !dirtyEditor && !hasDraft && !savingEdit,
     shouldBlockFn: ({ current, next }) => current.routeId !== next.routeId,
     withResolver: true,
-    enableBeforeUnload: hasDraft,
+    enableBeforeUnload: hasDraft || savingEdit,
   })
   const awaitingDecision =
     pendingAction !== null || blocker.status === 'blocked'
@@ -185,19 +188,38 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     messages,
     updateMessages,
     sendChat,
-    forkAndRegenerate: runtime.forkAndRegenerate,
+    forkAndRegenerate: (messages) => {
+      if (!dirtyEditor) return runtime.forkAndRegenerate(messages)
+      // The loading indicator unmounts the editor. Its text is still a
+      // draft until the server has actually created the new conversation.
+      setSavingEdit(true)
+      return runtime
+        .forkAndRegenerate(messages)
+        .finally(() => setSavingEdit(false))
+    },
     canSend,
   })
 
   const requestRegeneration = (message: Message) =>
     handleRegenerateMessage(message, (fork) => {
       if (!fork && !dirtyEditor) return false
-      setPendingAction({ regenerate: message, fork })
+      setPendingAction({ kind: 'regenerate', message, fork })
       return true
     })
 
+  const requestEditedAnswer = (content: string) =>
+    applyEdit(content, true, () =>
+      setPendingAction({ kind: 'submit-edit', content })
+    )
+
+  const submittingEdit = pendingAction?.kind === 'submit-edit'
   const confirmingFork =
-    pendingAction && 'regenerate' in pendingAction && pendingAction.fork
+    submittingEdit ||
+    (pendingAction?.kind === 'regenerate' && pendingAction.fork)
+  const discardsDraft = hasDraft || (!submittingEdit && Boolean(dirtyEditor))
+  const canRetry =
+    !isLoadingMessages && !conversations.issue && !conversations.isDeleting
+  const canStartAnswer = canRetry && !isGenerating
 
   const switchConversation = (id: number | null) => {
     handleEditOpenChange(false)
@@ -208,10 +230,59 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const requestSwitch = (id: number | null) => {
     if (id !== null && id === conversations.activeId) return
     if (hasDraft || dirtyEditor) {
-      setPendingAction({ conversationId: id })
+      setPendingAction({ kind: 'switch', conversationId: id })
       return
     }
     switchConversation(id)
+  }
+
+  const discardChanges = () => {
+    handleEditOpenChange(false)
+    conversations.discardChanges()
+  }
+
+  const confirmAction = () => {
+    if (!pendingAction) {
+      blocker.proceed?.()
+      return
+    }
+
+    // Back can be pressed over an existing dialog. Confirm only the action
+    // named in that dialog, never the navigation behind it.
+    blocker.reset?.()
+    setPendingAction(null)
+    switch (pendingAction.kind) {
+      case 'edit':
+        handleEditMessage(pendingAction.message)
+        break
+      case 'regenerate':
+        if (canStartAnswer) handleRegenerateMessage(pendingAction.message)
+        break
+      case 'submit-edit':
+        if (canStartAnswer) applyEdit(pendingAction.content, true)
+        break
+      case 'discard':
+        if (conversations.issue) discardChanges()
+        break
+      case 'switch':
+        switchConversation(pendingAction.conversationId)
+        break
+    }
+  }
+
+  let title = t('Unsaved changes')
+  let confirmText = t('Leave')
+  let warning = t('You have unsaved changes. Are you sure you want to leave?')
+  if (submittingEdit) {
+    title = t('Send the edited question in a new chat?')
+    confirmText = t('Send')
+    warning = t('The unsent draft in the message field will be lost.')
+  } else if (confirmingFork) {
+    title = t('Regenerate in a new chat?')
+    confirmText = t('Regenerate')
+  } else if (pendingAction?.kind === 'discard') {
+    confirmText = t('Discard changes')
+    warning = t('Unsaved edits and drafts in this chat will be lost.')
   }
 
   // Opening and deleting the same conversation must never overlap. Deleting
@@ -247,17 +318,12 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             messages={messages}
             isLoadingMessages={isLoadingMessages}
             onRegenerateMessage={
-              canSend &&
-              !isLoadingMessages &&
-              !conversations.issue &&
-              !conversations.isDeleting
-                ? requestRegeneration
-                : undefined
+              canSend && canRetry ? requestRegeneration : undefined
             }
             onEditDirtyChange={setDirtyEditor}
             onEditMessage={(message) => {
               if (dirtyEditor && message.key !== editingMessageKey) {
-                setPendingAction({ edit: message })
+                setPendingAction({ kind: 'edit', message })
               } else {
                 handleEditMessage(message)
               }
@@ -270,7 +336,9 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             editingKey={editingMessageKey}
             onCancelEdit={handleEditOpenChange}
             onSaveEdit={(newContent) => applyEdit(newContent, false)}
-            onSaveEditAndSubmit={(newContent) => applyEdit(newContent, true)}
+            onSaveEditAndSubmit={
+              canStartAnswer ? requestEditedAnswer : undefined
+            }
           />
         </div>
 
@@ -284,8 +352,14 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             <div className='px-4 pb-2'>
               <ConversationSaveAlert
                 issue={conversations.issue}
-                disabled={isGenerating}
-                onDiscard={conversations.discardChanges}
+                disabled={isGenerating || isLoadingMessages}
+                onDiscard={() => {
+                  if (hasDraft || dirtyEditor) {
+                    setPendingAction({ kind: 'discard' })
+                  } else {
+                    discardChanges()
+                  }
+                }}
                 onSaveAsNew={conversations.saveAsNewConversation}
                 onRetry={conversations.retrySave}
               />
@@ -326,42 +400,23 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             blocker.reset?.()
           }
         }}
-        title={
-          confirmingFork ? t('Regenerate in a new chat?') : t('Unsaved changes')
-        }
+        title={title}
         desc={
           confirmingFork ? (
             <>
               {t(
                 'The new chat will start from this question. You can reopen the full conversation from the chat list.'
               )}
-              {(hasDraft || dirtyEditor) && (
-                <p>
-                  {t(
-                    'You have unsaved changes. Are you sure you want to leave?'
-                  )}
-                </p>
-              )}
+              {discardsDraft && <p>{warning}</p>}
             </>
           ) : (
-            t('You have unsaved changes. Are you sure you want to leave?')
+            warning
           )
         }
         cancelBtnText={t('Stay')}
-        confirmText={confirmingFork ? t('Regenerate') : t('Leave')}
-        destructive={!confirmingFork || hasDraft || Boolean(dirtyEditor)}
-        handleConfirm={() => {
-          setPendingAction(null)
-          if (blocker.status === 'blocked') {
-            blocker.proceed()
-          } else if (pendingAction && 'edit' in pendingAction) {
-            handleEditMessage(pendingAction.edit)
-          } else if (pendingAction && 'regenerate' in pendingAction) {
-            handleRegenerateMessage(pendingAction.regenerate)
-          } else if (pendingAction) {
-            switchConversation(pendingAction.conversationId)
-          }
-        }}
+        confirmText={confirmText}
+        destructive={!confirmingFork || discardsDraft}
+        handleConfirm={confirmAction}
       />
     </div>
   )

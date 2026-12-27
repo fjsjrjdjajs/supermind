@@ -47,6 +47,11 @@ type UsePlaygroundConversationOptions = {
   canSend: boolean
 }
 
+function needsNewConversation(messages: Message[], messageKey: string) {
+  const last = messages.at(-1)
+  return last?.key !== messageKey || last.versions.length > 1
+}
+
 export function usePlaygroundConversation({
   messages,
   updateMessages,
@@ -83,6 +88,15 @@ export function usePlaygroundConversation({
     [canSend, updateMessages, sendChat, t]
   )
 
+  const sendInNewConversation = useCallback(
+    (nextMessages: Message[]) => {
+      void forkAndRegenerate(nextMessages).then((opened) => {
+        if (opened) setEditingMessageKey(null)
+      })
+    },
+    [forkAndRegenerate]
+  )
+
   const handleRegenerateMessage = useCallback(
     (message: Message, confirm?: (fork: boolean) => boolean) => {
       if (!canSend) {
@@ -110,16 +124,13 @@ export function usePlaygroundConversation({
         )
         return
       }
-      const fork =
-        message.key !== messages.at(-1)?.key || message.versions.length > 1
+      const fork = needsNewConversation(messages, message.key)
       const discardsEdit =
         editingMessageKey !== null &&
         !nextMessages.some((item) => item.key === editingMessageKey)
       if ((fork || discardsEdit) && confirm?.(fork)) return
       if (fork) {
-        void forkAndRegenerate(nextMessages).then((opened) => {
-          if (opened) setEditingMessageKey(null)
-        })
+        sendInNewConversation(nextMessages)
         return
       }
       if (discardsEdit) setEditingMessageKey(null)
@@ -130,7 +141,7 @@ export function usePlaygroundConversation({
     [
       canSend,
       editingMessageKey,
-      forkAndRegenerate,
+      sendInNewConversation,
       i18n,
       messages,
       updateMessages,
@@ -150,7 +161,7 @@ export function usePlaygroundConversation({
   }, [])
 
   const applyEdit = useCallback(
-    (newContent: string, shouldSubmit: boolean) => {
+    (newContent: string, shouldSubmit: boolean, confirmFork?: () => void) => {
       if (!editingMessageKey) return
       // Keep the editor open with its text rather than save an edit that
       // was meant to be sent.
@@ -167,6 +178,17 @@ export function usePlaygroundConversation({
       )
       if (!editResult) return
 
+      // The request only needs the prefix through the edited question.
+      // Keep later messages and previous versions in the original chat.
+      if (
+        editResult.shouldSend &&
+        needsNewConversation(messages, editingMessageKey)
+      ) {
+        if (confirmFork) confirmFork()
+        else sendInNewConversation(editResult.messages)
+        return
+      }
+
       setEditingMessageKey(null)
       updateMessages(editResult.messages)
 
@@ -174,7 +196,15 @@ export function usePlaygroundConversation({
         sendChat(editResult.messages)
       }
     },
-    [canSend, editingMessageKey, messages, updateMessages, sendChat, t]
+    [
+      canSend,
+      editingMessageKey,
+      messages,
+      sendInNewConversation,
+      updateMessages,
+      sendChat,
+      t,
+    ]
   )
 
   const handleDeleteMessage = useCallback(

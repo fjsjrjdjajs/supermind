@@ -1131,24 +1131,225 @@ test('leaving the chat prompts for a private composer draft', async () => {
   expect(await screen.findByRole('heading', { name: 'Channels' })).toBeVisible()
 })
 
+async function openTwoExchanges() {
+  const user = userEvent.setup()
+  const chat = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    laterExchange: true,
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const original = await history.findByRole('button', { name: /^Earlier/ })
+  await vi.waitFor(() => expect(original).toBeEnabled())
+  await user.click(original)
+  await screen.findByText('Later answer')
+  const log = within(screen.getByRole('log'))
+  return { ...chat, user, original, log }
+}
+
+async function editFirstQuestion() {
+  const chat = await openTwoExchanges()
+  await chat.user.click(chat.log.getAllByRole('button', { name: 'Edit' })[0])
+  const editor = chat.log.getByRole('textbox', { name: 'Edit' })
+  await chat.user.click(within(editor).getByRole('textbox'))
+  await chat.user.keyboard('{Control>}a{/Control}')
+  await chat.user.paste('Changed question')
+  await vi.waitFor(() =>
+    expect(chat.log.getByRole('button', { name: 'Save' })).toBeEnabled()
+  )
+  return {
+    ...chat,
+    prompt: screen.getByRole('textbox', { name: 'Ask anything' }),
+  }
+}
+
+test('resubmitting an edit protects both drafts until a new chat is saved', async () => {
+  const { user, log, prompt, post, put } = await editFirstQuestion()
+  await user.type(prompt, 'My next prompt')
+  const submit = () =>
+    user.click(log.getByRole('button', { name: 'Save & Submit' }))
+  const decision = async (name: string) => {
+    const dialog = within(await screen.findByRole('alertdialog'))
+    await user.click(dialog.getByRole('button', { name }))
+  }
+
+  await submit()
+  await decision('Stay')
+  expect(post).not.toHaveBeenCalled()
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+  post.mockRejectedValueOnce(new Error('Storage full'))
+  await submit()
+  await decision('Send')
+  await vi.waitFor(() => expect(post).toHaveBeenCalledOnce())
+  expect(await log.findByRole('textbox', { name: 'Edit' })).toHaveTextContent(
+    'Changed question'
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(prompt).toHaveValue('My next prompt')
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+
+  await submit()
+  await decision('Send')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  expect(post.mock.lastCall?.[1]).toMatchObject({
+    messages: [{ from: 'user', versions: [{ content: 'Changed question' }] }],
+  })
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload).messages).toEqual([
+    { role: 'user', content: 'Changed question' },
+  ])
+  expect(put.mock.calls.map(([url]) => url)).not.toContain(
+    '/api/playground/conversations/8'
+  )
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toHaveValue('')
+})
+
+test('an edit stays protected while the server is reserving a new conversation', async () => {
+  const { user, log, post, put } = await editFirstQuestion()
+  let reject!: (error: Error) => void
+  post.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail
+      })
+  )
+  await user.click(log.getByRole('button', { name: 'Save & Submit' }))
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Send',
+    })
+  )
+  await screen.findByText('Loading conversation...')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  await act(async () => reject(new Error('Storage full')))
+  expect(await log.findByRole('textbox', { name: 'Edit' })).toHaveTextContent(
+    'Changed question'
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('reloading a conflicted conversation asks before discarding a separate draft', async () => {
+  const { user, log, prompt, put } = await editFirstQuestion()
+  put.mockRejectedValueOnce({
+    response: { status: 409, data: { code: 'PLAYGROUND_CONVERSATION_STALE' } },
+  })
+  await user.click(log.getByRole('button', { name: 'Save' }))
+  const reload = await screen.findByRole('button', { name: 'Reload' })
+  expect(put.mock.lastCall?.[0]).toBe('/api/playground/conversations/8')
+  expect(log.getByText('Later answer')).toBeVisible()
+  await user.type(prompt, 'Unsent')
+  await user.click(reload)
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(prompt).toHaveValue('Unsent')
+  expect(log.getByText('Changed question')).toBeVisible()
+  await user.click(reload)
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(await log.findByText('Earlier question')).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Ask anything' })).toHaveValue('')
+  expect(put).toHaveBeenCalledOnce()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('submitting an open editor cannot interrupt a reply already in progress', async () => {
+  const { user, log, prompt } = await editFirstQuestion()
+  await user.type(prompt, 'Another question{Enter}')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const editor = log.getByRole('textbox', { name: 'Edit' })
+  expect(log.getByRole('button', { name: 'Save & Submit' })).toBeDisabled()
+  await user.click(within(editor).getByRole('textbox'))
+  await user.keyboard('{Control>}{Enter}{/Control}')
+  expect(editor).toHaveTextContent('Changed question')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(SSE).toHaveBeenCalledOnce()
+  expect(log.getByText('Another question')).toBeVisible()
+})
+
+test('confirming regeneration never approves a competing navigation', async () => {
+  const { user, log, router } = await openTwoExchanges()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Ask anything' }),
+    'Unsent'
+  )
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    void router.navigate({ to: '/channels' })
+  })
+  await user.click(dialog.getByRole('button', { name: 'Regenerate' }))
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  expect(router.state.location.pathname).toBe('/chat')
+})
+
+test.each(['navigate', 'switch account'])(
+  'a confirmed branch still waiting for storage respects the account when leaving to %s',
+  async (action) => {
+    const { user, log, post, put, stored } = await openTwoExchanges()
+    let release!: () => void
+    post.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return { data: { success: true, data: stored } }
+    })
+    await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Regenerate',
+      })
+    )
+    await vi.waitFor(() => expect(release).toBeDefined())
+    await user.click(screen.getByRole('link', { name: 'Channels' }))
+    await screen.findByRole('heading', { name: 'Channels' })
+    expect(SSE).not.toHaveBeenCalled()
+    if (action === 'switch account') {
+      act(() =>
+        useAuthStore
+          .getState()
+          .auth.setUser({ id: 2, username: 'bob', role: ROLE.USER })
+      )
+    }
+    await act(async () => release())
+    if (action === 'switch account') {
+      expect(SSE).not.toHaveBeenCalled()
+      expect(put).not.toHaveBeenCalled()
+      return
+    }
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(1))
+    const source = createSource.mock.results[0].value
+    act(() => {
+      source.dispatchEvent(
+        new MessageEvent('message', {
+          data: '{"choices":[{"delta":{"content":"Background reply"}}]}',
+        })
+      )
+      source.dispatchEvent(new MessageEvent('message', { data: '[DONE]' }))
+    })
+    await vi.waitFor(() =>
+      expect(stored.messages[1]).toMatchObject({
+        status: 'complete',
+        versions: [expect.objectContaining({ content: 'Background reply' })],
+      })
+    )
+    expect(put.mock.calls.map(([url]) => url)).not.toContain(
+      '/api/playground/conversations/8'
+    )
+  }
+)
+
 test.each(['success', '429', 'stop', 'save failure'])(
   'regenerating an older answer preserves the original history on %s',
   async (outcome) => {
-    const user = userEvent.setup()
-    const { put, post, stored } = await renderChat({
-      role: ROLE.USER,
-      models: ['gpt-a'],
-      savedChat: true,
-      laterExchange: true,
-    })
-    const history = within(
-      await screen.findByRole('complementary', { name: 'Conversations' })
-    )
-    const original = await history.findByRole('button', { name: /^Earlier/ })
-    await vi.waitFor(() => expect(original).toBeEnabled())
-    await user.click(original)
-    await screen.findByText('Later answer')
-    const log = within(screen.getByRole('log'))
+    const { user, log, original, put, post, stored } = await openTwoExchanges()
     const retry = log.getAllByRole('button', { name: 'Regenerate' })[1]
     await user.click(retry)
     await user.click(await screen.findByRole('button', { name: 'Stay' }))

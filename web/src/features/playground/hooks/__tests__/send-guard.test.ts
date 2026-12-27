@@ -129,6 +129,33 @@ test('retrying a long saved prompt keeps later replies and the open editor', () 
   expect(sendChat).toHaveBeenCalledTimes(2)
 })
 
+test('resubmitting the last unanswered question only branches when it has saved versions', async () => {
+  for (const withHistory of [false, true]) {
+    const versions = [...HISTORY[0].versions]
+    if (withHistory) versions.push({ id: 'old', content: 'Old draft' })
+    const prompt = { ...HISTORY[0], versions }
+    const { result, sendChat, updateMessages, forkAndRegenerate } =
+      renderConversation(true, [prompt])
+    act(() => result.current.handleEditMessage(prompt))
+    await act(async () => result.current.applyEdit('Updated', true))
+    const expected = [
+      expect.objectContaining({
+        versions: [expect.objectContaining({ content: 'Updated' })],
+      }),
+      expect.objectContaining({ status: 'loading' }),
+    ]
+    if (withHistory) {
+      expect(forkAndRegenerate).toHaveBeenCalledExactlyOnceWith(expected)
+      expect(updateMessages).not.toHaveBeenCalled()
+      expect(sendChat).not.toHaveBeenCalled()
+    } else {
+      expect(forkAndRegenerate).not.toHaveBeenCalled()
+      expect(updateMessages).toHaveBeenCalledExactlyOnceWith(expected)
+      expect(sendChat).toHaveBeenCalledExactlyOnceWith(expected)
+    }
+  }
+})
+
 test('retrying the last answer with saved versions leaves every version in the original conversation', async () => {
   const versions = [
     { id: 'first', content: 'First answer' },

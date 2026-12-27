@@ -121,7 +121,7 @@ export function PlaygroundMessageEditor({
       {showSaveAndSubmit && (
         <Button
           aria-label={t('Save & Submit')}
-          disabled={!canSave}
+          disabled={!canSave || !onSaveEditAndSubmit}
           onClick={() => onSaveEditAndSubmit?.(editText)}
           size='icon-sm'
           type='button'
