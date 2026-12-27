@@ -301,6 +301,67 @@ describe('channel card state and actions', () => {
     )
   })
 
+  it('restores a rejected inline change before the next increase', async () => {
+    const user = userEvent.setup()
+    const card = await renderChannelCard({ weight: 10 })
+    const update = vi
+      .spyOn(api, 'put')
+      .mockResolvedValueOnce({ data: { success: false, message: 'Rejected' } })
+      .mockRejectedValueOnce(new Error('Unavailable'))
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    for (const attempt of [1, 2]) {
+      await user.click(
+        within(card).getAllByRole('button', { name: 'Increase' })[1]
+      )
+      expect(within(card).getByRole('button', { name: '11' })).toBeVisible()
+      await user.click(within(card).getByText('Weight'))
+      await waitFor(() => expect(error).toHaveBeenCalledTimes(attempt))
+      expect(
+        await within(card).findByRole('button', { name: '10' })
+      ).toBeVisible()
+    }
+    expect(update.mock.calls.map((call) => call[1])).toEqual([
+      { id: CHANNEL_ID, weight: 11 },
+      { id: CHANNEL_ID, weight: 11 },
+    ])
+  })
+
+  it('keeps the most recent weight when a second edit starts before the first save returns', async () => {
+    const user = userEvent.setup()
+    const card = await renderChannelCard({ weight: 10 })
+    let finish!: () => void
+    const update = vi
+      .spyOn(api, 'put')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => {
+              served = { ...served, weight: 11 }
+              resolve({ data: { success: true } })
+            }
+          })
+      )
+      .mockImplementationOnce(async () => {
+        served = { ...served, weight: 12 }
+        return { data: { success: true } }
+      })
+    for (const next of [11, 12]) {
+      await user.click(
+        within(card).getAllByRole('button', { name: 'Increase' })[1]
+      )
+      await user.click(within(card).getByText('Weight'))
+      expect(
+        within(card).getByRole('button', { name: String(next) })
+      ).toBeVisible()
+      expect(update).toHaveBeenCalledTimes(1)
+    }
+    finish()
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(clients[0].isMutating()).toBe(0))
+    expect(update.mock.calls[1][1]).toEqual({ id: CHANNEL_ID, weight: 12 })
+    expect(within(card).getByRole('button', { name: '12' })).toBeVisible()
+  })
+
   it('reports a refused switch and keeps the state it had', async () => {
     const user = userEvent.setup()
     const error = vi.spyOn(toast, 'error').mockImplementation(() => 0)

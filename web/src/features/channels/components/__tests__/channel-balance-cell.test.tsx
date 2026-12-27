@@ -24,6 +24,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import type { TaskPluginOption } from '../../api'
 import { channelSchema, type ChannelBalanceDetail } from '../../types'
@@ -31,6 +32,7 @@ import { BalanceCell } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
 
 const originalAuth = useAuthStore.getState().auth
+const originalConfig = useSystemConfigStore.getState().config
 let client: QueryClient
 const pluginOptions: TaskPluginOption[] = [
   { key: 'with-balance', name: 'With balance', models: [], balance: true },
@@ -104,7 +106,46 @@ afterEach(() => {
   cleanup()
   client.clear()
   useAuthStore.setState({ auth: originalAuth })
+  useSystemConfigStore.getState().setConfig(originalConfig)
   vi.restoreAllMocks()
+})
+
+test('one used unit and two remaining units are distinct in the row and its tooltip', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...originalConfig.currency,
+      quotaPerUnit: 500_000,
+      quotaDisplayType: 'USD',
+    },
+  })
+  const user = userEvent.setup()
+  renderCell({
+    ...pluginChannel('with-balance'),
+    used_quota: 1,
+    balance: 0.000004,
+  })
+  expect(screen.getByText('$0.000002')).toBeVisible()
+  await user.hover(await screen.findByText('$0.000004'))
+  expect(
+    await screen.findByText(/\$0\.000004$/, { selector: 'p' })
+  ).toBeVisible()
+})
+
+test('small balances keep their own currency even when the wallet shows tokens', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...originalConfig.currency, quotaDisplayType: 'TOKENS' },
+  })
+  renderCell({
+    ...pluginChannel('with-balance', {
+      amount: 0.000004,
+      currency: 'CNY',
+      unlimited: false,
+      windows: [],
+    }),
+    used_quota: 12,
+  })
+  expect(screen.getByText('12 Tokens')).toBeVisible()
+  expect(await screen.findByText('CN¥0.000004')).toBeVisible()
 })
 
 test('a balance in another currency is shown in that currency, and a query reports it the same way', async () => {

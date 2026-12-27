@@ -24,7 +24,11 @@ import {
   SlidersHorizontalIcon,
 } from '@phosphor-icons/react'
 /* eslint-disable react-refresh/only-export-components */
-import { useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -49,12 +53,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
+import { captureRequestSession } from '@/lib/api'
+import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
 import {
-  formatCurrencyFromUSD,
-  formatQuotaWithCurrency,
-  getCurrencyLabel,
-} from '@/lib/currency'
-import { formatTimestampRelative, formatTimestampToDate } from '@/lib/format'
+  formatTimestampRelative,
+  formatTimestampToDate,
+  formatWalletAmount,
+  quotaUnitsToDollars,
+} from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   createServerError,
@@ -62,9 +68,10 @@ import {
 } from '@/lib/server-error-message'
 import { truncateText } from '@/lib/utils'
 
-import { getCodexUsage, updateChannelBalance } from '../api'
+import { getCodexUsage, updateChannel, updateChannelBalance } from '../api'
 import {
   CHANNEL_STATUS_CONFIG,
+  ERROR_MESSAGES,
   CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
@@ -84,7 +91,6 @@ import {
   parseGroupsList,
   parseChannelSettings,
   channelsQueryKeys,
-  handleUpdateChannelField,
   handleUpdateTagField,
   createChannelFieldUpdateScheduler,
   isTagAggregateRow,
@@ -183,6 +189,7 @@ function PriorityCell({ channel }: { channel: Channel }) {
 
   return (
     <ChannelFieldCell
+      key={channel.id}
       channelId={channel.id}
       value={channel.priority}
       field='priority'
@@ -203,7 +210,7 @@ function TagPriorityCell({ channel }: { channel: TagRow }) {
   return (
     <>
       <NumericSpinnerInput
-        value={priority ?? 0}
+        value={confirmOpen ? pendingValue : priority}
         onChange={(value) => {
           setPendingValue(value)
           setConfirmOpen(true)
@@ -242,20 +249,67 @@ function ChannelFieldCell({
   min: number
 }) {
   const queryClient = useQueryClient()
-  const fieldUpdateScheduler = useMemo(
-    () =>
-      createChannelFieldUpdateScheduler((nextValue) => {
-        void handleUpdateChannelField(channelId, field, nextValue, queryClient)
-      }),
-    [channelId, field, queryClient]
-  )
+  const { t } = useTranslation()
+  type Edit = {
+    next: number
+    session: ReturnType<typeof captureRequestSession>
+  }
+  const [pending, setPending] = useState<Edit | null>(null)
+  // A resize swaps a row for a card. Its replacement should continue from
+  // the last submitted value even while the old instance is unmounted.
+  const mutationKey = [...channelsQueryKeys.detail(channelId), field]
+  const inFlight = useMutationState({
+    filters: { mutationKey, status: 'pending', exact: true },
+    select: (mutation) => (mutation.state.variables as Edit).next,
+  })
 
+  // A second edit can outlive the debounce or the cell itself. Serialize
+  // writes for the channel and keep the latest edit visible during refetch.
+  const { mutate } = useMutation({
+    mutationKey,
+    scope: { id: `channel-fields-${channelId}` },
+    networkMode: 'always',
+    mutationFn: async ({ next, session }: Edit) => {
+      session.checkSession()
+      const response = await updateChannel(channelId, { [field]: next })
+      session.checkSession()
+      if (!response.success) throw createServerError(response)
+    },
+    onSuccess: (_, { next }) => {
+      toast.success(
+        field === 'priority'
+          ? t('Priority updated to {{value}}', { value: next })
+          : t('Weight updated to {{value}}', { value: next })
+      )
+    },
+    onError: (error) =>
+      handleServerError(error, t(ERROR_MESSAGES.UPDATE_FAILED)),
+    onSettled: async (_, error, edit) => {
+      if (edit.session.signal.aborted) return
+      if (error) setPending((current) => (current === edit ? null : current))
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.detail(channelId),
+        }),
+        queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() }),
+      ])
+      setPending((current) => (current === edit ? null : current))
+    },
+  })
+  const fieldUpdateScheduler = useMemo(
+    () => createChannelFieldUpdateScheduler<Edit>(mutate),
+    [mutate]
+  )
   useEffect(() => () => fieldUpdateScheduler.flush(), [fieldUpdateScheduler])
 
   return (
     <NumericSpinnerInput
-      value={value ?? 0}
-      onChange={fieldUpdateScheduler.schedule}
+      value={pending?.next ?? inFlight.at(-1) ?? value ?? 0}
+      onChange={(next) => {
+        const edit = { next, session: captureRequestSession() }
+        setPending(edit)
+        fieldUpdateScheduler.schedule(edit)
+      }}
       onCommit={fieldUpdateScheduler.flush}
       min={min}
     />
@@ -272,6 +326,7 @@ function WeightCell({ channel }: { channel: Channel }) {
 
   return (
     <ChannelFieldCell
+      key={channel.id}
       channelId={channel.id}
       value={channel.weight}
       field='weight'
@@ -292,7 +347,7 @@ function TagWeightCell({ channel }: { channel: TagRow }) {
   return (
     <>
       <NumericSpinnerInput
-        value={weight ?? 0}
+        value={confirmOpen ? pendingValue : weight}
         onChange={(value) => {
           setPendingValue(value)
           setConfirmOpen(true)
@@ -358,19 +413,17 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const balanceFormatOptions = {
     digitsLarge: 2,
-    digitsSmall: 4,
     abbreviate: false,
+    locale,
   } as const
-  // Precise values are kept for the tooltip; long values are shown compactly inline.
+  const usedAmount = Math.abs(quotaUnitsToDollars(usedQuota))
   const usedFull = withSuffix(
-    formatQuotaWithCurrency(usedQuota, {
-      digitsLarge: 2,
-      digitsSmall: 4,
-      abbreviate: true,
-    })
+    usedAmount < 1
+      ? formatWalletAmount(usedQuota, locale, 6)
+      : formatQuotaWithCurrency(usedQuota, balanceFormatOptions)
   )
   const usedDisplay =
-    usedFull.length > MAX_INLINE_BALANCE_CHARS
+    usedAmount >= 1000 && usedFull.length > MAX_INLINE_BALANCE_CHARS
       ? withSuffix(
           formatQuotaWithCurrency(usedQuota, {
             compact: true,
@@ -378,40 +431,24 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           })
         )
       : usedFull
-  let remainingFull = withSuffix(
-    formatCurrencyFromUSD(balance, balanceFormatOptions)
-  )
-  let remainingDisplay =
-    remainingFull.length > MAX_INLINE_BALANCE_CHARS
-      ? withSuffix(
-          formatCurrencyFromUSD(balance, {
-            compact: true,
-            locale,
-          })
-        )
-      : remainingFull
-  if (!balanceQueryable) {
-    remainingFull = '-'
-    remainingDisplay = '-'
-  } else if (
+  const upstreamSummary =
     detail?.unlimited ||
     ownCurrency ||
     (detail?.amount == null && usedPercent !== null)
-  ) {
-    // The upstream's own currency, an unlimited balance or its limits
-    // replace the USD amount when the upstream reports them.
-    remainingFull = formatChannelBalanceSummary(detail, balance, {
-      ...balanceFormatOptions,
-      locale,
-    })
-    remainingDisplay =
-      remainingFull.length > MAX_INLINE_BALANCE_CHARS
-        ? formatChannelBalanceSummary(detail, balance, {
-            compact: true,
-            locale,
-          })
-        : remainingFull
+  const remaining = (compact: boolean) => {
+    if (!balanceQueryable) return '-'
+    const label = formatChannelBalanceSummary(
+      upstreamSummary ? detail : null,
+      balance,
+      { ...balanceFormatOptions, compact }
+    )
+    return upstreamSummary ? label : withSuffix(label)
   }
+  const remainingFull = remaining(false)
+  const remainingDisplay =
+    remainingFull.length > MAX_INLINE_BALANCE_CHARS
+      ? remaining(true)
+      : remainingFull
   const usedLabel = `${t('Used:')} ${usedFull}`
   const remainingLabel = `${t('Remaining:')} ${remainingFull}`
   const maskedUsedLabel = `${t('Used:')} ${SENSITIVE_MASK}`
@@ -488,7 +525,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
             balance: formatChannelBalanceSummary(
               response.balance_detail,
               response.balance,
-              { digitsLarge: 2, digitsSmall: 4, abbreviate: false, locale }
+              balanceFormatOptions
             ),
           })
         )
@@ -552,7 +589,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
 
   return (
     <TooltipProvider>
-      <div className='-ml-1.5 flex items-center gap-1'>
+      <div className='-ml-1.5 flex flex-wrap items-center gap-1'>
         <Tooltip>
           <TooltipTrigger
             render={

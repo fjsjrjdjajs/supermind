@@ -235,7 +235,7 @@ export const channelFormSchema = z
     tag: z.string().optional(),
     remark: z
       .string()
-      .max(255, 'Remark must be less than 255 characters')
+      .max(255, 'Remark must be 255 characters or fewer')
       .optional(),
     setting: z
       .string()

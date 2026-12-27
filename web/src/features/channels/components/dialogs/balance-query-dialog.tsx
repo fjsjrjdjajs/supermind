@@ -146,7 +146,6 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   const formatBalance = (bal: number) =>
     formatChannelBalanceSummary(currentRow.balance_detail, bal, {
       digitsLarge: 2,
-      digitsSmall: 4,
       abbreviate: false,
       locale: toIntlLocale(i18n.resolvedLanguage || i18n.language),
     })

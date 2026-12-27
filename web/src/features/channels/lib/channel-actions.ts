@@ -31,7 +31,6 @@ import {
   copyChannel,
   deleteChannel,
   testChannel,
-  updateChannel,
   updateChannelStatus,
   batchUpdateChannelStatus,
   batchDeleteChannels,
@@ -231,38 +230,6 @@ export async function handleDeleteChannel(
 }
 
 /**
- * Update a specific channel field (e.g., priority, weight)
- */
-export async function handleUpdateChannelField(
-  id: number,
-  fieldName: string,
-  value: number,
-  queryClient?: QueryClient,
-  onSuccess?: () => void
-): Promise<void> {
-  try {
-    const response = await updateChannel(id, { [fieldName]: value })
-    if (response.success) {
-      // Show success toast with field name
-      const fieldLabel =
-        fieldName.charAt(0).toUpperCase() + fieldName.slice(1).toLowerCase()
-      toast.success(
-        i18next.t('{{field}} updated to {{value}}', {
-          field: fieldLabel,
-          value,
-        })
-      )
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
-      onSuccess?.()
-    } else {
-      handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
-    }
-  } catch (error) {
-    handleServerError(error, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
-  }
-}
-
-/**
  * Update a specific field for all channels with a tag
  */
 export async function handleUpdateTagField(
@@ -276,15 +243,16 @@ export async function handleUpdateTagField(
     const params = { tag, [fieldName]: value }
     const response = await editTagChannels(params)
     if (response.success) {
-      // Show success toast with field name
-      const fieldLabel =
-        fieldName.charAt(0).toUpperCase() + fieldName.slice(1).toLowerCase()
       toast.success(
-        i18next.t('{{field}} updated to {{value}} for tag: {{tag}}', {
-          field: fieldLabel,
-          value,
-          tag,
-        })
+        fieldName === 'priority'
+          ? i18next.t('Priority updated to {{value}} for tag {{tag}}', {
+              value,
+              tag,
+            })
+          : i18next.t('Weight updated to {{value}} for tag {{tag}}', {
+              value,
+              tag,
+            })
       )
       refreshChannelsAfterTagChange(queryClient)
       onSuccess?.()

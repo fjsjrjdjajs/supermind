@@ -967,6 +967,27 @@ test('canceling provider selection or selecting the same provider preserves adju
   ).toBeDisabled()
 })
 
+test('closing a new channel with a draft name allows keeping the form or discarding it', async () => {
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(await screen.findByRole('option', { name: /^OpenAI / }))
+  const field = await screen.findByDisplayValue('OpenAI')
+  fireEvent.change(field, { target: { value: 'My channel draft' } })
+  await user.keyboard('{Escape}')
+  const warning = await screen.findByRole('alertdialog', {
+    name: 'Discard unsaved changes?',
+  })
+  await user.click(within(warning).getByRole('button', { name: 'Stay' }))
+  expect(await screen.findByDisplayValue('My channel draft')).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  await waitFor(() =>
+    expect(screen.queryByDisplayValue('My channel draft')).toBeNull()
+  )
+})
+
 test.each(['Cancel', 'Escape'])(
   '%s while changing an existing provider returns to the same draft and category',
   async (action) => {
@@ -2914,6 +2935,26 @@ test('an unknown saved type remains editable without selecting a new provider', 
   await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, type: 999 })
+})
+
+test('saving a draft name does not revert routing edits completed while it was open', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  editingChannel = { ...editingChannel, weight: 10, priority: 2 }
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  const name = await screen.findByDisplayValue('Existing channel')
+  fireEvent.change(name, { target: { value: 'Renamed' } })
+  editingChannel = { ...editingChannel, weight: 11, priority: 3 }
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ['channels'] })
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const update = put.mock.calls[0][1]
+  expect(update).toMatchObject({ name: 'Renamed' })
+  expect(update).not.toHaveProperty('priority')
+  expect(update).not.toHaveProperty('weight')
 })
 
 test('a background refresh updates untouched values without moving the selected category', async () => {

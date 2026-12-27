@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { MinusIcon, PlusIcon } from '@phosphor-icons/react'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Label } from '@/components/ui/label'
@@ -46,16 +46,10 @@ export function NumericSpinnerInput({
   label,
 }: NumericSpinnerInputProps) {
   const { t } = useTranslation()
-  const [localValue, setLocalValue] = useState(String(value ?? 0))
-  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+  const editing = draft !== null
+  const localValue = draft ?? String(value ?? 0)
   const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (!editing) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setLocalValue(String(value ?? 0))
-    }
-  }, [value, editing])
 
   const clamp = (v: number) => {
     let result = v
@@ -68,7 +62,6 @@ export function NumericSpinnerInput({
     e.stopPropagation()
     if (disabled) return
     const next = clamp((Number(localValue) || 0) + step)
-    setLocalValue(String(next))
     onChange(next)
   }
 
@@ -76,35 +69,32 @@ export function NumericSpinnerInput({
     e.stopPropagation()
     if (disabled) return
     const next = clamp((Number(localValue) || 0) - step)
-    setLocalValue(String(next))
     onChange(next)
   }
 
   const handleStartEdit = () => {
     if (disabled) return
-    setEditing(true)
+    setDraft(localValue)
     requestAnimationFrame(() => inputRef.current?.select())
   }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = e.target.value
     if (raw === '' || raw === '-') {
-      setLocalValue(raw)
+      setDraft(raw)
       return
     }
     if (!/^-?\d+$/.test(raw)) return
-    setLocalValue(raw)
+    setDraft(raw)
   }
 
   const commitValue = () => {
-    setEditing(false)
+    setDraft(null)
     const num = Number(localValue)
     if (Number.isNaN(num) || localValue === '' || localValue === '-') {
-      setLocalValue(String(value ?? 0))
       return
     }
     const clamped = clamp(num)
-    setLocalValue(String(clamped))
     if (clamped !== (value ?? 0)) {
       onChange(clamped)
     }
@@ -128,8 +118,7 @@ export function NumericSpinnerInput({
       // so commit and onCommit each fire exactly once.
       inputRef.current?.blur()
     } else if (e.key === 'Escape') {
-      setEditing(false)
-      setLocalValue(String(value ?? 0))
+      setDraft(null)
     }
   }
 
@@ -144,7 +133,7 @@ export function NumericSpinnerInput({
       <div
         onBlur={handleControlBlur}
         className={cn(
-          'group/spinner border-input inline-flex h-7 items-center gap-0 rounded-md border transition-colors',
+          'border-input inline-flex h-7 items-center gap-0 rounded-md border transition-colors',
           !disabled && 'hover:bg-muted/60',
           editing && 'bg-muted/60 ring-brand/30 ring-1'
         )}
@@ -156,11 +145,9 @@ export function NumericSpinnerInput({
           onClick={handleDecrement}
           disabled={disabled || atMin}
           className={cn(
-            'text-muted-foreground/0 group-hover/spinner:text-muted-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-l-md transition-colors',
-            !disabled &&
-              !atMin &&
-              'group-hover/spinner:hover:text-foreground group-hover/spinner:hover:bg-muted',
-            (disabled || atMin) && 'group-hover/spinner:opacity-30'
+            'text-subtle-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-l-md transition-colors',
+            !disabled && !atMin && 'hover:text-foreground hover:bg-muted',
+            (disabled || atMin) && 'opacity-30'
           )}
         >
           <MinusIcon className='size-3' />
@@ -201,11 +188,9 @@ export function NumericSpinnerInput({
           onClick={handleIncrement}
           disabled={disabled || atMax}
           className={cn(
-            'text-muted-foreground/0 group-hover/spinner:text-muted-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-r-md transition-colors',
-            !disabled &&
-              !atMax &&
-              'group-hover/spinner:hover:text-foreground group-hover/spinner:hover:bg-muted',
-            (disabled || atMax) && 'group-hover/spinner:opacity-30'
+            'text-subtle-foreground flex h-7 w-6 shrink-0 items-center justify-center rounded-r-md transition-colors',
+            !disabled && !atMax && 'hover:text-foreground hover:bg-muted',
+            (disabled || atMax) && 'opacity-30'
           )}
         >
           <PlusIcon className='size-3' />
