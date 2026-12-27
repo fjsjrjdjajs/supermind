@@ -22,6 +22,7 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -180,7 +181,7 @@ test('a phone shows the test result in the model cell and keeps the action besid
   const matchMedia = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...matchMedia(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   const user = userEvent.setup()
   vi.mocked(api.get).mockResolvedValue({

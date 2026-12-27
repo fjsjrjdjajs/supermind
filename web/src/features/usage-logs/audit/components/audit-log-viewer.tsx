@@ -24,6 +24,7 @@ import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getAuditLogs, type AuditFilters, type AuditLog } from '../api'
@@ -117,9 +118,14 @@ export function AuditLogViewer(props: {
         emptyTitle={
           query.isError ? t('Failed to load audit records') : t('No records')
         }
-        hideMobile={props.accessOnly}
         paginationInFooter={!props.accessOnly}
-        className='h-auto min-h-0 flex-1'
+        className={cn(
+          'h-auto min-h-0 flex-1',
+          // On a short sheet the filters and cards scroll together, with the
+          // pager still reachable below them.
+          props.accessOnly &&
+            '[@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:[&>[data-slot=data-table-scroll]]:flex-none'
+        )}
         applyHeaderSize
         pinnedColumns={[{ columnId: 'actions', side: 'right' }]}
         tableClassName='[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'

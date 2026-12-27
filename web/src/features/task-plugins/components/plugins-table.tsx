@@ -188,6 +188,7 @@ export function PluginsTable(props: PluginsTableProps) {
         accessorFn: (row) =>
           `${localizedPluginName(row.meta, i18n.language)} ${row.meta.name} ${row.meta.key}`,
         header: t('Plugin'),
+        meta: { mobileTitle: true },
         cell: ({ row }) => {
           const description = resolveLocalizedText(
             row.original.meta.description,
@@ -367,7 +368,10 @@ export function PluginsTable(props: PluginsTableProps) {
             >
               <DotsThreeIcon />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end'>
+            <DropdownMenuContent
+              align='end'
+              className='w-64 max-w-(--available-width) wrap-anywhere'
+            >
               <DropdownMenuItem onClick={() => props.onDetails(row.original)}>
                 <EyeIcon />
                 {t('Details')}

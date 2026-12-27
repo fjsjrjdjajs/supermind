@@ -320,3 +320,38 @@ it('lets the refresh controls wrap below the description', async () => {
   expect(titleBlock?.parentElement).toHaveClass('flex-wrap')
   client.clear()
 })
+
+it('keeps history detail, executor, progress and the absolute update time labelled within each narrow row', async () => {
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => {
+      const data =
+        config?.params?.scope === 'history'
+          ? [
+              {
+                ...task,
+                status: 'failed',
+                error: 'The refresh failed on the worker',
+                state: { progress: 72 },
+              },
+            ]
+          : []
+      return { data: { success: true, data, total: data.length } }
+    }
+  )
+  const client = renderPanel()
+  const row = (await screen.findByText('history-runner')).closest('tr')
+  for (const [label, value] of [
+    ['Executor', 'history-runner'],
+    ['Progress', '72%'],
+    ['Detail', 'The refresh failed on the worker'],
+  ]) {
+    expect(row?.querySelector(`[data-label="${label}"]`)).toHaveTextContent(
+      value
+    )
+  }
+  const time = row?.querySelector('[data-label="Updated"]')
+  expect(time).toHaveTextContent(
+    time?.getAttribute('title') ?? 'missing update time'
+  )
+  client.clear()
+})

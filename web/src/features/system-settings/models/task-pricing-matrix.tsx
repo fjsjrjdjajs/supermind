@@ -73,6 +73,7 @@ import type {
   BillingUsageFieldSchema,
   BillingUsageSchema,
 } from '@/features/pricing/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 const TASK_MATRIX_GROUP_THRESHOLD = 24
@@ -94,6 +95,7 @@ type IndexedTaskMatrixRow = {
 type FillColumnPopoverProps = {
   currency?: PricingCurrency
   priceKey: string
+  label?: string
   initialValue: number
   onFillColumn: (priceKey: string, value: number) => void
 }
@@ -127,12 +129,17 @@ function FillColumnPopover(props: FillColumnPopoverProps) {
             type='button'
             variant='outline'
             size='sm'
-            className='h-8 min-w-8 shrink-0 px-2'
-            aria-label={t('Fill entire column')}
+            className={cn(
+              'min-h-8 min-w-8 shrink-0 px-2',
+              props.label &&
+                'h-auto w-full justify-start py-2 text-start whitespace-normal'
+            )}
+            aria-label={props.label ?? t('Fill entire column')}
           />
         }
       >
         <PaintBucketIcon aria-hidden='true' />
+        {props.label}
       </PopoverTrigger>
       <PopoverContent align='end' className='w-56'>
         <PopoverHeader>
@@ -197,196 +204,307 @@ function TaskMatrixTable(props: TaskMatrixTableProps) {
     ([field]) => field !== props.hiddenEnumField
   )
 
+  const mobile = useIsMobile()
+  const [fillExpanded, setFillExpanded] = useState(false)
+  const columns = [
+    ...props.numberFields.map(([field, definition]) => ({
+      field,
+      label: taskPriceLabel(
+        definition.description,
+        t('Unit price: {{field}}', { field }),
+        i18n.language
+      ),
+      unit: taskUsageUnitLabel(
+        definition,
+        i18n.language,
+        t(getTaskUsagePriceUnitLabelKey(definition.unit))
+      ),
+    })),
+    { field: null, label: t('Additional charge'), unit: t('request') },
+  ]
+  const symbol = (props.currency ?? USD_PRICING_CURRENCY).symbol
+
   return (
-    <Table className='min-w-max'>
-      <TableHeader>
-        <TableRow>
-          {visibleEnumFields.map(([field, definition]) => (
-            <TableHead key={field} scope='col'>
-              <span className='mx-auto block max-w-64 break-words whitespace-normal'>
-                {taskPriceLabel(definition.description, field, i18n.language)}
-              </span>
-            </TableHead>
-          ))}
-          {props.numberFields.map(([field, definition]) => (
-            <TableHead key={field} scope='col' className='min-w-40'>
-              <div className='flex items-center justify-center gap-2'>
-                <div className='flex flex-col gap-0.5'>
-                  <span className='max-w-64 break-words whitespace-normal'>
-                    {taskPriceLabel(
-                      definition.description,
-                      t('Unit price: {{field}}', { field }),
-                      i18n.language
-                    )}
-                  </span>
-                  <span className='text-muted-foreground text-2xs font-normal'>
-                    {(props.currency ?? USD_PRICING_CURRENCY).symbol}/
-                    {taskUsageUnitLabel(
-                      definition,
-                      i18n.language,
-                      t(getTaskUsagePriceUnitLabelKey(definition.unit))
-                    )}
-                  </span>
-                </div>
-                <FillColumnPopover
-                  currency={props.currency}
-                  priceKey={field}
-                  initialValue={props.firstRow.unitPrices[field] ?? 0}
-                  onFillColumn={props.onFillColumn}
-                />
-              </div>
-            </TableHead>
-          ))}
-          <TableHead scope='col' className='min-w-40'>
-            <div className='flex items-center justify-center gap-2'>
-              <div className='flex flex-col gap-0.5'>
-                <span>{t('Additional charge')}</span>
-                <span className='text-muted-foreground max-w-48 text-xs font-normal whitespace-normal'>
+    <Collapsible
+      open={!mobile || fillExpanded}
+      onOpenChange={setFillExpanded}
+      className={mobile ? 'min-w-0 space-y-3' : undefined}
+    >
+      {mobile && (
+        <CollapsibleTrigger
+          render={<Button type='button' variant='outline' size='sm' />}
+        >
+          <PaintBucketIcon aria-hidden />
+          {t('Fill entire column')}
+          <CaretDownIcon aria-hidden />
+        </CollapsibleTrigger>
+      )}
+      {/* Keep the same fields and popover anchors when the layout changes.
+          The price input owns its focused, uncommitted decimal string. */}
+      <Table
+        role={mobile ? 'presentation' : undefined}
+        className={
+          mobile
+            ? 'block min-w-0 [&_td]:p-0! [&_td]:text-start [&_td>*]:mx-0 [&_th]:h-auto [&_th]:p-0!'
+            : 'min-w-max'
+        }
+      >
+        <CollapsibleContent
+          keepMounted
+          render={<TableHeader />}
+          className={
+            mobile ? 'mb-3 block bg-transparent [&_tr]:border-0' : undefined
+          }
+          onFocusCapture={() => setFillExpanded(true)}
+          onClickCapture={() => setFillExpanded(true)}
+        >
+          {mobile && (
+            <TableRow className='block'>
+              <TableHead className='mb-2 block text-start'>
+                <span className='text-muted-foreground text-xs'>
+                  {t('Additional charge')} —{' '}
                   {t(
                     'Added to the usage cost. Set to 0 for no additional charge.'
                   )}
                 </span>
-                <span className='text-muted-foreground text-2xs font-normal'>
-                  {(props.currency ?? USD_PRICING_CURRENCY).symbol}/
-                  {t('request')}
-                </span>
-              </div>
-              <FillColumnPopover
-                currency={props.currency}
-                priceKey='constant'
-                initialValue={props.firstRow.constant}
-                onFillColumn={props.onFillColumn}
-              />
-            </div>
-          </TableHead>
-          <TableHead scope='col' className='w-10 px-1 text-center'>
-            <span className='sr-only'>{t('Status')}</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {props.entries.map((entry) => {
-          const isFree =
-            entry.row.constant === 0 &&
-            props.numberFields.every(
-              ([field]) => !(entry.row.unitPrices[field] > 0)
-            )
-          const rowLabel = taskPricingConditions(
-            Object.entries(entry.row.combination).map(([field, value]) => ({
-              field,
-              value,
-            })),
-            usageSchema,
-            i18n.language,
-            t
-          )
-          return (
-            <TableRow
-              key={`${rowLabel}:${entry.index}`}
-              className={cn(
-                props.matchedRowIndex === entry.index &&
-                  'bg-brand-subtle border-l-brand border-l-2'
-              )}
-            >
-              {visibleEnumFields.map(([field]) => (
-                <TableCell key={field}>
-                  <span className='break-words whitespace-normal'>
-                    {taskEnumLabel(
-                      usageSchema[field],
-                      entry.row.combination[field],
+              </TableHead>
+            </TableRow>
+          )}
+          <TableRow className={mobile ? 'grid gap-2' : undefined}>
+            {!mobile &&
+              visibleEnumFields.map(([field, definition]) => (
+                <TableHead key={field} scope='col'>
+                  <span className='mx-auto block max-w-64 break-words whitespace-normal'>
+                    {taskPriceLabel(
+                      definition.description,
+                      field,
                       i18n.language
                     )}
                   </span>
-                </TableCell>
+                </TableHead>
               ))}
-              {props.numberFields.map(([field]) => (
-                <TableCell key={field}>
-                  <PricingAmountInput
-                    currency={props.currency}
-                    min={0}
-                    step={0.000001}
-                    value={entry.row.unitPrices[field] ?? 0}
-                    data-matrix-col={field}
-                    data-matrix-row={entry.index}
-                    aria-label={`${taskPriceLabel(usageSchema[field]?.description, t('Unit price: {{field}}', { field }), i18n.language)}: ${rowLabel}`}
-                    onFocus={(event) => {
-                      if (Number(event.currentTarget.value) === 0) {
-                        event.currentTarget.select()
-                      }
-                    }}
-                    onChange={(usd) => {
-                      const value = Number(usd)
-                      props.onRowChange(entry.index, {
-                        ...entry.row,
-                        unitPrices: {
-                          ...entry.row.unitPrices,
-                          [field]:
-                            Number.isFinite(value) && value >= 0 ? value : 0,
-                        },
-                      })
-                    }}
-                    onKeyDown={(event) =>
-                      props.onPriceKeyDown(event, entry.index, field)
-                    }
-                    className='min-w-28 font-mono'
-                  />
-                </TableCell>
-              ))}
-              <TableCell>
-                <PricingAmountInput
-                  currency={props.currency}
-                  min={0}
-                  step={0.000001}
-                  value={entry.row.constant}
-                  data-matrix-col='constant'
-                  data-matrix-row={entry.index}
-                  aria-label={`${t('Additional charge')}: ${rowLabel}`}
-                  onFocus={(event) => {
-                    if (Number(event.currentTarget.value) === 0) {
-                      event.currentTarget.select()
-                    }
-                  }}
-                  onChange={(usd) => {
-                    const value = Number(usd)
-                    props.onRowChange(entry.index, {
-                      ...entry.row,
-                      constant:
-                        Number.isFinite(value) && value >= 0 ? value : 0,
-                    })
-                  }}
-                  onKeyDown={(event) =>
-                    props.onPriceKeyDown(event, entry.index, 'constant')
+            {columns.map(({ field, label, unit }) => (
+              <TableHead
+                key={field === null ? 'additional' : `unit-${field}`}
+                scope='col'
+                className={mobile ? 'min-w-0' : 'min-w-40'}
+              >
+                <div
+                  className={
+                    mobile ? 'w-full' : 'flex items-center justify-center gap-2'
                   }
-                  className='min-w-28 font-mono'
-                />
-              </TableCell>
-              <TableCell className='px-1 text-center'>
-                {!props.allRowsFree && isFree ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span
-                          className='text-warning-text inline-flex cursor-help'
-                          tabIndex={0}
-                        />
-                      }
-                    >
-                      <WarningIcon aria-hidden='true' />
-                      <span className='sr-only'>
-                        {t('This combination will be billed as free.')}
+                >
+                  {!mobile && (
+                    <div className='flex flex-col gap-0.5'>
+                      <span className='max-w-64 break-words whitespace-normal'>
+                        {label}
                       </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t('This combination will be billed as free.')}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null}
-              </TableCell>
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
+                      {field === null && (
+                        <span className='text-muted-foreground max-w-48 text-xs font-normal whitespace-normal'>
+                          {t(
+                            'Added to the usage cost. Set to 0 for no additional charge.'
+                          )}
+                        </span>
+                      )}
+                      <span className='text-muted-foreground text-2xs font-normal'>
+                        {symbol}/{unit}
+                      </span>
+                    </div>
+                  )}
+                  <FillColumnPopover
+                    currency={props.currency}
+                    priceKey={field ?? 'constant'}
+                    label={mobile ? label : undefined}
+                    initialValue={
+                      field === null
+                        ? props.firstRow.constant
+                        : (props.firstRow.unitPrices[field] ?? 0)
+                    }
+                    onFillColumn={props.onFillColumn}
+                  />
+                </div>
+              </TableHead>
+            ))}
+            {!mobile && (
+              <TableHead scope='col' className='w-10 px-1 text-center'>
+                <span className='sr-only'>{t('Status')}</span>
+              </TableHead>
+            )}
+          </TableRow>
+        </CollapsibleContent>
+        <TableBody
+          role={mobile ? 'list' : undefined}
+          aria-label={mobile ? t('Pricing conditions') : undefined}
+          className={
+            mobile ? 'bg-card block rounded-lg border [&>tr]:h-auto' : undefined
+          }
+        >
+          {props.entries.map((entry) => {
+            const isFree =
+              entry.row.constant === 0 &&
+              props.numberFields.every(
+                ([field]) => !(entry.row.unitPrices[field] > 0)
+              )
+            const rowLabel = taskPricingConditions(
+              Object.entries(entry.row.combination).map(([field, value]) => ({
+                field,
+                value,
+              })),
+              usageSchema,
+              i18n.language,
+              t
+            )
+            return (
+              <TableRow
+                key={entry.index}
+                role={mobile ? 'listitem' : undefined}
+                className={cn(
+                  mobile &&
+                    'grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3 p-3',
+                  props.matchedRowIndex === entry.index &&
+                    'bg-brand-subtle border-l-brand border-l-2'
+                )}
+              >
+                {mobile
+                  ? visibleEnumFields.length > 0 && (
+                      <TableCell role='presentation' className='col-span-full'>
+                        <dl
+                          data-table-text='secondary'
+                          className='flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-xs'
+                        >
+                          {visibleEnumFields.map(([field, definition]) => (
+                            <div
+                              key={field}
+                              className='flex min-w-0 flex-wrap items-baseline gap-x-1.5 wrap-anywhere'
+                            >
+                              <dt className='text-muted-foreground'>
+                                {taskPriceLabel(
+                                  definition.description,
+                                  field,
+                                  i18n.language
+                                )}
+                              </dt>
+                              <dd className='font-medium'>
+                                {taskEnumLabel(
+                                  definition,
+                                  entry.row.combination[field],
+                                  i18n.language
+                                )}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </TableCell>
+                    )
+                  : visibleEnumFields.map(([field]) => (
+                      <TableCell key={field}>
+                        <span className='break-words whitespace-normal'>
+                          {taskEnumLabel(
+                            usageSchema[field],
+                            entry.row.combination[field],
+                            i18n.language
+                          )}
+                        </span>
+                      </TableCell>
+                    ))}
+                {columns.map(({ field, label, unit }) => (
+                  <TableCell
+                    role={mobile ? 'presentation' : undefined}
+                    key={field === null ? 'additional' : `unit-${field}`}
+                    className={
+                      mobile ? 'grid min-w-0 content-start gap-1' : undefined
+                    }
+                  >
+                    {mobile && (
+                      <span
+                        data-table-text='secondary'
+                        className='text-muted-foreground text-xs wrap-anywhere'
+                      >
+                        {label} · {symbol}/{unit}
+                      </span>
+                    )}
+                    <PricingAmountInput
+                      currency={props.currency}
+                      min={0}
+                      step={0.000001}
+                      value={
+                        field === null
+                          ? entry.row.constant
+                          : (entry.row.unitPrices[field] ?? 0)
+                      }
+                      data-matrix-col={field ?? 'constant'}
+                      data-matrix-row={entry.index}
+                      aria-label={`${label}: ${rowLabel}`}
+                      onFocus={(event) => {
+                        if (Number(event.currentTarget.value) === 0) {
+                          event.currentTarget.select()
+                        }
+                      }}
+                      onChange={(usd) => {
+                        const value = Number(usd)
+                        const amount =
+                          Number.isFinite(value) && value >= 0 ? value : 0
+                        props.onRowChange(
+                          entry.index,
+                          field === null
+                            ? { ...entry.row, constant: amount }
+                            : {
+                                ...entry.row,
+                                unitPrices: {
+                                  ...entry.row.unitPrices,
+                                  [field]: amount,
+                                },
+                              }
+                        )
+                      }}
+                      onKeyDown={(event) =>
+                        props.onPriceKeyDown(
+                          event,
+                          entry.index,
+                          field ?? 'constant'
+                        )
+                      }
+                      className={
+                        mobile
+                          ? 'w-full min-w-0 font-mono'
+                          : 'min-w-28 font-mono'
+                      }
+                    />
+                  </TableCell>
+                ))}
+                <TableCell
+                  role={mobile ? 'presentation' : undefined}
+                  className={
+                    mobile ? 'col-span-full empty:hidden' : 'px-1 text-center'
+                  }
+                >
+                  {!props.allRowsFree && isFree ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span
+                            className='text-warning-text inline-flex cursor-help'
+                            tabIndex={0}
+                          />
+                        }
+                      >
+                        <WarningIcon aria-hidden='true' />
+                        <span className='sr-only'>
+                          {t('This combination will be billed as free.')}
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {t('This combination will be billed as free.')}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </Collapsible>
   )
 }
 

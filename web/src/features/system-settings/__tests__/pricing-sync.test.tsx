@@ -34,12 +34,14 @@ import {
   applyPriceSyncSelections,
   pricingValuesByModel,
 } from '@/features/model-pricing/pricing'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
 } from '@/stores/system-config-store'
 
+import { ChannelSelectorDialog } from '../models/channel-selector-dialog'
 import { adjustSyncPrice } from '../models/upstream-price-adjustment'
 import { SyncPriceCell } from '../models/upstream-price-cells'
 import { UpstreamRatioSync } from '../models/upstream-ratio-sync'
@@ -253,11 +255,68 @@ describe('pricing synchronization', () => {
     }
   )
 
+  it('edits an endpoint on a phone and keeps selected sources across a search', async () => {
+    const media = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...media(query),
+      matches: query === PHONE_LAYOUT_QUERY,
+    }))
+    const confirm = vi.fn()
+    const channels = [
+      {
+        id: 3,
+        name: 'NorthwindEnterpriseProvider',
+        base_url: 'https://northwind.example/long-path',
+        status: 1,
+      },
+      { id: 9, name: 'Other', base_url: 'https://other.example', status: 2 },
+    ]
+    const initialSelection: number[] = []
+    function Sources() {
+      const [endpoints, setEndpoints] = useState<Record<number, string>>({})
+      return (
+        <ChannelSelectorDialog
+          open
+          onOpenChange={vi.fn()}
+          channels={channels}
+          selectedChannelIds={initialSelection}
+          onSelectedChannelIdsChange={vi.fn()}
+          channelEndpoints={endpoints}
+          onChannelEndpointsChange={setEndpoints}
+          onConfirm={confirm}
+        />
+      )
+    }
+    const user = userEvent.setup()
+    render(<Sources />)
+    const list = screen.getByRole('list', { name: 'Select price sources' })
+    const source = within(list).getAllByRole('listitem')[0]
+    await user.click(within(source).getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: 'custom' }))
+    const input = within(source).getByRole('textbox', { name: 'Sync Endpoint' })
+    await user.type(input, '/my/prices')
+    expect(input).toHaveValue('/my/prices')
+    expect(input).toHaveFocus()
+    await user.click(within(source).getByRole('checkbox'))
+    await user.type(
+      screen.getByPlaceholderText('Search by name or URL'),
+      'other'
+    )
+    await waitFor(() =>
+      expect(within(list).queryByText(channels[0].name)).toBeNull()
+    )
+    await user.click(
+      within(list).getByRole('checkbox', { name: 'Select Other' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Confirm Selection' }))
+    expect(confirm).toHaveBeenCalledWith([3, 9])
+  })
+
   it('shows a mobile comparison list and preserves source-wide selection', async () => {
     const original = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...original(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === PHONE_LAYOUT_QUERY,
     }))
     render(<TableFixture prices={prices} />)
     const user = userEvent.setup()
@@ -927,7 +986,7 @@ it('allows matching prices to be selected and adjusted in the mobile list', asyn
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === PHONE_LAYOUT_QUERY,
   }))
   const { user, patch } = await renderAdjustmentSync({
     same: {

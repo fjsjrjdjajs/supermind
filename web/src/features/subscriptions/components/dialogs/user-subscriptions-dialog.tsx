@@ -291,6 +291,7 @@ export function UserSubscriptionsDialog(props: Props) {
             </div>
 
             <StaticDataTable
+              stackOnMobile={false}
               className='shrink-0'
               tableClassName='md:table-fixed max-md:block max-md:[&_thead]:sr-only max-md:[&_tbody]:block max-md:[&_tbody_tr]:grid max-md:[&_tbody_tr]:h-auto max-md:[&_tbody_tr]:grid-cols-[minmax(0,1fr)_auto] max-md:[&_tbody_tr]:p-2 max-md:[&_tbody_td]:block max-md:[&_tbody_td]:min-w-0 [&_th]:whitespace-normal [&_td]:whitespace-normal'
               data={loading ? [] : subs}

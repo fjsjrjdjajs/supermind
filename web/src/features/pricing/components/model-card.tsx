@@ -269,7 +269,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </h3>
           {props.model.vendor_name && (
             <p
-              className='text-muted-foreground mt-0.5 truncate text-xs'
+              className='text-muted-foreground mt-0.5 text-xs max-md:wrap-anywhere md:truncate'
               title={props.model.vendor_name}
             >
               {props.model.vendor_name}

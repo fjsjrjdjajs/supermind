@@ -450,6 +450,26 @@ test('a keyword list is edited like a multi-line text and saved as typed', async
 // jsdom computes no layout, so this pins the class that produces it: a
 // fieldset defaults to its content's width, which pushed the rule table past
 // the edge of the card at 1280 px instead of letting it scroll.
+test('phone rules keep labeled fields and actions together in one card', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const { user, dialog, onSave } = await openEditor('Request filter')
+  await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }))
+  const rule = within(dialog).getByRole('listitem', { name: 'Rule 1' })
+  fireEvent.change(within(rule).getByRole('textbox', { name: 'Pattern' }), {
+    target: { value: 'sample' },
+  })
+  expect(
+    within(rule).getByRole('button', { name: 'Move Rule 1 up' })
+  ).toBeDisabled()
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(onSave.mock.calls[0][0].config.rules).toEqual([
+    { pattern: 'sample', type: 'keyword' },
+  ])
+})
+
 test('the rule table may shrink to its card and scroll inside it', async () => {
   const { user, dialog } = await openEditor('Request filter')
   await user.click(within(dialog).getByRole('button', { name: 'Add Rule' }))

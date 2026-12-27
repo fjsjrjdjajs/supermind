@@ -46,6 +46,7 @@ import {
   moneyAxes,
 } from '@/features/dashboard/lib/charts'
 import type { ProcessedChartData } from '@/features/dashboard/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
@@ -65,6 +66,7 @@ interface SeriesChartProps {
 export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const mobile = useIsMobile()
   const [previewName, setPreviewName] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const chart = useRef<IVChart | null>(null)
@@ -506,120 +508,121 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
           }}
         />
       </div>
-      {series.length > 0 && (
-        <div
-          className={cn(
-            'flex min-w-0 items-start gap-2 border-t pt-2',
-            hasMultipleModels && 'flex-col gap-1'
-          )}
-        >
+      {series.length > 0 &&
+        (!mobile || series.length > 1 || field === 'model' || !summary) && (
           <div
             className={cn(
-              'flex flex-wrap items-center gap-1',
-              hasMultipleModels && 'w-full'
+              'flex min-w-0 items-start gap-2 border-t pt-2',
+              hasMultipleModels && 'flex-col gap-1'
             )}
           >
-            {filters}
-            {hasMultipleModels && (
-              <span className='text-muted-foreground ms-auto pe-2 text-xs whitespace-nowrap @max-2xs/series:sr-only'>
-                {t('Period total')}
-              </span>
-            )}
-          </div>
-          <ToggleGroup
-            key={`${excluding}-${visibleSeries.length}`}
-            ref={legend}
-            aria-label={field === 'User' ? t('Users') : t('Models')}
-            size='sm'
-            orientation={hasMultipleModels ? 'vertical' : 'horizontal'}
-            spacing={1}
-            value={selected === null ? [] : [selected]}
-            onValueChange={(names) => {
-              if (!names.length) clearSelection()
-              else select(names[0] ?? null)
-            }}
-            className={cn(
-              'visible-scrollbar min-w-0 snap-y snap-mandatory scroll-py-0.5 overflow-y-auto overscroll-contain p-0.5 [overflow-anchor:none]',
-              hasMultipleModels
-                ? 'grid max-h-51 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0 @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]'
-                : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
-            )}
-          >
-            {visibleSeries.map(({ name, color, total, display, texture }) => {
-              // Keep variant IDs readable when several models share a long prefix.
-              const suffix =
-                field === 'Model' && name.length > 16
-                  ? [...name].slice(-8).join('')
-                  : ''
-              let dot = name === focusModel ? accent : color
-              if (selected !== null) {
-                dot = name === selected ? accent : 'var(--subtle-foreground)'
-              }
-              return (
-                <ToggleGroupItem
-                  key={name}
-                  ref={selected === name ? selectedRow : undefined}
-                  value={name}
-                  title={name}
-                  aria-label={name}
-                  aria-description={hasMultipleModels ? display : undefined}
-                  onMouseEnter={() => preview(name)}
-                  onMouseLeave={() => preview(null)}
-                  onFocus={() => preview(name)}
-                  onBlur={() => preview(null)}
-                  className={cn(
-                    'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start aria-pressed:font-semibold',
-                    hasMultipleModels
-                      ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start @sm/series:h-8'
-                      : 'text-muted-foreground gap-1.5'
-                  )}
-                >
-                  {selected === name ? (
-                    <CheckIcon weight='bold' />
-                  ) : (
-                    <span
-                      aria-hidden='true'
-                      className={cn(
-                        'bg-subtle-foreground size-2 shrink-0 rounded-sm',
-                        texture === 'circle' &&
-                          'size-3 bg-[radial-gradient(var(--card)_1px,transparent_1px)] bg-size-[4px_4px]',
-                        texture === 'vertical-line' &&
-                          'size-3 bg-[repeating-linear-gradient(90deg,transparent_0_3px,var(--card)_3px_4px)]'
-                      )}
-                      style={{ backgroundColor: dot }}
-                    />
-                  )}
-                  <span className={cn('min-w-0 truncate', suffix && 'flex')}>
-                    {suffix ? (
-                      <>
-                        <span className='truncate'>
-                          {name.slice(0, -suffix.length)}
-                        </span>
-                        <span className='shrink-0'>{suffix}</span>
-                      </>
-                    ) : (
-                      name
+            <div
+              className={cn(
+                'flex flex-wrap items-center gap-1',
+                hasMultipleModels && 'w-full'
+              )}
+            >
+              {filters}
+              {hasMultipleModels && (
+                <span className='text-muted-foreground ms-auto pe-2 text-xs whitespace-nowrap @max-2xs/series:sr-only'>
+                  {t('Period total')}
+                </span>
+              )}
+            </div>
+            <ToggleGroup
+              key={`${excluding}-${visibleSeries.length}`}
+              ref={legend}
+              aria-label={field === 'User' ? t('Users') : t('Models')}
+              size='sm'
+              orientation={hasMultipleModels ? 'vertical' : 'horizontal'}
+              spacing={1}
+              value={selected === null ? [] : [selected]}
+              onValueChange={(names) => {
+                if (!names.length) clearSelection()
+                else select(names[0] ?? null)
+              }}
+              className={cn(
+                'visible-scrollbar min-w-0 snap-y snap-mandatory scroll-py-0.5 overflow-y-auto overscroll-contain p-0.5 [overflow-anchor:none]',
+                hasMultipleModels
+                  ? 'grid max-h-51 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0 @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]'
+                  : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
+              )}
+            >
+              {visibleSeries.map(({ name, color, total, display, texture }) => {
+                // Keep variant IDs readable when several models share a long prefix.
+                const suffix =
+                  field === 'Model' && name.length > 16
+                    ? [...name].slice(-8).join('')
+                    : ''
+                let dot = name === focusModel ? accent : color
+                if (selected !== null) {
+                  dot = name === selected ? accent : 'var(--subtle-foreground)'
+                }
+                return (
+                  <ToggleGroupItem
+                    key={name}
+                    ref={selected === name ? selectedRow : undefined}
+                    value={name}
+                    title={name}
+                    aria-label={name}
+                    aria-description={hasMultipleModels ? display : undefined}
+                    onMouseEnter={() => preview(name)}
+                    onMouseLeave={() => preview(null)}
+                    onFocus={() => preview(name)}
+                    onBlur={() => preview(null)}
+                    className={cn(
+                      'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start aria-pressed:font-semibold',
+                      hasMultipleModels
+                        ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start @sm/series:h-8'
+                        : 'text-muted-foreground gap-1.5'
                     )}
-                  </span>
-                  {hasMultipleModels && (
-                    <>
-                      <Progress
+                  >
+                    {selected === name ? (
+                      <CheckIcon weight='bold' />
+                    ) : (
+                      <span
                         aria-hidden='true'
-                        value={maximum ? (total / maximum) * 100 : 0}
-                        className='col-span-2 col-start-2 row-start-2 min-w-0 @sm/series:col-auto @sm/series:row-auto [&_[data-slot=progress-indicator]]:bg-current'
-                        style={{ color: dot }}
+                        className={cn(
+                          'bg-subtle-foreground size-2 shrink-0 rounded-sm',
+                          texture === 'circle' &&
+                            'size-3 bg-[radial-gradient(var(--card)_1px,transparent_1px)] bg-size-[4px_4px]',
+                          texture === 'vertical-line' &&
+                            'size-3 bg-[repeating-linear-gradient(90deg,transparent_0_3px,var(--card)_3px_4px)]'
+                        )}
+                        style={{ backgroundColor: dot }}
                       />
-                      <span className='text-end font-mono tabular-nums'>
-                        {display}
-                      </span>
-                    </>
-                  )}
-                </ToggleGroupItem>
-              )
-            })}
-          </ToggleGroup>
-        </div>
-      )}
+                    )}
+                    <span className={cn('min-w-0 truncate', suffix && 'flex')}>
+                      {suffix ? (
+                        <>
+                          <span className='truncate'>
+                            {name.slice(0, -suffix.length)}
+                          </span>
+                          <span className='shrink-0'>{suffix}</span>
+                        </>
+                      ) : (
+                        name
+                      )}
+                    </span>
+                    {hasMultipleModels && (
+                      <>
+                        <Progress
+                          aria-hidden='true'
+                          value={maximum ? (total / maximum) * 100 : 0}
+                          className='col-span-2 col-start-2 row-start-2 min-w-0 @sm/series:col-auto @sm/series:row-auto [&_[data-slot=progress-indicator]]:bg-current'
+                          style={{ color: dot }}
+                        />
+                        <span className='text-end font-mono tabular-nums'>
+                          {display}
+                        </span>
+                      </>
+                    )}
+                  </ToggleGroupItem>
+                )
+              })}
+            </ToggleGroup>
+          </div>
+        )}
     </div>
   )
 }

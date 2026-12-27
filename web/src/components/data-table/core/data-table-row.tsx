@@ -38,6 +38,7 @@ type DataTableRowProps<TData> = {
   row: Row<TData>
   className?: string
   getColumnClassName?: DataTableColumnClassName
+  recordLayout?: boolean
   cellRenderColumns?: TanstackTable<TData>['options']['columns']
 } & Omit<React.ComponentProps<typeof TableRow>, 'children'>
 
@@ -70,6 +71,7 @@ function DataTableRowInner<TData>({
   getColumnClassName,
   cellRenderColumns,
   visibleColumnIds,
+  recordLayout,
   ...rowProps
 }: DataTableRowInnerProps<TData>) {
   // Destructured only to keep them out of `rowProps` (not valid DOM attrs)
@@ -127,6 +129,17 @@ function DataTableRowInner<TData>({
                   : undefined
               }
               data-column-id={cell.column.id}
+              data-record-field={recordLayout ? cell.column.id : undefined}
+              data-label={
+                recordLayout ? getCellLabel(cell) || undefined : undefined
+              }
+              data-half={
+                recordLayout &&
+                !cell.column.columnDef.meta?.mobileTitle &&
+                cell.column.id !== 'actions'
+                  ? ''
+                  : undefined
+              }
               className={cn(
                 'max-w-full min-w-0',
                 renderedCell.isPrimitive && 'overflow-hidden',
@@ -179,6 +192,7 @@ const MemoizedDataTableRow = React.memo(DataTableRowInner, (prev, next) => {
   return (
     prev.row === next.row &&
     prev.className === next.className &&
+    prev.recordLayout === next.recordLayout &&
     prev.isSelected === next.isSelected &&
     prev.visibleColumnIds === next.visibleColumnIds &&
     prev.getColumnClassName === next.getColumnClassName &&

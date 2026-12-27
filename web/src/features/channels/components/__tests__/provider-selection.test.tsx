@@ -69,6 +69,46 @@ const extensionPlugin: TaskPluginOption = {
   models: ['sora-2'],
 }
 
+test('phone category picker keeps the search, available types and the selected plugin', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+  const select = vi.fn()
+  const user = userEvent.setup()
+  try {
+    render(
+      <ChannelProviderPicker
+        plugins={plugins}
+        canBindPlugin
+        loading={false}
+        failed={false}
+        disabled={false}
+        onRetry={vi.fn()}
+        onSelect={select}
+      />
+    )
+    const search = screen.getByRole('combobox', {
+      name: 'Search by connection type, plugin, or number',
+    })
+    expect(search).toHaveAttribute('placeholder', 'Search')
+    await user.type(search, 'video')
+    screen.getByRole('combobox', { name: 'Connection type' }).focus()
+    await user.keyboard('{Enter}')
+    expect(select).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole('option', { name: 'Plugins' }))
+    expect(search).toHaveValue('video')
+    const provider = screen.getByRole('option', {
+      name: 'Video Provider Plugin another-video',
+    })
+    expect(provider).toHaveTextContent('2 models')
+    await user.click(provider)
+    expect(select).toHaveBeenCalledExactlyOnceWith({
+      kind: 'plugin',
+      key: 'another-video',
+    })
+  } finally {
+    width.mockRestore()
+  }
+})
+
 test('creation hides legacy Zhipu from categories and numeric search while GLM remains selectable', async () => {
   const user = userEvent.setup()
   const select = vi.fn()
@@ -173,12 +213,19 @@ test('plugin extensions keep built-in and independent plugin choices distinct in
     />
   )
   const builtin = screen.getByRole('option', { name: 'OpenAI Built-in #1' })
+  // The card track must be able to shrink below a provider's intrinsic width.
+  expect(builtin.closest('[cmdk-group]')).toHaveClass(
+    '[&_[cmdk-group-items]]:grid-cols-1'
+  )
   expect(builtin).toHaveClass('min-h-24', 'md:min-h-32')
   expect(builtin).toHaveAttribute('aria-current', 'true')
   const extension = within(builtin).getByLabelText('Plugin extensions')
   expect(extension).toHaveTextContent('Sora Video')
   expect(extension).toHaveClass('text-muted-foreground', 'min-w-0')
-  expect(within(extension).getByText('Sora Video')).toHaveClass('truncate')
+  expect(within(extension).getByText('Sora Video')).toHaveClass(
+    'wrap-anywhere',
+    'md:truncate'
+  )
   expect(extension).toHaveAttribute('title', 'Sora Video · Video generation')
   expect(
     within(builtin).queryByText('Supports plugin extensions')

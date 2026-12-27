@@ -56,6 +56,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 type CodeBlockProps = Omit<HTMLAttributes<HTMLDivElement>, 'title'> & {
@@ -149,6 +150,16 @@ const codeMirrorTheme = EditorView.theme({
     minHeight: 'var(--code-editor-min-height)',
     minWidth: 'max-content',
     padding: '1rem 1rem 1rem 0',
+  },
+  // Change CodeMirror's wrapping in place so rotation keeps the selection.
+  [`@media ${PHONE_LAYOUT_QUERY}`]: {
+    '.cm-content': {
+      minWidth: '0',
+      flexShrink: '1',
+      whiteSpace: 'break-spaces',
+      wordBreak: 'break-word',
+      overflowWrap: 'anywhere',
+    },
   },
   '.cm-editor': {
     background: 'transparent',

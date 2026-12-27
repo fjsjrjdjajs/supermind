@@ -45,6 +45,7 @@ import {
   sideDrawerHeaderClassName,
 } from '@/components/drawer-layout'
 import { EmptyState } from '@/components/empty-state'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -77,7 +78,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -348,22 +349,19 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
       onValueChange={(value) => onSectionChange(value as GroupSettingsSection)}
       className='min-w-0 gap-5'
     >
-      <div className='min-w-0 overflow-x-auto pb-1'>
-        <TabsList aria-label={t('Group settings')} className='w-full min-w-max'>
-          <TabsTrigger value='pricing' className='px-3'>
-            {t('Pricing groups')}
-          </TabsTrigger>
-          <TabsTrigger value='overrides' className='px-3'>
-            {t('Special ratio rules')}
-          </TabsTrigger>
-          <TabsTrigger value='visibility' className='px-3'>
-            {t('Group visibility')}
-          </TabsTrigger>
-          <TabsTrigger value='auto' className='px-3'>
-            {t('Auto group order')}
-          </TabsTrigger>
-        </TabsList>
-      </div>
+      <ResponsiveTabsList<GroupSettingsSection>
+        label={t('Group settings')}
+        value={section}
+        onValueChange={onSectionChange}
+        listClassName='w-full min-w-max'
+        tabClassName='px-3'
+        options={[
+          { value: 'pricing', label: t('Pricing groups') },
+          { value: 'overrides', label: t('Special ratio rules') },
+          { value: 'visibility', label: t('Group visibility') },
+          { value: 'auto', label: t('Auto group order') },
+        ]}
+      />
       <TabsContent value='pricing' keepMounted>
         <GroupPricingTable
           groupRatio={groupRatio}
@@ -652,6 +650,7 @@ function GroupPricingTable({
               },
               {
                 id: 'ratio',
+                mobileHalf: true,
                 header: t('Ratio'),
                 className: 'w-28',
                 cell: (row) => (
@@ -669,6 +668,7 @@ function GroupPricingTable({
               },
               {
                 id: 'topup-ratio',
+                mobileHalf: true,
                 header: t('Top-up ratio'),
                 className: 'w-28',
                 cell: (row) => (

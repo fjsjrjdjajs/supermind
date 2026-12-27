@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useMediaQuery } from '@/hooks/use-media-query'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 export interface SearchBarProps {
@@ -33,7 +33,7 @@ export interface SearchBarProps {
 
 export function SearchBar(props: SearchBarProps) {
   const { t } = useTranslation()
-  const compact = useMediaQuery('(max-width: 640px)')
+  const compact = useIsMobile()
 
   return (
     <div className={cn('relative', props.className)}>

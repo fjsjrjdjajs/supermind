@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -46,7 +47,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import {
   getPaymentErrorTranslation,
@@ -223,7 +224,8 @@ export function PaymentSettingsSection({
   waffoPancakeProvisionedProductID,
 }: PaymentSettingsSectionProps) {
   const { t } = useTranslation()
-  const [plategaOpen, setPlategaOpen] = React.useState(false)
+  const [section, setSection] = React.useState('general')
+  const plategaOpen = section === 'platega'
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
   const initialFormValues = React.useMemo<PaymentFormValues>(
@@ -824,22 +826,22 @@ export function PaymentSettingsSection({
               saveLabel='Save all settings'
             />
           )}
-          <Tabs
-            onValueChange={(tab) => setPlategaOpen(tab === 'platega')}
-            defaultValue='general'
-            className='min-w-0'
-          >
-            <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[51rem] grid-cols-7'>
-                <TabsTrigger value='general'>{t('General')}</TabsTrigger>
-                <TabsTrigger value='epay'>Epay</TabsTrigger>
-                <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
-                <TabsTrigger value='creem'>Creem</TabsTrigger>
-                <TabsTrigger value='waffo-pancake'>Waffo Pancake</TabsTrigger>
-                <TabsTrigger value='waffo'>Waffo</TabsTrigger>
-                <TabsTrigger value='platega'>Platega</TabsTrigger>
-              </TabsList>
-            </div>
+          <Tabs onValueChange={setSection} value={section} className='min-w-0'>
+            <ResponsiveTabsList
+              label={t('Payment Gateway')}
+              value={section}
+              onValueChange={setSection}
+              listClassName='grid min-w-[51rem] grid-cols-7'
+              options={[
+                { value: 'general', label: t('General') },
+                { value: 'epay', label: 'Epay' },
+                { value: 'stripe', label: t('Stripe') },
+                { value: 'creem', label: 'Creem' },
+                { value: 'waffo-pancake', label: 'Waffo Pancake' },
+                { value: 'waffo', label: 'Waffo' },
+                { value: 'platega', label: 'Platega' },
+              ]}
+            />
 
             <TabsContent value='general' className={paymentTabContentClassName}>
               <div className='space-y-4'>

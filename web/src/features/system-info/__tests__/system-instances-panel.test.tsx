@@ -178,15 +178,49 @@ test('hovering a node lists each topic with its state and failures', async () =>
 
   await user.hover(within(cells['node-c']).getByText('Update failed'))
 
-  const tooltip = await waitFor(() => {
-    const content = document.querySelector('[data-slot="tooltip-content"]')
-    expect(content).not.toBeNull()
-    return content as HTMLElement
-  })
-  const topics = within(tooltip).getAllByRole('listitem')
+  const details = await screen.findByRole('dialog', { name: 'Sync status' })
+  const topics = within(details).getAllByRole('listitem')
   expect(topics.map((topic) => topic.textContent)).toEqual([
     'SettingsSynced',
     'PluginsUpdate failedincho: missing export',
     'search_indexUpdate failedindex busy',
   ])
+})
+
+test('keeps instance metrics labelled and opens sync failure details on a tap', async () => {
+  renderPanel()
+  const cells = await syncCells()
+  const row = cells['node-c'].closest('tr')
+  for (const label of [
+    'Role',
+    'Sync status',
+    'CPU',
+    'Memory',
+    'Storage',
+    'Runtime',
+    'Started',
+    'Last Seen',
+  ]) {
+    expect(row?.querySelector(`[data-label="${label}"]`)).toBeInTheDocument()
+  }
+  await userEvent.click(within(cells['node-c']).getByRole('button'))
+  expect(await screen.findByText('incho: missing export')).toBeVisible()
+})
+
+test('opens the delete action only on the stale record and confirms its node name', async () => {
+  const remove = vi.spyOn(api, 'delete').mockResolvedValue({
+    data: { success: true, message: '' },
+  })
+  renderPanel()
+  await syncCells()
+  const action = screen.getByRole('button', { name: 'Delete stale instance' })
+  expect(action.closest('tr')).toHaveTextContent('node-d')
+  await userEvent.click(action)
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent('node-d')
+  expect(remove).not.toHaveBeenCalled()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+  await waitFor(() =>
+    expect(remove).toHaveBeenCalledWith('/api/system-info/instances/node-d')
+  )
 })

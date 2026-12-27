@@ -70,9 +70,15 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
       open={open}
       onOpenChange={handleOpenChange}
       trigger={
-        <Button variant='outline' size='sm'>
-          <SlidersHorizontalIcon className='mr-2 size-4' />
-          {t('Preferences')}
+        <Button
+          variant='outline'
+          size='sm'
+          className='landscape-phone:size-9 landscape-phone:p-0 max-md:size-9 max-md:p-0'
+        >
+          <SlidersHorizontalIcon className='landscape-phone:mr-0 size-4 md:mr-2' />
+          <span className='landscape-phone:sr-only max-md:sr-only'>
+            {t('Preferences')}
+          </span>
         </Button>
       }
       title={t('Model Analytics Defaults')}

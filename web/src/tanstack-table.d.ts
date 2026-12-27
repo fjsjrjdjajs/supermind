@@ -32,6 +32,8 @@ declare module '@tanstack/react-table' {
     mobileTitle?: boolean // card title area (left, larger text)
     mobileBadge?: boolean // status badge alongside title (right)
     mobileHidden?: boolean // hide this column on mobile entirely
+    mobileDetail?: boolean // available behind the card's Details action
+    mobileFullWidth?: boolean // give a field both columns in compact cards
     mobileOrder?: number // lower values appear first in card field area
   }
 }

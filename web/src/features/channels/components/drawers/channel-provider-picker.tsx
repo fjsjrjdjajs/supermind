@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Badge } from '@/components/ui/badge'
 import {
   Command,
@@ -31,8 +32,9 @@ import {
   CommandItem,
   CommandList,
 } from '@/components/ui/command'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { resolveLocalizedText } from '@/lib/localized-text'
 
 import type { TaskPluginOption } from '../../api'
@@ -67,6 +69,7 @@ type ChannelProviderPickerProps = {
 
 export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
   const { t, i18n } = useTranslation()
+  const mobile = useIsMobile()
   const [search, setSearch] = useState('')
   const [selectedFilter, setSelectedFilter] = useState('all')
   const filter =
@@ -202,34 +205,32 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
     currentProviderId = `plugin:${props.currentProvider.key}`
   }
 
+  const categories = (
+    <ResponsiveTabsList
+      label={t('Connection type')}
+      value={filter}
+      onValueChange={setSelectedFilter}
+      listClassName='max-w-full shrink-0 flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+      tabClassName='h-auto'
+      options={[
+        { value: 'all', label: t('All') },
+        { value: 'builtin', label: t('Built-in') },
+        ...(props.canBindPlugin
+          ? [{ value: 'plugin', label: t('Plugins') }]
+          : []),
+        { value: 'gateway', label: t('Gateways') },
+        { value: 'custom', label: t('Custom') },
+      ]}
+    />
+  )
+
   return (
     <Tabs
       value={filter}
       onValueChange={(value) => setSelectedFilter(String(value))}
-      className='min-h-0 flex-1 gap-4 p-4 sm:p-6'
+      className='min-h-0 flex-1 gap-2 p-4 md:gap-4 md:p-6'
     >
-      <TabsList
-        aria-label={t('Connection type')}
-        className='max-w-full shrink-0 flex-wrap justify-start group-data-horizontal/tabs:h-auto'
-      >
-        <TabsTrigger value='all' className='h-auto'>
-          {t('All')}
-        </TabsTrigger>
-        <TabsTrigger value='builtin' className='h-auto'>
-          {t('Built-in')}
-        </TabsTrigger>
-        {props.canBindPlugin && (
-          <TabsTrigger value='plugin' className='h-auto'>
-            {t('Plugins')}
-          </TabsTrigger>
-        )}
-        <TabsTrigger value='gateway' className='h-auto'>
-          {t('Gateways')}
-        </TabsTrigger>
-        <TabsTrigger value='custom' className='h-auto'>
-          {t('Custom')}
-        </TabsTrigger>
-      </TabsList>
+      {!mobile && categories}
       {/* Keep the search and command state when changing categories. */}
       <TabsContent
         value={filter}
@@ -242,17 +243,39 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
           shouldFilter={false}
           className='min-h-0 flex-1 bg-transparent p-0'
         >
-          <CommandInput
-            ref={props.searchRef}
-            className='placeholder:text-muted-foreground'
-            value={search}
-            onValueChange={setSearch}
-            placeholder={t('Search by connection type, plugin, or number')}
-            aria-label={t('Search by connection type, plugin, or number')}
-          />
-          <CommandList className='mt-3 max-h-none min-h-0 flex-1'>
+          <div className='grid shrink-0 items-center gap-2 max-md:grid-cols-2 md:contents max-md:[&_[data-slot=command-input-wrapper]]:p-0 max-md:[&_[data-slot=select-trigger]]:min-h-8'>
+            <CommandInput
+              ref={props.searchRef}
+              className='placeholder:text-muted-foreground'
+              value={search}
+              onValueChange={setSearch}
+              placeholder={
+                mobile
+                  ? t('Search')
+                  : t('Search by connection type, plugin, or number')
+              }
+              aria-label={t('Search by connection type, plugin, or number')}
+            />
+            {mobile && (
+              <div
+                onKeyDown={(event) => {
+                  // Selecting a category must not also select the active command.
+                  if (
+                    ['Enter', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
+                      event.key
+                    )
+                  ) {
+                    event.stopPropagation()
+                  }
+                }}
+              >
+                {categories}
+              </div>
+            )}
+          </div>
+          <CommandList className='mt-2 max-h-none min-h-0 flex-1 overscroll-contain md:mt-3'>
             <CommandEmpty>{t('No matching connection type')}</CommandEmpty>
-            <CommandGroup className='p-1 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:gap-2.5 md:[&_[cmdk-group-items]]:grid-cols-2 xl:[&_[cmdk-group-items]]:grid-cols-3'>
+            <CommandGroup className='p-0 md:p-1 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:grid-cols-1 [&_[cmdk-group-items]]:gap-2.5 md:[&_[cmdk-group-items]]:grid-cols-2 xl:[&_[cmdk-group-items]]:grid-cols-3'>
               {options.map((option) => (
                 <CommandItem
                   key={option.id}
@@ -298,7 +321,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
                     <span className='min-w-0 flex-1'>
                       <span className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
                         <span
-                          className='max-w-full truncate font-medium'
+                          className='max-w-full font-medium wrap-anywhere md:truncate'
                           title={option.label}
                         >
                           {option.label}
@@ -314,7 +337,7 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
                       )}
                     </span>
                   </span>
-                  <span className='flex min-w-0 items-center gap-2'>
+                  <span className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:flex'>
                     <Badge
                       tone={
                         option.id === currentProviderId ? 'brand' : 'neutral'
@@ -329,32 +352,32 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
                       <span
                         aria-label={t('Plugin extensions')}
                         title={option.extensionSummary}
-                        className='text-muted-foreground flex min-w-0 items-center gap-1 text-xs'
+                        className='text-muted-foreground col-span-full row-start-2 flex min-w-0 items-center gap-1 text-xs'
                       >
                         <PuzzlePieceIcon
                           className='size-3'
                           aria-hidden='true'
                         />
-                        <span className='truncate'>
+                        <span className='min-w-0 wrap-anywhere md:truncate'>
                           {option.extensionNames}
                         </span>
                       </span>
                     )}
                     {option.plugin && (
                       <span
-                        className='text-muted-foreground min-w-0 truncate text-xs'
+                        className='text-muted-foreground col-span-full row-start-2 min-w-0 text-xs wrap-anywhere md:truncate'
                         title={option.plugin.key}
                       >
                         {option.plugin.key}
                       </span>
                     )}
                     {option.target.kind === 'builtin' && (
-                      <span className='text-muted-foreground text-2xs ml-auto shrink-0 tabular-nums'>
+                      <span className='text-muted-foreground text-2xs col-start-2 row-start-1 ml-auto shrink-0 tabular-nums'>
                         #{option.target.type}
                       </span>
                     )}
                     {option.plugin && (
-                      <span className='text-muted-foreground text-2xs ml-auto shrink-0'>
+                      <span className='text-muted-foreground text-2xs col-start-2 row-start-1 ml-auto shrink-0'>
                         {t('{{count}} models', {
                           count: option.plugin.models.length,
                         })}

@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import {
@@ -45,6 +46,8 @@ type StaticDataTableBaseProps = {
 
 type StaticDataTableDataProps<TData = unknown> = StaticDataTableBaseProps & {
   columns: StaticDataTableColumn<TData>[]
+  /** Opt out when the feature already provides its own narrow layout. */
+  stackOnMobile?: boolean
   data: TData[]
   getRowKey?: (row: TData, index: number) => React.Key
   getRowClassName?: (row: TData, index: number) => string | undefined
@@ -69,6 +72,10 @@ type StaticDataTableProps<TData = unknown> =
 export type StaticDataTableColumn<TData = unknown> = {
   id: string
   header: React.ReactNode
+  /** Plain text for a rich header, without mounting it again in every row. */
+  mobileLabel?: string
+  /** Two adjacent short fields may share one line on a phone. */
+  mobileHalf?: boolean
   className?: string
   cellClassName?: string | ((row: TData, index: number) => string | undefined)
   cell?: (row: TData, index: number) => React.ReactNode
@@ -100,7 +107,13 @@ export function StaticDataTable<TData = unknown>(
       {...containerProps}
     >
       <Table
-        className={tableClassName}
+        className={cn(
+          props.columns &&
+            !props.renderRow &&
+            props.stackOnMobile !== false &&
+            'table-records',
+          tableClassName
+        )}
         aria-label={props.scrollLabel}
         withContainer={!props.scrollLabel}
         {...tableProps}
@@ -126,6 +139,7 @@ function StaticDataTableWithColumns<TData>({
   emptyClassName,
   headerRowClassName,
 }: StaticDataTableDataProps<TData>) {
+  const { t } = useTranslation()
   const isEmpty = empty ?? (data !== undefined && data.length === 0)
   const bodyRows = data.map((row, index) => (
     <StaticDataTableRow
@@ -142,11 +156,21 @@ function StaticDataTableWithColumns<TData>({
     <>
       <TableHeader>
         <TableRow className={headerRowClassName}>
-          {columns.map((column) => (
-            <TableHead key={column.id} className={column.className}>
-              {column.header}
-            </TableHead>
-          ))}
+          {columns.map((column) => {
+            const selectAll =
+              column.id === 'select' && React.isValidElement(column.header)
+            return (
+              <TableHead
+                key={column.id}
+                scope='col'
+                className={column.className}
+                data-record-field={selectAll ? 'select' : undefined}
+                data-label={selectAll ? t('Select all') : undefined}
+              >
+                {column.header}
+              </TableHead>
+            )
+          })}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -189,6 +213,15 @@ function StaticDataTableRow<TData>({
       {columns.map((column) => (
         <TableCell
           key={column.id}
+          data-record-field={column.id}
+          data-half={column.mobileHalf || undefined}
+          data-label={
+            column.id === 'actions' || column.id === 'select'
+              ? undefined
+              : (column.mobileLabel ??
+                getPrimitiveTextContent(column.header) ??
+                undefined)
+          }
           className={cn(
             'max-w-full min-w-0 overflow-hidden',
             getStaticCellClassName(column, row, index)

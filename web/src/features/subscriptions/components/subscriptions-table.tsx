@@ -19,7 +19,12 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DataTablePage, useDataTable } from '@/components/data-table'
+import {
+  DataTablePage,
+  DataTableSortMenu,
+  useDataTable,
+} from '@/components/data-table'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getAdminPlans } from '../api'
@@ -28,6 +33,7 @@ import { useSubscriptions } from './subscriptions-provider'
 
 export function SubscriptionsTable() {
   const { t } = useTranslation()
+  const mobile = useIsMobile()
   const columns = useSubscriptionsColumns()
   const { refreshTrigger } = useSubscriptions()
 
@@ -54,6 +60,7 @@ export function SubscriptionsTable() {
     withFacetedRowModel: false,
   })
 
+  const sort = table.getState().sorting[0]
   return (
     <DataTablePage
       table={table}
@@ -66,6 +73,23 @@ export function SubscriptionsTable() {
         'Click "Create Plan" to create your first subscription plan'
       )}
       skeletonKeyPrefix='subscriptions-skeleton'
+      toolbar={
+        mobile && plans.length > 1 ? (
+          <DataTableSortMenu
+            showLabel
+            options={table.getVisibleLeafColumns().flatMap((column) => {
+              const label = column.columnDef.header
+              return column.getCanSort() && typeof label === 'string'
+                ? [{ id: column.id, label }]
+                : []
+            })}
+            field={sort?.id}
+            descending={sort?.desc ?? false}
+            onChange={(id, desc) => table.setSorting([{ id, desc }])}
+            onReset={() => table.setSorting([])}
+          />
+        ) : undefined
+      }
       applyHeaderSize
     />
   )

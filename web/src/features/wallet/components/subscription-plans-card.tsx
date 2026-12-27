@@ -565,8 +565,8 @@ export function SubscriptionPlansCard({
                   className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6 @lg/plans:px-5'
                 >
                   <div className='flex min-w-0 flex-col gap-1.5'>
-                    <div className='flex min-w-0 items-center gap-2'>
-                      <h3 className='text-ui min-w-0 font-semibold'>
+                    <div className='flex min-w-0 items-center gap-2 @max-sm/plans:flex-wrap'>
+                      <h3 className='text-ui max-w-full min-w-0 font-semibold'>
                         <LongText>
                           {plan.title || t('Subscription Plans')}
                         </LongText>

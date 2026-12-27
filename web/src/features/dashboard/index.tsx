@@ -30,6 +30,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { ROLE } from '@/lib/roles'
 import { getPeriodRange } from '@/lib/time'
 import { cn } from '@/lib/utils'
@@ -211,6 +212,7 @@ export function Dashboard() {
 function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const mobile = useIsMobile()
   const params = route.useParams()
   const userRole = useAuthStore((state) => state.auth.user?.role)
   const activeSection = (params.section ??
@@ -325,7 +327,7 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
           <TooltipTrigger
             render={
               <Button
-                variant='ghost'
+                variant={mobile ? 'outline' : 'ghost'}
                 size='icon'
                 onClick={() => setFlowSensitiveVisible((prev) => !prev)}
                 aria-label={
@@ -333,7 +335,10 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
                     ? t('Hide sensitive data')
                     : t('Show sensitive data')
                 }
-                className='text-muted-foreground hover:text-foreground size-8'
+                className={cn(
+                  'text-muted-foreground hover:text-foreground',
+                  mobile ? 'size-9' : 'size-8'
+                )}
               />
             }
           >
@@ -356,7 +361,11 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
         />
       </>
     ) : null
-  const sectionActions = modelActions ?? flowActions
+  const sectionActions = (modelActions || flowActions) && (
+    <div className='flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2'>
+      {modelActions ?? flowActions}
+    </div>
+  )
 
   if (!canViewDashboardSection(activeSection, isAdmin)) {
     return (
@@ -374,17 +383,36 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Analytics')}</SectionPageLayout.Title>
+      {sectionActions && (
+        <SectionPageLayout.Actions>{sectionActions}</SectionPageLayout.Actions>
+      )}
       <SectionPageLayout.Content>
-        <div className='space-y-4 sm:space-y-5'>
-          <div className='flex flex-wrap items-center justify-between gap-2 border-b pb-3'>
+        <div className='landscape-phone:gap-2 flex min-w-0 flex-col gap-3 md:gap-5'>
+          <div
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-2',
+              !mobile && 'border-b pb-3'
+            )}
+          >
             {showSectionTabs ? (
-              <Tabs value={activeSection} onValueChange={handleSectionChange}>
+              <Tabs
+                value={activeSection}
+                onValueChange={handleSectionChange}
+                className={cn('min-w-0', mobile && 'flex-1')}
+              >
                 <TabsList
                   aria-label={t('Analytics')}
-                  className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+                  className={cn(
+                    'max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto',
+                    mobile && 'w-full'
+                  )}
                 >
                   {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
+                    <TabsTrigger
+                      key={section}
+                      value={section}
+                      className={mobile ? 'min-h-8 px-1.5 text-xs' : undefined}
+                    >
                       {t(SECTION_META[section].titleKey)}
                     </TabsTrigger>
                   ))}
@@ -392,11 +420,6 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
               </Tabs>
             ) : (
               <div />
-            )}
-            {sectionActions != null && (
-              <div className='flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2'>
-                {sectionActions}
-              </div>
             )}
           </div>
           {activeSection === 'models' && (
@@ -410,7 +433,10 @@ function DashboardPage({ drillPeriod }: { drillPeriod?: OverviewPeriod }) {
                 </Suspense>
               </FadeIn>
               {isAdmin && (
-                <FadeIn delay={0.05}>
+                <FadeIn
+                  delay={0.05}
+                  className={mobile ? 'order-last' : undefined}
+                >
                   <Suspense fallback={<PerformanceOverviewFallback />}>
                     <LazyPerformanceOverview />
                   </Suspense>

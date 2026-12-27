@@ -374,10 +374,11 @@ it('aligns every request field in the same label and value columns', async () =>
     'Request ID',
     'Token identifier',
   ]) {
-    const row = within(dialog).getByText(label, { exact: true }).parentElement
-    expect(row).toHaveClass(
+    const field = within(dialog).getByText(label, { exact: true })
+    expect(field).toHaveClass('wrap-anywhere')
+    expect(field.parentElement).toHaveClass(
       'grid',
-      'grid-cols-[5.25rem_minmax(0,1fr)]',
+      'grid-cols-[min(42%,7rem)_minmax(0,1fr)]',
       'sm:grid-cols-[7rem_minmax(0,1fr)]'
     )
   }

@@ -40,7 +40,7 @@ export function RankingsHero(props: RankingsHeroProps) {
 
   return (
     <section className='flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b pb-4'>
-      <p className='text-muted-foreground max-w-xl text-sm leading-relaxed'>
+      <p className='text-muted-foreground landscape-phone:sr-only max-w-xl text-sm leading-relaxed max-md:sr-only'>
         {t(
           'Discover the most-used models and rising vendors on the platform, updated from live usage data.'
         )}
@@ -52,14 +52,14 @@ export function RankingsHero(props: RankingsHeroProps) {
           if (value) props.onPeriodChange(value as RankingPeriod)
         }}
         aria-label={t('Period')}
-        className='max-w-full flex-wrap border p-1'
+        className='landscape-phone:w-full max-w-full flex-wrap border p-1 max-md:w-full'
         spacing={1}
       >
         {PERIODS.map((p) => (
           <ToggleGroupItem
             key={p}
             value={p}
-            className='text-muted-foreground aria-pressed:text-foreground rounded-md text-xs'
+            className='text-muted-foreground aria-pressed:text-foreground landscape-phone:flex-1 rounded-md text-xs max-md:flex-1'
           >
             {t(RANKING_PERIOD_LABEL_KEYS[p])}
           </ToggleGroupItem>

@@ -147,9 +147,9 @@ export function CompactDateTimeRangePicker({
         align='start'
         className='w-[min(520px,calc(100vw-2rem))] p-3'
       >
-        <div className='space-y-3'>
-          <div className='grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end'>
-            <div className='space-y-1.5'>
+        <div className='min-w-0 space-y-3'>
+          <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-end'>
+            <div className='min-w-0 space-y-1.5'>
               <div className='text-muted-foreground text-xs'>
                 {t('Start Time')}
               </div>
@@ -165,7 +165,7 @@ export function CompactDateTimeRangePicker({
             <span className='text-muted-foreground hidden pb-2 text-xs sm:block'>
               ~
             </span>
-            <div className='space-y-1.5'>
+            <div className='min-w-0 space-y-1.5'>
               <div className='text-muted-foreground text-xs'>
                 {t('End Time')}
               </div>
@@ -180,7 +180,7 @@ export function CompactDateTimeRangePicker({
             </div>
           </div>
 
-          <div className='flex flex-wrap gap-1.5'>
+          <div className='grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap max-sm:[&>button:last-child]:col-span-full'>
             <Button
               type='button'
               variant='secondary'
@@ -229,7 +229,11 @@ export function CompactDateTimeRangePicker({
           </div>
 
           <div className='flex justify-end'>
-            <Button size='sm' className='h-8' onClick={applyDraft}>
+            <Button
+              size='sm'
+              className='h-8 max-sm:w-full'
+              onClick={applyDraft}
+            >
               {t('Confirm')}
             </Button>
           </div>

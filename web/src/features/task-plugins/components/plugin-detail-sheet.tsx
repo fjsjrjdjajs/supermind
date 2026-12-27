@@ -24,6 +24,7 @@ import { CopyButton } from '@/components/copy-button'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -43,7 +44,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 /*
 Copyright (C) 2023-2026 SuperMind
 
@@ -147,6 +148,10 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
     !parts.task && (activeTab === 'billing' || activeTab === 'sandbox')
       ? 'overview'
       : activeTab
+  const selectTab = (value: string) => {
+    setActiveTab(value)
+    if (value === 'sandbox') setSandboxVisited(true)
+  }
   const description = resolveLocalizedText(
     detail?.meta.description ?? props.plugin?.meta.description,
     i18n.language
@@ -204,7 +209,7 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
       >
         <XIcon aria-hidden='true' />
       </SheetClose>
-      <SheetHeader className='shrink-0 gap-2 border-b p-4 pr-12 sm:p-6 sm:pr-14'>
+      <SheetHeader className='max-h-[40dvh] shrink-0 gap-2 overflow-y-auto border-b p-4 pr-12 sm:p-6 sm:pr-14 [@media(max-height:30rem)]:gap-1 [@media(max-height:30rem)]:py-2!'>
         <SheetTitle className='flex min-w-0 items-start gap-3'>
           <span className='shrink-0'>
             <PluginIcon
@@ -251,31 +256,29 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
       </SheetHeader>
       <Tabs
         value={tab}
-        onValueChange={(value) => {
-          setActiveTab(String(value))
-          if (value === 'sandbox') setSandboxVisited(true)
-        }}
+        onValueChange={(value) => selectTab(String(value))}
         className='min-h-0 min-w-0 flex-1 gap-0'
       >
-        <div className='shrink-0 overflow-x-auto border-b px-4 sm:px-6'>
-          <TabsList
+        <div className='landscape-phone:py-2! shrink-0 border-b px-4 py-2 md:px-6 md:py-0'>
+          <ResponsiveTabsList
+            label={t('Plugin details')}
             variant='line'
-            className='min-w-max justify-start gap-4 group-data-horizontal/tabs:h-11'
-            aria-label={t('Plugin details')}
-          >
-            <TabsTrigger value='overview'>{t('Overview')}</TabsTrigger>
-            {parts.task && (
-              <TabsTrigger value='billing'>
-                {t('Billing parameters')}
-              </TabsTrigger>
-            )}
-            <TabsTrigger value='source'>{t('Plugin source')}</TabsTrigger>
-            <TabsTrigger value='versions'>{t('Version history')}</TabsTrigger>
-            <TabsTrigger value='diff'>{t('Source diff')}</TabsTrigger>
-            {parts.task && (
-              <TabsTrigger value='sandbox'>{t('Plugin sandbox')}</TabsTrigger>
-            )}
-          </TabsList>
+            value={tab}
+            onValueChange={selectTab}
+            listClassName='min-w-max justify-start gap-4 group-data-horizontal/tabs:h-11'
+            options={[
+              { value: 'overview', label: t('Overview') },
+              ...(parts.task
+                ? [{ value: 'billing', label: t('Billing parameters') }]
+                : []),
+              { value: 'source', label: t('Plugin source') },
+              { value: 'versions', label: t('Version history') },
+              { value: 'diff', label: t('Source diff') },
+              ...(parts.task
+                ? [{ value: 'sandbox', label: t('Plugin sandbox') }]
+                : []),
+            ]}
+          />
         </div>
         <TabsContent value='overview' className={panelClassName}>
           {detailState ??
@@ -331,7 +334,7 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
         </TabsContent>
         <TabsContent value='versions' className={panelClassName}>
           {versionsState ?? (
-            <Table>
+            <Table className='table-records'>
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('Version')}</TableHead>
@@ -343,14 +346,23 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
               <TableBody>
                 {versions.map((version) => (
                   <TableRow key={version.id}>
-                    <TableCell>{version.version}</TableCell>
-                    <TableCell className='max-w-64 break-words whitespace-normal'>
+                    <TableCell data-label={t('Version')}>
+                      {version.version}
+                    </TableCell>
+                    <TableCell
+                      data-label={t('Remark')}
+                      className='max-w-64 break-words whitespace-normal'
+                    >
                       {version.remark || '—'}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label={t('Status')} data-half>
                       {version.active ? <Badge>{t('Active')}</Badge> : '—'}
                     </TableCell>
-                    <TableCell className='text-right'>
+                    <TableCell
+                      data-record-field='actions'
+                      data-half
+                      className='text-right'
+                    >
                       <Button
                         size='sm'
                         variant='outline'

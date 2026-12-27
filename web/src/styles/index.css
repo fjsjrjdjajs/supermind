@@ -21,6 +21,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 @import './fonts.css';
 @import './theme.css';
+@import './table-records.css';
 
 /* On landscape phones a fixed title, toolbar and pager can consume the
    entire height. Let them scroll together with the rows in that case. */
@@ -29,6 +30,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     &:has([data-slot='data-table-page']) {
       @slot;
     }
+  }
+}
+
+@custom-variant landscape-phone {
+  @media (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+    @slot;
   }
 }
 
@@ -115,6 +122,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   .json-code-editor-lines {
     overflow-wrap: normal !important;
     white-space: pre !important;
+  }
+
+  @media (max-width: 767px),
+    (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+    /* The caret, highlighted text and line numbers must wrap at the exact
+       same column. Match the phone input size and leave no gutter on one
+       layer alone. Yace sets its default font and wrapping inline. */
+    .json-code-editor-yace {
+      font-size: 16px !important;
+      line-height: 1.5rem !important;
+    }
+
+    .json-code-editor-textarea {
+      scrollbar-width: none;
+      scrollbar-gutter: auto;
+    }
+
+    .json-code-editor-textarea,
+    .json-code-editor-highlight,
+    .json-code-editor-lines {
+      overflow-wrap: anywhere !important;
+      white-space: pre-wrap !important;
+    }
   }
 
   .json-code-editor-highlight .yace-tok--str {

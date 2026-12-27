@@ -57,6 +57,7 @@ export function getModelPriceColumnClassName(
 }
 
 type BuildModelRatioColumnsOptions = {
+  mobileList?: boolean
   onDelete: (name: string) => void
   /** Puts a pending deletion's saved price back into the draft. */
   onRestore: (name: string) => void
@@ -73,6 +74,7 @@ export function buildModelRatioColumns({
   onRestore,
   onEdit,
   deleteDisabled,
+  mobileList,
   taskModelNames,
   pricingIssues,
   t,
@@ -90,7 +92,11 @@ export function buildModelRatioColumns({
         <Checkbox
           checked={row.getIsSelected()}
           onCheckedChange={(value) => row.toggleSelected(!!value)}
-          aria-label={t('Select row')}
+          aria-label={
+            mobileList
+              ? t('Select {{name}}', { name: row.original.name })
+              : t('Select row')
+          }
           className='translate-y-[2px]'
         />
       ),
@@ -128,10 +134,15 @@ export function buildModelRatioColumns({
 
         return (
           <div className='flex max-w-full min-w-0 flex-col gap-0.5'>
-            <div className='flex min-w-0 items-center gap-2 font-medium'>
+            <div
+              className={cn(
+                'flex min-w-0 items-center gap-2 font-medium',
+                mobileList && 'flex-wrap'
+              )}
+            >
               <span
                 className={cn(
-                  'min-w-0 truncate',
+                  mobileList ? 'min-w-0 wrap-anywhere' : 'min-w-0 truncate',
                   row.original.isDraftDeleted && 'line-through'
                 )}
               >
@@ -159,7 +170,7 @@ export function buildModelRatioColumns({
                 className={cn(
                   'text-muted-foreground max-w-full text-xs wrap-anywhere whitespace-normal text-pretty',
                   row.original.isDraftDeleted && 'line-through',
-                  PRICE_SUMMARY_INLINE_CLASS
+                  !mobileList && PRICE_SUMMARY_INLINE_CLASS
                 )}
                 title={inlineSummary}
               >
@@ -171,7 +182,10 @@ export function buildModelRatioColumns({
             ) : null}
             {issueText ? (
               <span
-                className='text-muted-foreground truncate text-xs'
+                className={cn(
+                  'text-muted-foreground text-xs',
+                  mobileList ? 'wrap-anywhere' : 'truncate'
+                )}
                 title={issueText}
               >
                 {issueText}

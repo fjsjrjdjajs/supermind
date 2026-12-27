@@ -108,7 +108,7 @@ export function AppHeader({
         <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
           <Search
             placeholder={t('Search')}
-            className='size-8 shrink-0 justify-center px-0 sm:w-36 sm:justify-start sm:px-3 md:hidden [&>kbd]:hidden max-sm:[&>span]:hidden'
+            className='landscape-phone:flex! size-8 shrink-0 justify-center px-0 sm:w-36 sm:justify-start sm:px-3 md:hidden [&>kbd]:hidden max-sm:[&>span]:hidden'
           />
           {showTopNav && (
             <div className='me-1 hidden lg:block'>

@@ -15,11 +15,30 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
 import { ModelGroupSelector } from '../../model-group-selector'
+
+// The real drawer uses pointer capture for touch gestures. JSDOM lacks that API.
+const pointerCapture = Object.getOwnPropertyDescriptor(
+  HTMLElement.prototype,
+  'setPointerCapture'
+)
+beforeAll(() => {
+  if (!pointerCapture) {
+    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', {
+      configurable: true,
+      value: () => undefined,
+    })
+  }
+})
+afterAll(() => {
+  if (!pointerCapture) {
+    Reflect.deleteProperty(HTMLElement.prototype, 'setPointerCapture')
+  }
+})
 
 // A combobox takes its accessible name from a label, not from its content.
 it('names the model and group combobox for screen readers while it is disabled', () => {
@@ -62,4 +81,93 @@ it('starts with an empty model search each time the selector reopens', async () 
 
   expect(screen.getByPlaceholderText('Search models')).toHaveValue('')
   expect(screen.getAllByRole('option')).toHaveLength(2)
+})
+
+it('shows full model names before choosing between matching revisions on a phone', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(320)
+  const ids = ['1220', '1204', '1021'].map(
+    (id) =>
+      `northern-research/translation-assistant-structured-response-extended-v2.1-2026-${id}`
+  )
+  const change = vi.fn()
+  const user = userEvent.setup()
+  try {
+    render(
+      <ModelGroupSelector
+        selectedModel={ids[0]}
+        models={ids.map((value) => ({ value, label: value }))}
+        onModelChange={change}
+        selectedGroup='default'
+        groups={[{ label: 'default', value: 'default' }]}
+        onGroupChange={vi.fn()}
+      />
+    )
+    await user.click(screen.getByRole('combobox', { name: 'Select model' }))
+    for (const id of ids) {
+      const row = screen.getByRole('option', { name: id })
+      expect(within(row).getByText(id)).toHaveClass('wrap-anywhere')
+    }
+    await user.click(screen.getByRole('option', { name: ids[1] }))
+    expect(change).toHaveBeenCalledExactlyOnceWith(ids[1])
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('centers the selected model only inside the phone list and keeps groups available with the search', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(320)
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  const top = vi
+    .spyOn(HTMLElement.prototype, 'offsetTop', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset.checked === 'true' ? 200 : 0
+    })
+  const height = vi
+    .spyOn(HTMLElement.prototype, 'offsetHeight', 'get')
+    .mockReturnValue(44)
+  const viewport = vi
+    .spyOn(Element.prototype, 'clientHeight', 'get')
+    .mockReturnValue(100)
+  const changeGroup = vi.fn()
+  const user = userEvent.setup()
+  try {
+    render(
+      <ModelGroupSelector
+        models={['a', 'b', 'last'].map((value) => ({ value, label: value }))}
+        selectedModel='last'
+        onModelChange={vi.fn()}
+        selectedGroup='default'
+        groups={[
+          { value: 'default', label: 'default' },
+          { value: 'premium', label: 'Premium', ratio: 2 },
+        ]}
+        onGroupChange={changeGroup}
+      />
+    )
+    const opener = screen.getByRole('combobox', { name: 'Select model' })
+    await user.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: 'Select Model' })
+    const selected = within(dialog).getByRole('option', { name: 'last' })
+    const list = within(dialog).getByRole('listbox')
+    await waitFor(() => expect(list.scrollTop).toBe(172))
+    expect(scroll).not.toHaveBeenCalledWith({
+      block: 'center',
+      inline: 'nearest',
+    })
+    const search = within(dialog).getByPlaceholderText('Search models')
+    await user.type(search, 'las')
+    const group = within(dialog).getByRole('combobox', { name: 'Model Group' })
+    await user.click(group)
+    await user.click(await screen.findByRole('option', { name: /Premium/ }))
+    expect(changeGroup).toHaveBeenCalledWith('premium')
+    expect(search).toHaveValue('las')
+    await user.click(selected)
+    await waitFor(() => expect(opener).toHaveFocus())
+  } finally {
+    top.mockRestore()
+    height.mockRestore()
+    viewport.mockRestore()
+    scroll.mockRestore()
+    width.mockRestore()
+  }
 })

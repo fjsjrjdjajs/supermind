@@ -19,6 +19,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
@@ -48,6 +49,7 @@ export function ConfigureModelsDialog(props: ConfigureModelsDialogProps) {
   const plugins =
     props.plugins?.filter((plugin) => plugin.models.length > 0) ?? []
   const plugin = plugins.find((item) => `plugin:${item.key}` === source)
+  const activeSource = plugin ? `plugin:${plugin.key}` : 'all'
   const models = [
     ...new Set(
       plugin
@@ -122,11 +124,30 @@ export function ConfigureModelsDialog(props: ConfigureModelsDialogProps) {
     >
       {plugins.length > 0 ? (
         <Tabs
-          value={plugin ? `plugin:${plugin.key}` : 'all'}
+          value={activeSource}
           onValueChange={(value) => setSource(String(value))}
           className='min-w-0 gap-3'
         >
-          <div className='max-w-full overflow-x-auto'>
+          <ResponsiveTabsList
+            label={t('Models')}
+            value={activeSource}
+            onValueChange={setSource}
+            options={[
+              { value: 'all', label: t('All') },
+              ...plugins.map((item) => ({
+                value: `plugin:${item.key}`,
+                label: item.name,
+                content: (
+                  <>
+                    <span aria-hidden='true' className='shrink-0'>
+                      <PluginIcon plugin={item} size={16} />
+                    </span>
+                    <span className='min-w-0 wrap-anywhere'>{item.name}</span>
+                  </>
+                ),
+              })),
+            ]}
+          >
             <TabsList
               variant='line'
               aria-label={t('Models')}
@@ -146,10 +167,8 @@ export function ConfigureModelsDialog(props: ConfigureModelsDialogProps) {
                 </TabsTrigger>
               ))}
             </TabsList>
-          </div>
-          <TabsContent value={plugin ? `plugin:${plugin.key}` : 'all'}>
-            {selection}
-          </TabsContent>
+          </ResponsiveTabsList>
+          <TabsContent value={activeSource}>{selection}</TabsContent>
         </Tabs>
       ) : (
         selection

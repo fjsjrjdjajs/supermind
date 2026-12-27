@@ -29,6 +29,7 @@ import {
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -127,20 +128,14 @@ function SectionTitle(props: { children: React.ReactNode }) {
   )
 }
 
-function DynamicPriceEntryLabel(props: { entry: DynamicPriceEntry }) {
-  const { t, i18n } = useTranslation()
-  if (props.entry.labelKind === 'schema') {
-    return (
-      <span className='break-words whitespace-normal'>
-        {taskPriceLabel(
-          props.entry.description,
-          props.entry.shortLabel,
-          i18n.language
-        )}
-      </span>
-    )
-  }
-  return t(props.entry.shortLabel)
+function priceEntryLabel(
+  entry: DynamicPriceEntry,
+  language: string,
+  t: TFunction
+) {
+  return entry.labelKind === 'schema'
+    ? taskPriceLabel(entry.description, entry.shortLabel, language)
+    : t(entry.shortLabel)
 }
 
 function UnconfiguredTaskPricingNotice(props: { model: PricingModel }) {
@@ -258,13 +253,13 @@ function OverviewMetric(props: {
   return (
     <div className='flex min-w-0 items-center gap-2 px-3 py-2'>
       <Icon className='text-subtle-foreground size-3.5 shrink-0' />
-      <div className='min-w-0 flex-1'>
-        <div className='text-muted-foreground text-2xs truncate font-medium tracking-wider uppercase'>
+      <div className='min-w-0 flex-1 max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:gap-3'>
+        <div className='text-muted-foreground text-2xs font-medium tracking-wider uppercase max-sm:wrap-anywhere sm:truncate'>
           {props.label}
         </div>
         <div
           className={cn(
-            'text-foreground truncate font-mono text-sm font-semibold tabular-nums',
+            'text-foreground font-mono text-sm font-semibold tabular-nums max-sm:text-end max-sm:wrap-anywhere sm:truncate',
             props.valueClassName
           )}
         >
@@ -291,7 +286,7 @@ function OverviewSummaryGrid(props: { model: PricingModel }) {
   const avgLatency = summary?.avg_latency_ms ?? 0
 
   return (
-    <div className='bg-muted/20 grid overflow-hidden rounded-lg border sm:grid-cols-3 sm:divide-x'>
+    <div className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'>
       <OverviewMetric
         icon={TimerIcon}
         label='TPS'
@@ -321,7 +316,7 @@ function CatalogPillList(props: {
       {props.items.map((item) => (
         <span
           key={item}
-          className='bg-muted text-muted-foreground rounded-md px-2 py-1 text-xs font-medium'
+          className='bg-muted text-muted-foreground max-w-full rounded-md px-2 py-1 text-xs font-medium max-md:wrap-anywhere'
         >
           {props.formatItem?.(item) ?? item}
         </span>
@@ -332,7 +327,7 @@ function CatalogPillList(props: {
 
 function CatalogTextValue(props: { children: React.ReactNode }) {
   return (
-    <span className='text-foreground min-w-0 truncate text-sm font-semibold'>
+    <span className='text-foreground min-w-0 text-sm font-semibold max-md:wrap-anywhere md:truncate'>
       {props.children}
     </span>
   )
@@ -744,7 +739,8 @@ function PriceSection(props: {
           <div
             className={cn(
               'grid gap-2',
-              dynamicSummary.primaryEntries.length > 1 && 'grid-cols-2'
+              dynamicSummary.primaryEntries.length > 1 &&
+                'grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] sm:grid-cols-2'
             )}
           >
             {dynamicSummary.primaryEntries.map((entry) => {
@@ -757,12 +753,14 @@ function PriceSection(props: {
               return (
                 <div
                   key={entry.key}
-                  className='bg-muted/20 rounded-lg border p-3'
+                  className='bg-muted/20 min-w-0 rounded-lg border p-3'
                 >
                   <div className='text-muted-foreground text-xs'>
-                    <DynamicPriceEntryLabel entry={entry} />
+                    <span className='break-words whitespace-normal'>
+                      {priceEntryLabel(entry, i18n.language, t)}
+                    </span>
                   </div>
-                  <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
+                  <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums max-md:wrap-anywhere'>
                     {entry.formattedRange ?? entry.formatted}
                     <span className='text-subtle-foreground ml-1 text-xs font-normal'>
                       / {unitLabel}
@@ -792,12 +790,14 @@ function PriceSection(props: {
                 return (
                   <div
                     key={entry.key}
-                    className='flex items-baseline justify-between gap-4'
+                    className='flex items-baseline justify-between gap-4 max-md:flex-wrap max-md:gap-y-1'
                   >
                     <span className='text-subtle-foreground text-sm'>
-                      <DynamicPriceEntryLabel entry={entry} />
+                      <span className='break-words whitespace-normal'>
+                        {priceEntryLabel(entry, i18n.language, t)}
+                      </span>
                     </span>
-                    <span className='text-muted-foreground font-mono text-sm tabular-nums'>
+                    <span className='text-muted-foreground min-w-0 font-mono text-sm tabular-nums max-md:wrap-anywhere'>
                       {entry.formattedRange ?? entry.formatted}
                       <span className='text-subtle-foreground ml-1 text-xs font-normal'>
                         / {unitLabel}
@@ -959,7 +959,10 @@ function GroupPricingSection(props: GroupPricingSectionProps) {
                 }}
                 size={16}
               />
-              <span className='truncate' title={variant.plugin_name}>
+              <span
+                className='max-md:wrap-anywhere max-md:whitespace-normal md:truncate'
+                title={variant.plugin_name}
+              >
                 {variant.plugin_name}
               </span>
             </TabsTrigger>
@@ -1181,21 +1184,22 @@ function ProviderGroupPricingSection(
                           unit: tokenUnitLabel,
                         })
                       }
-                      const fieldLabel =
-                        fieldEntry.labelKind === 'schema' ? (
-                          <DynamicPriceEntryLabel entry={fieldEntry} />
-                        ) : (
-                          t(fieldEntry.shortLabel)
-                        )
+                      const fieldLabel = priceEntryLabel(
+                        fieldEntry,
+                        i18n.language,
+                        t
+                      )
+                      const unit = unitLabel ? ` / ${unitLabel}` : ''
                       return {
                         id: fieldEntry.field,
-                        header: unitLabel ? (
+                        mobileLabel: `${fieldLabel}${unit}`,
+                        header: (
                           <>
-                            {fieldLabel}
-                            {` / ${unitLabel}`}
+                            <span className='break-words whitespace-normal'>
+                              {fieldLabel}
+                            </span>
+                            {unit}
                           </>
-                        ) : (
-                          fieldLabel
                         ),
                         className: `${thClass} text-right`,
                         cellClassName: 'py-2.5 text-right font-mono',

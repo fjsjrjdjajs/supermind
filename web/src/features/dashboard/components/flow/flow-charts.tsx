@@ -18,6 +18,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import {
   PulseIcon,
   CaretRightIcon,
+  CaretDownIcon,
+  SlidersHorizontalIcon,
   WarningCircleIcon,
   EyeSlashIcon,
   GitBranchIcon,
@@ -42,6 +44,12 @@ import { useTranslation } from 'react-i18next'
 import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import {
   Empty,
   EmptyDescription,
@@ -50,6 +58,13 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { IconBadge } from '@/components/ui/icon-badge'
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Toggle } from '@/components/ui/toggle'
 import {
@@ -88,6 +103,7 @@ import type {
   FlowOverflowMode,
   FlowRole,
 } from '@/features/dashboard/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { scrollParent } from '@/lib/dom-utils'
 import { formatNumber } from '@/lib/format'
@@ -102,6 +118,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { ChartHelp } from '../ui/chart-help'
 import { FlowNodeFilterControl } from './flow-node-filter'
+import { FlowRoutes } from './flow-routes'
 
 interface FlowChartsProps {
   filters?: DashboardFilters
@@ -264,6 +281,8 @@ export function FlowCharts(props: FlowChartsProps) {
     [locale]
   )
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
+  const compact = useIsMobile()
+  const [groupBy, setGroupBy] = useState<FlowNodeKind>('model')
   const chartInstanceRef = useRef<IVChart | null>(null)
   const cancelledTap = useRef(false)
   const clearFlowHover = () => {
@@ -398,6 +417,7 @@ export function FlowCharts(props: FlowChartsProps) {
       chartSeriesColors(colors.series, colors.series.length * 2, colors.other),
     [colors]
   )
+  const selectedId = activeFlowNode?.id ?? activeFlowLink?.target
   const flowData = useMemo(
     () =>
       buildDashboardFlowData(isLoading ? [] : (flowRows ?? []), metric, {
@@ -408,8 +428,9 @@ export function FlowCharts(props: FlowChartsProps) {
             : (value) => formatNumber(value, locale),
         selectedUsers,
         selectedNodes,
-        activeNode: activeFlowNode,
-        activeLink: activeFlowLink,
+        activeNode: compact ? undefined : activeFlowNode,
+        activeLink: compact ? undefined : activeFlowLink,
+        routeNodeId: compact ? selectedId : undefined,
         visibleStages,
         topNodeLimit,
         overflowMode,
@@ -438,6 +459,8 @@ export function FlowCharts(props: FlowChartsProps) {
       overflowMode,
       activeFlowNode,
       activeFlowLink,
+      compact,
+      selectedId,
       selectedNodes,
       selectedUsers,
       topNodeLimit,
@@ -531,7 +554,8 @@ export function FlowCharts(props: FlowChartsProps) {
     flowData.flow.nodes,
     labelWidth
   )
-  const scrollable = paneWidth !== undefined && chartSize.minWidth > paneWidth
+  const scrollable =
+    !compact && paneWidth !== undefined && chartSize.minWidth > paneWidth
   const displayState = flowDisplayState({
     isLoading,
     isError,
@@ -539,6 +563,12 @@ export function FlowCharts(props: FlowChartsProps) {
     themeReady,
   })
   useLayoutEffect(() => {
+    if (compact) {
+      chartInstanceRef.current = null
+      previousWidth.current = undefined
+      selectedPosition.current = null
+      return
+    }
     // Measure only after the chart replaces the loader. Do not recenter on
     // a selection, a manual swipe or a background refresh.
     if (
@@ -609,6 +639,7 @@ export function FlowCharts(props: FlowChartsProps) {
       position.scrollTop = scroller.scrollTop
     }
   }, [
+    compact,
     paneWidth,
     displayState,
     chartSize.height,
@@ -622,25 +653,28 @@ export function FlowCharts(props: FlowChartsProps) {
   const chartTitle = t('Flow')
   const flowSpec = useMemo(
     () =>
-      buildFlowSankeySpec(
-        flowData.flow,
-        chartTitle,
-        formatSpend,
-        {
-          locale,
-          quota: t('Spend'),
-          tokens: t('Tokens'),
-          requests: t('Requests'),
-          share: t('Share'),
-        },
-        colors.text,
-        colors.grid,
-        colors.surface,
-        labelWidth,
-        scrollable
-      ),
+      compact
+        ? null
+        : buildFlowSankeySpec(
+            flowData.flow,
+            chartTitle,
+            formatSpend,
+            {
+              locale,
+              quota: t('Spend'),
+              tokens: t('Tokens'),
+              requests: t('Requests'),
+              share: t('Share'),
+            },
+            colors.text,
+            colors.grid,
+            colors.surface,
+            labelWidth,
+            scrollable
+          ),
     [
       chartTitle,
+      compact,
       flowData.flow,
       t,
       colors,
@@ -670,7 +704,33 @@ export function FlowCharts(props: FlowChartsProps) {
     flowError instanceof Error
       ? flowError.message
       : t('Please try again later.')
-  let chartContent = (
+  const selected = flowData.flow.nodes.find((node) => node.id === selectedId)
+  const stage =
+    selected?.kind ??
+    (visibleStages.includes(groupBy) ? groupBy : visibleStages[0])
+  const shownTotal = flowData.flow.nodes.reduce(
+    (sum, node) => (node.kind === stage ? sum + node.value : sum),
+    0
+  )
+  const stageOptions = visibleStages.map((value) => ({
+    value,
+    label: t(FLOW_STAGE_LABEL_KEYS[value]),
+  }))
+  const activeFilters = selectedNodes.length + selectedUsers.length
+  let chartContent = compact ? (
+    <FlowRoutes
+      graph={flowData.flow}
+      stage={stage}
+      stageLabels={FLOW_STAGE_LABEL_KEYS}
+      metric={metric}
+      selected={selected?.id}
+      onSelect={(node) => {
+        setGroupBy(stage)
+        setActiveFlowLink(undefined)
+        setActiveFlowNode(node ? { kind: node.kind, id: node.id } : undefined)
+      }}
+    />
+  ) : (
     <VChart
       key={`flow-${chartKey}`}
       style={chartSize}
@@ -722,200 +782,297 @@ export function FlowCharts(props: FlowChartsProps) {
     )
   }
 
-  return (
-    <div className='@container/flow flex flex-col gap-3'>
-      <div className='flex flex-col gap-2 xl:flex-row xl:items-end xl:justify-between'>
-        <div className='flex min-w-0 flex-wrap items-end gap-2'>
-          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
-            <div className='flex items-center gap-1.5'>
-              <span className='text-muted-foreground text-xs font-medium'>
-                {t('Flow width metric')}
-              </span>
-              <ChartHelp label={t('Flow width metric')}>
-                {t('Choose how flow widths are calculated.')}
-              </ChartHelp>
-            </div>
-            <Tabs
-              value={metric}
-              onValueChange={(value) => setMetric(value as FlowMetric)}
-              className='shrink-0'
-            >
-              <TabsList
-                className='@max-sm/flow:w-full'
-                aria-label={t('Flow width metric')}
+  const metrics = (
+    <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
+      <div className={compact ? 'sr-only' : 'flex items-center gap-1.5'}>
+        <span className='text-muted-foreground text-xs font-medium'>
+          {t('Flow width metric')}
+        </span>
+        {!compact && (
+          <ChartHelp label={t('Flow width metric')}>
+            {t('Choose how flow widths are calculated.')}
+          </ChartHelp>
+        )}
+      </div>
+      <Tabs
+        value={metric}
+        onValueChange={(value) => setMetric(value as FlowMetric)}
+        className='shrink-0'
+      >
+        <TabsList
+          className={
+            compact
+              ? 'w-full group-data-horizontal/tabs:h-10'
+              : '@max-sm/flow:w-full'
+          }
+          aria-label={t('Flow width metric')}
+        >
+          {FLOW_METRIC_OPTIONS.map((option) => {
+            const Icon = option.icon
+            return (
+              <TabsTrigger
+                key={option.value}
+                value={option.value}
+                className='gap-1.5 px-2.5 text-xs @max-xs/flow:px-1'
               >
-                {FLOW_METRIC_OPTIONS.map((option) => {
-                  const Icon = option.icon
-                  return (
-                    <TabsTrigger
-                      key={option.value}
-                      value={option.value}
-                      className='gap-1.5 px-2.5 text-xs @max-xs/flow:px-1'
-                    >
-                      <Icon
-                        data-icon='inline-start'
-                        aria-hidden='true'
-                        className='@max-[22rem]/flow:hidden'
-                      />
-                      {t(option.labelKey)}
-                    </TabsTrigger>
-                  )
-                })}
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
-            <span className='text-muted-foreground text-xs font-medium'>
-              {t('Display limit')}
-            </span>
-            <Tabs
-              value={String(topNodeLimit)}
-              onValueChange={(value) => setTopNodeLimit(Number(value))}
-              className='shrink-0'
-            >
-              <TabsList
-                className='@max-sm/flow:w-full'
-                aria-label={t('Display limit')}
+                <Icon
+                  data-icon='inline-start'
+                  aria-hidden='true'
+                  className='@max-[22rem]/flow:hidden'
+                />
+                {t(option.labelKey)}
+              </TabsTrigger>
+            )
+          })}
+        </TabsList>
+      </Tabs>
+    </div>
+  )
+  const options = (
+    <>
+      {' '}
+      <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
+        <span className='text-muted-foreground text-xs font-medium'>
+          {t('Display limit')}
+        </span>
+        <Tabs
+          value={String(topNodeLimit)}
+          onValueChange={(value) => setTopNodeLimit(Number(value))}
+          className='shrink-0'
+        >
+          <TabsList
+            className='@max-sm/flow:w-full'
+            aria-label={t('Display limit')}
+          >
+            {FLOW_TOP_LIMIT_OPTIONS.map((limit) => (
+              <TabsTrigger
+                key={limit}
+                value={String(limit)}
+                className='px-2.5 text-xs'
               >
-                {FLOW_TOP_LIMIT_OPTIONS.map((limit) => (
-                  <TabsTrigger
-                    key={limit}
-                    value={String(limit)}
-                    className='px-2.5 text-xs'
-                  >
-                    {t('Top {{count}}', { count: limit })}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
-            <span className='text-muted-foreground text-xs font-medium'>
-              {t('Overflow items')}
-            </span>
-            <Tabs
-              value={overflowMode}
-              onValueChange={(value) =>
-                setOverflowMode(value as FlowOverflowMode)
-              }
-              className='shrink-0'
-            >
-              <TabsList
-                className='@max-sm/flow:w-full'
-                aria-label={t('Overflow items')}
+                {t('Top {{count}}', { count: limit })}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+      <div className='flex min-w-0 flex-col gap-1.5 @max-sm/flow:w-full'>
+        <span className='text-muted-foreground text-xs font-medium'>
+          {t('Overflow items')}
+        </span>
+        <Tabs
+          value={overflowMode}
+          onValueChange={(value) => setOverflowMode(value as FlowOverflowMode)}
+          className='shrink-0'
+        >
+          <TabsList
+            className='@max-sm/flow:w-full'
+            aria-label={t('Overflow items')}
+          >
+            {FLOW_OVERFLOW_MODE_OPTIONS.map((option) => (
+              <TabsTrigger
+                key={option.value}
+                value={option.value}
+                className='px-2.5 text-xs'
               >
-                {FLOW_OVERFLOW_MODE_OPTIONS.map((option) => (
-                  <TabsTrigger
-                    key={option.value}
-                    value={option.value}
-                    className='px-2.5 text-xs'
-                  >
-                    {t(option.labelKey)}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
-          </div>
-
-          <FlowNodeFilterControl
+                {t(option.labelKey)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+      <FlowNodeFilterControl
+        key={maskSensitive ? 'masked' : 'visible'}
+        maskSensitive={maskSensitive}
+        stages={nodeFilterStages}
+        stageLabels={FLOW_STAGE_LABEL_KEYS}
+        metricLabel={metricLabel}
+        options={nodeFilterOptions}
+        selectedNodes={selectedNodes.filter((node) =>
+          visibleStages.includes(node.kind)
+        )}
+        onToggleNode={toggleFlowNodeFilter}
+        onRemoveNode={removeFlowNodeFilter}
+        onClearNodes={clearFlowNodeFilters}
+      />
+    </>
+  )
+  const users = (
+    <div className='flex min-w-0 items-center gap-2 xl:justify-end'>
+      {isAdmin && (
+        <div className='flex min-w-0 flex-1 flex-col gap-2 sm:flex-row xl:w-[min(24rem,34vw)]'>
+          <MultiSelect
             key={maskSensitive ? 'masked' : 'visible'}
-            maskSensitive={maskSensitive}
-            stages={nodeFilterStages}
-            stageLabels={FLOW_STAGE_LABEL_KEYS}
-            metricLabel={metricLabel}
-            options={nodeFilterOptions}
-            selectedNodes={selectedNodes.filter((node) =>
-              visibleStages.includes(node.kind)
-            )}
-            onToggleNode={toggleFlowNodeFilter}
-            onRemoveNode={removeFlowNodeFilter}
-            onClearNodes={clearFlowNodeFilters}
+            disabled={maskSensitive}
+            options={userFilterOptions}
+            selected={selectedUsers}
+            onChange={setSelectedUsers}
+            placeholder={t('All users')}
+            emptyText={t('No users')}
+            maxVisibleChips={2}
+            renderSelectedSummary={(values) =>
+              values.length
+                ? t('Selected users: {{number}}', {
+                    number: formatNumber(values.length, locale),
+                  })
+                : t('All users')
+            }
           />
         </div>
-
-        <div className='flex min-w-0 items-center gap-2 xl:justify-end'>
-          {isAdmin && (
-            <div className='flex min-w-0 flex-col gap-2 sm:flex-row xl:w-[min(24rem,34vw)]'>
-              <MultiSelect
-                key={maskSensitive ? 'masked' : 'visible'}
-                disabled={maskSensitive}
-                options={userFilterOptions}
-                selected={selectedUsers}
-                onChange={setSelectedUsers}
-                placeholder={t('All users')}
-                emptyText={t('No users')}
-                maxVisibleChips={2}
-                renderSelectedSummary={(values) =>
-                  values.length
-                    ? t('Selected users: {{number}}', {
-                        number: formatNumber(values.length, locale),
-                      })
-                    : t('All users')
-                }
-              />
-            </div>
-          )}
-          {isLoading && (
-            <CircleNotchIcon className='text-muted-foreground size-4 animate-spin' />
-          )}
-        </div>
+      )}
+      {isLoading && (
+        <CircleNotchIcon className='text-muted-foreground size-4 animate-spin' />
+      )}
+    </div>
+  )
+  const stageControls = (
+    <TooltipProvider>
+      <div
+        className={
+          compact
+            ? 'grid grid-cols-2 gap-2 sm:grid-cols-3'
+            : 'flex min-w-0 flex-wrap items-center gap-1 lg:justify-end'
+        }
+      >
+        {stages.map((stage, index) => {
+          const meta = FLOW_STAGE_META[stage]
+          const visible = visibleStages.includes(stage)
+          return (
+            <Fragment key={stage}>
+              {!compact && index > 0 && (
+                <CaretRightIcon className='text-subtle-foreground size-3.5 shrink-0' />
+              )}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Toggle
+                      variant='outline'
+                      size={compact ? 'default' : 'sm'}
+                      pressed={visible}
+                      onPressedChange={() => toggleStage(stage)}
+                      aria-label={t(meta.labelKey)}
+                      aria-disabled={
+                        visible && visibleStages.length <= MIN_VISIBLE_STAGES
+                      }
+                      className={cn(
+                        'shrink-0',
+                        compact && 'w-full min-w-0 text-xs',
+                        !visible && 'text-muted-foreground'
+                      )}
+                    />
+                  }
+                >
+                  {!visible && <EyeSlashIcon className='size-3' />}
+                  {t(meta.labelKey)}
+                </TooltipTrigger>
+                <TooltipContent>{t(meta.descKey)}</TooltipContent>
+              </Tooltip>
+            </Fragment>
+          )
+        })}
       </div>
-
+    </TooltipProvider>
+  )
+  return (
+    <div className='@container/flow flex min-w-0 flex-col gap-3'>
+      {compact ? (
+        <div className='grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] sm:items-start'>
+          {metrics}
+          <Collapsible className='sm:contents'>
+            <div className='grid grid-cols-2 items-center gap-2 sm:min-h-10'>
+              <Select
+                items={stageOptions}
+                value={stage}
+                onValueChange={(next) => {
+                  if (!next || next === stage) return
+                  setGroupBy(next)
+                  setActiveFlowLink(undefined)
+                  setActiveFlowNode(undefined)
+                }}
+              >
+                <SelectTrigger aria-label={t('Group by')} className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {stageOptions.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <CollapsibleTrigger
+                aria-label={t('Flow settings')}
+                render={
+                  <Button
+                    type='button'
+                    variant='outline'
+                    className='group min-w-0 gap-1.5'
+                  />
+                }
+              >
+                <SlidersHorizontalIcon />
+                {t('Settings')}
+                {activeFilters > 0 && (
+                  <span className='text-signal text-xs'>
+                    {formatNumber(activeFilters, locale)}
+                  </span>
+                )}
+                <CaretDownIcon className='group-aria-expanded:rotate-180' />
+              </CollapsibleTrigger>
+            </div>
+            <CollapsibleContent className='bg-card mt-2 grid gap-3 rounded-lg border p-3 sm:col-span-full sm:mt-0 sm:grid-cols-2 [&_[data-slot=tabs-list]]:w-full'>
+              {options}
+              {users}
+              <div className='space-y-1.5'>
+                <div className='text-muted-foreground text-xs font-medium'>
+                  {t('Visible stages')}
+                </div>
+                {stageControls}
+              </div>
+            </CollapsibleContent>
+          </Collapsible>
+        </div>
+      ) : (
+        <div className='flex flex-col gap-2 xl:flex-row xl:items-end xl:justify-between'>
+          <div className='flex min-w-0 flex-wrap items-end gap-2'>
+            {metrics}
+            {options}
+          </div>
+          {users}
+        </div>
+      )}
       <div className='bg-card overflow-hidden rounded-lg border'>
         <div className='bg-muted/20 flex w-full flex-col gap-2 border-b px-4 py-3 sm:px-5 lg:flex-row lg:items-center lg:justify-between'>
           <div className='flex min-w-0 items-center gap-2'>
             <IconBadge tone='neutral' size='sm'>
               <GitBranchIcon />
             </IconBadge>
-            <h3 className='text-ui font-semibold'>{chartTitle}</h3>
-            <ChartHelp label={t('Show or hide flow columns')}>
-              {t(
-                'The wider the band, the greater the flow. Select a node or link to trace its path. Click a stage to show or hide that column.'
-              )}
-            </ChartHelp>
+            <h3 className='text-ui font-semibold'>
+              {compact ? metricLabel : chartTitle}
+            </h3>
+            {compact ? (
+              <ChartHelp label={t('Flow')}>
+                {t(
+                  'Choose a stage to group the flow. Tap a row to see its routes. Each share uses the displayed total.'
+                )}
+              </ChartHelp>
+            ) : (
+              <ChartHelp label={t('Show or hide flow columns')}>
+                {t(
+                  'The wider the band, the greater the flow. Select a node or link to trace its path. Click a stage to show or hide that column.'
+                )}
+              </ChartHelp>
+            )}
+            {compact && displayState === 'chart' && (
+              <span className='ms-auto min-w-0 text-end font-mono text-sm font-semibold wrap-anywhere tabular-nums'>
+                {metric === 'quota'
+                  ? formatSpend(shownTotal)
+                  : formatNumber(shownTotal, locale)}
+              </span>
+            )}
           </div>
-          <TooltipProvider>
-            <div className='flex min-w-0 items-center gap-1 overflow-x-auto pb-1 lg:justify-end lg:pb-0'>
-              {stages.map((stage, index) => {
-                const meta = FLOW_STAGE_META[stage]
-                const visible = visibleStages.includes(stage)
-                return (
-                  <Fragment key={stage}>
-                    {index > 0 && (
-                      <CaretRightIcon className='text-subtle-foreground size-3.5 shrink-0' />
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Toggle
-                            variant='outline'
-                            size='sm'
-                            pressed={visible}
-                            onPressedChange={() => toggleStage(stage)}
-                            aria-label={t(meta.labelKey)}
-                            aria-disabled={
-                              visible &&
-                              visibleStages.length <= MIN_VISIBLE_STAGES
-                            }
-                            className={cn(
-                              'shrink-0',
-                              !visible && 'text-muted-foreground'
-                            )}
-                          />
-                        }
-                      >
-                        {!visible && <EyeSlashIcon className='size-3' />}
-                        {t(meta.labelKey)}
-                      </TooltipTrigger>
-                      <TooltipContent>{t(meta.descKey)}</TooltipContent>
-                    </Tooltip>
-                  </Fragment>
-                )
-              })}
-            </div>
-          </TooltipProvider>
+          {!compact && stageControls}
         </div>
         {scrollable && displayState === 'chart' && (
           <p className='text-muted-foreground px-4 pt-2 text-xs'>
@@ -925,6 +1082,7 @@ export function FlowCharts(props: FlowChartsProps) {
         <div
           ref={pane}
           onPointerDownCapture={(event) => {
+            if (compact) return
             cancelledTap.current = false
             pointerY.current = event.clientY
           }}
@@ -938,10 +1096,11 @@ export function FlowCharts(props: FlowChartsProps) {
           role='group'
           aria-label={chartTitle}
           className={cn(
-            'p-2',
-            displayState === 'chart'
-              ? 'visible-scrollbar min-w-0 overflow-x-auto [overflow-anchor:none]'
-              : 'min-h-36'
+            !compact && 'p-2',
+            displayState === 'chart' &&
+              !compact &&
+              'visible-scrollbar min-w-0 overflow-x-auto [overflow-anchor:none]',
+            displayState !== 'chart' && 'min-h-36'
           )}
         >
           {chartContent}

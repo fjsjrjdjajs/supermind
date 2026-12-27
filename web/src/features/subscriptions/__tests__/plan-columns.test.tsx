@@ -15,11 +15,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { flexRender, type CellContext } from '@tanstack/react-table'
 import { render, renderHook, screen } from '@testing-library/react'
-import { expect, test } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { expect, test, vi } from 'vitest'
+
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { api } from '@/lib/api'
 
 import { useSubscriptionsColumns } from '../components/subscriptions-columns'
+import { SubscriptionsProvider } from '../components/subscriptions-provider'
+import { SubscriptionsTable } from '../components/subscriptions-table'
 import type { PlanRecord } from '../types'
 
 test('legacy plan names and descriptions stay within one and two lines in the table', () => {
@@ -56,4 +63,69 @@ test('the plan price uses the success text color that is readable in both themes
   // text-emerald-600 measured 3.65:1 on white; the theme tests keep --success
   // at 4.5:1 or more on cards and the page in both themes.
   expect(screen.getByText('$9.99')).toHaveClass('text-success')
+})
+
+test('phone plan cards distinguish price from allowance and keep details with their plan after sorting', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+    client.clear()
+  })
+  const user = userEvent.setup()
+  const plans = [50, 10].map((price, id) => ({
+    plan: {
+      id: id + 5,
+      title: `Tier ${price}`,
+      price_amount: price,
+      total_amount: id === 0 ? 2500000 : 0,
+      duration_unit: 'month',
+      duration_value: 1,
+      quota_reset_period: 'never',
+      sort_order: 2,
+      enabled: true,
+      upgrade_group: '',
+      stripe_price_id: id === 0 ? 'local-only' : '',
+    },
+  }))
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: plans },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <TooltipProvider>
+        <SubscriptionsProvider>
+          <SubscriptionsTable />
+        </SubscriptionsProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  )
+  await screen.findByText('Tier 50')
+  expect(screen.getByText('$50')).toBeVisible()
+  expect(screen.getAllByText('Plan allowance')).toHaveLength(2)
+  expect(screen.getByText('Unlimited')).toBeVisible()
+  expect(screen.queryByText('Stripe')).toBeNull()
+  await user.click(screen.getAllByRole('button', { name: 'Details' })[0])
+  expect(screen.getByText('Stripe')).toBeVisible()
+  expect(screen.getByText('No Upgrade')).toBeVisible()
+  expect(screen.getByText('5')).toBeVisible()
+  const scroll = screen
+    .getByText('Tier 50')
+    .closest<HTMLElement>('[data-slot="data-table-scroll"]')
+  if (!scroll) throw new Error('Missing scroll container')
+  scroll.scrollTop = 144
+  await user.click(screen.getByRole('button', { name: 'Sort' }))
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Price' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Ascending' }))
+  expect(scroll.scrollTop).toBe(0)
+  expect(screen.getAllByText(/^Tier /).map((node) => node.textContent)).toEqual(
+    ['Tier 10', 'Tier 50']
+  )
+  expect(screen.getAllByRole('button', { name: 'Details' })[1]).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  expect(screen.getByText('Stripe')).toBeVisible()
 })

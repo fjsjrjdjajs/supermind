@@ -42,7 +42,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         accessorFn: (row) => row.plan.id,
         id: 'id',
         header: t('ID'),
-        meta: { mobileHidden: true },
+        meta: { mobileDetail: true },
         cell: ({ row }) => <TableId value={row.original.plan.id} />,
         size: 60,
       },
@@ -70,6 +70,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         accessorFn: (row) => row.plan.price_amount,
         id: 'price',
         header: t('Price'),
+        meta: { mobileOrder: 0 },
         cell: ({ row }) => (
           <span className='text-success font-semibold'>
             {formatUSD(Number(row.original.plan.price_amount || 0), locale)}
@@ -91,7 +92,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'reset',
         header: t('Allowance reset'),
-        meta: { mobileHidden: true, detailsBelow: 1088 },
+        meta: { detailsBelow: 1088 },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
             {formatResetPeriod(row.original.plan, t, locale)}
@@ -103,7 +104,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         accessorFn: (row) => row.plan.sort_order,
         id: 'sort_order',
         header: t('Priority'),
-        meta: { mobileHidden: true },
+        meta: { mobileDetail: true },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
             {row.original.plan.sort_order}
@@ -135,11 +136,18 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'payment',
         header: t('Payment Channel'),
-        meta: { mobileHidden: true, detailsBelow: 1184 },
+        meta: { mobileDetail: true, mobileFullWidth: true, detailsBelow: 1184 },
         cell: ({ row }) => {
           const plan = row.original.plan
           return (
-            <BadgeCell>
+            <BadgeCell className='landscape-phone:flex-wrap max-md:flex-wrap'>
+              {!plan.stripe_price_id &&
+                !plan.creem_product_id &&
+                !plan.waffo_pancake_product_id && (
+                  <span className='text-muted-foreground landscape-phone:block! md:hidden'>
+                    —
+                  </span>
+                )}
               {plan.stripe_price_id && (
                 <StatusBadge
                   label='Stripe'
@@ -165,7 +173,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'total_amount',
         header: t('Plan allowance'),
-        meta: { mobileHidden: true, detailsBelow: 848 },
+        meta: { mobileOrder: 1, detailsBelow: 848 },
         cell: ({ row }) => {
           const total = Number(row.original.plan.total_amount || 0)
           return (
@@ -179,7 +187,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'upgrade_group',
         header: t('Upgrade Group'),
-        meta: { mobileHidden: true, detailsBelow: 1008 },
+        meta: { mobileDetail: true, mobileFullWidth: true, detailsBelow: 1008 },
         cell: ({ row }) => {
           const group = row.original.plan.upgrade_group
           if (!group) {

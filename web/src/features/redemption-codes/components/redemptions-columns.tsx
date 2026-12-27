@@ -29,6 +29,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampToDate, formatWalletAmount } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -46,6 +47,7 @@ const REDEMPTION_ACTIONS_WIDTH = 88
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
   const { t, i18n } = useTranslation()
+  const mobile = useIsMobile()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return [
     {
@@ -71,7 +73,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'id',
       header: t('ID'),
-      meta: { mobileHidden: true, detailsBelow: 688 },
+      meta: { mobileDetail: true, detailsBelow: 688 },
       cell: ({ row }) => {
         return <TableId value={row.getValue('id') as number} />
       },
@@ -127,11 +129,12 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       id: 'code',
       accessorKey: 'key',
       header: t('Redemption Code'),
+      meta: { mobileFullWidth: true },
       cell: function CodeCell({ row }) {
         const redemption = row.original
         const key = redemption.key
         // Same short mask as API keys; the full code stays one click away.
-        const maskedKey = `${key.slice(0, 8)}…${key.slice(-8)}`
+        const maskedKey = `${key.slice(0, 8)}${mobile ? '******' : '…'}${key.slice(-8)}`
 
         return (
           <MaskedValueDisplay
@@ -164,7 +167,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'created_time',
       header: t('Created'),
-      meta: { mobileHidden: true, detailsBelow: 1008 },
+      meta: { mobileDetail: true, detailsBelow: 1008 },
       cell: ({ row }) => (
         <TimestampCell
           timestamp={row.getValue('created_time')}
@@ -177,7 +180,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'expired_time',
       header: t('Expires'),
-      meta: { mobileHidden: true, detailsBelow: 816 },
+      meta: { detailsBelow: 816 },
       cell: ({ row }) => {
         const expiredTime = row.getValue('expired_time') as number
         if (expiredTime === 0) {
@@ -205,7 +208,7 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
     {
       accessorKey: 'used_user_id',
       header: t('Redeemed By'),
-      meta: { mobileHidden: true, detailsBelow: 1120 },
+      meta: { mobileDetail: true, mobileFullWidth: true, detailsBelow: 1120 },
       cell: ({ row }) => {
         const userId = row.getValue('used_user_id') as number
         const redemption = row.original
@@ -214,6 +217,19 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
           return <span className='text-muted-foreground text-sm'>-</span>
         }
 
+        if (mobile) {
+          return (
+            <div className='flex flex-wrap gap-x-2 gap-y-0.5'>
+              <span>{t('User {{id}}', { id: userId })}</span>
+              {redemption.redeemed_time > 0 && (
+                <span className='text-muted-foreground'>
+                  {t('Redeemed:')}{' '}
+                  {formatTimestampToDate(redemption.redeemed_time)}
+                </span>
+              )}
+            </div>
+          )
+        }
         return (
           <Tooltip>
             <TooltipTrigger

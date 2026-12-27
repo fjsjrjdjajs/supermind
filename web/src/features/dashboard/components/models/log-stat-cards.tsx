@@ -15,9 +15,15 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { CaretDownIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  CollapsibleContent,
+} from '@/components/ui/collapsible'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getUserQuotaDates } from '@/features/dashboard/api'
@@ -36,6 +42,7 @@ import type {
   QuotaDataItem,
   DashboardFilters,
 } from '@/features/dashboard/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCompactNumber, formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -75,7 +82,8 @@ function formatStatNumber(value: number, locale: Intl.LocalesArgument) {
 }
 
 export function LogStatCards(props: LogStatCardsProps) {
-  const { i18n } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const mobile = useIsMobile()
   const statCardsConfig = useModelStatCardsConfig()
   const user = useAuthStore((state) => state.auth.user)
   const isAdmin = !!(user?.role && user.role >= 10)
@@ -177,6 +185,53 @@ export function LogStatCards(props: LogStatCardsProps) {
       iconTone: config.iconTone,
     }
   })
+
+  if (mobile) {
+    const metrics = items.map((item) => {
+      const primary = item.key === 'quota'
+      return (
+        <div
+          key={item.key}
+          role='group'
+          aria-label={item.title}
+          aria-busy={loading}
+          className={cn(
+            'bg-card grid min-w-0 grid-rows-subgrid row-span-2 gap-y-1 px-4 py-3',
+            primary &&
+              'col-span-full row-span-1 order-first flex flex-wrap items-baseline justify-between gap-x-3 sm:col-span-1 sm:row-span-2 sm:grid'
+          )}
+        >
+          <div className='text-muted-foreground text-xs'>{item.title}</div>
+          {loading ? (
+            <Skeleton className='h-5 w-16' />
+          ) : (
+            <div
+              className={cn(
+                'font-mono text-sm font-medium tabular-nums wrap-anywhere',
+                primary && 'text-lg font-semibold sm:text-sm sm:font-medium'
+              )}
+            >
+              {error ? '—' : item.fullValue}
+            </div>
+          )}
+        </div>
+      )
+    })
+    return (
+      <Collapsible className='bg-card overflow-hidden rounded-lg border'>
+        <div className='bg-border grid grid-cols-2 gap-px sm:grid-cols-3'>
+          {metrics.slice(0, 3)}
+        </div>
+        <CollapsibleTrigger className='group text-muted-foreground flex min-h-10 w-full items-center justify-between border-t px-4 py-2 text-xs font-medium focus-visible:-outline-offset-2'>
+          {t('More metrics')}
+          <CaretDownIcon className='size-4 group-aria-expanded:rotate-180' />
+        </CollapsibleTrigger>
+        <CollapsibleContent className='bg-border grid grid-cols-2 gap-px border-t sm:grid-cols-4'>
+          {metrics.slice(3)}
+        </CollapsibleContent>
+      </Collapsible>
+    )
+  }
 
   // Keep the entire row at one size, including a long localized amount and its unit.
   const longestValue = Math.max(...items.map((item) => item.value.length))

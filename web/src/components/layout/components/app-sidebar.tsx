@@ -94,7 +94,7 @@ export function AppSidebar() {
           <div className='sidebar-brand-row flex h-(--app-header-height) shrink-0 items-center border-b px-4 group-data-[collapsible=icon]:px-2'>
             <SystemBrand />
           </div>
-          <Search className='sidebar-search mx-3 mt-3 hidden w-auto min-w-0 px-2.5 group-data-[collapsible=icon]:mx-2 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
+          <Search className='sidebar-search landscape-phone:hidden! mx-3 mt-3 hidden w-auto min-w-0 px-2.5 group-data-[collapsible=icon]:mx-2 md:flex group-data-[collapsible=icon]:md:w-8 group-data-[collapsible=icon]:md:px-2 group-data-[collapsible=icon]:md:[&>kbd]:hidden group-data-[collapsible=icon]:md:[&>span]:hidden' />
           {view && <SidebarViewHeader view={view} />}
         </SidebarHeader>
 

@@ -23,6 +23,7 @@ export { TruncatedCell } from './core/truncated-cell'
 export { centeredColumnClassName } from './core/centered-columns'
 export { DataTableSelectAllCheckbox } from './core/select-all-checkbox'
 export { DataTableViewOptions } from './toolbar/view-options'
+export { DataTableSortMenu } from './toolbar/sort-menu'
 export { DataTableToolbar } from './toolbar/toolbar'
 export { DataTableMobileFilterPanel } from './toolbar/mobile-filter-panel'
 export {

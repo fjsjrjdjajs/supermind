@@ -82,7 +82,7 @@ export function PluginTransformSection(props: {
       <div className='space-y-2'>
         <h4 className='text-muted-foreground text-xs'>{t('Settings')}</h4>
         {fields.length ? (
-          <Table aria-label={t('Settings')}>
+          <Table className='table-records' aria-label={t('Settings')}>
             <TableHeader>
               <TableRow>
                 <TableHead>{t('Name')}</TableHead>
@@ -98,7 +98,10 @@ export function PluginTransformSection(props: {
                 )
                 return (
                   <TableRow key={name}>
-                    <TableCell className='max-w-72 break-words whitespace-normal'>
+                    <TableCell
+                      data-label={t('Name')}
+                      className='max-w-72 break-words whitespace-normal'
+                    >
                       <div className='font-medium'>
                         {resolveLocalizedText(field.title, i18n.language) ||
                           name}
@@ -109,10 +112,14 @@ export function PluginTransformSection(props: {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell>
+                    <TableCell data-label={t('Type')} data-half>
                       {t(FIELD_TYPE_LABELS[field.type] ?? field.type)}
                     </TableCell>
-                    <TableCell className='max-w-48 font-mono text-xs break-all whitespace-normal'>
+                    <TableCell
+                      data-label={t('Default')}
+                      data-half
+                      className='max-w-48 font-mono text-xs break-all whitespace-normal'
+                    >
                       {field.default === undefined
                         ? '—'
                         : JSON.stringify(field.default)}

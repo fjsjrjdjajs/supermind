@@ -21,6 +21,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 
@@ -70,7 +71,7 @@ describe('pricing controls', () => {
     const media = window.matchMedia
     vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
       ...media(query),
-      matches: query === '(max-width: 640px)',
+      matches: query === PHONE_LAYOUT_QUERY,
     }))
     const hint = 'Search by model name, provider, API format, or tag'
     render(

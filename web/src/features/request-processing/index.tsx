@@ -156,7 +156,7 @@ export function RequestProcessing() {
     content = (
       <StaticDataTable
         scrollLabel={t('Request processing')}
-        tableClassName='min-w-3xl'
+        tableClassName='table-records min-w-3xl'
       >
         <TableHeader>
           <TableRow>
@@ -181,7 +181,7 @@ export function RequestProcessing() {
             const needsReview = pluginScopeNeedsReview(instance, plugin)
             return (
               <TableRow key={instance.id || index}>
-                <TableCell>
+                <TableCell data-label={t('Order')}>
                   <div className='flex items-center gap-1'>
                     <span className='text-muted-foreground w-5 text-xs tabular-nums'>
                       {index + 1}
@@ -210,10 +210,13 @@ export function RequestProcessing() {
                     </Button>
                   </div>
                 </TableCell>
-                <TableCell className='max-w-48 font-medium break-words whitespace-normal'>
+                <TableCell
+                  data-label={t('Name')}
+                  className='max-w-48 font-medium break-words whitespace-normal'
+                >
                   {instance.name}
                 </TableCell>
-                <TableCell>
+                <TableCell data-label={t('Plugin')}>
                   <div className='flex min-w-0 items-center gap-2'>
                     <PluginIcon
                       plugin={plugin ?? { key: instance.plugin }}
@@ -229,7 +232,10 @@ export function RequestProcessing() {
                     )}
                   </div>
                 </TableCell>
-                <TableCell className='max-w-72 break-words whitespace-normal'>
+                <TableCell
+                  data-label={t('Applies to')}
+                  className='max-w-72 break-words whitespace-normal'
+                >
                   {instance.plugin_scope ? (
                     <div className='space-y-1.5'>
                       <span>{t('Where the plugin suggests')}</span>
@@ -265,7 +271,7 @@ export function RequestProcessing() {
                       </span>
                     )}
                 </TableCell>
-                <TableCell>
+                <TableCell data-label={t('Enabled')} data-half>
                   <Switch
                     checked={instance.enabled}
                     disabled={busy}
@@ -281,7 +287,7 @@ export function RequestProcessing() {
                     }
                   />
                 </TableCell>
-                <TableCell>
+                <TableCell data-record-field='actions' data-half>
                   <div className='flex justify-end gap-1'>
                     <Button
                       variant='ghost'

@@ -91,10 +91,10 @@ function AccountLayout({
               {children ?? <AnimatedOutlet />}
             </ChatRuntimeBoundary>
             {/* Docs live in the sidebar at every width. */}
-            <SiteFooter className='shrink-0 md:hidden' />
+            <SiteFooter className='landscape-phone:block! shrink-0 md:hidden' />
           </SidebarInset>
           {/* Desktop only: on a phone the row would cost content height. */}
-          <StatusBar className='hidden md:flex' />
+          <StatusBar className='landscape-phone:hidden! hidden md:flex' />
         </div>
       </SidebarProvider>
       <CommandMenu />

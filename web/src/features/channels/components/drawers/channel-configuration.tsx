@@ -23,6 +23,7 @@ import {
 import { type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -30,6 +31,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
 import type {
@@ -56,6 +58,7 @@ type ChannelConfigurationProps = {
 export function ChannelConfigurationStatusIndicator(props: {
   status: ChannelConfigurationStatus
   required?: boolean
+  inlineLabel?: boolean
 }) {
   const { t } = useTranslation()
   if (props.status === 'idle' && !props.required) return null
@@ -77,6 +80,19 @@ export function ChannelConfigurationStatusIndicator(props: {
     StatusIcon = CheckIcon
     iconColor = 'text-success'
   }
+  if (props.inlineLabel) {
+    return (
+      <span
+        className={cn(
+          'inline-flex min-w-0 items-center gap-1 text-xs',
+          iconColor
+        )}
+      >
+        <StatusIcon className='size-3.5 shrink-0' aria-hidden='true' />
+        {label}
+      </span>
+    )
+  }
   return (
     <Tooltip>
       <TooltipTrigger
@@ -97,6 +113,7 @@ export function ChannelConfigurationStatusIndicator(props: {
 
 export function ChannelConfiguration(props: ChannelConfigurationProps) {
   const { t } = useTranslation()
+  const phone = useIsMobile()
   const [visited, setVisited] = useState(() => new Set([props.section]))
   useEffect(() => {
     setVisited((previous) => {
@@ -105,11 +122,45 @@ export function ChannelConfiguration(props: ChannelConfigurationProps) {
     })
   }, [props.section])
   const sections = [
-    { id: 'connection', label: t('Connection & Models') },
-    { id: 'routing', label: t('Routing & Mapping') },
-    { id: 'request', label: t('Request & Response') },
-    { id: 'other', label: t('Other Settings') },
+    { value: 'connection', label: t('Connection & Models') },
+    { value: 'routing', label: t('Routing & Mapping') },
+    { value: 'request', label: t('Request & Response') },
+    { value: 'other', label: t('Other Settings') },
   ] as const
+  const options = sections.map((section) => {
+    const status = props.statuses[section.value]
+    const badge = props.badges?.[section.value]
+    const showBadge = badge !== undefined && badge.count > 0
+    return {
+      ...section,
+      content: (
+        <span
+          className={
+            phone
+              ? 'flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'
+              : 'contents'
+          }
+        >
+          <span className='min-w-0 wrap-anywhere'>{section.label}</span>
+          {showBadge && (
+            <Badge
+              aria-label={badge.label}
+              className='text-2xs h-4 min-w-4 px-1 tabular-nums'
+            >
+              {badge.count}
+            </Badge>
+          )}
+          {!(showBadge && status === 'configured') && (
+            <ChannelConfigurationStatusIndicator
+              status={status}
+              required={section.value === 'connection'}
+              inlineLabel={phone}
+            />
+          )}
+        </span>
+      ),
+    }
+  })
 
   return (
     <Tabs
@@ -117,44 +168,32 @@ export function ChannelConfiguration(props: ChannelConfigurationProps) {
       onValueChange={(value) =>
         props.onSectionChange(value as ChannelConfigurationSection)
       }
-      className='min-h-0 flex-1 gap-5'
+      className='min-h-0 flex-1 gap-5 [@media(max-height:30rem)]:gap-3'
     >
-      <div className='-mt-1 shrink-0 overflow-x-auto py-1'>
-        <TabsList
-          aria-label={t('Channel configuration')}
-          variant='line'
-          className='min-w-full justify-start'
-        >
-          {sections.map((section) => {
-            const status = props.statuses[section.id]
-            const badge = props.badges?.[section.id]
-            const showBadge = Boolean(badge && badge.count > 0)
-            return (
+      <ResponsiveTabsList
+        label={t('Channel configuration')}
+        value={props.section}
+        onValueChange={props.onSectionChange}
+        options={options}
+      >
+        <div className='-mt-1 shrink-0 overflow-x-auto py-1'>
+          <TabsList
+            aria-label={t('Channel configuration')}
+            variant='line'
+            className='min-w-full justify-start'
+          >
+            {options.map((option) => (
               <TabsTrigger
-                key={section.id}
-                value={section.id}
+                key={option.value}
+                value={option.value}
                 className='gap-2 px-3'
               >
-                {section.label}
-                {showBadge && badge && (
-                  <Badge
-                    aria-label={badge.label}
-                    className='text-2xs h-4 min-w-4 px-1 tabular-nums'
-                  >
-                    {badge.count}
-                  </Badge>
-                )}
-                {!(showBadge && status === 'configured') && (
-                  <ChannelConfigurationStatusIndicator
-                    status={status}
-                    required={section.id === 'connection'}
-                  />
-                )}
+                {option.content}
               </TabsTrigger>
-            )
-          })}
-        </TabsList>
-      </div>
+            ))}
+          </TabsList>
+        </div>
+      </ResponsiveTabsList>
       <TabsContent
         value='connection'
         keepMounted

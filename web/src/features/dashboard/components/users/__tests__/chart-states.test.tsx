@@ -23,6 +23,7 @@ import {
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { ThemeManager } from '@/lib/vchart'
 
@@ -98,5 +99,60 @@ it('keeps both charts loading while the first request is paused and shows empty 
   } finally {
     client.clear()
     onlineManager.setOnline(true)
+  }
+})
+
+it('a phone ranks users in readable rows with their exact totals and keeps the trend', async () => {
+  const match = window.matchMedia
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...match(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const rows = [
+    {
+      username: 'platform_operations',
+      quota: 250000,
+      created_at: 1700000000,
+      count: 1,
+    },
+    { username: 'northwind', quota: 1, created_at: 1700000000, count: 1 },
+    {
+      username: 'platform_operations',
+      quota: 250001,
+      created_at: 1700003600,
+      count: 1,
+    },
+  ]
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: rows },
+  })
+  const client = new QueryClient()
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <UserCharts
+          filters={{
+            selectedRange: 7,
+            topUserLimit: 5,
+            timeGranularity: 'day',
+          }}
+          onFiltersChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const rank = screen.getByRole('group', { name: 'User Consumption Ranking' })
+    await waitFor(() => expect(rank.querySelectorAll('li')).toHaveLength(2))
+    expect(rank.querySelector('canvas')).not.toBeInTheDocument()
+    expect(rank.querySelector('li')).toHaveTextContent('platform_operations')
+    expect(rank.querySelector('li')).toHaveTextContent('$1.000002')
+    expect(rank.querySelectorAll('li')[1]).toHaveTextContent('$0.000002')
+    expect(
+      screen
+        .getByRole('group', { name: 'User Consumption Trend' })
+        .querySelector('canvas')
+    ).toBeInTheDocument()
+  } finally {
+    client.clear()
+    media.mockRestore()
   }
 })

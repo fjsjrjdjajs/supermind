@@ -21,6 +21,8 @@ import i18next from 'i18next'
 import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
+
 import { TaskUsagePricingEditor } from '../task-usage-pricing-editor'
 
 function renderPricing(unitLabel?: Record<string, string>) {
@@ -60,6 +62,111 @@ function renderPricing(unitLabel?: Record<string, string>) {
 
 afterEach(async () => {
   await act(() => i18next.changeLanguage('en'))
+})
+
+it('edits one combination in the phone list and can fill the same price across combinations', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  renderPricing({ en: 'song' })
+  const list = screen.getByRole('list', { name: 'Pricing conditions' })
+  const rows = within(list).getAllByRole('listitem')
+  const price = within(rows[0]).getByRole('textbox', {
+    name: /Song generation unit price/,
+  })
+  const next = within(rows[1]).getByRole('textbox', {
+    name: /Song generation unit price/,
+  })
+  const user = userEvent.setup()
+  await user.clear(price)
+  await user.type(price, '0.125{Enter}')
+  expect(price).toHaveValue('0.125')
+  expect(next).toHaveFocus()
+  await user.click(screen.getByRole('button', { name: 'Fill entire column' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Song generation unit price' })
+  )
+  const fill = screen.getByRole('textbox', { name: 'Fill entire column' })
+  await user.clear(fill)
+  await user.type(fill, '0.375{Enter}')
+  expect(price).toHaveValue('0.375')
+  expect(next).toHaveValue('0.375')
+})
+
+function mockMatrixViewport() {
+  const matchMedia = window.matchMedia.bind(window)
+  const changes = new EventTarget()
+  let phone = false
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const original = matchMedia(query)
+    if (query !== PHONE_LAYOUT_QUERY) return original
+    return {
+      ...original,
+      matches: phone,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  return (next: boolean) =>
+    act(() => {
+      phone = next
+      changes.dispatchEvent(new Event('change'))
+    })
+}
+
+it('keeps the active amount and unfinished decimal across matrix layouts', async () => {
+  const resize = mockMatrixViewport()
+  renderPricing()
+  const user = userEvent.setup()
+  const price = screen.getByRole('textbox', {
+    name: 'Song generation unit price: Generate songs',
+  })
+  await user.clear(price)
+  await user.type(price, '7.')
+  for (const phone of [true, false]) {
+    resize(phone)
+    expect(
+      screen.getByRole('textbox', {
+        name: 'Song generation unit price: Generate songs',
+      })
+    ).toBe(price)
+    expect(price).toHaveFocus()
+    expect(price).toHaveValue('7.')
+  }
+  await user.type(price, '25', { skipClick: true })
+  expect(price).toHaveValue('7.25')
+})
+
+it('preserves a pending fill and its focus across matrix layouts without applying it early', async () => {
+  const resize = mockMatrixViewport()
+  const user = userEvent.setup()
+  const onChange = renderPricing()
+  const header = screen.getByRole('columnheader', {
+    name: /Song generation unit price/,
+  })
+  await user.click(
+    within(header).getByRole('button', { name: 'Fill entire column' })
+  )
+  const fill = screen.getByRole('textbox', { name: 'Fill entire column' })
+  await user.clear(fill)
+  await user.type(fill, '7.25')
+  for (const phone of [true, false]) {
+    resize(phone)
+    expect(screen.getByRole('textbox', { name: 'Fill entire column' })).toBe(
+      fill
+    )
+    expect(fill).toHaveValue('7.25')
+    expect(fill).toHaveFocus()
+  }
+  expect(onChange).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Apply to all rows' }))
+  expect(
+    screen.getByRole('textbox', {
+      name: 'Song generation unit price: Generate lyrics',
+    })
+  ).toHaveValue('7.25')
 })
 
 it('shows localized schema explanations in the price table and calculator', async () => {

@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -31,6 +32,7 @@ import { toast } from 'sonner'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
@@ -389,4 +391,99 @@ describe('group settings workspace', () => {
       screen.getAllByRole('textbox', { name: 'Group description' })[1]
     ).toHaveValue('Updated description')
   })
+})
+
+it('switches group settings on a phone and keeps the unsaved ratio', async () => {
+  const media = window.matchMedia
+  let narrow = true
+  const changes = new EventTarget()
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const original = media(query)
+    if (query !== PHONE_LAYOUT_QUERY) return original
+    return {
+      ...original,
+      matches: narrow,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  const onSave = vi.fn(async () => {})
+  const user = userEvent.setup()
+  render(<Fixture onSave={onSave} />)
+  const picker = screen.getByRole('combobox', { name: 'Group settings' })
+  const ratio = screen.getAllByRole('spinbutton', { name: 'Ratio' })[1]
+  fireEvent.change(ratio, { target: { value: '0.67' } })
+  await user.click(picker)
+  await user.click(screen.getByRole('option', { name: 'Auto group order' }))
+  expect(screen.getByRole('list', { name: 'Auto group order' })).toBeVisible()
+  expect(picker).toHaveTextContent('Auto group order')
+  await user.click(picker)
+  await user.click(screen.getByRole('option', { name: 'Pricing groups' }))
+  expect(screen.getAllByRole('spinbutton', { name: 'Ratio' })[1]).toHaveValue(
+    0.67
+  )
+  ratio.focus()
+  act(() => {
+    narrow = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  expect(
+    screen.queryByRole('combobox', { name: 'Group settings' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: 'Pricing groups' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(ratio).toHaveFocus()
+  expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+  expect(onSave).not.toHaveBeenCalled()
+  const activeTab = screen.getByRole('tab', { name: 'Pricing groups' })
+  act(() => activeTab.focus())
+  act(() => {
+    narrow = true
+    changes.dispatchEvent(new Event('change'))
+  })
+  expect(screen.getByRole('combobox', { name: 'Group settings' })).toHaveFocus()
+  act(() => {
+    narrow = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  expect(activeTab).toHaveFocus()
+  expect(ratio).toHaveValue(0.67)
+})
+
+it('offers only the configured model pricing sections on a phone', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: {} } })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingsPageProvider actionsContainer={null}>
+        <RatioSettingsCard
+          titleKey='Model Pricing'
+          visibleTabs={['models', 'tool-prices']}
+          groupDefaults={defaults}
+          toolPricesDefault='{}'
+          modelDefaults={{
+            BillingMode: '{}',
+            BillingExpr: '{}',
+            PluginBillingExpr: '{}',
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const picker = screen.getByRole('combobox', { name: 'Model Pricing' })
+  expect(picker).toHaveTextContent('Model prices')
+  await user.click(picker)
+  expect(
+    screen.getAllByRole('option').map((option) => option.textContent)
+  ).toEqual(['Model prices', 'Tool prices'])
+  await user.click(screen.getByRole('option', { name: 'Tool prices' }))
+  expect(picker).toHaveTextContent('Tool prices')
+  expect(screen.getByRole('tabpanel', { name: 'Tool prices' })).toBeVisible()
 })

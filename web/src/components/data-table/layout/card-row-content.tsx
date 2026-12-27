@@ -15,9 +15,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { CaretDownIcon } from '@phosphor-icons/react'
 import type { Cell, Row } from '@tanstack/react-table'
+import { useTranslation } from 'react-i18next'
 
 import { StatusBadgeTypeContext } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
+import { cn } from '@/lib/utils'
 
 import { getCellLabel, renderCellContent } from './card-cell-utils'
 
@@ -60,6 +69,7 @@ function orderCardCells<TData>(
  *                          [Actions ⋯]
  */
 function CompactContent<TData>({ row }: { row: Row<TData> }) {
+  const { t } = useTranslation()
   const allCells = row
     .getVisibleCells()
     .filter((cell) => cell.column.id !== 'select')
@@ -81,6 +91,9 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
     )
   )
 
+  const details = fieldCells.filter(
+    (cell) => cell.column.columnDef.meta?.mobileDetail
+  )
   return (
     <>
       {/* Row 1: Title + Badge */}
@@ -97,36 +110,75 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
         )}
       </div>
 
-      {/* Row 2: Key fields wrap into compact columns instead of squeezing */}
-      {fieldCells.length > 0 && (
-        <div className='mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1.5'>
-          {fieldCells.map((cell) => {
-            const label = getCellLabel(cell)
-            return (
-              <div key={cell.id} className='min-w-0 flex-1 overflow-hidden'>
-                {label && (
-                  <div className='text-muted-foreground text-2xs mb-0.5 leading-none select-none'>
-                    {label}
-                  </div>
-                )}
-                <div className='min-w-0 overflow-hidden text-xs [&_:is([data-slot=badge-cell],[data-slot=provider-badge],[data-slot=status-badge])]:ml-0'>
-                  <StatusBadgeTypeContext.Provider value='text'>
-                    {renderCellContent(cell) ?? '-'}
-                  </StatusBadgeTypeContext.Provider>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      )}
-
-      {/* Actions */}
-      {actionsCell && (
-        <div className='mt-1 -mb-0.5 flex justify-end'>
-          {renderCellContent(actionsCell)}
-        </div>
+      <CardFields
+        cells={fieldCells.filter(
+          (cell) => !cell.column.columnDef.meta?.mobileDetail
+        )}
+      />
+      {details.length ? (
+        <Collapsible>
+          <div className='mt-1 flex flex-wrap items-center justify-between gap-1'>
+            <CollapsibleTrigger
+              render={
+                <Button
+                  type='button'
+                  variant='ghost'
+                  size='sm'
+                  className='group px-0'
+                />
+              }
+            >
+              {t('Details')}
+              <CaretDownIcon
+                aria-hidden='true'
+                className='group-aria-expanded:rotate-180'
+              />
+            </CollapsibleTrigger>
+            {actionsCell && renderCellContent(actionsCell)}
+          </div>
+          <CollapsibleContent className='mt-1 border-t pt-1'>
+            <CardFields cells={details} />
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
+        actionsCell && (
+          <div className='mt-1 -mb-0.5 flex justify-end'>
+            {renderCellContent(actionsCell)}
+          </div>
+        )
       )}
     </>
+  )
+}
+
+function CardFields<TData>({ cells }: { cells: Cell<TData, unknown>[] }) {
+  if (!cells.length) return null
+  return (
+    <div className='mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1.5'>
+      {cells.map((cell) => {
+        const label = getCellLabel(cell)
+        return (
+          <div
+            key={cell.id}
+            className={cn(
+              'min-w-0 flex-1 overflow-hidden',
+              cell.column.columnDef.meta?.mobileFullWidth && 'col-span-full'
+            )}
+          >
+            {label && (
+              <div className='text-muted-foreground text-2xs mb-0.5 leading-none wrap-anywhere select-none'>
+                {label}
+              </div>
+            )}
+            <div className='min-w-0 overflow-hidden text-xs wrap-anywhere [&_:is([data-slot=badge-cell],[data-slot=provider-badge],[data-slot=status-badge])]:ml-0'>
+              <StatusBadgeTypeContext.Provider value='text'>
+                {renderCellContent(cell) ?? '-'}
+              </StatusBadgeTypeContext.Provider>
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

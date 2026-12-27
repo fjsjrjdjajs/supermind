@@ -38,7 +38,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -56,7 +56,7 @@ const route = getRouteApi('/_authenticated/models/$section')
 export function VendorsTable() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
   const { setCurrentVendor, setOpen } = useModels()
   const [operation, setOperation] = useState<VendorOperation | null>(null)
   const state = useTableUrlState({
@@ -135,7 +135,15 @@ export function VendorsTable() {
               setOpen('update-vendor')
             }}
           >
-            <span className='max-w-72 truncate'>{row.original.name}</span>
+            <span
+              className={
+                isMobile
+                  ? 'min-w-0 wrap-anywhere whitespace-normal'
+                  : 'max-w-72 truncate'
+              }
+            >
+              {row.original.name}
+            </span>
           </Button>
           {isMobile && (
             <HelpPopover label={t('Vendor Name')}>
@@ -268,6 +276,7 @@ export function VendorsTable() {
         emptyDescription={t('Add a vendor or adjust your search.')}
         applyHeaderSize
         toolbarProps={{
+          collapsibleOnMobile: true,
           searchPlaceholder: t('Name or description'),
           searchDebounceMs: 300,
           filters: [

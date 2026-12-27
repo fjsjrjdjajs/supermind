@@ -222,6 +222,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             },
             {
               id: 'tps',
+              mobileHalf: true,
               header: 'TPS',
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactNumericCell,
@@ -229,6 +230,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             },
             {
               id: 'ttft',
+              mobileHalf: true,
               header: t('Average TTFT'),
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactNumericCell,
@@ -236,6 +238,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             },
             {
               id: 'latency',
+              mobileHalf: true,
               header: t('Average latency'),
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactMutedNumericCell,
@@ -243,6 +246,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
             },
             {
               id: 'success',
+              mobileHalf: true,
               header: t('Success rate'),
               className: cn(tableStyles.compactHeaderCell, 'min-w-[180px]'),
               cellClassName: tableStyles.compactCell,

@@ -56,8 +56,11 @@ import {
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { splitPluginBillingExprKey } from '@/features/pricing/lib/plugin-pricing'
 import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 
 import { safeJsonParse } from '../utils/json-parser'
+import { ModelPriceMobileList } from './model-price-mobile-list'
 import {
   ModelPricingIssueDetails,
   ModelPricingIssueSummary,
@@ -133,6 +136,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   // Below the xl breakpoint the page is too narrow for the table and the
   // editor side by side (the sidebar takes 15.5rem of it), so the editor
   // opens in a sheet over a full-width table. Keep in step with `xl:` below.
+  const mobile = useIsMobile()
   const editsInSheet = useMediaQuery('(max-width: 1279px)')
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -420,6 +424,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const columns = useMemo(
     () =>
       buildModelRatioColumns({
+        mobileList: mobile,
         onDelete: handleDelete,
         onRestore: handleRestore,
         onEdit: handleEdit,
@@ -433,6 +438,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       handleDelete,
       handleRestore,
       filterMode,
+      mobile,
       t,
       taskModelNames,
       pricingIssues,
@@ -565,7 +571,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
     ) : undefined
 
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-4'>
+    <div
+      className={cn(
+        'flex min-h-0 flex-1 flex-col gap-4',
+        mobile && 'overflow-y-auto overscroll-contain'
+      )}
+    >
       {filterMode === 'all' && (
         <ModelPricingIssueSummary
           count={attentionCount}
@@ -592,7 +603,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
       <div
         role='region'
         aria-label={t('Model prices')}
-        className='grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,min(34rem,50%))_minmax(0,1fr)]'
+        className={
+          mobile
+            ? 'grid shrink-0 gap-4'
+            : 'grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,min(34rem,50%))_minmax(0,1fr)]'
+        }
       >
         <div className='@container/model-list flex min-h-0 min-w-0 flex-col gap-3'>
           <DataTableToolbar
@@ -634,11 +649,13 @@ const ModelRatioVisualEditorComponent = forwardRef<
             }
           />
 
-          {!hasRows ? (
+          {!hasRows && (
             <div className='text-muted-foreground rounded-lg border border-dashed p-8 text-center'>
               {emptyStateText}
             </div>
-          ) : (
+          )}
+          {hasRows && mobile && <ModelPriceMobileList table={table} />}
+          {hasRows && !mobile && (
             <DataTableView
               table={table}
               containerClassName='min-h-0 flex-1 rounded-md'

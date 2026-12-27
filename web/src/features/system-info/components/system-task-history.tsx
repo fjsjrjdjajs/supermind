@@ -135,6 +135,7 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
       <DataTableToolbar
         table={table}
         hideViewOptions
+        className='max-md:grid max-md:grid-cols-1 max-md:[&>div]:w-full max-md:[&>div:last-child]:justify-start'
         hasAdditionalFilters={!!filters.type || !!filters.status}
         onReset={() => {
           setFilters({ type: '', status: '' })
@@ -142,47 +143,61 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
         }}
         customSearch={
           <>
-            <NativeSelect
-              aria-label={t('Type')}
-              className='max-w-full'
-              value={filters.type}
-              onChange={(event) => {
-                setFilters((previous) => ({
-                  ...previous,
-                  type: event.target.value,
-                }))
-                setPagination((previous) => ({ ...previous, pageIndex: 0 }))
-              }}
-            >
-              <NativeSelectOption value=''>{t('All Types')}</NativeSelectOption>
-              {Object.entries(SYSTEM_TASK_TYPE_LABEL).map(([value, label]) => (
-                <NativeSelectOption key={value} value={value}>
-                  {t(label)}
+            <label className='contents max-md:block max-md:w-full'>
+              <span className='text-muted-foreground mb-1 block text-xs md:hidden'>
+                {t('Type')}
+              </span>
+              <NativeSelect
+                aria-label={t('Type')}
+                className='max-w-full max-md:w-full'
+                value={filters.type}
+                onChange={(event) => {
+                  setFilters((previous) => ({
+                    ...previous,
+                    type: event.target.value,
+                  }))
+                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+                }}
+              >
+                <NativeSelectOption value=''>
+                  {t('All Types')}
                 </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <NativeSelect
-              aria-label={t('Status')}
-              className='max-w-full'
-              value={filters.status}
-              onChange={(event) => {
-                setFilters((previous) => ({
-                  ...previous,
-                  status: event.target.value as '' | 'succeeded' | 'failed',
-                }))
-                setPagination((previous) => ({ ...previous, pageIndex: 0 }))
-              }}
-            >
-              <NativeSelectOption value=''>
-                {t('All Status')}
-              </NativeSelectOption>
-              <NativeSelectOption value='succeeded'>
-                {t('succeeded')}
-              </NativeSelectOption>
-              <NativeSelectOption value='failed'>
-                {t('failed')}
-              </NativeSelectOption>
-            </NativeSelect>
+                {Object.entries(SYSTEM_TASK_TYPE_LABEL).map(
+                  ([value, label]) => (
+                    <NativeSelectOption key={value} value={value}>
+                      {t(label)}
+                    </NativeSelectOption>
+                  )
+                )}
+              </NativeSelect>
+            </label>
+            <label className='contents max-md:block max-md:w-full'>
+              <span className='text-muted-foreground mb-1 block text-xs md:hidden'>
+                {t('Status')}
+              </span>
+              <NativeSelect
+                aria-label={t('Status')}
+                className='max-w-full max-md:w-full'
+                value={filters.status}
+                onChange={(event) => {
+                  setFilters((previous) => ({
+                    ...previous,
+                    status: event.target.value as '' | 'succeeded' | 'failed',
+                  }))
+                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+                }}
+              >
+                <NativeSelectOption value=''>
+                  {t('All Status')}
+                </NativeSelectOption>
+                <NativeSelectOption value='succeeded'>
+                  {t('succeeded')}
+                </NativeSelectOption>
+                <NativeSelectOption value='failed'>
+                  {t('failed')}
+                </NativeSelectOption>
+              </NativeSelect>
+            </label>
           </>
         }
         preActions={

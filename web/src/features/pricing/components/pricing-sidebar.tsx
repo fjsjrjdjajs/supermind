@@ -117,11 +117,13 @@ function FilterChip(props: {
           {props.option.icon}
         </span>
       )}
-      <span className='truncate'>{props.option.label}</span>
+      <span className='min-w-0 text-start max-md:wrap-anywhere max-md:whitespace-normal md:truncate'>
+        {props.option.label}
+      </span>
       {(props.option.suffix || props.option.count != null || !props.reset) && (
         <span
           className={cn(
-            'min-w-[calc(2ch+0.75rem)] rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
+            'min-w-[calc(2ch+0.75rem)] shrink-0 rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
             props.active
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'

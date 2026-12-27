@@ -36,7 +36,21 @@ export const SORT_OPTIONS = {
 
 export type SortOption = (typeof SORT_OPTIONS)[keyof typeof SORT_OPTIONS]
 
-export function getSortLabels(t: TFunction): Record<SortOption, string> {
+export function getSortLabels(
+  t: TFunction,
+  compact = false
+): Record<SortOption, string> {
+  if (compact) {
+    return {
+      [SORT_OPTIONS.NAME]: t('Name'),
+      [SORT_OPTIONS.INPUT_PRICE_LOW]: `${t('Input price')} ↑`,
+      [SORT_OPTIONS.INPUT_PRICE_HIGH]: `${t('Input price')} ↓`,
+      [SORT_OPTIONS.OUTPUT_PRICE_LOW]: `${t('Output price')} ↑`,
+      [SORT_OPTIONS.OUTPUT_PRICE_HIGH]: `${t('Output price')} ↓`,
+      [SORT_OPTIONS.REQUEST_PRICE_LOW]: `${t('Price per request')} ↑`,
+      [SORT_OPTIONS.REQUEST_PRICE_HIGH]: `${t('Price per request')} ↓`,
+    }
+  }
   return {
     [SORT_OPTIONS.NAME]: t('Name'),
     [SORT_OPTIONS.INPUT_PRICE_LOW]: t('Input Price: Low to High'),

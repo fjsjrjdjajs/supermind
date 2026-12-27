@@ -190,6 +190,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         },
         {
           id: 'ttl',
+          mobileHalf: true,
           header: t('TTL'),
           className: 'w-24',
           cellClassName: 'text-muted-foreground',
@@ -203,6 +204,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         },
         {
           id: 'scope',
+          mobileHalf: true,
           header: t('Scope'),
           className: 'w-32',
           cell: (rule) => {

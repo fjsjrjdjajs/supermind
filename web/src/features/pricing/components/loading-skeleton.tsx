@@ -28,8 +28,8 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
   return (
     <div aria-busy='true'>
       <div className='mb-4 flex max-w-3xl flex-col gap-2'>
-        <Skeleton className='h-5 w-56 max-w-full' />
-        <Skeleton className='h-5 w-full max-w-xl' />
+        <Skeleton className='hidden h-5 w-56 max-w-full md:block' />
+        <Skeleton className='hidden h-5 w-full max-w-xl md:block' />
         <Skeleton className='mt-2 h-8 w-full max-w-xl' />
       </div>
       <div className='grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'>

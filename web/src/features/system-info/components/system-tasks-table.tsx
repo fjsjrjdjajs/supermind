@@ -78,7 +78,7 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
   return (
     <StaticDataTable
       scrollLabel={t('System Tasks')}
-      tableClassName='min-w-[900px]'
+      tableClassName='table-records md:min-w-[900px]'
     >
       <TableHeader>
         <TableRow className='bg-muted/40 hover:bg-muted/40'>
@@ -105,7 +105,10 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
           const progress = getProgress(task)
           return (
             <TableRow key={task.task_id} className='hover:bg-muted/30'>
-              <TableCell className='px-4 py-3 align-middle'>
+              <TableCell
+                data-record-field='title'
+                className='px-4 py-3 align-middle'
+              >
                 <div className='space-y-0.5'>
                   <div className='font-medium'>
                     {t(SYSTEM_TASK_TYPE_LABEL[task.type] ?? task.type)}
@@ -115,7 +118,10 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   </div>
                 </div>
               </TableCell>
-              <TableCell className='py-3 align-middle'>
+              <TableCell
+                data-record-field='badge'
+                className='py-3 align-middle'
+              >
                 <Badge tone={STATUS_TONE[task.status]} className='gap-1.5'>
                   <span
                     className={cn(
@@ -127,21 +133,33 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   {t(task.status)}
                 </Badge>
               </TableCell>
-              <TableCell className='py-3 align-middle'>
+              <TableCell
+                data-label={t('Progress')}
+                className='py-3 align-middle'
+              >
                 <div className='flex items-center gap-2'>
                   <Progress
                     value={progress ?? 0}
-                    className={cn('w-24', PROGRESS_BAR_CLASS_NAME[task.status])}
+                    className={cn(
+                      'w-24 max-md:flex-1',
+                      PROGRESS_BAR_CLASS_NAME[task.status]
+                    )}
                   />
                   <span className='text-muted-foreground w-10 text-right text-xs tabular-nums'>
                     {progress === null ? '-' : `${progress}%`}
                   </span>
                 </div>
               </TableCell>
-              <TableCell className='text-muted-foreground max-w-[280px] truncate py-3 align-middle font-mono text-xs'>
+              <TableCell
+                data-half
+                data-label={t('Executor')}
+                className='text-muted-foreground max-w-[280px] truncate py-3 align-middle font-mono text-xs'
+              >
                 {task.locked_by || '-'}
               </TableCell>
               <TableCell
+                data-half
+                data-label={t('Updated')}
                 className='text-muted-foreground py-3 align-middle text-xs whitespace-nowrap'
                 title={formatTimestampToDate(task.updated_at)}
               >
@@ -150,8 +168,13 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   'seconds',
                   toIntlLocale(i18n.language)
                 )}
+                <span className='text-muted-foreground block md:hidden'>
+                  {formatTimestampToDate(task.updated_at)}
+                </span>
               </TableCell>
               <TableCell
+                data-record-field={task.error ? undefined : 'empty'}
+                data-label={t('Detail')}
                 className={cn(
                   'max-w-[220px] truncate py-3 pr-4 align-middle text-xs',
                   task.error ? 'text-destructive' : 'text-muted-foreground'

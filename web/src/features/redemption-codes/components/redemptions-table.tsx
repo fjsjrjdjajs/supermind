@@ -27,7 +27,7 @@ import {
   DataTablePage,
   useDataTable,
 } from '@/components/data-table'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -41,7 +41,6 @@ import { isRedemptionExpired } from '../lib'
 import type { Redemption } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useRedemptionsColumns } from './redemptions-columns'
-import { RedemptionsMobileList } from './redemptions-mobile-list'
 import { useRedemptions } from './redemptions-provider'
 
 const route = getRouteApi('/_authenticated/redemption-codes/')
@@ -57,7 +56,7 @@ export function RedemptionsTable() {
   const { t } = useTranslation()
   const columns = useRedemptionsColumns()
   const { refreshTrigger } = useRedemptions()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
 
   const {
     globalFilter,
@@ -184,6 +183,7 @@ export function RedemptionsTable() {
       applyHeaderSize
       getColumnClassName={centeredColumnClassName}
       toolbarProps={{
+        collapsibleOnMobile: true,
         searchPlaceholder: t('Search by name or ID'),
         searchDebounceMs: 500,
         filters: [
@@ -195,13 +195,8 @@ export function RedemptionsTable() {
           },
         ],
       }}
-      mobile={
-        <RedemptionsMobileList
-          table={table}
-          isLoading={isLoading}
-          emptyDescription={emptyDescription}
-        />
-      }
+      mobileProps={{ enableRowSelection: true }}
+      showMobileBulkActions
       getRowClassName={(row, { isMobile }) => {
         if (!isDisabledRedemptionRow(row.original)) return undefined
         return isMobile ? DISABLED_ROW_MOBILE : DISABLED_ROW_DESKTOP

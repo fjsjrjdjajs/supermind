@@ -71,7 +71,8 @@ export function DataTableMobileFilterPanel(
               className={cn(
                 'text-muted-foreground hover:text-foreground',
                 props.compact ? 'size-9' : 'mr-auto size-7',
-                props.toggleLabel && 'h-9 w-auto gap-1 px-2'
+                props.toggleLabel &&
+                  'h-9 w-auto gap-1 px-2 @max-xs/toolbar:px-1'
               )}
             />
           }

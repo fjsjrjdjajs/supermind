@@ -53,7 +53,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { hasPermission } from '@/lib/admin-permissions'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -122,7 +122,7 @@ export function ChannelsTable() {
     setSensitiveVisible,
     priorityActionContainer,
   } = useChannels()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
 
   const idSort = sorting[0]?.id === 'id'
 
@@ -430,6 +430,8 @@ export function ChannelsTable() {
     getRowId: getChannelTableRowId,
     getSubRows: (row: Channel & { children?: Channel[] }) => row.children,
     manualPagination: true,
+    // The phone toolbar owns both the sort field and its direction.
+    enableSorting: !isMobile,
     manualSorting: true,
     manualFiltering: true,
     withExpandedRowModel: true,

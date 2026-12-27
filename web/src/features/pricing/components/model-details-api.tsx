@@ -235,11 +235,13 @@ function ParameterExamples(props: { endpoint: string; model: PricingModel }) {
           },
           {
             id: 'type',
+            mobileHalf: true,
             header: t('Type'),
             cell: (p) => <Badge className='font-mono'>{p.type}</Badge>,
           },
           {
             id: 'default',
+            mobileHalf: true,
             header: t('Default'),
             cellClassName: 'font-mono',
             cell: (p) => String(p.defaultValue ?? '—'),

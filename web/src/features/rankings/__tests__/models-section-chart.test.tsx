@@ -20,6 +20,8 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
+
 import { MarketShareSection } from '../components/market-share-section'
 import { ModelsSection } from '../components/models-section'
 
@@ -103,6 +105,55 @@ afterEach(async () => {
 })
 
 const point = { ts: '2026-12-08T00:00:00Z', label: 'Dec 8', tokens: 10 }
+
+test('phone rankings show the list first and open the chart without dropping the list', async (ctx) => {
+  const match = window.matchMedia
+  const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...match(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  ctx.onTestFinished(() => spy.mockRestore())
+  const user = userEvent.setup()
+  render(
+    <ModelsSection
+      period='week'
+      rows={[]}
+      history={{
+        buckets: 1,
+        points: ['alpha', 'beta'].map((model) => ({
+          ...point,
+          model,
+          vendor: 'A',
+        })),
+        models: ['alpha', 'beta'].map((name) => ({
+          name,
+          vendor: 'A',
+          total: 10,
+        })),
+      }}
+    />
+  )
+  expect(screen.getByText('No models match the selected filters')).toBeVisible()
+  expect(
+    screen.queryByRole('group', { name: 'Top Models' })
+  ).not.toBeInTheDocument()
+  const toggle = screen.getByRole('button', {
+    name: 'Token usage over time',
+    expanded: false,
+  })
+  await user.click(toggle)
+  expect(screen.getByRole('group', { name: 'Top Models' })).toBeVisible()
+  expect(screen.getByText('No models match the selected filters')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'beta' }))
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('button', { name: 'beta' })).toBeNull()
+  await user.click(toggle)
+  expect(screen.getByRole('button', { name: 'beta' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+})
 
 test('draws the Top Models chart with the leading model in the accent and no duplicate canvas legend', async () => {
   render(

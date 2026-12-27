@@ -80,6 +80,8 @@ export interface FlowBuildOptions {
   selectedNodes?: FlowNodeFilter[]
   activeNode?: FlowNodeFilter
   activeLink?: FlowLinkSelection
+  /** Collect the routes through the expanded row in the mobile flow list. */
+  routeNodeId?: string
   colorPalette?: readonly string[]
   visibleStages?: FlowNodeKind[]
   topNodeLimit?: number
@@ -133,6 +135,11 @@ export interface DashboardFlowLink {
 export interface DashboardFlowGraph {
   nodes: DashboardFlowNode[]
   links: DashboardFlowLink[]
+  routes?: DashboardFlowRoute[]
+}
+
+export interface DashboardFlowRoute extends FlowSummary {
+  nodeIds: string[]
 }
 
 export interface FlowUserFilterOption {
@@ -263,7 +270,7 @@ export interface ProcessedChartData {
 export interface ProcessedUserChartData {
   spec_user_rank: VChartSpec
   spec_user_trend: VChartSpec
-  rankedUserCount: number
+  rankedUsers: { User: string; rawQuota: number }[]
   /** Spend of the ranked users over the period, in the display currency. */
   totalQuotaDisplay: string
 }

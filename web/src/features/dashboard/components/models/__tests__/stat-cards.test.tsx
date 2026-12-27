@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 
 import type { DashboardFilters } from '../../../types'
@@ -90,4 +92,34 @@ it('keeps the figures on screen while new filters load', async () => {
     view.container.querySelector('[data-slot=skeleton]')
   ).not.toBeInTheDocument()
   expect(onDataUpdate).not.toHaveBeenCalled()
+})
+
+it('a phone leads with spend, requests and tokens and reveals the other four values together', async () => {
+  const match = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...match(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: [{ ...ROW, quota: 5000000006, cache_read_tokens: 102 }],
+    },
+  })
+  const user = userEvent.setup()
+  render(<LogStatCards filters={{ time_granularity: 'day' }} />)
+  expect(await screen.findByText('$10,000.000012')).toBeVisible()
+  expect(screen.getByText('1,234')).toBeVisible()
+  expect(screen.getByText('5,678')).toBeVisible()
+  const disclosure = screen.getByRole('button', {
+    name: 'More metrics',
+    expanded: false,
+  })
+  expect(screen.queryByText('Cache Read')).not.toBeInTheDocument()
+  await user.click(disclosure)
+  expect(screen.getByText('102')).toBeVisible()
+  expect(screen.getByText('Requests per minute')).toBeVisible()
+  expect(screen.getByText('Tokens per minute')).toBeVisible()
+  await user.click(disclosure)
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false')
 })

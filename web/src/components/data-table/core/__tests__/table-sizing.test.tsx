@@ -32,6 +32,7 @@ import {
   DISABLED_ROW_DESKTOP,
   useDataTable,
 } from '@/components/data-table'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 
 type Row = { name: string; note: string }
 
@@ -69,6 +70,7 @@ function Fixture(props: {
   hideNote?: boolean
   splitHeader?: boolean
   withPicker?: boolean
+  phoneTable?: boolean
 }) {
   const table = useReactTable({
     data: props.empty ? [] : rows,
@@ -77,12 +79,15 @@ function Fixture(props: {
     getCoreRowModel: getCoreRowModel(),
     enableColumnResizing: props.resizable,
   })
-  if (props.withPicker) {
+  if (props.withPicker || props.phoneTable) {
     return (
       <DataTablePage
         table={table}
         columns={columns}
         toolbar={<DataTableViewOptions table={table} />}
+        enableCardView={props.phoneTable}
+        viewMode='table'
+        applyHeaderSize
         showPagination={false}
       />
     )
@@ -106,6 +111,35 @@ function colWidths() {
     (col) => (col as HTMLElement).style.width
   )
 }
+
+it('labels the visible fields of a phone table and retains the original sortable row and controls', async () => {
+  const matchMedia = window.matchMedia.bind(window)
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  try {
+    const { rerender } = render(<Fixture phoneTable resizable />)
+    const table = screen.getByRole('table')
+    expect(table).toHaveClass('table-records')
+    expect(table.style.minWidth).toBe('')
+    const field = screen.getByRole('cell', { name: 'first' })
+    expect(field).toHaveAttribute('data-label', 'Note')
+    expect(field.closest('tr')).toHaveAttribute('data-sortable-id', '0')
+    expect(screen.getAllByRole('button', { name: 'first' })).toHaveLength(1)
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Asc' }))
+    expect(nameHeader()).toHaveAttribute('aria-sort', 'ascending')
+    rerender(<Fixture phoneTable resizable hideNote />)
+    expect(
+      screen.queryByRole('button', { name: 'first' })
+    ).not.toBeInTheDocument()
+  } finally {
+    media.mockRestore()
+  }
+})
 
 it('centres plain headers and the sort control even when its label wraps', () => {
   render(<Fixture />)

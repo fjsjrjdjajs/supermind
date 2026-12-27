@@ -63,7 +63,7 @@ export function UsageSchemaTable(props: UsageSchemaTableProps) {
 
   return (
     <div className='overflow-x-auto rounded-md border'>
-      <Table>
+      <Table className='table-records'>
         <TableHeader>
           <TableRow>
             <TableHead>{t('Name')}</TableHead>
@@ -76,18 +76,26 @@ export function UsageSchemaTable(props: UsageSchemaTableProps) {
         <TableBody>
           {entries.map(([name, definition]) => (
             <TableRow key={name}>
-              <TableCell className='max-w-64 font-mono text-xs break-words whitespace-normal'>
+              <TableCell
+                data-label={t('Name')}
+                className='max-w-64 font-mono text-xs break-words whitespace-normal'
+              >
                 {name}
               </TableCell>
-              <TableCell>{t(getUsageTypeLabelKey(definition.type))}</TableCell>
-              <TableCell>
+              <TableCell data-label={t('Type')} data-half>
+                {t(getUsageTypeLabelKey(definition.type))}
+              </TableCell>
+              <TableCell data-label={t('Unit')} data-half>
                 {taskUsageUnitLabel(
                   definition,
                   i18n.language,
                   formatUsageUnit(definition.unit, t)
                 )}
               </TableCell>
-              <TableCell className='max-w-64 font-mono text-xs break-words whitespace-normal'>
+              <TableCell
+                data-label={t('Enum values')}
+                className='max-w-64 font-mono text-xs break-words whitespace-normal'
+              >
                 {definition.enum
                   ?.map((value) => {
                     const label = taskEnumLabel(
@@ -99,7 +107,10 @@ export function UsageSchemaTable(props: UsageSchemaTableProps) {
                   })
                   .join(', ') || '—'}
               </TableCell>
-              <TableCell className='min-w-48 break-words whitespace-normal'>
+              <TableCell
+                data-label={t('Description')}
+                className='min-w-48 break-words whitespace-normal'
+              >
                 {resolveLocalizedText(definition.description, i18n.language) ||
                   '—'}
               </TableCell>

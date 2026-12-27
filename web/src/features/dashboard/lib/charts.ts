@@ -1224,7 +1224,7 @@ export function processUserChartData(
   const formatVal = (amount: number) => formatChartSpend(amount, locale)
 
   const emptyResult: ProcessedUserChartData = {
-    rankedUserCount: 0,
+    rankedUsers: [],
     spec_user_rank: {
       type: 'bar',
       data: [{ id: 'userRankData', values: [] }],
@@ -1353,7 +1353,7 @@ export function processUserChartData(
   })
 
   return {
-    rankedUserCount: rankValues.length,
+    rankedUsers: rankValues,
     spec_user_rank: {
       type: 'bar',
       data: [{ id: 'userRankData', values: rankValues }],

@@ -253,6 +253,27 @@ describe('create access token dialog', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('requires a date when custom expiry is selected on a phone', async () => {
+    vi.stubGlobal('innerWidth', 320)
+    renderCard()
+    const user = userEvent.setup()
+    const dialog = await openCreate(user)
+    await user.type(within(dialog).getByLabelText('Token name'), 'reports')
+    await user.click(permission(dialog, 'API keys', 'View'))
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Custom expiry' })
+    )
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create access token' })
+    )
+    expect(
+      await within(dialog).findByText(
+        'Choose a time at least one hour from now'
+      )
+    ).toBeVisible()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('defaults to a 30-day expiry and binds the proof to the requested grant', async () => {
     vi.mocked(api.post).mockImplementation(async (url, data) => {
       if (url === '/api/verify') {
