@@ -68,6 +68,8 @@ test.each([
         <Section enabled data='[]' />
       </QueryClientProvider>
     )
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByText(/yet. Click/)).toBeVisible()
     const toggle = screen.getByRole('switch', { name: 'Enabled' })
     fireEvent.click(toggle)
     fireEvent.click(toggle)

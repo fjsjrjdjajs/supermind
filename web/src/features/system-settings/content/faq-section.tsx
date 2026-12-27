@@ -25,7 +25,6 @@ import * as z from 'zod'
 
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -55,6 +54,7 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentEditorDialog } from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -74,12 +74,12 @@ const faqSchema = z.object({
     .string()
     .trim()
     .min(1, 'Question is required')
-    .max(200, 'Question must be less than 200 characters'),
+    .max(200, 'Question must be 200 characters or fewer'),
   answer: z
     .string()
     .trim()
     .min(1, 'Answer is required')
-    .max(1000, 'Answer must be less than 1000 characters'),
+    .max(1000, 'Answer must be 1000 characters or fewer'),
 })
 
 type FAQFormValues = z.infer<typeof faqSchema>
@@ -121,6 +121,8 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
       answer: '',
     },
   })
+
+  const dialogDirty = form.formState.isDirty
 
   const handleAdd = () => {
     setEditingFaq(null)
@@ -189,7 +191,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
 
   return (
     <SettingsSection title={t('FAQ')}>
-      <FormNavigationGuard when={hasChanges} />
+      <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -226,14 +228,15 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
         </div>
 
         <StaticDataTable
+          emptyTitle={t('No FAQ entries yet. Click "Add FAQ" to create one.')}
           data={faqList}
           getRowKey={(faq) => faq.id}
-          emptyContent={t('No FAQ entries yet. Click "Add FAQ" to create one.')}
           columns={[
             {
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all questions')}
                   checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
@@ -241,6 +244,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               className: 'w-12',
               cell: (faq) => (
                 <Checkbox
+                  aria-label={t('Select {{name}}', { name: faq.question })}
                   checked={selectedIds.has(faq.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(faq.id, checked)
@@ -277,28 +281,14 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
         />
       </div>
 
-      <Dialog
+      <ContentEditorDialog
         open={showDialog}
         onOpenChange={setShowDialog}
         title={editingFaq ? t('Edit FAQ') : t('Add FAQ')}
         description={t('Create or update frequently asked questions for users')}
-        contentClassName='max-w-2xl'
-        contentHeight='auto'
-        bodyClassName='space-y-4'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setShowDialog(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button type='submit' form={FAQ_FORM_ID}>
-              {editingFaq ? t('Update') : t('Add')}
-            </Button>
-          </>
-        }
+        formId={FAQ_FORM_ID}
+        dirty={dialogDirty}
+        editing={Boolean(editingFaq)}
       >
         <Form {...form}>
           <form
@@ -347,7 +337,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
             />
           </form>
         </Form>
-      </Dialog>
+      </ContentEditorDialog>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>

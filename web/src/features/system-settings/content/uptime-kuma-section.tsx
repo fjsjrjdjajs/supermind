@@ -25,7 +25,6 @@ import * as z from 'zod'
 
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -54,6 +53,7 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { ContentEditorDialog } from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -130,6 +130,8 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
     },
   })
 
+  const dialogDirty = form.formState.isDirty
+
   const handleAdd = () => {
     setEditingGroup(null)
     form.reset({
@@ -199,7 +201,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
 
   return (
     <SettingsSection title={t('Uptime Kuma')}>
-      <FormNavigationGuard when={hasChanges} />
+      <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -236,16 +238,17 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
         </div>
 
         <StaticDataTable
-          data={groups}
-          getRowKey={(group) => group.id}
-          emptyContent={t(
+          emptyTitle={t(
             'No Uptime Kuma groups yet. Click "Add Group" to create one.'
           )}
+          data={groups}
+          getRowKey={(group) => group.id}
           columns={[
             {
               id: 'select',
               header: (
                 <Checkbox
+                  aria-label={t('Select all')}
                   checked={allSelected}
                   onCheckedChange={toggleSelectAll}
                 />
@@ -253,6 +256,9 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
               className: 'w-12',
               cell: (group) => (
                 <Checkbox
+                  aria-label={t('Select {{name}}', {
+                    name: group.categoryName,
+                  })}
                   checked={selectedIds.has(group.id)}
                   onCheckedChange={(checked) =>
                     toggleSelectOne(group.id, checked)
@@ -295,7 +301,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
         />
       </div>
 
-      <Dialog
+      <ContentEditorDialog
         open={showDialog}
         onOpenChange={setShowDialog}
         title={
@@ -306,22 +312,9 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
         description={t(
           'Configure monitoring status page groups for the dashboard'
         )}
-        contentHeight='auto'
-        bodyClassName='space-y-4'
-        footer={
-          <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setShowDialog(false)}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button type='submit' form={UPTIME_KUMA_FORM_ID}>
-              {editingGroup ? t('Update') : t('Add')}
-            </Button>
-          </>
-        }
+        formId={UPTIME_KUMA_FORM_ID}
+        dirty={dialogDirty}
+        editing={Boolean(editingGroup)}
       >
         <Form {...form}>
           <form
@@ -389,7 +382,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
             />
           </form>
         </Form>
-      </Dialog>
+      </ContentEditorDialog>
 
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
