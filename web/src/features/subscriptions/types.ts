@@ -86,6 +86,7 @@ export interface ApiResponse<T = unknown> {
 }
 
 export interface PlanPayload {
+  keep_total_amount?: boolean
   plan: Partial<SubscriptionPlan>
 }
 

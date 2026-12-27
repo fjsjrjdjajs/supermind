@@ -25,7 +25,7 @@ import type { SubscriptionPlan, PlanPayload } from '../types'
 
 export function getPlanFormSchema(
   t: TFunction,
-  original?: Pick<SubscriptionPlan, 'title' | 'subtitle'>
+  original?: Pick<SubscriptionPlan, 'title' | 'subtitle' | 'total_amount'>
 ) {
   return (
     z
@@ -80,6 +80,26 @@ export function getPlanFormSchema(
       // The server refuses these too; a custom period of 0 seconds could
       // never be bought or reset.
       .superRefine((values, ctx) => {
+        const allowance = values.total_amount
+        if (
+          allowance > 0 &&
+          (!original ||
+            allowance !== quotaUnitsToDollars(original.total_amount))
+        ) {
+          const units = parseQuotaFromDollars(allowance)
+          if (units === 0 || !Number.isSafeInteger(units)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['total_amount'],
+              message:
+                units === 0
+                  ? t(
+                      'This allowance rounds to zero. Increase it or enter 0 for unlimited usage.'
+                    )
+                  : t('The plan allowance exceeds the supported limit.'),
+            })
+          }
+        }
         if (
           values.duration_unit === 'custom' &&
           (values.custom_seconds ?? 0) <= 0
@@ -152,8 +172,17 @@ export function planToFormValues(plan: SubscriptionPlan): PlanFormValues {
   }
 }
 
-export function formValuesToPlanPayload(values: PlanFormValues): PlanPayload {
+export function formValuesToPlanPayload(
+  values: PlanFormValues,
+  unchangedAllowance?: number
+): PlanPayload {
+  // An old int64 allowance may not round-trip through a JavaScript number.
+  // Let the server keep its existing value rather than sending a rounded copy.
+  const keepAllowance =
+    unchangedAllowance !== undefined &&
+    !Number.isSafeInteger(unchangedAllowance)
   return {
+    ...(keepAllowance && { keep_total_amount: true }),
     plan: {
       ...values,
       price_amount: Number(values.price_amount || 0),
@@ -167,7 +196,9 @@ export function formValuesToPlanPayload(values: PlanFormValues): PlanPayload {
           : 0,
       sort_order: Number(values.sort_order || 0),
       max_purchase_per_user: Number(values.max_purchase_per_user || 0),
-      total_amount: parseQuotaFromDollars(Number(values.total_amount || 0)),
+      total_amount: keepAllowance
+        ? undefined
+        : (unchangedAllowance ?? parseQuotaFromDollars(values.total_amount)),
       upgrade_group: values.upgrade_group || '',
       downgrade_group: values.downgrade_group || '',
     },

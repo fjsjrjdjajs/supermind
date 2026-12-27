@@ -34,7 +34,8 @@ import { formatCurrency } from '@/features/wallet/lib/format'
 import { subscriptionBalanceCost } from '@/features/wallet/lib/payment'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatQuota } from '@/lib/format'
+import { formatUSD } from '@/lib/currency'
+import { formatWalletAmount } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
@@ -95,7 +96,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
     props.enableOnlineTopUp && (props.epayMethods || []).length > 0
   const hasAnyPayment = hasStripe || hasCreem || hasWaffoPancake || hasEpay
   const totalAmount = Number(plan.total_amount || 0)
-  const price = Number(plan.price_amount || 0).toFixed(2)
+  const price = formatUSD(Number(plan.price_amount || 0), locale)
   const quotaPerUnit =
     currency?.quotaPerUnit && currency.quotaPerUnit > 0
       ? currency.quotaPerUnit
@@ -299,7 +300,9 @@ export function SubscriptionPurchaseDialog(props: Props) {
             </span>
             <span className='flex items-center gap-1 text-end text-sm wrap-anywhere'>
               <PackageIcon className='size-3.5 shrink-0' />
-              {totalAmount > 0 ? formatQuota(totalAmount) : t('Unlimited')}
+              {totalAmount > 0
+                ? formatWalletAmount(totalAmount, locale, 6)
+                : t('Unlimited')}
             </span>
           </div>
           {plan.upgrade_group && (
@@ -313,7 +316,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
           <Separator />
           <div className='flex items-center justify-between'>
             <span className='text-sm font-medium'>{t('Amount Due')}</span>
-            <span className='text-lg font-bold'>${price}</span>
+            <span className='text-lg font-bold'>{price}</span>
           </div>
         </div>
 
@@ -331,11 +334,15 @@ export function SubscriptionPurchaseDialog(props: Props) {
             <span className='text-muted-foreground'>
               {t('Charged from balance')}
             </span>
-            <span>{balanceCost === null ? '—' : formatQuota(balanceCost)}</span>
+            <span>
+              {balanceCost === null
+                ? '—'
+                : formatWalletAmount(balanceCost, locale, 6)}
+            </span>
           </div>
           <div className='flex items-center justify-between gap-2 text-xs'>
             <span className='text-muted-foreground'>{t('Available')}</span>
-            <span>{formatQuota(userQuota)}</span>
+            <span>{formatWalletAmount(userQuota, locale, 6)}</span>
           </div>
           {!allowBalancePay ? (
             <Alert tone='danger'>
