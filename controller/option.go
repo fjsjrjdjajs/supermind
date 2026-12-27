@@ -88,9 +88,14 @@ func UpdateOption(c *gin.Context) {
 		}
 		changes := make(map[string]string, len(fields))
 		for field, value := range fields {
-			_, number := value.(float64)
-			_, flag := value.(bool)
-			if !(field == "enabled" && flag || (field == "min_quota" || field == "max_quota") && number) {
+			var valid bool
+			switch field {
+			case "enabled":
+				_, valid = value.(bool)
+			case "min_quota", "max_quota":
+				_, valid = value.(float64)
+			}
+			if !valid {
 				common.ApiErrorT(c, "Invalid parameters")
 				return
 			}
