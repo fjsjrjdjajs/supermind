@@ -1,0 +1,181 @@
+/*
+Copyright (C) 2023-2026 SuperMind
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+*/
+/* Each record keeps its table headers for screen readers. On phones the same
+   cells form a card, so actions and polling updates have one live instance. */
+@media (max-width: 767px),
+  (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+  .table-records,
+  .table-records tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* Keep the header checkbox interactive and the other column names in
+     the accessibility tree. No duplicate form fields on rotation. */
+  .table-records thead,
+  .table-records thead tr {
+    display: block;
+  }
+
+  .table-records th[data-record-field='select'] {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: auto;
+    gap: 0.625rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .table-records th[data-record-field='select']::after {
+    content: attr(data-label) / '';
+  }
+
+  .table-records thead tr:has([data-record-sortable]) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .table-records th[data-record-sortable] {
+    width: auto;
+    height: auto;
+    padding: 0.25rem;
+  }
+
+  .table-records th:not([data-record-field='select'], [data-record-sortable]) {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    padding: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table-records tbody tr {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.75rem;
+    height: auto;
+    padding: 1rem;
+  }
+
+  .table-records td {
+    display: block;
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    text-align: start;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .table-records td[data-record-field='empty'] {
+    display: none;
+  }
+
+  .table-records td[data-half] {
+    grid-column: span 3;
+  }
+
+  /* Keep the channel number beside the name when there's no selection
+     column, and the two numeric controls level below the groups. */
+  .table-records
+    td[data-column-id='id']:first-child:has(+ td[data-column-id='name']) {
+    grid-column: span 2;
+  }
+  .table-records
+    td[data-column-id='id']:first-child
+    + td[data-column-id='name'] {
+    grid-column: span 4;
+  }
+  .table-records td[data-column-id='group'] {
+    grid-column: 1 / -1;
+  }
+
+  .table-records td > *,
+  .table-records th[data-record-field='select'] > * {
+    max-width: 100%;
+    margin-inline: 0;
+  }
+
+  .table-records td > .flex-col {
+    width: 100%;
+  }
+
+  .table-records td:not([data-record-field='actions']) > .flex,
+  .table-records td button > .flex {
+    justify-content: flex-start;
+  }
+
+  .table-records .truncate {
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .table-records td[data-label]::before {
+    content: attr(data-label) / '';
+    display: block;
+    margin-bottom: 0.2rem;
+    color: var(--muted-foreground);
+    font-family: var(--font-body);
+    font-size: var(--text-xs);
+    line-height: 1rem;
+  }
+
+  .table-records td[data-record-field='title'] {
+    grid-column: span 4;
+  }
+
+  .table-records td[data-record-field='badge'],
+  .table-records
+    td[data-record-field='title']:has(+ td[data-record-field='badge']) {
+    grid-column: span 3;
+  }
+
+  .table-records td[data-record-field='metric'] {
+    grid-column: span 2;
+  }
+
+  .table-records td[data-record-field='badge'] {
+    justify-self: end;
+    max-width: 100%;
+  }
+
+  .table-records td button,
+  .table-records td :is([data-slot='badge'], [data-slot='status-badge']) {
+    max-width: 100%;
+  }
+
+  .table-records td :is([data-slot='badge'], [data-slot='status-badge']) {
+    height: auto;
+    min-height: 1.25rem;
+    white-space: normal;
+  }
+
+  .table-records td[data-record-field='actions'] {
+    display: flex;
+    align-self: end;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}

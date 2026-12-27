@@ -157,3 +157,27 @@ test('sizes navigation to the space between search and account and keeps short r
   expect(menu).toHaveClass('[container-type:size]', 'overflow-auto')
   expect(menu).not.toHaveClass('group-data-[collapsible=icon]:overflow-hidden')
 })
+
+test('a short landscape phone keeps navigation in a drawer instead of taking up a third of the width', async () => {
+  window.innerWidth = 844
+  const original = window.matchMedia
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...original(query),
+    matches:
+      query.includes('pointer: coarse') && query.includes('max-height: 480px'),
+  }))
+  try {
+    renderSidebar()
+    const toggle = screen.getByRole('button', { name: 'Toggle Sidebar' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(toggle)
+    const drawer = await screen.findByRole('dialog', { name: 'Sidebar' })
+    expect(
+      within(drawer).getByRole('navigation', { name: 'Sidebar' })
+    ).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(toggle).toHaveFocus())
+  } finally {
+    media.mockRestore()
+  }
+})

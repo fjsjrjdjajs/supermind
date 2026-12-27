@@ -102,34 +102,26 @@ export function DataTableBulkActions<TData>({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
-    const buttons = buttonsRef.current
+    const buttons = buttonsRef.current.filter((button) => !button.disabled)
     if (buttons.length === 0) return
 
     const currentIndex = buttons.indexOf(
       document.activeElement as HTMLButtonElement
     )
 
+    let destination: HTMLButtonElement | undefined
     switch (event.key) {
-      case 'ArrowRight': {
-        event.preventDefault()
-        const nextIndex = (currentIndex + 1) % buttons.length
-        buttons[nextIndex]?.focus()
+      case 'ArrowRight':
+        destination = buttons[(currentIndex + 1) % buttons.length]
         break
-      }
-      case 'ArrowLeft': {
-        event.preventDefault()
-        const prevIndex =
-          currentIndex === 0 ? buttons.length - 1 : currentIndex - 1
-        buttons[prevIndex]?.focus()
+      case 'ArrowLeft':
+        destination = buttons.at(currentIndex - 1)
         break
-      }
       case 'Home':
-        event.preventDefault()
-        buttons[0]?.focus()
+        destination = buttons[0]
         break
       case 'End':
-        event.preventDefault()
-        buttons.at(-1)?.focus()
+        destination = buttons.at(-1)
         break
       case 'Escape': {
         // Check if the Escape key came from a dropdown trigger or content
@@ -158,9 +150,17 @@ export function DataTableBulkActions<TData>({
         // Escape was meant for the toolbar - clear selection
         event.preventDefault()
         handleClearSelection()
-        break
+        return
       }
     }
+    if (!destination) return
+    event.preventDefault()
+    // On short screens focusing a pinned action can scroll the records
+    // behind it even though the action is already visible.
+    destination.focus({
+      preventScroll:
+        getComputedStyle(event.currentTarget).position === 'sticky',
+    })
   }
 
   if (selectedCount === 0) {
@@ -182,6 +182,8 @@ export function DataTableBulkActions<TData>({
       <div
         ref={toolbarRef}
         role='toolbar'
+        inert={table.options.meta?.isPlaceholderData}
+        aria-busy={table.options.meta?.isPlaceholderData}
         aria-label={t('Bulk actions for {{count}} selected records', {
           count: selectedCount,
         })}
@@ -191,8 +193,8 @@ export function DataTableBulkActions<TData>({
         className={cn(
           placement === 'floating'
             ? 'fixed bottom-6 left-1/2 z-50 w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl transition-all delay-100 duration-300 ease-out hover:scale-105'
-            : 'min-w-0 shrink-0 self-center rounded-lg',
-          'focus-ring'
+            : 'min-w-0 shrink-0 self-center rounded-lg [@media(max-height:40rem)]:sticky [@media(max-height:40rem)]:bottom-0 [@media(max-height:40rem)]:z-10 [@media(max-height:40rem)]:self-stretch [@media(max-height:40rem)]:bg-background [@media(max-height:40rem)]:py-2',
+          'focus-ring aria-busy:opacity-60'
         )}
       >
         <div
@@ -247,13 +249,17 @@ export function DataTableBulkActions<TData>({
           </div>
 
           {children && (
-            <Separator
-              className='h-5'
-              orientation='vertical'
-              aria-hidden='true'
-            />
+            <>
+              <Separator
+                className='hidden h-5 md:block'
+                orientation='vertical'
+                aria-hidden='true'
+              />
+              <div className='flex max-w-full flex-wrap items-center justify-center gap-2 md:contents'>
+                {children}
+              </div>
+            </>
           )}
-          {children}
         </div>
       </div>
     </>

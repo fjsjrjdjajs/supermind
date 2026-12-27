@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { GridFourIcon, TableIcon } from '@phosphor-icons/react'
+import { GridFourIcon, ListIcon, TableIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -34,6 +34,7 @@ import {
 export type DataTableViewModeToggleProps = {
   value: DataTableViewMode
   onChange: (mode: DataTableViewMode) => void
+  mobileList?: boolean
   className?: string
 }
 
@@ -59,8 +60,8 @@ export function DataTableViewModeToggle(props: DataTableViewModeToggleProps) {
     },
     {
       value: DATA_TABLE_VIEW_MODES.TABLE,
-      icon: TableIcon,
-      tooltip: t('Table view'),
+      icon: props.mobileList ? ListIcon : TableIcon,
+      tooltip: props.mobileList ? t('List view') : t('Table view'),
     },
   ]
 

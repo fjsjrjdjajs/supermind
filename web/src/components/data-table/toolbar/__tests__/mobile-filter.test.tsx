@@ -27,8 +27,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 
 import { DataTableToolbar } from '../toolbar'
+import { DataTableViewModeToggle } from '../view-mode-toggle'
 
 const rows = [{ name: 'Channel', model: 'model', status: 'enabled' }]
 const filters = [
@@ -83,12 +85,25 @@ function setMobileViewport(mobile: boolean) {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: mobile && query === '(max-width: 640px)',
+    matches: mobile && query === PHONE_LAYOUT_QUERY,
   }))
 }
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+it('names the compact phone view without changing the saved table choice', async () => {
+  const onChange = vi.fn()
+  const { rerender } = render(
+    <DataTableViewModeToggle mobileList value='card' onChange={onChange} />
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'List view' }))
+  expect(onChange).toHaveBeenCalledWith('table')
+  rerender(<DataTableViewModeToggle value='table' onChange={onChange} />)
+  expect(
+    screen.getByRole('button', { name: 'Table view', pressed: true })
+  ).toBeVisible()
 })
 
 it('leaves room for rows on a phone until the user asks for filters', async () => {

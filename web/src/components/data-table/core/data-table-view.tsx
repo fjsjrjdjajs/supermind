@@ -52,7 +52,8 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
   const columnClassName = useResolvedColumnClassName(
     props.table,
     props.getColumnClassName,
-    props.pinnedColumns
+    props.pinnedColumns,
+    props.recordLayout
   )
 
   return (
@@ -69,7 +70,7 @@ export function DataTableView<TData>(props: DataTableViewProps<TData>) {
         )}
         {...props.containerProps}
       >
-        {props.splitHeader ? (
+        {props.splitHeader && !props.recordLayout ? (
           <SplitHeaderTableView
             props={props}
             rows={rows}
@@ -104,11 +105,18 @@ function UnifiedTableView<TData>({
 
   return (
     <div className={props.tableContainerClassName}>
-      <Table className={props.tableClassName} style={tableSizing.style}>
+      <Table
+        className={cn(
+          props.recordLayout && 'table-records',
+          props.tableClassName
+        )}
+        style={tableSizing.style}
+      >
         {tableSizing.colgroup}
         <DataTableHeader
           table={props.table}
-          applyHeaderSize={props.applyHeaderSize}
+          recordLayout={props.recordLayout}
+          applyHeaderSize={props.applyHeaderSize && !props.recordLayout}
           className={props.tableHeaderClassName}
           rowClassName={props.tableHeaderRowClassName}
           getColumnClassName={getColumnClassName}
@@ -172,12 +180,14 @@ function SplitHeaderTableView<TData>({
 function useResolvedColumnClassName<TData>(
   table: TanstackTable<TData>,
   getColumnClassName?: DataTableColumnClassName,
-  pinnedColumns?: DataTablePinnedColumn[]
+  pinnedColumns?: DataTablePinnedColumn[],
+  recordLayout?: boolean
 ) {
   const allPinnedColumns = React.useMemo(() => {
+    if (recordLayout) return undefined
     const metaPinnedColumns = getMetaPinnedColumns(table)
     return mergePinnedColumns(pinnedColumns, metaPinnedColumns)
-  }, [table, pinnedColumns])
+  }, [table, pinnedColumns, recordLayout])
 
   const pinnedColumnById = React.useMemo(
     () => getPinnedColumnMap(allPinnedColumns),
@@ -232,6 +242,7 @@ function getTableSizing<TData>(props: DataTableViewProps<TData>): {
   colgroup?: React.ReactNode
   style?: React.CSSProperties
 } {
+  if (props.recordLayout) return {}
   if (props.colgroup) {
     return { colgroup: props.colgroup }
   }
@@ -338,6 +349,7 @@ function renderDefaultRow<TData>(
       row={row}
       className={cn(props.tableBodyRowClassName, props.getRowClassName?.(row))}
       getColumnClassName={getColumnClassName}
+      recordLayout={props.recordLayout}
       cellRenderColumns={props.table.options.columns}
     />
   )

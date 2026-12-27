@@ -15,22 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import * as React from 'react'
+import { useMediaQuery } from './use-media-query'
 
-const MOBILE_BREAKPOINT = 768
+// A phone turned sideways still needs a drawer and touch-friendly lists.
+// Short desktop windows and full-size tablets keep the desktop navigation.
+export const PHONE_LAYOUT_QUERY =
+  '(max-width: 767px), (pointer: coarse) and (max-width: 959px) and (max-height: 480px)'
 
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener('change', onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener('change', onChange)
-  }, [])
-
-  return !!isMobile
+  return useMediaQuery(PHONE_LAYOUT_QUERY)
 }

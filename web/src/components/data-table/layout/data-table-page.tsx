@@ -42,7 +42,8 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { PageFooterPortal } from '@/components/layout/components/page-footer'
-import { useMediaQuery } from '@/hooks'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { scrollParent } from '@/lib/dom-utils'
 import { cn } from '@/lib/utils'
 
 import {
@@ -329,7 +330,7 @@ export type DataTablePageProps<TData> = {
  */
 export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useIsMobile()
   const showMobile = isMobile && !props.hideMobile
 
   const [internalViewMode, setInternalViewMode] = useDataTableViewMode({
@@ -371,6 +372,8 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     : renderDesktop(props, showMobile, cardViewActive, viewMode, details)
   const requestedPage = React.useRef<number | null>(null)
   const { pageIndex } = props.table.getState().pagination
+  const sort = props.table.getState().sorting[0]
+  const previousSort = React.useRef(sort)
   // Back can leave a requested page before its fetch completes.
   React.useLayoutEffect(
     () => () => {
@@ -379,13 +382,15 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     [pageIndex]
   )
   React.useLayoutEffect(() => {
-    if (
-      requestedPage.current !== pageIndex ||
-      props.isLoading ||
-      props.isFetching
-    ) {
-      return
-    }
+    if (props.isLoading || props.isFetching) return
+    // A changed sort puts the most relevant row first. Keep expanded rows
+    // mounted and do not jump on a refresh with the same ordering.
+    const reordered =
+      showMobile &&
+      (previousSort.current?.id !== sort?.id ||
+        previousSort.current?.desc !== sort?.desc)
+    previousSort.current = sort
+    if (requestedPage.current !== pageIndex && !reordered) return
     requestedPage.current = null
     if (props.isError) return
     const scroller = frame.current?.querySelector<HTMLElement>(
@@ -393,12 +398,25 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
     )
     if (scroller) {
       scroller.scrollTop = 0
+      // On short screens the whole section scrolls instead of the row list.
+      if (showMobile && scroller.scrollHeight <= scroller.clientHeight) {
+        const page = scrollParent(scroller)
+        if (page !== document.documentElement) page.scrollTop = 0
+      }
     } else {
       frame.current
         ?.querySelector('[data-slot="data-table-frame"]')
         ?.scrollIntoView?.({ block: 'start' })
     }
-  }, [pageIndex, props.isLoading, props.isFetching, props.isError, frame])
+  }, [
+    pageIndex,
+    props.isLoading,
+    props.isFetching,
+    props.isError,
+    frame,
+    showMobile,
+    sort,
+  ])
   const paginationNode = renderPagination(props, (index) => {
     requestedPage.current = index
   })
@@ -526,6 +544,7 @@ function renderMobile<TData>(
           emptyAction={props.emptyAction}
           skeletonKeyPrefix={props.skeletonKeyPrefix}
           renderRow={props.renderRow}
+          recordLayout={!props.renderRow}
           applyHeaderSize={props.applyHeaderSize}
           tableHeaderClassName={cn(
             '[background-color:var(--table-header)]',

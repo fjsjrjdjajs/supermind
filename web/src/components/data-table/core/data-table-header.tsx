@@ -38,6 +38,7 @@ const sortDirections: Record<string, 'ascending' | 'descending' | undefined> = {
 
 type DataTableHeaderProps<TData> = {
   table: TanstackTable<TData>
+  recordLayout?: boolean
   applyHeaderSize?: boolean
   className?: string
   rowClassName?: string
@@ -47,6 +48,7 @@ type DataTableHeaderProps<TData> = {
 export function DataTableHeader<TData>({
   table,
   applyHeaderSize,
+  recordLayout,
   className,
   rowClassName,
   getColumnClassName,
@@ -71,6 +73,15 @@ export function DataTableHeader<TData>({
                 colSpan={header.colSpan}
                 aria-sort={sortDirections[String(header.column.getIsSorted())]}
                 data-column-id={header.column.id}
+                data-record-field={recordLayout ? header.column.id : undefined}
+                data-record-sortable={
+                  recordLayout && header.column.getCanSort() ? '' : undefined
+                }
+                data-label={
+                  recordLayout && header.column.id === 'select'
+                    ? t('Select all')
+                    : undefined
+                }
                 className={cn(
                   'relative',
                   getColumnClassName?.(header.column.id, 'header')
@@ -78,7 +89,7 @@ export function DataTableHeader<TData>({
                 style={getHeaderSizeStyle(header, applyHeaderSize)}
               >
                 {renderHeaderContent(header)}
-                {shouldRenderColumnResizer(table, header) && (
+                {!recordLayout && shouldRenderColumnResizer(table, header) && (
                   <hr
                     aria-valuemin={header.column.columnDef.minSize}
                     aria-valuemax={header.column.columnDef.maxSize}

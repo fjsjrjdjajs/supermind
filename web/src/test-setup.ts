@@ -21,6 +21,8 @@ import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { afterEach, beforeAll } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
+
 // The testing-library default of 1000ms for findBy*/waitFor is too tight for
 // this suite on contended CI runners, where a first-in-file test also pays the
 // full cold-render cost. Keep it below vitest's testTimeout so async lookup
@@ -56,8 +58,9 @@ Object.defineProperty(window, 'matchMedia', {
   configurable: true,
   value: (query: string): MediaQueryList => ({
     matches:
-      query.includes('prefers-reduced-motion') &&
-      !query.includes('no-preference'),
+      (query === PHONE_LAYOUT_QUERY && window.innerWidth < 768) ||
+      (query.includes('prefers-reduced-motion') &&
+        !query.includes('no-preference')),
     media: query,
     onchange: null,
     addListener: () => undefined,

@@ -39,6 +39,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
@@ -98,6 +105,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const isMobile = useIsMobile()
   const groupScrollContainerRef = useRef<HTMLDivElement | null>(null)
   const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
+  const modelListRef = useRef<HTMLDivElement | null>(null)
   const selectedModelOptionRef = useRef<HTMLDivElement | null>(null)
 
   const currentModel = useMemo(
@@ -162,7 +170,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           selectedGroupOptionRef.current,
           groupScrollContainerRef.current
         )
-        scrollSelectedOptionIntoView(selectedModelOptionRef.current)
+        scrollSelectedOptionIntoView(
+          selectedModelOptionRef.current,
+          isMobile ? modelListRef.current : undefined
+        )
       })
     })
 
@@ -170,7 +181,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       window.cancelAnimationFrame(firstFrameId)
       window.cancelAnimationFrame(secondFrameId)
     }
-  }, [open, selectedGroup, selectedModel])
+  }, [open, selectedGroup, selectedModel, isMobile])
 
   const renderTrigger = () => (
     <Button
@@ -255,8 +266,9 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     <Command
       className={cn(
         'min-w-0 rounded-lg border-0 bg-transparent p-1',
-        !isMobile && modelGroupSelectorLayoutClasses.modelCommand
+        modelGroupSelectorLayoutClasses.modelCommand
       )}
+      label={t('Search models')}
       filter={() => 1}
       shouldFilter={false}
     >
@@ -267,9 +279,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
         value={searchQuery}
       />
       <CommandList
-        className={
-          isMobile ? 'max-h-[45vh]' : modelGroupSelectorLayoutClasses.modelList
-        }
+        ref={modelListRef}
+        className={cn(
+          modelGroupSelectorLayoutClasses.modelList,
+          isMobile && 'relative overscroll-contain'
+        )}
       >
         {filteredModels.length === 0 ? (
           <div className='text-muted-foreground px-3 py-8 text-center text-xs leading-5'>
@@ -281,11 +295,13 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               <CommandItem
                 className={cn(
                   modelGroupSelectorLayoutClasses.modelItem,
+                  'max-md:min-h-11',
                   selectedModel === model.value
                     ? modelGroupSelectorLayoutClasses.selectedModelItem
                     : modelGroupSelectorLayoutClasses.unselectedModelItem
                 )}
                 key={model.value}
+                data-checked={selectedModel === model.value}
                 onSelect={handleModelChange}
                 ref={
                   selectedModel === model.value
@@ -296,7 +312,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               >
                 <span
                   className={cn(
-                    'min-w-0 truncate',
+                    'min-w-0 flex-1 wrap-anywhere md:truncate',
                     selectedModel === model.value
                       ? modelGroupSelectorLayoutClasses.selectedModelText
                       : modelGroupSelectorLayoutClasses.unselectedModelText
@@ -304,12 +320,6 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
                 >
                   {model.label}
                 </span>
-                <CheckIcon
-                  className={cn(
-                    'size-3.5 shrink-0',
-                    selectedModel === model.value ? 'opacity-100' : 'opacity-0'
-                  )}
-                />
               </CommandItem>
             ))}
           </CommandGroup>
@@ -322,16 +332,16 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     <div
       className={
         isMobile
-          ? 'grid gap-3 p-2 md:grid-cols-[9.5rem_minmax(0,1fr)]'
+          ? 'flex h-full min-h-0 flex-col gap-2'
           : modelGroupSelectorLayoutClasses.desktopContent
       }
     >
-      {showGroups && renderGroupList()}
+      {showGroups && !isMobile && renderGroupList()}
       <div
         className={cn(
           'min-w-0 overflow-hidden rounded-lg border',
           !showGroups && 'col-span-full',
-          !isMobile && modelGroupSelectorLayoutClasses.modelColumn
+          modelGroupSelectorLayoutClasses.modelColumn
         )}
       >
         {renderModelList()}
@@ -342,11 +352,52 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   return isMobile ? (
     <Drawer open={open} onOpenChange={handleOpenChange}>
       <DrawerTrigger asChild>{renderTrigger()}</DrawerTrigger>
-      <DrawerContent className='flex max-h-[80vh] min-h-[60vh] flex-col'>
-        <DrawerHeader className='pb-3 text-left'>
-          <DrawerTitle>{t('Select Model')}</DrawerTitle>
+      <DrawerContent className='h-[min(80dvh,34rem)] data-[vaul-drawer-direction=bottom]:mt-0 data-[vaul-drawer-direction=bottom]:max-h-[calc(100dvh-0.5rem)]'>
+        <DrawerHeader className='flex shrink-0 flex-row items-center justify-between gap-2 py-2.5 text-start'>
+          <DrawerTitle className='text-start'>{t('Select Model')}</DrawerTitle>
+          {showGroups && groups.length > 0 && (
+            <Select
+              disabled={disabled}
+              items={groups.map((group) => ({
+                value: group.value,
+                label: getGroupLabel(group.label, t),
+              }))}
+              value={selectedGroup}
+              onValueChange={(value) => {
+                if (value !== null) handleGroupChange(value)
+              }}
+            >
+              <SelectTrigger
+                aria-label={t('Model Group')}
+                className='max-w-[52%]'
+              >
+                <SelectValue className='truncate'>
+                  {currentGroup
+                    ? getGroupLabel(currentGroup.label, t)
+                    : t('Model Group')}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align='end'>
+                {groups.map((group) => {
+                  const detail = formatGroupDetail(group, t)
+                  return (
+                    <SelectItem key={group.value} value={group.value}>
+                      <span className='grid min-w-0'>
+                        <span>{getGroupLabel(group.label, t)}</span>
+                        {detail && (
+                          <span className='text-muted-foreground text-xs'>
+                            {detail}
+                          </span>
+                        )}
+                      </span>
+                    </SelectItem>
+                  )
+                })}
+              </SelectContent>
+            </Select>
+          )}
         </DrawerHeader>
-        <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-5'>
+        <div className='min-h-0 flex-1 overflow-clip px-4 pb-4'>
           {renderContent()}
         </div>
       </DrawerContent>
