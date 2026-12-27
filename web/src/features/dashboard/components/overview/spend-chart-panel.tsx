@@ -132,6 +132,7 @@ export function SpendChartPanel(props: {
           <Link
             to='/dashboard/$section'
             params={{ section: 'models' }}
+            search={{ period: props.period }}
             className={cn(
               buttonVariants({
                 variant: 'link',

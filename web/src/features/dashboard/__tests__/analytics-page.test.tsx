@@ -33,7 +33,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { afterEach, assert, beforeAll, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
@@ -48,10 +48,15 @@ import type { FlowQuotaDataItem } from '../types'
 vi.mock('@/lib/vchart', () => ({
   VChart: ({
     spec,
+    onPointerTap,
   }: {
     spec: { data?: { values?: { Time?: string }[] }[] }
+    onPointerTap?: (event: { datum: { key: string; kind: string } }) => void
   }) => (
     <canvas
+      onPointerUp={() =>
+        onPointerTap?.({ datum: { key: 'model-0', kind: 'model' } })
+      }
       data-periods={spec.data?.[0]?.values?.map((row) => row.Time).join('|')}
     />
   ),
@@ -143,6 +148,23 @@ test('a saved user analytics URL opens Models for non-admins without requesting 
       .mocked(api.get)
       .mock.calls.some(([url]) => url.startsWith('/api/data/users'))
   ).toBe(false)
+})
+
+test('the models drill-down requests the overview week on first load', async () => {
+  await renderAnalytics('/dashboard/models?period=7d', ROLE.USER)
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(api.get)
+        .mock.calls.filter(([url]) => url === '/api/data/self')
+        .map(([, config]) => config?.params)
+    ).toContainEqual(
+      expect.objectContaining({
+        start_timestamp: getPeriodRange(7).start.getTime() / 1000,
+        default_time: 'day',
+      })
+    )
+  )
 })
 
 test('an administrator also gets the users view', async () => {
@@ -337,6 +359,85 @@ test('an all-free flow explains how to view recorded requests instead of drawing
   const chart = screen.getByRole('group', { name: 'Flow' })
   expect(chart.querySelector('canvas')).toBeInTheDocument()
   expect(screen.queryByText('No flow data available')).toBeNull()
+})
+
+test('a selected flow point stays visible when all columns fit after rotation', async (ctx) => {
+  const resize = new Map<Element, (width: number) => void>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class extends ResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {
+        super(callback)
+      }
+
+      override observe(target: Element) {
+        resize.set(target, (width) => {
+          const contentRect = new DOMRect(0, 0, width, 1200)
+          this.callback([{ target, contentRect } as ResizeObserverEntry], this)
+        })
+      }
+    }
+  )
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  await renderAnalytics(
+    '/dashboard/flow',
+    ROLE.USER,
+    Array.from({ length: 47 }, (_, i) => ({
+      model_name: `model-${i}`,
+      token_id: 1,
+      use_group: 'default',
+      count: 1,
+      quota: 10,
+    }))
+  )
+  const pane = await screen.findByRole('group', { name: 'Flow' })
+  const canvas = await waitFor(() => {
+    const element = pane.querySelector('canvas')
+    assert(element)
+    return element
+  })
+  const scroller = pane.parentElement
+  const resizePane = resize.get(pane)
+  assert(scroller && resizePane)
+  scroller.style.overflowY = 'auto'
+  scroller.scrollTop = 240
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 100, 800, 280)
+  )
+  let top = 370
+  vi.spyOn(pane, 'getBoundingClientRect').mockImplementation(
+    () => new DOMRect(0, top - scroller.scrollTop, 800, 1200)
+  )
+  act(() => resizePane(340))
+  fireEvent.pointerDown(canvas, { clientY: 160 })
+  fireEvent.pointerUp(canvas)
+  // The shorter controls in landscape move the selected row behind the header.
+  top = 255
+  act(() => resizePane(800))
+  expect(pane.getBoundingClientRect().top + 30).toBeGreaterThanOrEqual(100)
+  scroller.scrollTop = 480
+  act(() => resizePane(340))
+  expect(scroller.scrollTop).toBe(480)
+})
+
+test('the flow user filter names the empty selection and the selected count', async () => {
+  const user = userEvent.setup()
+  await renderAnalytics('/dashboard/flow', ROLE.ADMIN, [
+    {
+      username: 'alice',
+      model_name: 'demo',
+      use_group: 'default',
+      token_id: 1,
+      quota: 10,
+      count: 1,
+    },
+  ])
+  expect(await screen.findByText('All users')).toBeVisible()
+  await user.click(screen.getByRole('combobox', { name: 'All users' }))
+  await user.click(await screen.findByRole('option', { name: /alice/ }))
+  expect(screen.getByText('Selected users: 1')).toBeVisible()
 })
 
 test('hiding flow details conceals selected key names while keeping the model filter and selection', async () => {

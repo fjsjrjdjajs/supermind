@@ -46,7 +46,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import {
   formatCompactNumber,
   formatNumber,
-  formatQuota,
+  formatWalletAmount,
   formatUnitCount,
 } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -135,6 +135,11 @@ export function OverviewKpis(props: {
       (selfQuery.isError ? signInUser?.quota : Number.NaN)
   )
   const hasBalance = Number.isFinite(balance)
+  // Size the count from the final amount so the top-up button stays put
+  // while the displayed digits change.
+  const balanceLength = hasBalance
+    ? formatWalletAmount(balance, locale, 6).length
+    : 1
   // Nothing spent and nothing left: the balance was never funded, which is
   // the start of an account rather than an alarm.
   const neverFunded =
@@ -212,14 +217,24 @@ export function OverviewKpis(props: {
       <div className='corners bg-brand-subtle border-brand-border flex min-w-0 flex-wrap items-center gap-x-2 gap-y-3 rounded-lg border p-4 @min-[64rem]/overview:px-5'>
         <dl
           aria-busy={selfQuery.isPending}
-          className='min-w-0 grow basis-36 [&_dd:first-of-type]:text-[1.65rem] [&_dd:first-of-type]:leading-8'
+          className='@container/balance min-w-0 grow [&_dd:first-of-type]:leading-8'
+          style={{ flexBasis: `${Math.max(9, balanceLength * 0.625)}rem` }}
         >
           <Kpi
             icon={<WalletIcon />}
             label={t('Balance')}
             value={
               hasBalance ? (
-                <CountUp value={balance} format={formatQuota} />
+                <span
+                  style={{
+                    fontSize: `clamp(0.875rem, ${160 / balanceLength}cqi, 1.65rem)`,
+                  }}
+                >
+                  <CountUp
+                    value={balance}
+                    format={(quota) => formatWalletAmount(quota, locale, 6)}
+                  />
+                </span>
               ) : (
                 <Unavailable />
               )

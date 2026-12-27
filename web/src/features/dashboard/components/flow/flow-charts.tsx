@@ -75,7 +75,6 @@ import {
   resolveVisibleStages,
 } from '@/features/dashboard/lib/flow'
 import {
-  compactFlowSelectionLabel,
   flowDisplayState,
   requireSuccessfulFlowRows,
 } from '@/features/dashboard/lib/flow-selection'
@@ -90,6 +89,7 @@ import type {
   FlowRole,
 } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { scrollParent } from '@/lib/dom-utils'
 import { formatNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { ROLE } from '@/lib/roles'
@@ -272,6 +272,11 @@ export function FlowCharts(props: FlowChartsProps) {
     chartInstanceRef.current?.clearHovered()
   }
   const pane = useRef<HTMLDivElement>(null)
+  const pointerY = useRef<number | null>(null)
+  const selectedPosition = useRef<{
+    fraction: number
+    scrollTop: number
+  } | null>(null)
   const [paneWidth, setPaneWidth] = useState<number>()
   const previousWidth = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -487,6 +492,13 @@ export function FlowCharts(props: FlowChartsProps) {
   // Clicking the active node again, or clicking empty space, clears it.
   const handleChartTap = useCallback((event: FlowChartPointerEvent) => {
     if (cancelledTap.current) return
+    if (pane.current && pointerY.current !== null) {
+      const bounds = pane.current.getBoundingClientRect()
+      selectedPosition.current = {
+        fraction: (pointerY.current - bounds.top) / bounds.height,
+        scrollTop: scrollParent(pane.current).scrollTop,
+      }
+    }
     const datum = flowChartEventDatum(event)
     const filter = flowNodeFilterFromSankeyDatum(datum)
     if (filter) {
@@ -515,24 +527,93 @@ export function FlowCharts(props: FlowChartsProps) {
   const labelWidth = paneWidth
     ? flowLabelWidth(paneWidth, visibleStages.length)
     : undefined
+  const { densestStage, ...chartSize } = getFlowChartSize(
+    flowData.flow.nodes,
+    labelWidth
+  )
+  const scrollable = paneWidth !== undefined && chartSize.minWidth > paneWidth
+  const displayState = flowDisplayState({
+    isLoading,
+    isError,
+    linkCount: flowData.flow.links.length,
+    themeReady,
+  })
   useLayoutEffect(() => {
-    // Restore the selected column after rotation, without fighting a manual swipe.
-    if (previousWidth.current === paneWidth) return
-    previousWidth.current = paneWidth
+    // Measure only after the chart replaces the loader. Do not recenter on
+    // a selection, a manual swipe or a background refresh.
+    if (
+      !paneWidth ||
+      displayState !== 'chart' ||
+      previousWidth.current === paneWidth
+    ) {
+      return
+    }
     const container = pane.current
-    if (!container || container.scrollWidth <= container.clientWidth) return
+    if (!container) return
+    const firstView = previousWidth.current === undefined
+    previousWidth.current = paneWidth
+    // During rotation the canvas can still report its old width. Use the
+    // new content widths, excluding the padding on the scroll container.
+    const maxLeft = chartSize.minWidth - Math.round(paneWidth)
+    const columnWidth = chartSize.minWidth / visibleStages.length
     const kind =
       activeFlowNode?.kind ??
       flowData.flow.nodes.find((node) => node.id === activeFlowLink?.target)
         ?.kind
-    if (!kind) return
+    if (!kind) {
+      // Sparse starting columns can be blank for several screens. Bring
+      // the tallest column just into view, keeping its incoming links.
+      if (
+        firstView &&
+        maxLeft > 0 &&
+        densestStage &&
+        chartSize.height > window.innerHeight &&
+        !container.scrollLeft
+      ) {
+        const index = visibleStages.indexOf(densestStage)
+        if (index >= 0) {
+          container.scrollLeft = Math.max(
+            0,
+            (index + 1) * columnWidth - paneWidth
+          )
+        }
+      }
+      return
+    }
     const index = visibleStages.indexOf(kind)
     if (index < 0) return
-    const columnWidth = container.scrollWidth / visibleStages.length
-    const center = (index + (activeFlowLink ? 0 : 0.5)) * columnWidth
-    container.scrollLeft = center - container.clientWidth / 2
+    if (maxLeft > 0) {
+      const center = (index + (activeFlowLink ? 0 : 0.5)) * columnWidth
+      // In Chromium, restoring exactly at the right boundary after a pan
+      // can swallow the next vertical swipe. Keep one pixel of end padding.
+      container.scrollLeft = Math.min(
+        maxLeft - 1,
+        Math.max(0, center - paneWidth / 2)
+      )
+    }
+    // Even when every column now fits, rotation reflows the controls above
+    // the canvas. Reveal the tapped point unless the reader scrolled away.
+    const position = selectedPosition.current
+    if (!position) return
+    const scroller = scrollParent(container)
+    if (Math.abs(scroller.scrollTop - position.scrollTop) > 1) {
+      selectedPosition.current = null
+      return
+    }
+    const bounds = container.getBoundingClientRect()
+    const y = bounds.top + bounds.height * position.fraction
+    const frame = scroller.getBoundingClientRect()
+    const visibleY = Math.max(frame.top + 20, Math.min(frame.bottom - 20, y))
+    if (visibleY !== y) {
+      scroller.scrollTop += y - visibleY
+      position.scrollTop = scroller.scrollTop
+    }
   }, [
     paneWidth,
+    displayState,
+    chartSize.height,
+    chartSize.minWidth,
+    densestStage,
     activeFlowNode,
     activeFlowLink,
     visibleStages,
@@ -555,9 +636,19 @@ export function FlowCharts(props: FlowChartsProps) {
         colors.text,
         colors.grid,
         colors.surface,
-        labelWidth
+        labelWidth,
+        scrollable
       ),
-    [chartTitle, flowData.flow, t, colors, formatSpend, locale, labelWidth]
+    [
+      chartTitle,
+      flowData.flow,
+      t,
+      colors,
+      formatSpend,
+      locale,
+      labelWidth,
+      scrollable,
+    ]
   )
   const chartKey = [
     metric,
@@ -575,12 +666,6 @@ export function FlowCharts(props: FlowChartsProps) {
     flowRows?.length ?? 0,
     resolvedTheme,
   ].join('-')
-  const displayState = flowDisplayState({
-    isLoading,
-    isError,
-    linkCount: flowData.flow.links.length,
-    themeReady,
-  })
   const flowErrorMessage =
     flowError instanceof Error
       ? flowError.message
@@ -588,7 +673,7 @@ export function FlowCharts(props: FlowChartsProps) {
   let chartContent = (
     <VChart
       key={`flow-${chartKey}`}
-      style={getFlowChartSize(flowData.flow.nodes, labelWidth)}
+      style={chartSize}
       spec={{
         ...flowSpec,
         theme: themeName,
@@ -763,7 +848,11 @@ export function FlowCharts(props: FlowChartsProps) {
                 emptyText={t('No users')}
                 maxVisibleChips={2}
                 renderSelectedSummary={(values) =>
-                  compactFlowSelectionLabel(values.length)
+                  values.length
+                    ? t('Selected users: {{number}}', {
+                        number: formatNumber(values.length, locale),
+                      })
+                    : t('All users')
                 }
               />
             </div>
@@ -828,10 +917,16 @@ export function FlowCharts(props: FlowChartsProps) {
             </div>
           </TooltipProvider>
         </div>
+        {scrollable && displayState === 'chart' && (
+          <p className='text-muted-foreground px-4 pt-2 text-xs'>
+            {t('Scroll horizontally to follow the flow.')}
+          </p>
+        )}
         <div
           ref={pane}
-          onPointerDownCapture={() => {
+          onPointerDownCapture={(event) => {
             cancelledTap.current = false
+            pointerY.current = event.clientY
           }}
           onPointerCancelCapture={clearFlowHover}
           onScroll={clearFlowHover}
@@ -845,7 +940,7 @@ export function FlowCharts(props: FlowChartsProps) {
           className={cn(
             'p-2',
             displayState === 'chart'
-              ? 'visible-scrollbar min-w-0 overflow-x-auto'
+              ? 'visible-scrollbar min-w-0 overflow-x-auto [overflow-anchor:none]'
               : 'min-h-36'
           )}
         >
