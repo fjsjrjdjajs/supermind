@@ -15,18 +15,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CheckIcon, MoonIcon, SunIcon } from '@phosphor-icons/react'
+import { MoonIcon, SunIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useTheme } from '@/context/theme-provider'
-import { cn } from '@/lib/utils'
 
 /** Light, dark, and system theme as menu items, with a check on the current one. */
 export function ThemeMenuItems() {
@@ -34,29 +34,21 @@ export function ThemeMenuItems() {
   const { theme, setTheme } = useTheme()
 
   return (
-    <>
-      <DropdownMenuItem onClick={() => setTheme('light')}>
+    <DropdownMenuRadioGroup
+      aria-label={t('Theme')}
+      value={theme}
+      onValueChange={setTheme}
+    >
+      <DropdownMenuRadioItem value='light' closeOnClick>
         {t('Light')}
-        <CheckIcon
-          size={14}
-          className={cn('ms-auto', theme !== 'light' && 'hidden')}
-        />
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => setTheme('dark')}>
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value='dark' closeOnClick>
         {t('Dark')}
-        <CheckIcon
-          size={14}
-          className={cn('ms-auto', theme !== 'dark' && 'hidden')}
-        />
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => setTheme('system')}>
+      </DropdownMenuRadioItem>
+      <DropdownMenuRadioItem value='system' closeOnClick>
         {t('System')}
-        <CheckIcon
-          size={14}
-          className={cn('ms-auto', theme !== 'system' && 'hidden')}
-        />
-      </DropdownMenuItem>
-    </>
+      </DropdownMenuRadioItem>
+    </DropdownMenuRadioGroup>
   )
 }
 

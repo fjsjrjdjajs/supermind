@@ -41,7 +41,7 @@ function urlToString(url: LinkProps['to'] | (string & {})): string | null {
  * Normalize URL by removing query parameters and trailing slashes
  */
 export function normalizeHref(href: string): string {
-  const withoutQuery = href.split('?')[0]
+  const withoutQuery = href.split(/[?#]/, 1)[0]
   return withoutQuery.length > 1
     ? withoutQuery.replace(/\/+$/, '')
     : withoutQuery
@@ -54,11 +54,13 @@ export function normalizeHref(href: string): string {
  * @param mainNav - Whether this is a main navigation item (matches first-level path)
  */
 export function checkIsActive(
-  href: string,
+  locationHref: string,
   item: NavItem,
   mainNav = false
 ): boolean {
-  const hrefWithoutQuery = href.split('?')[0]
+  const href = locationHref.split('#', 1)[0]
+  const hrefWithoutQuery = normalizeHref(href)
+  if (item.tabs?.some((tab) => tab.url === hrefWithoutQuery)) return true
 
   if (item.activeUrls?.some((url) => urlToString(url) === hrefWithoutQuery)) {
     return true

@@ -26,6 +26,7 @@ import { ErrorPage } from './error-page'
 
 type GeneralErrorProps = React.HTMLAttributes<HTMLDivElement> & {
   minimal?: boolean
+  httpStatus?: number
   error?: unknown
 }
 
@@ -42,6 +43,7 @@ function getHttpStatus(error: unknown): number | undefined {
 export function GeneralError({
   className,
   minimal = false,
+  httpStatus,
   error,
 }: GeneralErrorProps) {
   const { t } = useTranslation()
@@ -69,7 +71,7 @@ export function GeneralError({
     window.location.reload()
   }, [error])
 
-  const status = getHttpStatus(error)
+  const status = httpStatus ?? getHttpStatus(error)
   const isRateLimited = status === 429
   // A proxy in front of a stopped server answers 502–504; without a proxy the
   // request fails with no response at all.

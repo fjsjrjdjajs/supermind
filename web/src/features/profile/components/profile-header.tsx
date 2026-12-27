@@ -118,22 +118,18 @@ export function ProfileHeader({
             </div>
 
             <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm'>
-              <span className='truncate'>@{profile.username}</span>
+              <span className='wrap-anywhere'>@{profile.username}</span>
               {profile.email && (
-                <>
-                  <span>•</span>
-                  <span className='truncate'>{profile.email}</span>
-                </>
+                <span className='wrap-anywhere max-sm:basis-full'>
+                  {profile.email}
+                </span>
               )}
               {profile.group && profile.group !== 'default' && (
-                <>
-                  <span>•</span>
-                  <span className='truncate'>
-                    {t('Group: {{group}}', {
-                      group: getGroupLabel(profile.group, t),
-                    })}
-                  </span>
-                </>
+                <span className='wrap-anywhere max-sm:basis-full'>
+                  {t('Group: {{group}}', {
+                    group: getGroupLabel(profile.group, t),
+                  })}
+                </span>
               )}
             </div>
           </div>

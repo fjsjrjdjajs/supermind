@@ -26,6 +26,12 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
+import {
+  Drawer,
+  DrawerContent,
+  DrawerTitle,
+  DrawerDescription,
+} from '@/components/ui/drawer'
 import { SearchProvider } from '@/context/search-provider'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
@@ -76,7 +82,8 @@ afterEach(() => {
 async function renderCommandMenu(
   role: number,
   sidebarModulesAdmin = '',
-  path = '/dashboard/overview'
+  path = '/dashboard/overview',
+  children?: React.ReactNode
 ) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role })
   const client = new QueryClient({
@@ -91,6 +98,7 @@ async function renderCommandMenu(
         <SearchProvider>
           <Search />
           <CommandMenu />
+          {children}
         </SearchProvider>
       ),
     }),
@@ -250,7 +258,7 @@ test('a settings page is found by its own name and reads "Section › Page"', as
   )
 
   await userEvent.type(
-    screen.getByPlaceholderText('Type a command or search'),
+    screen.getByPlaceholderText('Search system settings or choose a theme'),
     'Currency'
   )
 
@@ -258,4 +266,28 @@ test('a settings page is found by its own name and reads "Section › Page"', as
   expect(options.map((option) => option.textContent)).toEqual([
     'Billing & PaymentCurrency & Display',
   ])
+})
+
+test('Ctrl+K leaves an open modal form and its draft in place', async () => {
+  await renderCommandMenu(
+    ROLE.ADMIN,
+    '',
+    '/models/vendors',
+    <Drawer defaultOpen>
+      <DrawerContent>
+        <DrawerTitle>New vendor</DrawerTitle>
+        <DrawerDescription>Vendor details</DrawerDescription>
+        <input aria-label='Vendor name' />
+      </DrawerContent>
+    </Drawer>
+  )
+  const input = await screen.findByRole('textbox', { name: 'Vendor name' })
+  input.focus()
+  await userEvent.keyboard('Acme')
+  await userEvent.keyboard('{Control>}k{/Control}')
+  expect(
+    screen.queryByRole('dialog', { name: 'Command' })
+  ).not.toBeInTheDocument()
+  expect(input).toHaveValue('Acme')
+  expect(input).toHaveFocus()
 })

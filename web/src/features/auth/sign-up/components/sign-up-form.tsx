@@ -230,7 +230,7 @@ export function SignUpForm({
               <FormLabel>{t('Password')}</FormLabel>
               <FormControl describedBy='sign-up-password-strength'>
                 <PasswordInput
-                  placeholder={t('Enter password (8–128 characters)')}
+                  placeholder={t('Enter password')}
                   autoComplete='new-password'
                   visible={showPasswords}
                   onVisibleChange={setShowPasswords}
@@ -255,7 +255,7 @@ export function SignUpForm({
               <FormLabel>{t('Confirm password')}</FormLabel>
               <FormControl describedBy='sign-up-password-confirmation-status'>
                 <PasswordInput
-                  placeholder={t('Confirm password')}
+                  placeholder={t('Repeat password')}
                   autoComplete='new-password'
                   visible={showPasswords}
                   onVisibleChange={setShowPasswords}

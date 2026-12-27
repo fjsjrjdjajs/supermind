@@ -60,11 +60,11 @@ export function AccountActionCard(props: AccountActionCardProps) {
     <>
       <Card
         className={cn(
-          'gap-0 py-0',
+          '@container gap-0 py-0',
           props.action === 'delete' && 'border-destructive-border'
         )}
       >
-        <div className='flex items-center gap-3 px-4 py-3'>
+        <div className='grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 px-4 py-3 @md:grid-cols-[auto_minmax(0,1fr)_auto]'>
           <IconBadge tone='neutral' size='sm'>
             <action.icon />
           </IconBadge>
@@ -77,6 +77,7 @@ export function AccountActionCard(props: AccountActionCardProps) {
           <Button
             type='button'
             size='sm'
+            className='col-span-full @md:col-span-1'
             variant={props.action === 'delete' ? 'destructive' : 'outline'}
             onClick={() => setOpen(true)}
           >

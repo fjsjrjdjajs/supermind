@@ -95,6 +95,29 @@ test('marks the current page with the single active indicator', async () => {
   expect(entryOf('Overview')).toContainElement(indicators()[0] as HTMLElement)
 })
 
+test('marks a sidebar section as current when a child tab is open', async () => {
+  await renderNavigationAt('/models/vendors#content', {
+    ...generalGroup,
+    items: [
+      ...generalGroup.items,
+      {
+        title: 'Model metadata',
+        url: '/models/metadata',
+        tabs: [{ title: 'Vendors', url: '/models/vendors' }],
+      },
+    ],
+  })
+
+  expect(screen.getByRole('link', { name: 'Model metadata' })).toHaveAttribute(
+    'aria-current',
+    'location'
+  )
+  expect(screen.getByRole('link', { name: 'Overview' })).not.toHaveAttribute(
+    'aria-current'
+  )
+  expect(indicators()).toHaveLength(1)
+})
+
 test('moves the active indicator to the page the user opens', async () => {
   await renderNavigationAt('/dashboard/overview')
 

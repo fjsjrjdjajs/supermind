@@ -50,6 +50,7 @@ export function PasswordInput({
   return (
     <div className={cn('relative rounded-md', className)}>
       <Input
+        className='pe-9'
         type={showPassword ? 'text' : 'password'}
         ref={ref}
         disabled={disabled}

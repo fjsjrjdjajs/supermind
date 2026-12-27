@@ -142,10 +142,10 @@ it('lets the administrator pick the theme before the first login, beside the lan
   expect(theme.parentElement).toBe(language.parentElement)
 
   await user.click(theme)
-  await user.click(await screen.findByRole('menuitem', { name: 'Dark' }))
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Dark' }))
   expect(document.documentElement).toHaveClass('dark')
 
   await user.click(theme)
-  await user.click(await screen.findByRole('menuitem', { name: 'Light' }))
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Light' }))
   expect(document.documentElement).not.toHaveClass('dark')
 })
