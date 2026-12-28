@@ -83,7 +83,7 @@ export function createUserMessage(
     from: MESSAGE_ROLES.USER,
     versions: [createMessageVersion(content)],
     createdAt,
-    ...(images.length > 0 && { images }),
+    ...(images.length > 0 && { images, hadImages: true }),
   }
 }
 

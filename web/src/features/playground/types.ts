@@ -51,6 +51,7 @@ export interface Message {
   versions: MessageVersion[]
   // Image data URLs stay in memory only; stored history would exceed the storage limit.
   images?: string[]
+  hadImages?: boolean
   createdAt?: number
   startedAt?: number
   completedAt?: number

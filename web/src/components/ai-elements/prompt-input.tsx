@@ -83,6 +83,11 @@ import {
   InputGroupTextarea,
 } from '@/components/ui/input-group'
 import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from '@/components/ui/popover'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -301,83 +306,70 @@ export function PromptInputAttachment({
     data.mediaType?.startsWith('image/') && data.url ? 'image' : 'file'
   const isImage = mediaType === 'image'
 
-  const attachmentLabel = filename || (isImage ? 'Image' : 'Attachment')
+  const attachmentLabel = filename || (isImage ? t('Image') : t('Attachment'))
 
   return (
-    <PromptInputHoverCard>
-      <PromptInputHoverCardTrigger
-        render={
-          <div
-            className={cn(
-              'group border-border hover:bg-accent hover:text-accent-foreground relative flex h-8 cursor-default items-center gap-1.5 rounded-md border px-1.5 text-sm font-medium transition-all select-none',
-              className
-            )}
-            key={data.id}
-            {...props}
-          />
-        }
-      >
-        <div className='relative size-5 shrink-0'>
-          <div className='bg-background absolute inset-0 flex size-5 items-center justify-center overflow-hidden rounded transition-opacity group-hover:opacity-0'>
-            {isImage ? (
-              <img
-                alt={filename || 'attachment'}
-                className='size-5 object-cover'
-                height={20}
-                src={data.url}
-                width={20}
-              />
-            ) : (
-              <div className='text-muted-foreground flex size-5 items-center justify-center'>
-                <PaperclipIcon className='size-3' />
-              </div>
-            )}
-          </div>
-          <Button
-            aria-label={t('Remove attachment')}
-            className='absolute inset-0 size-5 cursor-pointer rounded p-0 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 [&>svg]:size-2.5'
-            onClick={(e) => {
-              e.stopPropagation()
-              attachments.remove(data.id)
-            }}
-            type='button'
-            variant='ghost'
-          >
-            <XIcon />
-            <span className='sr-only'>{t('Remove')}</span>
-          </Button>
-        </div>
-
-        <span className='flex-1 truncate'>{attachmentLabel}</span>
-      </PromptInputHoverCardTrigger>
-      <PromptInputHoverCardContent className='w-auto p-2'>
-        <div className='w-auto space-y-3'>
-          {isImage && (
-            <div className='flex max-h-96 w-96 items-center justify-center overflow-hidden rounded-md border'>
-              <img
-                alt={filename || 'attachment preview'}
-                className='max-h-full max-w-full object-contain'
-                height={384}
-                src={data.url}
-                width={448}
-              />
-            </div>
+    <div
+      className={cn(
+        'inline-flex max-w-full min-w-0 items-center rounded-md border',
+        className
+      )}
+      {...props}
+    >
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='max-w-48 min-w-0 shrink px-1.5'
+              aria-label={attachmentLabel}
+            />
+          }
+        >
+          {isImage ? (
+            <img
+              className='size-5 shrink-0 rounded object-cover'
+              src={data.url}
+              alt={filename}
+            />
+          ) : (
+            <PaperclipIcon className='size-4 shrink-0' />
           )}
-          <div className='flex items-center gap-2.5'>
-            <div className='min-w-0 flex-1 space-y-1 px-0.5'>
-              <h4 className='text-ui truncate leading-none font-semibold'>
-                {filename || (isImage ? 'Image' : 'Attachment')}
-              </h4>
-              {data.mediaType && (
-                <p className='text-muted-foreground truncate font-mono text-xs'>
-                  {data.mediaType}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </PromptInputHoverCardContent>
-    </PromptInputHoverCard>
+          <span className='truncate'>{attachmentLabel}</span>
+        </PopoverTrigger>
+        <PopoverContent
+          align='start'
+          className='w-fit max-w-[min(24rem,calc(100vw-2rem))] space-y-2 p-2'
+        >
+          {isImage && (
+            <img
+              className='max-h-80 max-w-full rounded object-contain'
+              src={data.url}
+              alt=''
+            />
+          )}
+          <p className='text-ui font-medium [overflow-wrap:anywhere]'>
+            {attachmentLabel}
+          </p>
+          {data.mediaType && (
+            <p className='text-muted-foreground text-xs'>{data.mediaType}</p>
+          )}
+        </PopoverContent>
+      </Popover>
+      <Button
+        aria-label={t('Remove attachment')}
+        title={attachmentLabel}
+        size='icon'
+        className='shrink-0'
+        onClick={() => attachments.remove(data.id)}
+        type='button'
+        variant='ghost'
+      >
+        <XIcon />
+      </Button>
+    </div>
   )
 }
 

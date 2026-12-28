@@ -202,3 +202,21 @@ it.each([
   expect(error).not.toHaveBeenCalled()
   if (action === 'edit') expect(input).toHaveValue('edited')
 })
+
+it('opens a long filename from its thumbnail and removes only the chosen attachment by keyboard', async () => {
+  const { upload, links } = composer()
+  const user = userEvent.setup()
+  const name = 'wide-name-'.repeat(18)
+  await upload(name)
+  await upload('other')
+  await user.click(screen.getByAltText(`${name}.png`))
+  expect(await screen.findByRole('dialog')).toHaveTextContent(`${name}.png`)
+  expect(links.size).toBe(2)
+  await user.keyboard('{Escape}')
+  const remove = screen.getAllByRole('button', { name: 'Remove attachment' })[0]
+  remove.focus()
+  await user.keyboard('{Enter}')
+  expect([...links.values()].map((file) => (file as File).name)).toEqual([
+    'other.png',
+  ])
+})
