@@ -86,6 +86,10 @@ it('moves the current-step announcement to the administrator step after Next', a
   expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent(
     'Review & initialize'
   )
+  const submit = screen.getByRole('button', { name: 'Initialize system' })
+  const actions = submit.closest('[role="group"]')
+  expect(actions).toHaveClass('flex-wrap')
+  expect(actions).toContainElement(screen.getByRole('button', { name: 'Back' }))
 })
 
 it('rules the steps off with a hairline and marks only the current one with the brand rule', async () => {

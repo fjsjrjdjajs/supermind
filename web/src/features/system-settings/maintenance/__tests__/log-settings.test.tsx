@@ -31,6 +31,7 @@ import { api } from '@/lib/api'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { LogSettingsSection } from '../log-settings-section'
+import { PerformanceSection } from '../performance-section'
 
 function Fixture({ retention = 30 }: { retention?: number }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -280,3 +281,68 @@ test('the task retention saves whole days and rejects less than one day', async 
     value: 7,
   })
 })
+
+test.each([
+  [
+    'Clean Up Log Files',
+    'Confirm Cleanup',
+    '/api/performance/logs?mode=by_count&value=10',
+  ],
+  ['Clean up inactive cache', 'Confirm', '/api/performance/disk_cache'],
+])(
+  'closes %s once after success and keeps a failed cleanup retryable',
+  async (openLabel, confirmLabel, endpoint) => {
+    const user = userEvent.setup()
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const request = vi
+      .spyOn(api, 'delete')
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Cleanup failed' },
+      })
+      .mockImplementationOnce(async () => {
+        await pending
+        return {
+          data: { success: true, data: { deleted_count: 1, freed_bytes: 100 } },
+        }
+      })
+    if (openLabel === 'Clean Up Log Files') {
+      await renderSettings()
+    } else {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <SettingsPageProvider actionsContainer={null}>
+            <PerformanceSection
+              defaultValues={{
+                'performance_setting.disk_cache_enabled': false,
+                'performance_setting.disk_cache_threshold_mb': 1,
+                'performance_setting.disk_cache_max_size_mb': 100,
+                'performance_setting.disk_cache_path': '',
+                'performance_setting.monitor_enabled': false,
+                'performance_setting.monitor_cpu_threshold': 90,
+                'performance_setting.monitor_memory_threshold': 90,
+                'performance_setting.monitor_disk_threshold': 90,
+              }}
+            />
+          </SettingsPageProvider>
+        </QueryClientProvider>
+      )
+    }
+    const trigger = await screen.findByRole('button', { name: openLabel })
+    await user.click(trigger)
+    const modal = within(await screen.findByRole('alertdialog'))
+    const confirm = () => modal.getByRole('button', { name: confirmLabel })
+    await user.click(confirm())
+    expect(request).toHaveBeenCalledWith(endpoint)
+    await waitFor(() => expect(confirm()).toBeEnabled())
+    await user.click(confirm())
+    expect(confirm()).toBeDisabled()
+    await user.keyboard('{Enter}')
+    expect(request).toHaveBeenCalledTimes(2)
+    finish()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await waitFor(() => expect(trigger).toHaveFocus())
+  }
+)

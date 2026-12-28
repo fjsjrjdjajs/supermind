@@ -15,23 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import {
@@ -81,6 +71,8 @@ export function ServerLogFiles() {
   const [serverLogCleanupValue, setServerLogCleanupValue] = useState<
     number | undefined
   >(10)
+  const cleanupButton = useRef<HTMLButtonElement>(null)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
   const [serverLogCleanupLoading, setServerLogCleanupLoading] = useState(false)
   const retentionLimit = serverLogCleanupMode === 'by_count' ? 1000 : 3650
   const validRetention =
@@ -112,6 +104,7 @@ export function ServerLogFiles() {
         `/api/performance/logs?mode=${serverLogCleanupMode}&value=${serverLogCleanupValue}`
       )
       if (res.data.success) {
+        setCleanupOpen(false)
         const { deleted_count, freed_bytes } = res.data.data
         toast.success(
           t('Cleaned up {{count}} log files, freed {{size}}', {
@@ -238,54 +231,40 @@ export function ServerLogFiles() {
                   className='w-full'
                 />
               </div>
-              <AlertDialog>
-                <AlertDialogTrigger
-                  render={
-                    <Button
-                      type='button'
-                      variant='destructive'
-                      className='w-full @md/settings:w-auto'
-                      disabled={serverLogCleanupLoading || !validRetention}
-                    />
-                  }
-                >
-                  {serverLogCleanupLoading
-                    ? t('Cleaning...')
-                    : t('Clean Up Log Files')}
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>
-                      {t('Confirm log file cleanup?')}
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                      {serverLogCleanupMode === 'by_count'
-                        ? t(
-                            'Only the last {{value}} log files will be retained; the rest will be deleted.',
-                            {
-                              value: serverLogCleanupValue,
-                            }
-                          )
-                        : t(
-                            'Log files older than {{value}} days will be deleted.',
-                            {
-                              value: serverLogCleanupValue,
-                            }
-                          )}
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant='destructive'
-                      disabled={serverLogCleanupLoading || !validRetention}
-                      onClick={cleanupServerLogFiles}
-                    >
-                      {t('Confirm Cleanup')}
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
+              <Button
+                ref={cleanupButton}
+                type='button'
+                variant='destructive'
+                className='w-full @md/settings:w-auto'
+                disabled={serverLogCleanupLoading || !validRetention}
+                onClick={() => setCleanupOpen(true)}
+              >
+                {t('Clean Up Log Files')}
+              </Button>
+              <ConfirmDialog
+                open={cleanupOpen}
+                onOpenChange={(open) => {
+                  if (!serverLogCleanupLoading) setCleanupOpen(open)
+                }}
+                finalFocus={cleanupButton}
+                title={t('Confirm log file cleanup?')}
+                desc={
+                  serverLogCleanupMode === 'by_count'
+                    ? t(
+                        'Only the last {{value}} log files will be retained; the rest will be deleted.',
+                        { value: serverLogCleanupValue }
+                      )
+                    : t(
+                        'Log files older than {{value}} days will be deleted.',
+                        { value: serverLogCleanupValue }
+                      )
+                }
+                confirmText={t('Confirm Cleanup')}
+                destructive
+                disabled={!validRetention}
+                isLoading={serverLogCleanupLoading}
+                handleConfirm={cleanupServerLogFiles}
+              />
             </div>
             {!validRetention && (
               <p

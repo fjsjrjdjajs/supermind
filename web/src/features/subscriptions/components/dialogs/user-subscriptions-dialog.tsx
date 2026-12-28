@@ -21,7 +21,7 @@ import {
   ArrowCounterClockwiseIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -123,6 +123,7 @@ export function UserSubscriptionsDialog(props: Props) {
   const [resetting, setResetting] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const confirmInFlight = useRef(false)
+  const resetLabelId = useId()
   const [advanceResetTime, setAdvanceResetTime] = useState(true)
   const [resetAction, setResetAction] = useState<{
     planId: number
@@ -485,11 +486,11 @@ export function UserSubscriptionsDialog(props: Props) {
           isLoading={resetting}
         >
           <label className='flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm'>
-            <span>{t('Advance next reset time')}</span>
+            <span id={resetLabelId}>{t('Advance next reset time')}</span>
             <Switch
               checked={advanceResetTime}
               onCheckedChange={(checked) => setAdvanceResetTime(!!checked)}
-              aria-label={t('Advance next reset time')}
+              aria-labelledby={resetLabelId}
             />
           </label>
         </ConfirmDialog>
