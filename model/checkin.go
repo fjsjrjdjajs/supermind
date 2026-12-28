@@ -139,6 +139,11 @@ func userCheckinWithoutTransaction(checkin *Checkin, userId int, quotaAwarded in
 
 // GetUserCheckinStats returns the user's check-in statistics.
 func GetUserCheckinStats(userId int, month string) (map[string]any, error) {
+	now := time.Now()
+	today := now.Format(time.DateOnly)
+	if month == "" {
+		month = today[:7]
+	}
 	// Fetch check-ins for the requested month.
 	startDate := month + "-01"
 	endDate := month + "-31"
@@ -157,20 +162,33 @@ func GetUserCheckinStats(userId int, month string) (map[string]any, error) {
 		}
 	}
 
-	// Check whether the user has checked in today.
-	hasCheckedToday, _ := HasCheckedInToday(userId)
-
-	// Fetch the user's lifetime check-in statistics.
-	var totalCheckins int64
-	var totalQuota int64
-	DB.Model(&Checkin{}).Where("user_id = ?", userId).Count(&totalCheckins)
-	DB.Model(&Checkin{}).Where("user_id = ?", userId).Select("COALESCE(SUM(quota_awarded), 0)").Scan(&totalQuota)
-
-	return map[string]any{
-		"total_quota":      totalQuota,      // Lifetime quota earned from check-ins.
-		"total_checkins":   totalCheckins,   // Lifetime check-in count.
-		"checkin_count":    len(records),    // Check-ins this month.
-		"checked_in_today": hasCheckedToday, // Whether the user has checked in today.
-		"records":          checkinRecords,  // This month's records, excluding id and user_id.
-	}, nil
+	// The check-in day is the server's calendar day even when the browser
+	// is in another time zone or the user is looking at a different month.
+	// At most one award exists per day. NULL distinguishes no check-in from 0.
+	var totals struct {
+		TotalCheckins int64
+		TotalQuota    int64
+		TodayQuota    *int
+	}
+	err = DB.Model(&Checkin{}).Where("user_id = ?", userId).
+		Select("COUNT(*) AS total_checkins, COALESCE(SUM(quota_awarded), 0) AS total_quota, "+
+			"MAX(CASE WHEN checkin_date = ? THEN quota_awarded END) AS today_quota", today).
+		Scan(&totals).Error
+	if err != nil {
+		return nil, err
+	}
+	nextDay := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+	stats := map[string]any{
+		"total_quota":      totals.TotalQuota,
+		"total_checkins":   totals.TotalCheckins,
+		"checkin_count":    len(records),
+		"checked_in_today": totals.TodayQuota != nil,
+		"today":            today,
+		"next_day_in_ms":   nextDay.Sub(now).Milliseconds() + 1,
+		"records":          checkinRecords,
+	}
+	if totals.TodayQuota != nil {
+		stats["today_quota"] = *totals.TodayQuota
+	}
+	return stats, nil
 }

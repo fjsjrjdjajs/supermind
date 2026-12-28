@@ -87,6 +87,7 @@ function AccountProfile() {
 
           {checkinEnabled && (
             <CheckinCalendarCard
+              onCheckin={refreshProfile}
               checkinEnabled={checkinEnabled}
               turnstileEnabled={turnstileEnabled}
               turnstileSiteKey={turnstileSiteKey}

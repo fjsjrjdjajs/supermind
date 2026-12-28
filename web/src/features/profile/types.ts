@@ -182,6 +182,10 @@ export interface CheckinRecord {
  * Checkin statistics
  */
 export interface CheckinStats {
+  /** Calendar date and award in the server's check-in time zone. */
+  today?: string
+  today_quota?: number
+  next_day_in_ms?: number
   /** Whether user has checked in today */
   checked_in_today: boolean
   /** Total number of check-ins */
