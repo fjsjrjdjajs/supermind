@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -799,21 +800,13 @@ func UpdateSelf(c *gin.Context) {
 	// Check for a language preference update.
 	if language, langExists := requestData["language"]; langExists && !passwordRequested {
 		userId := c.GetInt("id")
-		user, err := model.GetUserById(userId, false)
+		err := model.UpdateUserSetting(userId, func(s *dto.UserSetting, _ int) error {
+			if langStr, ok := language.(string); ok {
+				s.Language = langStr
+			}
+			return nil
+		})
 		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
-
-		// Load the current user settings.
-		currentSetting := user.GetSetting()
-
-		// Update the language field.
-		if langStr, ok := language.(string); ok {
-			currentSetting.Language = langStr
-		}
-
-		if err := model.UpdateUserSetting(user.Id, currentSetting); err != nil {
 			common.ApiErrorT(c, "Update failed")
 			return
 		}
@@ -1329,15 +1322,76 @@ func TopUp(c *gin.Context) {
 	})
 }
 
+var errNotificationDeliveryChanged = common.NewMessage("Your notification destination changed in another session. Reload the page and check the new destination before saving.")
+
+type NotificationDelivery struct {
+	QuotaWarningType  string `json:"notify_type"`
+	WebhookUrl        string `json:"webhook_url,omitempty"`
+	WebhookSecret     string `json:"webhook_secret,omitempty"`
+	NotificationEmail string `json:"notification_email,omitempty"`
+}
+
 type UpdateUserSettingRequest struct {
-	QuotaWarningType                 string  `json:"notify_type"`
-	QuotaWarningThreshold            float64 `json:"quota_warning_threshold"`
-	QuotaWarningEnabled              *bool   `json:"quota_warning_enabled,omitempty"`
-	WebhookUrl                       string  `json:"webhook_url,omitempty"`
-	WebhookSecret                    string  `json:"webhook_secret,omitempty"`
-	NotificationEmail                string  `json:"notification_email,omitempty"`
-	UpstreamModelUpdateNotifyEnabled *bool   `json:"upstream_model_update_notify_enabled,omitempty"`
-	ChannelNotifyEnabled             *bool   `json:"channel_notify_enabled,omitempty"`
+	NotificationDelivery
+	ExpectedDelivery *NotificationDelivery `json:"expected_delivery,omitempty"`
+	// Older clients replace all notification fields. The console sends its
+	// edited field names as well so a late PUT cannot restore stale switches.
+	ChangedFields                    []string `json:"changed_fields"`
+	QuotaWarningThreshold            float64  `json:"quota_warning_threshold"`
+	QuotaWarningEnabled              *bool    `json:"quota_warning_enabled,omitempty"`
+	UpstreamModelUpdateNotifyEnabled *bool    `json:"upstream_model_update_notify_enabled,omitempty"`
+	ChannelNotifyEnabled             *bool    `json:"channel_notify_enabled,omitempty"`
+}
+
+func (req UpdateUserSettingRequest) changed(name string) bool {
+	return req.ChangedFields == nil || slices.Contains(req.ChangedFields, name)
+}
+
+func (req UpdateUserSettingRequest) apply(s *dto.UserSetting, role int) error {
+	before := *s
+	if req.changed("quota_warning_threshold") {
+		s.QuotaWarningThreshold = req.QuotaWarningThreshold
+	}
+	if req.QuotaWarningEnabled != nil && req.changed("quota_warning_enabled") {
+		s.QuotaWarningEnabled = req.QuotaWarningEnabled
+	}
+	if role >= common.RoleAdminUser {
+		if req.UpstreamModelUpdateNotifyEnabled != nil && req.changed("upstream_model_update_notify_enabled") {
+			s.UpstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
+		}
+		if req.ChannelNotifyEnabled != nil && req.changed("channel_notify_enabled") {
+			s.ChannelNotifyEnabled = req.ChannelNotifyEnabled
+		}
+	}
+
+	// A delivery method and its destination are one choice. In particular,
+	// never combine a saved webhook secret with an independently changed URL.
+	if !req.changed("notify_type") && !req.changed("notification_email") && !req.changed("webhook_url") && !req.changed("webhook_secret") {
+		return nil
+	}
+	s.NotifyType = req.QuotaWarningType
+	s.WebhookUrl, s.WebhookSecret, s.NotificationEmail = "", "", ""
+	if s.NotifyType == dto.NotifyTypeWebhook {
+		s.WebhookUrl, s.WebhookSecret = req.WebhookUrl, req.WebhookSecret
+	} else {
+		s.NotificationEmail = req.NotificationEmail
+	}
+	// Compare the entire destination under the row lock. If a response was
+	// lost, an identical retry is safe only when none of the edits would
+	// replace a more recent value.
+	if req.ExpectedDelivery != nil && !reflect.DeepEqual(*s, before) {
+		current := NotificationDelivery{
+			QuotaWarningType: dto.NotifyTypeEmail, NotificationEmail: before.NotificationEmail,
+			WebhookUrl: before.WebhookUrl, WebhookSecret: before.WebhookSecret,
+		}
+		if before.NotifyType == dto.NotifyTypeWebhook {
+			current.QuotaWarningType = dto.NotifyTypeWebhook
+		}
+		if *req.ExpectedDelivery != current {
+			return errNotificationDeliveryChanged
+		}
+	}
+	return nil
 }
 
 func UpdateUserSetting(c *gin.Context) {
@@ -1384,42 +1438,12 @@ func UpdateUserSetting(c *gin.Context) {
 		}
 	}
 
-	userId := c.GetInt("id")
-	user, err := model.GetUserById(userId, true)
-	if err != nil {
-		common.ApiError(c, err)
+	err := model.UpdateUserSetting(c.GetInt("id"), req.apply)
+	if errors.Is(err, errNotificationDeliveryChanged) {
+		common.ApiErrorStatus(c, http.StatusConflict, err)
 		return
 	}
-	// Start from saved settings to preserve fields outside this form, such as language, sidebar and billing preferences.
-	// Keep the existing value of any switch omitted from the request.
-	settings := user.GetSetting()
-	settings.NotifyType = req.QuotaWarningType
-	settings.QuotaWarningThreshold = req.QuotaWarningThreshold
-	if req.QuotaWarningEnabled != nil {
-		settings.QuotaWarningEnabled = req.QuotaWarningEnabled
-	}
-	if user.Role >= common.RoleAdminUser {
-		if req.UpstreamModelUpdateNotifyEnabled != nil {
-			settings.UpstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
-		}
-		if req.ChannelNotifyEnabled != nil {
-			settings.ChannelNotifyEnabled = req.ChannelNotifyEnabled
-		}
-	}
-
-	// Keep settings only for the selected notification method; clear the others.
-	settings.WebhookUrl, settings.WebhookSecret = "", ""
-	settings.NotificationEmail = ""
-	switch req.QuotaWarningType {
-	case dto.NotifyTypeWebhook:
-		settings.WebhookUrl = req.WebhookUrl
-		settings.WebhookSecret = req.WebhookSecret
-	case dto.NotifyTypeEmail:
-		settings.NotificationEmail = req.NotificationEmail
-	}
-
-	// Update the user settings.
-	if err := model.UpdateUserSetting(user.Id, settings); err != nil {
+	if err != nil {
 		common.ApiErrorT(c, "Update failed")
 		return
 	}

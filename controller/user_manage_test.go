@@ -1191,6 +1191,20 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 		want        dto.UserSetting
 	}{
 		{
+			name:        "a delayed threshold edit does not re-enable a reminder or change its destination",
+			role:        common.RoleAdminUser,
+			body:        `{"changed_fields":["quota_warning_threshold"],"quota_warning_enabled":true,"quota_warning_threshold":1875000,"notify_type":"email","notification_email":"old@example.com","channel_notify_enabled":false}`,
+			wantSuccess: true,
+			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, NotificationEmail: "stored@example.com", QuotaWarningThreshold: 1875000, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &on, UpstreamModelUpdateNotifyEnabled: true}),
+		},
+		{
+			name:        "a delayed switch edit keeps the new threshold and explicit false",
+			role:        common.RoleAdminUser,
+			body:        `{"changed_fields":["channel_notify_enabled"],"channel_notify_enabled":false,"quota_warning_threshold":0,"notify_type":"email"}`,
+			wantSuccess: true,
+			want:        kept(dto.UserSetting{NotifyType: dto.NotifyTypeEmail, NotificationEmail: "stored@example.com", QuotaWarningThreshold: 500000, QuotaWarningEnabled: &off, ChannelNotifyEnabled: &off, UpstreamModelUpdateNotifyEnabled: true}),
+		},
+		{
 			name:        "older client without the new switches",
 			role:        common.RoleAdminUser,
 			body:        `{"notify_type":"webhook","quota_warning_threshold":2000,"webhook_url":"https://example.com/hook","webhook_secret":"hook-secret"}`,
@@ -1240,6 +1254,55 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			assert.Equal(t, tc.want, user.GetSetting())
 		})
 	}
+}
+
+func TestUpdateUserSettingDoesNotMixWebhookChangesAcrossSessions(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	owner := model.User{Username: "hook-owner", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "hook-owner-aff"}
+	original := dto.UserSetting{NotifyType: dto.NotifyTypeWebhook, WebhookUrl: "https://one.invalid/hook", WebhookSecret: "prior-sample", QuotaWarningThreshold: 500000}
+	owner.SetSetting(original)
+	require.NoError(t, db.Create(&owner).Error)
+
+	save := func(request map[string]any, status int, want dto.UserSetting) {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		body, err := common.Marshal(request)
+		require.NoError(t, err)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/user/setting", strings.NewReader(string(body)))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("id", owner.Id)
+		UpdateUserSetting(c)
+		assert.Equal(t, status, recorder.Code)
+		assert.NotContains(t, recorder.Body.String(), "prior-sample")
+		assert.NotContains(t, recorder.Body.String(), "rotated-sample")
+		var reread model.User
+		require.NoError(t, db.First(&reread, owner.Id).Error)
+		assert.Equal(t, want, reread.GetSetting())
+	}
+	edited := original
+	edited.WebhookUrl = "https://two.invalid/hook"
+	initialPair := map[string]string{"notify_type": "webhook", "webhook_url": original.WebhookUrl, "webhook_secret": original.WebhookSecret}
+	changeAddress := map[string]any{
+		"notify_type": "webhook", "webhook_url": edited.WebhookUrl, "webhook_secret": original.WebhookSecret,
+		"changed_fields": []string{"webhook_url"}, "expected_delivery": initialPair,
+	}
+	save(changeAddress, http.StatusOK, edited)
+	// A lost response can make the browser repeat a completed save.
+	save(changeAddress, http.StatusOK, edited)
+	changeAddress["changed_fields"] = []string{"webhook_url", "quota_warning_threshold"}
+	changeAddress["quota_warning_threshold"] = 100
+	save(changeAddress, http.StatusConflict, edited)
+	save(map[string]any{
+		"notify_type": "webhook", "webhook_url": original.WebhookUrl, "webhook_secret": "rotated-sample",
+		"quota_warning_threshold": 100, "changed_fields": []string{"webhook_secret", "quota_warning_threshold"},
+		"expected_delivery": initialPair,
+	}, http.StatusConflict, edited)
+	save(map[string]any{
+		"notify_type": "webhook", "webhook_url": original.WebhookUrl, "webhook_secret": "rotated-sample",
+		"changed_fields":    []string{"webhook_url"},
+		"expected_delivery": map[string]string{"notify_type": "webhook", "webhook_url": edited.WebhookUrl, "webhook_secret": "rotated-sample"},
+	}, http.StatusConflict, edited)
 }
 
 func TestUsernamesAreUniqueRegardlessOfLetterCase(t *testing.T) {

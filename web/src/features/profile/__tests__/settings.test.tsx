@@ -76,6 +76,7 @@ describe('user settings saves across profile and security', () => {
     expect(put).toHaveBeenCalledWith('/api/user/setting', {
       ...settings,
       upstream_model_update_notify_enabled: false,
+      changed_fields: ['upstream_model_update_notify_enabled'],
     })
   })
 
@@ -95,6 +96,7 @@ describe('user settings saves across profile and security', () => {
       webhook_url: '',
       webhook_secret: '',
       upstream_model_update_notify_enabled: true,
+      changed_fields: ['upstream_model_update_notify_enabled'],
     })
   })
 
@@ -107,7 +109,11 @@ describe('user settings saves across profile and security', () => {
       },
     }))
     vi.spyOn(api, 'put').mockImplementation(async (_url, body) => {
-      saved = body as typeof settings
+      const { changed_fields, ...next } = body as typeof settings & {
+        changed_fields: string[]
+      }
+      expect(changed_fields).toHaveLength(1)
+      saved = next
       return { data: { success: true } }
     })
     await updateUserSettings({ upstream_model_update_notify_enabled: false })
@@ -157,6 +163,53 @@ describe('user settings saves across profile and security', () => {
     })
   })
 
+  it('keeps the original webhook pair together when the destination changes in another tab', async () => {
+    const remote = { ...settings, webhook_url: 'https://other.invalid/new' }
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { ...profile, setting: JSON.stringify(remote) },
+      },
+    })
+    const put = vi.spyOn(api, 'put').mockRejectedValue({
+      response: {
+        status: 409,
+        data: { success: false, message: 'Destination changed' },
+      },
+    })
+    const onUpdate = vi.fn()
+    const tab = (value: typeof settings) => (
+      <NotificationTab
+        profile={{ ...profile, setting: JSON.stringify(value) }}
+        onUpdate={onUpdate}
+        quotaRemindEnabled
+        quotaRemindThreshold={1000}
+      />
+    )
+    const view = render(tab(settings))
+    fireEvent.change(screen.getByLabelText('Webhook Secret'), {
+      target: { value: 'draft' },
+    })
+    view.rerender(tab(remote))
+    expect(screen.getByLabelText('Webhook URL')).toHaveValue(
+      settings.webhook_url
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(sentBody(put)).toMatchObject({
+      expected_delivery: {
+        notify_type: 'webhook',
+        webhook_url: settings.webhook_url,
+        webhook_secret: settings.webhook_secret,
+      },
+      webhook_url: settings.webhook_url,
+      webhook_secret: 'draft',
+      changed_fields: ['webhook_secret'],
+    })
+    expect(screen.getByLabelText('Webhook Secret')).toHaveValue('draft')
+    expect(onUpdate).not.toHaveBeenCalled()
+  })
+
   it('saving a stale notification form keeps the notification edits', async () => {
     const onUpdate = vi.fn()
     vi.spyOn(api, 'get').mockResolvedValue({
@@ -188,6 +241,7 @@ describe('user settings saves across profile and security', () => {
     expect(put).toHaveBeenCalledWith('/api/user/setting', {
       ...settings,
       quota_warning_threshold: 2700,
+      changed_fields: ['quota_warning_threshold'],
     })
   })
 })

@@ -7796,6 +7796,7 @@
     "Your identity has been verified. Continue to the provider to finish linking your account.": "Ваша личность подтверждена. Перейдите к провайдеру, чтобы завершить привязку аккаунта.",
     "Your new backup codes are ready": "Ваши новые резервные коды готовы",
     "Your next idea.": "Ваша следующая идея.",
+    "Your notification destination changed in another session. Reload the page and check the new destination before saving.": "Адрес уведомлений изменился в другой сессии. Обновите страницу и проверьте адрес перед сохранением.",
     "Your Referral Link": "Ваша реферальная ссылка",
     "Your saved conversations have reached the {{size}} MB limit. Delete old ones to save more.": "Сохранённые диалоги заняли все {{size}} МБ. Удалите старые, чтобы сохранить новые.",
     "Your setup guide is collapsed so usage stays in focus.": "Руководство свёрнуто, чтобы основные показатели оставались в фокусе.",
