@@ -19,6 +19,7 @@ import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { ignoreHandledServerError } from '@/lib/handle-server-error'
+import { getServerErrorStatus } from '@/lib/server-error-message'
 
 import type { useUpdateOption } from '../hooks/use-update-option'
 import type { ContentSettings } from '../types'
@@ -34,9 +35,21 @@ export function useContentList<T extends { id: string | number }>(
   successMessage: string,
   missingId?: (item: Record<string, unknown>, index: number) => T['id']
 ) {
+  const [showDialog, setShowDialog] = useState(false)
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [draft, setDraft] = useState<T[] | null>(null)
+  const [original, setOriginal] = useState(data)
+  const [conflict, setConflict] = useState(false)
+
+  // A background refresh must not silently rebase an open row editor,
+  // delete confirmation or draft onto a newer list.
+  if (!draft && !showDialog && !showDeleteDialog && original !== data) {
+    setOriginal(data)
+  }
+
   const saved = useMemo<T[]>(() => {
     try {
-      const parsed = JSON.parse(data || '[]')
+      const parsed = JSON.parse(original || '[]')
       if (!Array.isArray(parsed)) return []
       // Imported rows may share an ID. Reserve explicit IDs first so a
       // fallback can't take a later row's key (React stringifies keys).
@@ -60,8 +73,7 @@ export function useContentList<T extends { id: string | number }>(
     } catch {
       return []
     }
-  }, [data, missingId])
-  const [draft, setDraft] = useState<T[] | null>(null)
+  }, [original, missingId])
   const saving = useRef(false)
   const items = draft ?? saved
   const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items])
@@ -87,13 +99,19 @@ export function useContentList<T extends { id: string | number }>(
   }
 
   async function save() {
-    if (!draft || saving.current) return
+    if (!draft || conflict || saving.current) return
     saving.current = true
     try {
-      await updateOption.mutateAsync({ key, value: JSON.stringify(draft) })
+      const value = JSON.stringify(draft)
+      await updateOption.mutateAsync({ key, value, expected_value: original })
+      setOriginal(value)
+      setConflict(false)
       // A newer edit made while the request was in flight is still unsaved.
       setDraft((current) => (current === draft ? null : current))
       toast.success(successMessage)
+    } catch (error) {
+      if (getServerErrorStatus(error) === 409) setConflict(true)
+      throw error
     } finally {
       saving.current = false
     }
@@ -101,6 +119,11 @@ export function useContentList<T extends { id: string | number }>(
 
   return {
     items,
+    showDialog,
+    setShowDialog,
+    showDeleteDialog,
+    setShowDeleteDialog,
+    conflict,
     selectedIds,
     allSelected: itemIds.size > 0 && selectedIds.size === itemIds.size,
     toggleSelectAll,

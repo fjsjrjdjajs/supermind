@@ -68,7 +68,10 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { ContentEditorDialog } from './content-editor-dialog'
+import {
+  ContentEditorDialog,
+  ContentListConflict,
+} from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -150,6 +153,11 @@ export function AnnouncementsSection({
   const {
     items: announcements,
     setDraft: setAnnouncements,
+    showDialog,
+    setShowDialog,
+    showDeleteDialog,
+    setShowDeleteDialog,
+    conflict,
     selectedIds,
     allSelected,
     toggleSelectAll,
@@ -168,8 +176,6 @@ export function AnnouncementsSection({
     enabled,
     updateOption
   )
-  const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingAnnouncement, setEditingAnnouncement] =
     useState<Announcement | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
@@ -274,6 +280,7 @@ export function AnnouncementsSection({
     <SettingsSection title={t('Announcements')}>
       <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
+      {conflict && <ContentListConflict />}
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
@@ -295,7 +302,7 @@ export function AnnouncementsSection({
               onClick={handleSaveAll}
               size='sm'
               variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
+              disabled={!hasChanges || conflict || updateOption.isPending}
             >
               <FloppyDiskIcon className='mr-2 size-4' />
               {updateOption.isPending ? t('Saving...') : t('Save Settings')}

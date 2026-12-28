@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
 type ContentEditorDialogProps = {
@@ -82,5 +83,25 @@ export function ContentEditorDialog(props: ContentEditorDialogProps) {
         }}
       />
     </>
+  )
+}
+
+export function ContentListConflict() {
+  const { t } = useTranslation()
+  return (
+    <Alert tone='warning'>
+      <AlertDescription>
+        {t(
+          'The published list changed. Open the latest version in a new tab, copy your edits there and save.'
+        )}{' '}
+        <a
+          href={window.location.href}
+          rel='noopener noreferrer'
+          target='_blank'
+        >
+          {t('Open latest version')}
+        </a>
+      </AlertDescription>
+    </Alert>
   )
 }

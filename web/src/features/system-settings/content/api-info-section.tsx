@@ -58,13 +58,17 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { getBgColorClass } from '@/lib/colors'
+import { isHttpUrl } from '@/lib/content-format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { ContentEditorDialog } from './content-editor-dialog'
+import {
+  ContentEditorDialog,
+  ContentListConflict,
+} from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -81,9 +85,31 @@ type ApiInfoSectionProps = {
   data: string
 }
 
+// Match the console's HTTP(S) hosts and catch malformed escapes before
+// adding the URL to the list. Query strings may start directly at the host.
+function isApiInfoUrl(value: string) {
+  if (/\p{Cc}/u.test(value) || !isHttpUrl(value)) return false
+  const host = /^https?:\/\/([^/?#]+)(?:[/?#]|$)/.exec(value)?.[1]
+  if (!host || !/^[a-z0-9.-]+(?::[0-9]{1,5})?$/i.test(host)) return false
+  // The URL constructor resolves dot segments, which can hide malformed
+  // escapes from the server's path and fragment checks.
+  const path = value.split(/[?#]/, 1)[0]
+  const fragment = value.includes('#') ? value.slice(value.indexOf('#')) : ''
+  const labels = host.split(':')[0].split('.')
+  return (
+    labels.every((label) =>
+      /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)
+    ) && !/%(?![0-9a-f]{2})/i.test(path + fragment)
+  )
+}
+
 const createApiInfoSchema = (t: (key: string) => string) =>
   z.object({
-    url: z.string().url(t('Must be a valid URL')),
+    url: z
+      .string()
+      .trim()
+      .max(500, t('URL must be 500 characters or fewer'))
+      .refine(isApiInfoUrl, t('Must be a valid URL')),
     route: z.string().trim().min(1, t('Route is required')),
     description: z.string().trim().min(1, t('Description is required')),
     color: z.string().min(1, t('Color is required')),
@@ -117,6 +143,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const {
     items: apiInfoList,
     setDraft: setDraftApiInfoList,
+    showDialog,
+    setShowDialog,
+    showDeleteDialog,
+    setShowDeleteDialog,
+    conflict,
     selectedIds,
     allSelected,
     toggleSelectAll,
@@ -134,8 +165,6 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     enabled,
     updateOption
   )
-  const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingApiInfo, setEditingApiInfo] = useState<ApiInfo | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
@@ -230,6 +259,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
     <SettingsSection title={t('API Addresses')}>
       <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
+      {conflict && <ContentListConflict />}
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
@@ -251,7 +281,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
               onClick={handleSaveAll}
               size='sm'
               variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
+              disabled={!hasChanges || conflict || updateOption.isPending}
             >
               <FloppyDiskIcon className='mr-2 size-4' />
               {updateOption.isPending ? t('Saving...') : t('Save Settings')}

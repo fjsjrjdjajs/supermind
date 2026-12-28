@@ -256,3 +256,39 @@ test('refreshing saved FAQs clears selection before a removed ID is reused', asy
     )
   ).not.toBeChecked()
 })
+
+test('the API editor accepts a query after the host and rejects unsupported addresses before adding to the draft', async () => {
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiInfoSection enabled data='[]' />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Add API' }))
+  const modal = within(await screen.findByRole('dialog'))
+  for (const [name, value] of [
+    ['Route Description', 'EU'],
+    ['Description', 'Region'],
+  ]) {
+    fireEvent.change(modal.getByLabelText(name), { target: { value } })
+  }
+  const input = modal.getByLabelText('API URL')
+  for (const url of [
+    'ftp://host.net/',
+    'https://user@example.com',
+    'https://bad_address.net',
+    'https://host/%zz',
+    'https://host/%zz/../v1',
+    'https://host?region=eu#%zz',
+    'https://host/a\tb',
+  ]) {
+    fireEvent.change(input, { target: { value: url } })
+    await user.click(modal.getByRole('button', { name: 'Add' }))
+    expect(input).toBeInvalid()
+  }
+  fireEvent.change(input, {
+    target: { value: 'https://gateway.example.invalid?region=eu' },
+  })
+  await user.click(modal.getByRole('button', { name: 'Add' }))
+  expect(await screen.findByText('EU')).toBeVisible()
+})

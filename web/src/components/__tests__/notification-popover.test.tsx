@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -319,5 +319,79 @@ test('closing or switching the panel cancels reads waiting for visibility', asyn
     expect(bell).toHaveTextContent('2')
   } finally {
     visibility.mockRestore()
+  }
+})
+
+test('the notification bell refreshes shared status for successive announcements even when the intervals are equal', async () => {
+  const client = new QueryClient()
+  const i18n = await createI18n('en')
+  useNotificationStore.setState(useNotificationStore.getInitialState())
+  vi.useFakeTimers()
+  client.setQueryData(['notice'], { success: true, data: '' })
+  client.setQueryData(STATUS_QUERY_KEY, {
+    announcements_enabled: true,
+    announcements: [],
+    next_announcement_in_ms: 1000,
+  })
+  const status = vi
+    .spyOn(api, 'getStatus')
+    .mockImplementationOnce(async () => {
+      // The refresh takes time, then the server returns the same delay.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      return {
+        announcements_enabled: true,
+        announcements: [{ id: 2, content: 'Scheduled' }],
+        next_announcement_in_ms: 1000,
+      }
+    })
+    .mockImplementationOnce(async () => {
+      // The response was generated while another publication was pending,
+      // but it took longer than the remaining delay to reach the browser.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return {
+        announcements_enabled: true,
+        announcements: [
+          { id: 3, content: 'Second' },
+          { id: 2, content: 'Scheduled' },
+        ],
+        next_announcement_in_ms: 1000,
+      }
+    })
+    .mockResolvedValue({
+      announcements_enabled: true,
+      announcements: [
+        { id: 4, content: 'Third' },
+        { id: 3, content: 'Second' },
+        { id: 2, content: 'Scheduled' },
+      ],
+    })
+  try {
+    render(
+      <QueryClientProvider client={client}>
+        <I18nextProvider i18n={i18n}>
+          <HeaderNotifications />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    const bell = screen.getByRole('button', { name: 'Notifications' })
+    expect(bell).not.toHaveTextContent(/\d/)
+    await act(() => vi.advanceTimersByTimeAsync(999))
+    expect(status).not.toHaveBeenCalled()
+    await act(() => vi.advanceTimersByTimeAsync(150))
+    expect(status).toHaveBeenCalledOnce()
+    expect(bell).toHaveTextContent('1')
+    await act(() => vi.advanceTimersByTimeAsync(900))
+    expect(status).toHaveBeenCalledOnce()
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    expect(status).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(1500))
+    await act(() => vi.advanceTimersByTimeAsync(50))
+    expect(status).toHaveBeenCalledTimes(3)
+    expect(bell).toHaveTextContent('3')
+    await act(() => vi.advanceTimersByTimeAsync(2000))
+    expect(status).toHaveBeenCalledTimes(3)
+  } finally {
+    status.mockRestore()
+    client.clear()
   }
 })

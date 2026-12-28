@@ -77,6 +77,7 @@ test('a background refresh preserves the local FAQ draft until it is saved', asy
     '/api/option/',
     expect.objectContaining({
       value: expect.stringContaining('Local question'),
+      expected_value: '[]',
     })
   )
   refresh('Latest question')
@@ -253,4 +254,42 @@ test('validates required FAQ fields and inclusive limits in Russian', async () =
       name: language.t('Select {{name}}', { name: 'Я'.repeat(200) }),
     })
   ).toBeVisible()
+})
+
+test('a refresh during editing cannot replace the original row snapshot or discard a conflicted draft', async () => {
+  const put = vi.spyOn(api, 'put').mockRejectedValue({
+    response: {
+      status: 409,
+      data: { success: false, message: 'List changed' },
+    },
+  })
+  const client = new QueryClient()
+  const original = JSON.stringify([
+    { id: 1, question: 'Question one', answer: 'Original' },
+  ])
+  const view = (data: string) => (
+    <QueryClientProvider client={client}>
+      <FAQSection enabled data={data} />
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(original))
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  const answer = await screen.findByLabelText('Answer')
+  fireEvent.change(answer, { target: { value: 'My draft' } })
+  rerender(view(original.replace('Original', 'Newer answer')))
+  await user.click(screen.getByRole('button', { name: 'Update' }))
+  await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+  expect(
+    await screen.findByRole('link', { name: 'Open latest version' })
+  ).toHaveAttribute('target', '_blank')
+  expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
+  expect(put).toHaveBeenCalledWith(
+    '/api/option/',
+    expect.objectContaining({
+      expected_value: original,
+      value: expect.stringContaining('My draft'),
+    })
+  )
+  expect(screen.getByText('My draft')).toBeVisible()
 })
