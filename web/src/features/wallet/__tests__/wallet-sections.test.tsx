@@ -164,6 +164,42 @@ test('a hidden referral section skips its request even with banked rewards and a
   )
 })
 
+test.each([
+  { history: 'empty', records: [] },
+  {
+    history: 'cancelled',
+    records: [
+      { subscription: { id: 8, plan_id: 1, status: 'cancelled', end_time: 1 } },
+    ],
+  },
+])(
+  'a user with no published plans and $history history can explicitly switch to the wallet',
+  async ({ records }) => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({
+      data: { success: true, data: { billing_preference: 'wallet_only' } },
+    })
+    renderWallet([], false, {
+      subscriptions: [],
+      all_subscriptions: records,
+      billing_preference: 'subscription_only',
+    })
+    const select = await screen.findByRole('combobox', {
+      name: 'Billing preference',
+    })
+    expect(select).toHaveTextContent('Subscription Only')
+    expect(put).not.toHaveBeenCalled()
+    await userEvent.click(select)
+    await userEvent.click(
+      await screen.findByRole('option', { name: 'Wallet Only' })
+    )
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/subscription/self/preference', {
+        billing_preference: 'wallet_only',
+      })
+    )
+  }
+)
+
 test('a large plan catalog opens in a compact grid and every plan can still be selected', async () => {
   const last = 'Enterprise'.repeat(14)
   const subtitle = 'Описание'.repeat(30)

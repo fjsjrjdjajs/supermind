@@ -244,14 +244,12 @@ func (redemption *Redemption) SelectUpdate() error {
 	return DB.Model(redemption).Select("redeemed_time", "status").Updates(redemption).Error
 }
 
-// UpdateDetails saves an edit of the issuer, name, value and expiry. It leaves the
-// status and redemption time alone: the edit was read before it was saved, and writing
-// back a status read before a redemption would make the used code redeemable again.
+// UpdateDetails saves the issuer, name, value and expiry of an unused code.
 func (redemption *Redemption) UpdateDetails() error {
 	if err := redemption.ValidateAmount(1); err != nil {
 		return err
 	}
-	return DB.Model(redemption).Select("user_id", "name", "quota", "expired_time").Updates(redemption).Error
+	return redemption.updateUnused(common.NewMessage("A used redemption code cannot be edited"), "user_id", "name", "quota", "expired_time")
 }
 
 // UpdateStatus saves the issuer and status of a code an administrator enabled or disabled.
@@ -263,8 +261,13 @@ func (redemption *Redemption) UpdateStatus() error {
 			return err
 		}
 	}
-	result := DB.Model(redemption).Where("status <> ?", common.RedemptionCodeStatusUsed).
-		Select("user_id", "status").Updates(redemption)
+	return redemption.updateUnused(common.NewMessage("A used redemption code cannot be enabled or disabled"), "user_id", "status")
+}
+
+func (redemption *Redemption) updateUnused(usedError error, fields ...string) error {
+	result := DB.Model(&Redemption{}).
+		Where("id = ? AND status <> ?", redemption.Id, common.RedemptionCodeStatusUsed).
+		Select(fields).Updates(redemption)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -277,7 +280,7 @@ func (redemption *Redemption) UpdateStatus() error {
 		return err
 	}
 	if current.Status == common.RedemptionCodeStatusUsed {
-		return common.NewMessage("A used redemption code cannot be enabled or disabled")
+		return usedError
 	}
 	return nil
 }

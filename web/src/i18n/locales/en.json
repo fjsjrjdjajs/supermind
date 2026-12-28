@@ -205,6 +205,7 @@
     "A symbol": "A symbol",
     "A token can select at most {{max}} Auto groups": "A token can select at most {{max}} Auto groups",
     "A token that never expires stays valid until you revoke it. Set an expiration date when possible.": "A token that never expires stays valid until you revoke it. Set an expiration date when possible.",
+    "A used redemption code cannot be edited": "A used redemption code cannot be edited",
     "A used redemption code cannot be enabled or disabled": "A used redemption code cannot be enabled or disabled",
     "A valid site exchange rate is required.": "A valid site exchange rate is required.",
     "A vendor with this name already exists.": "A vendor with this name already exists.",
