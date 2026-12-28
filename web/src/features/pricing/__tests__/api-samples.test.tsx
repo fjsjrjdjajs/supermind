@@ -266,3 +266,34 @@ it('shows defaults and allowed values separately and wraps parameter description
   expect(cells[4]).toHaveClass('whitespace-normal')
   expect(cells[4].querySelector('.truncate')).toBeNull()
 })
+
+it('uses the path and method of each model sharing one API format', async () => {
+  const user = userEvent.setup()
+  const standard = pricingModel('atlas/standard', ['openai'])
+  const endpointMap = {
+    openai: { path: '/v1/chat/completions', method: 'POST' },
+  }
+  const regional = {
+    ...pricingModel('atlas/regional', ['openai']),
+    endpoint_overrides: {
+      openai: { path: '/north/v2/chat/completions', method: 'PUT' },
+    },
+  }
+  const { rerender } = render(
+    <ModelDetailsApi model={regional} endpointMap={endpointMap} />
+  )
+  expect(screen.getByText('/north/v2/chat/completions')).toBeVisible()
+  expect(screen.getByText('PUT')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Copy code' })).toBeNull()
+
+  rerender(<ModelDetailsApi model={standard} endpointMap={endpointMap} />)
+  expect(screen.getByText('POST')).toBeVisible()
+  for (const name of ['cURL', 'Python', 'TypeScript', 'JavaScript']) {
+    await user.click(screen.getByRole('tab', { name }))
+    await user.click(screen.getByRole('button', { name: 'Copy code' }))
+    const code = await navigator.clipboard.readText()
+    expect(code).toContain('https://gateway.test/v1/chat/completions')
+    expect(code).toContain('atlas/standard')
+    expect(code).not.toContain('/north/')
+  }
+})

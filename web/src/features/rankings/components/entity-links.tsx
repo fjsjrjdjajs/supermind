@@ -20,6 +20,8 @@ import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
 
+import type { RankingPeriod } from '../types'
+
 /** The server's vendor for a model it cannot place (`service/rankings.go`). */
 export const UNKNOWN_VENDOR = 'Unknown'
 
@@ -29,6 +31,7 @@ type EntityLinkBaseProps = {
 }
 
 type ModelLinkProps = EntityLinkBaseProps & {
+  period: RankingPeriod
   /** model_name as it appears in the pricing API. Used as the route param. */
   modelName: string
 }
@@ -46,6 +49,7 @@ export function ModelLink(props: ModelLinkProps) {
   return (
     <Link
       to='/pricing/$modelId'
+      search={{ rankingPeriod: props.period }}
       params={{ modelId: props.modelName }}
       className={cn(
         'decoration-foreground/30 hover:decoration-foreground underline decoration-1 underline-offset-4 transition-colors',

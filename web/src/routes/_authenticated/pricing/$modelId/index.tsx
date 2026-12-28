@@ -23,6 +23,10 @@ import { getModuleAccessForGuard } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
 
 const modelDetailsSearchSchema = z.object({
+  rankingPeriod: z
+    .enum(['today', 'week', 'month', 'year'])
+    .optional()
+    .catch(undefined),
   search: z.string().optional(),
   sort: z.string().optional(),
   vendor: z.string().optional(),

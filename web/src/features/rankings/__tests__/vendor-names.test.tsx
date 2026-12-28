@@ -42,7 +42,7 @@ const row = (rank: number, model: string, vendor: string): ModelRanking => ({
 async function renderLeaderboard(rows: ModelRanking[]) {
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <ModelLeaderboard rows={rows} />,
+      component: () => <ModelLeaderboard period='week' rows={rows} />,
     }),
     history: createMemoryHistory({ initialEntries: ['/rankings'] }),
   })

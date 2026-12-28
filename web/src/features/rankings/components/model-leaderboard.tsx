@@ -22,11 +22,12 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import { formatTokens } from '../lib/format'
-import type { ModelRanking } from '../types'
+import type { ModelRanking, RankingPeriod } from '../types'
 import { ModelLink, VendorLink } from './entity-links'
 import { GrowthText } from './growth-text'
 
 type ModelLeaderboardProps = {
+  period: RankingPeriod
   rows: ModelRanking[]
   /** Density variant. `compact` is used inside per-category sections; the
    * default fits the larger overall "Top Models" section. */
@@ -57,13 +58,16 @@ export function ModelLeaderboard(props: ModelLeaderboardProps) {
 
   return (
     <div className='grid grid-cols-1 gap-x-8 md:grid-cols-2'>
-      <ModelList rows={left} variant={variant} />
-      {right.length > 0 && <ModelList rows={right} variant={variant} />}
+      <ModelList period={props.period} rows={left} variant={variant} />
+      {right.length > 0 && (
+        <ModelList period={props.period} rows={right} variant={variant} />
+      )}
     </div>
   )
 }
 
 function ModelList(props: {
+  period: RankingPeriod
   rows: ModelRanking[]
   variant: 'default' | 'compact'
 }) {
@@ -96,6 +100,7 @@ function ModelList(props: {
           </span>
           <div className='min-w-0 flex-1'>
             <ModelLink
+              period={props.period}
               modelName={row.model_name}
               className={cn(
                 'text-foreground block font-mono text-xs font-medium wrap-anywhere',

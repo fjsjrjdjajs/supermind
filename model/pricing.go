@@ -25,6 +25,7 @@ type PricingPluginVariant struct {
 }
 
 type Pricing struct {
+	EndpointOverrides      map[string]common.EndpointInfo       `json:"endpoint_overrides,omitempty"`
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`
@@ -287,73 +288,47 @@ func updatePricing() {
 		modelSupportEndpointsStr[ability.Model] = endpoints
 	}
 
-	// Append valid custom endpoints without masking endpoints the channels actually support.
+	// Endpoint metadata belongs to the exact model or the metadata rule it matched.
+	overrides := make(map[string]map[string]common.EndpointInfo)
 	for modelName, meta := range metaMap {
 		if strings.TrimSpace(meta.Endpoints) == "" {
 			continue
 		}
 		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			endpoints := modelSupportEndpointsStr[modelName]
-			for k, v := range raw {
-				switch v.(type) {
-				case string, map[string]any:
-					endpoints = appendPricingEndpoint(endpoints, k)
+		if err := common.UnmarshalJsonStr(meta.Endpoints, &raw); err != nil {
+			continue
+		}
+		for key, value := range raw {
+			if key == "" {
+				continue
+			}
+			info := common.EndpointInfo{Method: "POST"}
+			switch v := value.(type) {
+			case string:
+				info.Path = v
+			case map[string]any:
+				info.Path, _ = v["path"].(string)
+				if method, ok := v["method"].(string); ok {
+					info.Method = strings.ToUpper(method)
 				}
+			default:
+				continue
 			}
-			if len(endpoints) > 0 {
-				modelSupportEndpointsStr[modelName] = endpoints
+			if overrides[modelName] == nil {
+				overrides[modelName] = make(map[string]common.EndpointInfo)
 			}
+			overrides[modelName][key] = info
+			modelSupportEndpointsStr[modelName] = appendPricingEndpoint(modelSupportEndpointsStr[modelName], key)
 		}
 	}
 
 	modelSupportEndpointTypes = make(map[string][]constant.EndpointType)
 	for model, endpoints := range modelSupportEndpointsStr {
-		supportedEndpoints := make([]constant.EndpointType, 0)
+		supportedEndpoints := make([]constant.EndpointType, 0, len(endpoints))
 		for _, endpointStr := range endpoints {
-			endpointType := constant.EndpointType(endpointStr)
-			supportedEndpoints = append(supportedEndpoints, endpointType)
+			supportedEndpoints = append(supportedEndpoints, constant.EndpointType(endpointStr))
 		}
 		modelSupportEndpointTypes[model] = supportedEndpoints
-	}
-
-	// Build the global endpoint map from defaults and custom overrides.
-	supportedEndpointMap = make(map[string]common.EndpointInfo)
-	// Start with the default endpoints.
-	for _, endpoints := range modelSupportEndpointTypes {
-		for _, et := range endpoints {
-			if info, ok := common.GetDefaultEndpointInfo(et); ok {
-				if _, exists := supportedEndpointMap[string(et)]; !exists {
-					supportedEndpointMap[string(et)] = info
-				}
-			}
-		}
-	}
-	// Override defaults with custom endpoints from the models table.
-	for _, meta := range metaMap {
-		if strings.TrimSpace(meta.Endpoints) == "" {
-			continue
-		}
-		var raw map[string]any
-		if err := common.Unmarshal([]byte(meta.Endpoints), &raw); err == nil {
-			for k, v := range raw {
-				switch val := v.(type) {
-				case string:
-					supportedEndpointMap[k] = common.EndpointInfo{Path: val, Method: "POST"}
-				case map[string]any:
-					ep := common.EndpointInfo{Method: "POST"}
-					if p, ok := val["path"].(string); ok {
-						ep.Path = p
-					}
-					if m, ok := val["method"].(string); ok {
-						ep.Method = strings.ToUpper(m)
-					}
-					supportedEndpointMap[k] = ep
-				default:
-					// ignore unsupported types
-				}
-			}
-		}
 	}
 
 	pricingMap = make([]Pricing, 0)
@@ -362,6 +337,7 @@ func updatePricing() {
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],
+			EndpointOverrides:      overrides[model],
 		}
 
 		// Add model metadata: description, tags, vendor, and status.
@@ -442,6 +418,33 @@ func updatePricing() {
 		pricingMap[0].PricingVersion = "5a90f2b86c08bd983a9a2e6d66c255f4eaef9c4bc934386d2b6ae84ef0ff1f1f"
 	}
 
+	// Older clients only read the global map. Preserve a shared path, and use
+	// the protocol default when model-specific paths disagree.
+	supportedEndpointMap = make(map[string]common.EndpointInfo)
+	conflicts := make(map[string]bool)
+	for _, p := range pricingMap {
+		for _, endpoint := range p.SupportedEndpointTypes {
+			key := string(endpoint)
+			info, ok := p.EndpointOverrides[key]
+			if !ok {
+				info, ok = common.GetDefaultEndpointInfo(endpoint)
+			}
+			if !ok {
+				continue
+			}
+			if previous, found := supportedEndpointMap[key]; found && previous != info {
+				conflicts[key] = true
+			}
+			supportedEndpointMap[key] = info
+		}
+	}
+	for key := range conflicts {
+		if info, ok := common.GetDefaultEndpointInfo(constant.EndpointType(key)); ok {
+			supportedEndpointMap[key] = info
+		} else {
+			delete(supportedEndpointMap, key)
+		}
+	}
 	// Refresh the lookup caches for concurrent readers.
 	modelEnableGroupsLock.Lock()
 	modelEnableGroups = make(map[string][]string)

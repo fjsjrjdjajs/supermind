@@ -120,7 +120,7 @@ export function ModelsSection(props: ModelsSectionProps) {
           </div>
         ) : (
           <div className='px-5 pt-1 pb-4'>
-            <ModelLeaderboard rows={props.rows} />
+            <ModelLeaderboard period={props.period} rows={props.rows} />
           </div>
         )}
       </div>

@@ -59,8 +59,14 @@ let client: QueryClient
 
 async function renderRankings(period: string) {
   const root = createRootRoute()
-  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
-  const rankings = createRoute({ getParentRoute: () => auth, path: 'rankings' })
+  const auth = createRoute({
+    getParentRoute: () => root,
+    id: '_authenticated',
+  })
+  const rankings = createRoute({
+    getParentRoute: () => auth,
+    path: 'rankings',
+  })
   const index = createRoute({
     getParentRoute: () => rankings,
     path: '/',
@@ -149,6 +155,12 @@ it('shows rank changes in both directions and keeps weekly data labelled until m
       { exact: false }
     )
   ).toBeVisible()
+  for (const name of ['leader-1', 'outside-top-20']) {
+    expect(screen.getByRole('link', { name })).toHaveAttribute(
+      'href',
+      `/pricing/${name}?rankingPeriod=week`
+    )
+  }
   expect(get).toHaveBeenLastCalledWith('/api/rankings', {
     params: { period: 'month' },
   })
@@ -171,6 +183,10 @@ it('shows rank changes in both directions and keeps weekly data labelled until m
   ).toBeVisible()
   expect(screen.getByText('No models moved up')).toBeVisible()
   expect(screen.getByText('No models moved down')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'leader-1' })).toHaveAttribute(
+    'href',
+    '/pricing/leader-1?rankingPeriod=month'
+  )
   expect(screen.queryByText('outside-top-20')).toBeNull()
   expect(screen.queryByText(/while the selected period loads/)).toBeNull()
 })
