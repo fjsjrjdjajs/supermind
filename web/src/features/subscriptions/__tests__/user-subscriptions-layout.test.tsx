@@ -15,13 +15,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 
+import { ResetSubscriptionsDialog } from '../components/dialogs/reset-subscriptions-dialog'
 import { UserSubscriptionsDialog } from '../components/dialogs/user-subscriptions-dialog'
+import { SubscriptionsProvider } from '../components/subscriptions-provider'
+import { SubscriptionsTable } from '../components/subscriptions-table'
 
 function renderSubscriptions(title: string, onSuccess = vi.fn()) {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
@@ -109,5 +114,59 @@ test.each([
     await user.click(await openAction())
     await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledTimes(2)
+  }
+)
+
+test.each(['user', 'plan'])(
+  'the %s reset switch has one clickable label and submits the selected schedule',
+  async (scope) => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true } })
+    if (scope === 'user') {
+      renderSubscriptions('Standard')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Actions' })
+      )
+      await userEvent.click(
+        await screen.findByRole('menuitem', { name: 'Reset allowance' })
+      )
+    } else {
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: [{ plan: { id: 1, title: 'Standard' } }] },
+      })
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <TooltipProvider>
+            <SubscriptionsProvider>
+              <SubscriptionsTable />
+              <ResetSubscriptionsDialog />
+            </SubscriptionsProvider>
+          </TooltipProvider>
+        </QueryClientProvider>
+      )
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Reset plan allowance' })
+      )
+    }
+    const dialog = within(await screen.findByRole('alertdialog'))
+    const control = dialog.getByRole('switch', {
+      name: 'Advance next reset time',
+    })
+    expect(control).toBeChecked()
+    await userEvent.click(dialog.getByText('Advance next reset time'))
+    expect(control).not.toBeChecked()
+    await userEvent.click(
+      dialog.getByRole('button', { name: 'Reset allowance' })
+    )
+    const userReset = scope === 'user'
+    expect(post).toHaveBeenCalledWith(
+      userReset
+        ? '/api/subscription/admin/users/2/subscriptions/reset'
+        : '/api/subscription/admin/plans/1/subscriptions/reset',
+      userReset
+        ? { plan_id: 1, advance_reset_time: false }
+        : { advance_reset_time: false }
+    )
   }
 )

@@ -76,7 +76,11 @@ export function changeAccountPassword(
  */
 export async function updateUserSettings(
   data: UpdateUserSettingsRequest,
-  profileId?: number
+  profileId?: number,
+  expectedDelivery?: Pick<
+    UpdateUserSettingsRequest,
+    'notify_type' | 'notification_email' | 'webhook_url' | 'webhook_secret'
+  >
 ): Promise<ApiResponse> {
   const { checkSession } = captureRequestSession()
   const activeUserId = useAuthStore.getState().auth.user?.id
@@ -92,7 +96,17 @@ export async function updateUserSettings(
     return { success: false }
   }
   const settings = normalizeUserSettings(profile.data.setting)
-  const res = await api.put('/api/user/setting', { ...settings, ...data })
+  // Keep the full payload for older servers. Only the edited fields may
+  // replace settings changed in another tab since this profile was read.
+  const res = await api.put('/api/user/setting', {
+    ...settings,
+    // Preserve the URL and secret from the same form even when GET has
+    // already returned another tab's destination.
+    ...expectedDelivery,
+    ...data,
+    changed_fields: Object.keys(data),
+    expected_delivery: expectedDelivery,
+  })
   checkSession()
   return res.data
 }

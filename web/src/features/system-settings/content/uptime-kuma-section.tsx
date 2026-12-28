@@ -53,7 +53,10 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { ContentEditorDialog } from './content-editor-dialog'
+import {
+  ContentEditorDialog,
+  ContentListConflict,
+} from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -99,6 +102,11 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
   const {
     items: groups,
     setDraft: setGroups,
+    showDialog,
+    setShowDialog,
+    showDeleteDialog,
+    setShowDeleteDialog,
+    conflict,
     selectedIds,
     allSelected,
     toggleSelectAll,
@@ -116,8 +124,6 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
     enabled,
     updateOption
   )
-  const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingGroup, setEditingGroup] = useState<UptimeKumaGroup | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
@@ -203,6 +209,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
     <SettingsSection title={t('Uptime Kuma')}>
       <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
+      {conflict && <ContentListConflict />}
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
@@ -224,7 +231,7 @@ export function UptimeKumaSection({ enabled, data }: UptimeKumaSectionProps) {
               onClick={handleSaveAll}
               size='sm'
               variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
+              disabled={!hasChanges || conflict || updateOption.isPending}
             >
               <FloppyDiskIcon className='mr-2 size-4' />
               {updateOption.isPending ? t('Saving...') : t('Save Settings')}

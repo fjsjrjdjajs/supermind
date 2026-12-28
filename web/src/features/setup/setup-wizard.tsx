@@ -360,7 +360,7 @@ export function SetupWizard({ setupToken }: SetupWizardProps = {}) {
           </CardContent>
 
           {!isLoading && !isError && (
-            <CardFooter className='w-full justify-end border-t'>
+            <CardFooter className='@container/steps w-full justify-end border-t'>
               <StepNavigation
                 currentStep={currentStep}
                 totalSteps={STEPS.length}

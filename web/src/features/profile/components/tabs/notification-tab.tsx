@@ -125,8 +125,29 @@ function NotificationForm({
     }
   }, [])
 
+  const deliveryEdited = [
+    'notify_type',
+    'notification_email',
+    'webhook_url',
+    'webhook_secret',
+  ].some(
+    (field) => field in draft || (submitted !== null && field in submitted)
+  )
+  // A refresh may update independent switches, but must not attach an
+  // unsaved secret to a different destination.
+  const expectedDelivery = deliveryEdited
+    ? {
+        notify_type: saved.values.notify_type,
+        notification_email: saved.values.notification_email,
+        webhook_url: saved.values.webhook_url,
+        webhook_secret: saved.values.webhook_secret,
+      }
+    : undefined
   if (saved.profile !== profile) {
-    setSaved({ profile, values: notificationFormValues(profile) })
+    setSaved({
+      profile,
+      values: { ...notificationFormValues(profile), ...expectedDelivery },
+    })
   }
   const base = { ...saved.values, ...submitted }
   const settings = { ...base, ...draft }
@@ -161,7 +182,8 @@ function NotificationForm({
           ...otherFields,
           ...threshold,
         },
-        profile.id
+        profile.id,
+        expectedDelivery
       )
       if (!response.success) throw createServerError(response)
     } catch (error) {
@@ -176,6 +198,7 @@ function NotificationForm({
     setSaved((previous) => {
       const values = { ...previous.values, ...draft }
       if (values.notify_type === 'email') {
+        values.notification_email = values.notification_email.trim()
         values.webhook_url = ''
         values.webhook_secret = ''
       } else {

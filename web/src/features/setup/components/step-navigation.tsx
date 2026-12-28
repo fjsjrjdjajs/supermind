@@ -42,38 +42,41 @@ export function StepNavigation({
   const isLastStep = currentStep === totalSteps - 1
 
   return (
-    <div className='flex w-full items-center gap-2'>
-      <div className='flex gap-2'>
-        {!isFirstStep && (
-          <Button type='button' variant='outline' onClick={onBack}>
-            {t('Back')}
-          </Button>
-        )}
-      </div>
-
-      <div className='flex flex-1 justify-end gap-2'>
-        {!isLastStep && (
-          <Button type='button' onClick={onNext}>
-            {t('Next')}
-          </Button>
-        )}
-
-        {isLastStep && (
-          <Button type='button' onClick={onSubmit} disabled={isSubmitting}>
-            {isSubmitting ? (
-              <>
-                <CircleNotchIcon className='animate-spin' />
-                {t('Initializing…')}
-              </>
-            ) : (
-              <>
-                <CheckCircleIcon />
-                {t('Initialize system')}
-              </>
-            )}
-          </Button>
-        )}
-      </div>
+    <div
+      role='group'
+      aria-label={t('Setup steps')}
+      className='flex w-full flex-wrap items-center justify-between gap-2 @max-[18rem]/steps:[&>button]:w-full'
+    >
+      {!isFirstStep && (
+        <Button type='button' variant='outline' onClick={onBack}>
+          {t('Back')}
+        </Button>
+      )}
+      {!isLastStep && (
+        <Button type='button' className='ms-auto' onClick={onNext}>
+          {t('Next')}
+        </Button>
+      )}
+      {isLastStep && (
+        <Button
+          type='button'
+          className='ms-auto'
+          onClick={onSubmit}
+          disabled={isSubmitting}
+        >
+          {isSubmitting ? (
+            <>
+              <CircleNotchIcon className='animate-spin' />
+              {t('Initializing…')}
+            </>
+          ) : (
+            <>
+              <CheckCircleIcon />
+              {t('Initialize system')}
+            </>
+          )}
+        </Button>
+      )}
     </div>
   )
 }

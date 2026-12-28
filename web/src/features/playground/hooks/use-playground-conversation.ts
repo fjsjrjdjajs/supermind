@@ -52,6 +52,12 @@ function needsNewConversation(messages: Message[], messageKey: string) {
   return last?.key !== messageKey || last.versions.length > 1
 }
 
+function hasMissingImages(messages: Message[]) {
+  return messages.some(
+    (message) => message.hadImages && !message.images?.length
+  )
+}
+
 export function usePlaygroundConversation({
   messages,
   updateMessages,
@@ -98,7 +104,10 @@ export function usePlaygroundConversation({
   )
 
   const handleRegenerateMessage = useCallback(
-    (message: Message, confirm?: (fork: boolean) => boolean) => {
+    (
+      message: Message,
+      confirm?: (fork: boolean, missingImages: boolean) => boolean
+    ) => {
       if (!canSend) {
         toast.error(t('Choose a model to send a message'))
         return
@@ -128,7 +137,13 @@ export function usePlaygroundConversation({
       const discardsEdit =
         editingMessageKey !== null &&
         !nextMessages.some((item) => item.key === editingMessageKey)
-      if ((fork || discardsEdit) && confirm?.(fork)) return
+      const missingImages = hasMissingImages(nextMessages)
+      if (
+        (fork || discardsEdit || missingImages) &&
+        confirm?.(fork, missingImages)
+      ) {
+        return
+      }
       if (fork) {
         sendInNewConversation(nextMessages)
         return
@@ -161,7 +176,11 @@ export function usePlaygroundConversation({
   }, [])
 
   const applyEdit = useCallback(
-    (newContent: string, shouldSubmit: boolean, confirmFork?: () => void) => {
+    (
+      newContent: string,
+      shouldSubmit: boolean,
+      confirm?: (fork: boolean, missingImages: boolean) => void
+    ) => {
       if (!editingMessageKey) return
       // Keep the editor open with its text rather than save an edit that
       // was meant to be sent.
@@ -180,13 +199,17 @@ export function usePlaygroundConversation({
 
       // The request only needs the prefix through the edited question.
       // Keep later messages and previous versions in the original chat.
-      if (
-        editResult.shouldSend &&
-        needsNewConversation(messages, editingMessageKey)
-      ) {
-        if (confirmFork) confirmFork()
-        else sendInNewConversation(editResult.messages)
-        return
+      if (editResult.shouldSend) {
+        const fork = needsNewConversation(messages, editingMessageKey)
+        const missingImages = hasMissingImages(editResult.messages)
+        if ((fork || missingImages) && confirm) {
+          confirm(fork, missingImages)
+          return
+        }
+        if (fork) {
+          sendInNewConversation(editResult.messages)
+          return
+        }
       }
 
       setEditingMessageKey(null)

@@ -23,12 +23,14 @@ import {
   CaretUpIcon,
   SparkleIcon,
 } from '@phosphor-icons/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -40,65 +42,83 @@ import {
   TooltipTrigger,
   TooltipProvider,
 } from '@/components/ui/tooltip'
-import { formatQuotaWithCurrency } from '@/lib/currency'
+import { selfQueryOptions } from '@/hooks/use-self-query'
+import { toIntlLocale } from '@/i18n/languages'
+import { dayPickerLocale } from '@/lib/day-picker-locale'
 import dayjs from '@/lib/dayjs'
+import { formatWalletAmount } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { getCheckinStatus, performCheckin } from '../api'
-import type { CheckinRecord } from '../types'
+import type { CheckinRecord, CheckinStatusResponse } from '../types'
 
 interface CheckinCalendarCardProps {
+  onCheckin: () => Promise<void>
   checkinEnabled: boolean
   turnstileEnabled: boolean
   turnstileSiteKey: string
 }
 
+function useCheckinMonth(
+  month: string,
+  enabled: boolean,
+  view: 'today' | 'calendar'
+) {
+  const { t } = useTranslation()
+  return useQuery({
+    queryKey: ['checkin-status', month],
+    // Keep the grid and its month together. Eligibility needs a current answer.
+    placeholderData: view === 'calendar' ? (previous) => previous : undefined,
+    queryFn: async () => {
+      const res = await getCheckinStatus(month)
+      if (res.success && res.data) return { ...res.data, month }
+      throw createServerError(res, t('Failed to fetch checkin status'))
+    },
+    enabled,
+    staleTime: 30000,
+    meta: { redirectOn500: false },
+  })
+}
+
 export function CheckinCalendarCard({
   checkinEnabled,
+  onCheckin,
   turnstileEnabled,
   turnstileSiteKey,
 }: CheckinCalendarCardProps) {
-  const { t } = useTranslation()
-  const [currentMonth, setCurrentMonth] = useState(() => {
-    const now = new Date()
-    return new Date(now.getFullYear(), now.getMonth(), 1)
-  })
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const language = i18n.resolvedLanguage || i18n.language
+  const locale = toIntlLocale(language)
+  const calendarLocale = dayPickerLocale(language)
+  const weekStart = calendarLocale.options?.weekStartsOn ?? 0
+  const [selectedMonth, setCurrentMonth] = useState<Date>()
   const [checkinLoading, setCheckinLoading] = useState(false)
   const [turnstileModalVisible, setTurnstileModalVisible] = useState(false)
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(false)
 
-  const currentMonthStr = useMemo(() => {
-    const y = currentMonth.getFullYear()
-    const m = String(currentMonth.getMonth() + 1).padStart(2, '0')
-    return `${y}-${m}`
-  }, [currentMonth])
-
-  // Fetch checkin status
-  /* eslint-disable @tanstack/query/exhaustive-deps */
-  const {
-    data: checkinData,
-    isLoading,
-    refetch,
-  } = useQuery({
-    queryKey: ['checkin-status', currentMonthStr],
-    // The previous answer stays on screen until the next one arrives, so
-    // switching the month does not flash the loading state.
-    placeholderData: (previousData) => previousData,
-    queryFn: async () => {
-      const res = await getCheckinStatus(currentMonthStr)
-      if (res.success && res.data) {
-        return res.data
-      }
-      throw createServerError(res, t('Failed to fetch checkin status'))
-    },
-    enabled: checkinEnabled,
-    staleTime: 30000,
-  })
-  /* eslint-enable @tanstack/query/exhaustive-deps */
+  const localDate = dayjs().format('YYYY-MM-DD')
+  const todayQuery = useCheckinMonth(
+    localDate.slice(0, 7),
+    checkinEnabled,
+    'today'
+  )
+  const todayString = todayQuery.data?.stats.today ?? localDate
+  const currentMonth = useMemo(
+    () => selectedMonth ?? dayjs(todayString).startOf('month').toDate(),
+    [selectedMonth, todayString]
+  )
+  const currentMonthStr = dayjs(currentMonth).format('YYYY-MM')
+  const { data: checkinData, isPlaceholderData } = useCheckinMonth(
+    currentMonthStr,
+    checkinEnabled,
+    'calendar'
+  )
+  const displayedMonth = checkinData?.month ?? currentMonthStr
 
   const checkinRecordsMap = useMemo(() => {
     const map: Record<string, number> = {}
@@ -117,21 +137,33 @@ export function CheckinCalendarCard({
     )
   }, [checkinData?.stats?.records])
 
-  const todayString = useMemo(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  }, [])
+  const checkedToday = todayQuery.data?.stats.checked_in_today === true
+  const todayAward =
+    todayQuery.data?.stats.today_quota ??
+    todayQuery.data?.stats.records.find(
+      (record) => record.checkin_date === todayString
+    )?.quota_awarded
 
-  const checkedToday = checkinData?.stats?.checked_in_today === true
-  const todayAward = checkinRecordsMap[todayString]
+  // Only the server knows when a new claim is allowed. Refetch at its
+  // midnight without changing a manually selected month.
+  const nextDay = todayQuery.data?.stats.next_day_in_ms
+  const loadedAt = todayQuery.dataUpdatedAt
+  useEffect(() => {
+    if (!checkinEnabled || !nextDay) return
+    const timer = window.setTimeout(
+      () => {
+        void queryClient.invalidateQueries({ queryKey: ['checkin-status'] })
+      },
+      Math.max(0, loadedAt + nextDay - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [checkinEnabled, loadedAt, nextDay, queryClient])
 
   useEffect(() => {
-    if (initialLoaded) return
-    if (isLoading) return
-    if (!checkinData) return
+    if (initialLoaded || !todayQuery.data) return
     setCollapsed(checkedToday)
     setInitialLoaded(true)
-  }, [checkinData, checkedToday, initialLoaded, isLoading])
+  }, [checkedToday, initialLoaded, todayQuery.data])
 
   const shouldTriggerTurnstile = useCallback(
     (message?: string) => {
@@ -147,12 +179,32 @@ export function CheckinCalendarCard({
       setCheckinLoading(true)
       try {
         const res = await performCheckin(token)
-        if (res.success && res.data) {
-          toast.success(
-            `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
-          )
-          refetch()
+        if (res.success || res.message === 'Already checked in today') {
+          if (res.success && res.data) {
+            toast.success(
+              `${t('Check-in successful! Received')} ${formatWalletAmount(res.data.quota_awarded, locale, 6)}`
+            )
+          }
+          if (!res.success) handleServerError(res, t('Check-in failed'))
           setTurnstileModalVisible(false)
+          queryClient.setQueriesData<CheckinStatusResponse>(
+            { queryKey: ['checkin-status'] },
+            (previous) =>
+              previous && {
+                ...previous,
+                stats: { ...previous.stats, checked_in_today: true },
+              }
+          )
+          await Promise.all([
+            queryClient.invalidateQueries({
+              queryKey: ['checkin-status'],
+              refetchType: 'all',
+            }),
+            queryClient.invalidateQueries({
+              queryKey: selfQueryOptions.queryKey,
+            }),
+            onCheckin(),
+          ])
         } else {
           if (!token && shouldTriggerTurnstile(res.message)) {
             if (!turnstileSiteKey) {
@@ -173,7 +225,14 @@ export function CheckinCalendarCard({
         setCheckinLoading(false)
       }
     },
-    [refetch, shouldTriggerTurnstile, t, turnstileSiteKey]
+    [
+      locale,
+      queryClient,
+      onCheckin,
+      shouldTriggerTurnstile,
+      t,
+      turnstileSiteKey,
+    ]
   )
 
   const handlePrevMonth = () => {
@@ -190,12 +249,12 @@ export function CheckinCalendarCard({
 
   // Build calendar grid
   const calendarDays = useMemo(() => {
-    const year = currentMonth.getFullYear()
-    const month = currentMonth.getMonth()
-    const firstDay = new Date(year, month, 1)
+    const firstDay = dayjs(`${displayedMonth}-01`).toDate()
+    const year = firstDay.getFullYear()
+    const month = firstDay.getMonth()
     const lastDay = new Date(year, month + 1, 0)
     const daysInMonth = lastDay.getDate()
-    const startDayOfWeek = firstDay.getDay() // 0 = Sunday
+    const startDayOfWeek = (firstDay.getDay() - weekStart + 7) % 7
 
     const days: Array<{ date: Date; isCurrentMonth: boolean }> = []
 
@@ -222,15 +281,19 @@ export function CheckinCalendarCard({
     }
 
     return days
-  }, [currentMonth])
+  }, [displayedMonth, weekStart])
 
-  const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+  const weekdays = [0, 1, 2, 3, 4, 5, 6] as const
+  const weekDays = [
+    ...weekdays.slice(weekStart),
+    ...weekdays.slice(0, weekStart),
+  ].map((day) => calendarLocale.localize.day(day, { width: 'short' }))
 
   if (!checkinEnabled) {
     return null
   }
 
-  if (isLoading) {
+  if (todayQuery.isLoading) {
     return (
       <Card className='gap-0 overflow-hidden py-0'>
         <div className='p-6'>
@@ -245,6 +308,19 @@ export function CheckinCalendarCard({
             <Skeleton className='h-9 w-28 rounded-md' />
           </div>
         </div>
+      </Card>
+    )
+  }
+
+  if (todayQuery.isError && !todayQuery.data) {
+    return (
+      <Card className='gap-0 py-0'>
+        <ErrorState
+          className='min-h-0'
+          title={t('Daily Check-in')}
+          description={t('Failed to fetch checkin status')}
+          onRetry={() => void todayQuery.refetch()}
+        />
       </Card>
     )
   }
@@ -288,7 +364,7 @@ export function CheckinCalendarCard({
         </div>
       </Dialog>
 
-      <Card className='gap-0 overflow-hidden py-0'>
+      <Card className='@container/checkin gap-0 overflow-hidden py-0'>
         {/* Header */}
         <div className='border-b p-4 sm:p-6'>
           <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4'>
@@ -321,14 +397,14 @@ export function CheckinCalendarCard({
                 </div>
                 <p className='text-muted-foreground text-ui mt-1 line-clamp-2'>
                   {checkedToday && todayAward !== undefined
-                    ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
+                    ? `${t('Today')} +${formatWalletAmount(todayAward, locale, 6)}`
                     : t('Check in daily to get a random bonus')}
                 </p>
               </div>
             </button>
             <Button
               onClick={() => doCheckin()}
-              disabled={checkinLoading || checkedToday}
+              disabled={checkinLoading || checkedToday || !todayQuery.data}
               size='sm'
               className='w-full shrink-0 sm:w-auto'
             >
@@ -340,37 +416,45 @@ export function CheckinCalendarCard({
         {!collapsed ? (
           <>
             {/* Stats */}
-            <div className='grid grid-cols-3 gap-px border-b'>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {checkinData?.stats?.total_checkins || 0}
+            <dl
+              aria-busy={isPlaceholderData}
+              className='grid gap-y-3 border-b p-4 @2xl/checkin:grid-cols-3 @2xl/checkin:gap-x-5 @2xl/checkin:p-5'
+            >
+              {[
+                {
+                  label: t('Total check-ins'),
+                  value: todayQuery.data?.stats.total_checkins ?? '—',
+                },
+                {
+                  label: t('This month'),
+                  value: checkinData
+                    ? formatWalletAmount(monthlyQuota, locale, 6)
+                    : '—',
+                },
+                {
+                  label: t('Total earned'),
+                  value: todayQuery.data
+                    ? formatWalletAmount(
+                        todayQuery.data.stats.total_quota,
+                        locale,
+                        6
+                      )
+                    : '—',
+                },
+              ].map(({ label, value }) => (
+                <div
+                  key={label}
+                  className='flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 @2xl/checkin:flex-col-reverse @2xl/checkin:items-center @2xl/checkin:justify-end'
+                >
+                  <dt className='text-muted-foreground text-ui font-medium @2xl/checkin:text-center @2xl/checkin:text-xs'>
+                    {label}
+                  </dt>
+                  <dd className='ms-auto max-w-full text-end text-base font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums @2xl/checkin:mx-auto @2xl/checkin:text-center @2xl/checkin:text-xl'>
+                    {value}
+                  </dd>
                 </div>
-                <div className='text-muted-foreground text-2xs mt-0.5 font-medium sm:mt-1 sm:text-xs'>
-                  {t('Total check-ins')}
-                </div>
-              </div>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {formatQuotaWithCurrency(monthlyQuota, { digitsLarge: 0 })}
-                </div>
-                <div className='text-muted-foreground text-2xs mt-0.5 font-medium sm:mt-1 sm:text-xs'>
-                  {t('This month')}
-                </div>
-              </div>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {formatQuotaWithCurrency(
-                    checkinData?.stats?.total_quota || 0,
-                    {
-                      digitsLarge: 0,
-                    }
-                  )}
-                </div>
-                <div className='text-muted-foreground text-2xs mt-0.5 font-medium sm:mt-1 sm:text-xs'>
-                  {t('Total earned')}
-                </div>
-              </div>
-            </div>
+              ))}
+            </dl>
 
             {/* Calendar */}
             <div className='p-4 sm:p-6'>
@@ -378,13 +462,17 @@ export function CheckinCalendarCard({
                 {/* Month navigation */}
                 <div className='flex items-center justify-between'>
                   <h4 className='text-ui font-mono font-semibold tabular-nums'>
-                    {dayjs(currentMonth).format('YYYY-MM')}
+                    {displayedMonth}
                   </h4>
                   <div className='flex items-center gap-0.5 sm:gap-1'>
+                    {isPlaceholderData && (
+                      <LoadingState inline size='sm' className='me-2' />
+                    )}
                     <Button
                       variant='ghost'
                       size='icon'
                       className='size-7 sm:h-8 sm:w-8'
+                      aria-label={t('Previous month')}
                       onClick={handlePrevMonth}
                     >
                       <CaretLeftIcon className='size-3.5 sm:h-4 sm:w-4' />
@@ -393,6 +481,7 @@ export function CheckinCalendarCard({
                       variant='ghost'
                       size='icon'
                       className='size-7 sm:h-8 sm:w-8'
+                      aria-label={t('Next month')}
                       onClick={handleNextMonth}
                     >
                       <CaretRightIcon className='size-3.5 sm:h-4 sm:w-4' />
@@ -401,7 +490,10 @@ export function CheckinCalendarCard({
                 </div>
 
                 {/* Calendar grid */}
-                <div className='grid grid-cols-7 gap-0.5 sm:gap-1'>
+                <div
+                  aria-busy={isPlaceholderData}
+                  className='grid grid-cols-7 gap-0.5 sm:gap-1'
+                >
                   {/* Week day headers */}
                   {weekDays.map((day) => (
                     <div
@@ -427,6 +519,9 @@ export function CheckinCalendarCard({
                     const dayButton = (
                       <Button
                         key={dateStr}
+                        aria-current={
+                          isToday && dayObj.isCurrentMonth ? 'date' : undefined
+                        }
                         variant={isToday ? 'default' : 'ghost'}
                         disabled={!dayObj.isCurrentMonth}
                         className={cn(
@@ -451,7 +546,7 @@ export function CheckinCalendarCard({
                                 {t('Checked in')}
                               </div>
                               <div className='text-muted-foreground mt-0.5'>
-                                +{formatQuotaWithCurrency(quotaAwarded)}
+                                +{formatWalletAmount(quotaAwarded, locale, 6)}
                               </div>
                             </div>
                           </TooltipContent>

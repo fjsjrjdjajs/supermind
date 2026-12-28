@@ -37,7 +37,11 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Playground } from '..'
-import { saveConfig } from '../lib'
+import {
+  createUserMessage,
+  prepareMessagesForStorage,
+  saveConfig,
+} from '../lib'
 import { ChatRuntimeBoundary } from '../runtime-boundary'
 import type { SavedConversationInput } from '../types'
 
@@ -74,6 +78,7 @@ async function renderChat(options: {
   unavailableModels?: string[]
   savedChat?: boolean
   laterExchange?: boolean
+  savedImage?: boolean
   savedAnswer?: () => string
   secondChat?: boolean
   delayOpen?: Promise<void>
@@ -175,6 +180,13 @@ async function renderChat(options: {
           title: 'Earlier',
           messages: [
             {
+              ...(options.savedImage
+                ? prepareMessagesForStorage([
+                    createUserMessage('Earlier question', 1, [
+                      'data:image/png;base64,AA==',
+                    ]),
+                  ])[0]
+                : {}),
               key: 'q',
               from: 'user',
               versions: [{ id: 'v', content: 'Earlier question' }],
@@ -1434,3 +1446,42 @@ test.each(['success', '429', 'stop', 'save failure'])(
     expect(SSE).toHaveBeenCalledTimes(1)
   }
 )
+
+test('retries a saved image question only after explicit consent to omit the image', async () => {
+  const user = userEvent.setup()
+  await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    savedImage: true,
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const open = await history.findByRole('button', { name: /^Earlier/ })
+  await vi.waitFor(() => expect(open).toBeEnabled())
+  await user.click(open)
+  const log = within(screen.getByRole('log'))
+  expect(
+    await log.findByText('Attached images are unavailable in saved chats.')
+  ).toBeVisible()
+  expect(log.queryByRole('img')).not.toBeInTheDocument()
+  const retries = log.getAllByRole('button', { name: 'Regenerate' })
+  const retry = retries.at(-1)
+  if (!retry) throw new Error('Missing retry action')
+  await user.click(retry)
+  const firstDecision = within(await screen.findByRole('alertdialog'))
+  expect(SSE).not.toHaveBeenCalled()
+  await user.click(firstDecision.getByRole('button', { name: 'Stay' }))
+  expect(log.getByText('Earlier answer')).toBeVisible()
+  await user.click(retry)
+  const decision = within(await screen.findByRole('alertdialog'))
+  await user.click(
+    decision.getByRole('button', { name: 'Send without images' })
+  )
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload).messages).toEqual([
+    { role: 'user', content: 'Earlier question' },
+  ])
+})

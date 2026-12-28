@@ -59,7 +59,8 @@ export function ModelDetailsApi(props: {
   const [language, setLanguage] = useState<SampleLanguage>('curl')
   const endpoints = [...new Set(props.model.supported_endpoint_types)].flatMap(
     (type) => {
-      const info = props.endpointMap[type]
+      const info =
+        props.model.endpoint_overrides?.[type] ?? props.endpointMap[type]
       if (!info?.path) return []
       return [
         {

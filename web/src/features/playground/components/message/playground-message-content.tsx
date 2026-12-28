@@ -206,6 +206,12 @@ export function PlaygroundMessageContent({
         <PendingResponse startedAt={message.startedAt ?? message.createdAt} />
       )}
 
+      {message.hadImages && !message.images?.length && (
+        <p className='text-muted-foreground text-xs'>
+          {t('Attached images are unavailable in saved chats.')}
+        </p>
+      )}
+
       {message.images && message.images.length > 0 && (
         <div className='mb-2 flex flex-wrap gap-2'>
           {message.images.map((url, index) => (

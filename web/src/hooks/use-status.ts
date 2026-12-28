@@ -22,7 +22,13 @@ import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 /** Seed value from the persisted snapshot, so the first render is not empty. */
 function getInitialStatus(): SystemStatus | undefined {
-  return (readCachedStatus() as SystemStatus | null) ?? undefined
+  const cached = readCachedStatus()
+  if (!cached) return undefined
+  // Older builds stored future announcements. Only the server can decide
+  // which entries are public, including entries rescheduled since last use.
+  delete cached.announcements
+  delete cached.next_announcement_in_ms
+  return cached as SystemStatus
 }
 
 /**
@@ -32,7 +38,7 @@ function getInitialStatus(): SystemStatus | undefined {
  * components costs one request. See `statusQueryOptions` for cache lifetimes.
  */
 export function useStatus() {
-  const { data, isLoading, error } = useQuery({
+  const { data, dataUpdatedAt, isLoading, error } = useQuery({
     ...statusQueryOptions,
     // Use localStorage data as initial data
     placeholderData: getInitialStatus(),
@@ -40,6 +46,7 @@ export function useStatus() {
 
   return {
     status: (data as SystemStatus | null) ?? null,
+    dataUpdatedAt,
     loading: isLoading,
     error,
   }

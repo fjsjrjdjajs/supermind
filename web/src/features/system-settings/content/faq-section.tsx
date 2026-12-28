@@ -54,7 +54,10 @@ import { FormNavigationGuard } from '../components/form-navigation-guard'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { ContentEditorDialog } from './content-editor-dialog'
+import {
+  ContentEditorDialog,
+  ContentListConflict,
+} from './content-editor-dialog'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -92,6 +95,11 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
   const {
     items: faqList,
     setDraft: setFaqList,
+    showDialog,
+    setShowDialog,
+    showDeleteDialog,
+    setShowDeleteDialog,
+    conflict,
     selectedIds,
     allSelected,
     toggleSelectAll,
@@ -109,8 +117,6 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     enabled,
     updateOption
   )
-  const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingFaq, setEditingFaq] = useState<FAQ | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
 
@@ -193,6 +199,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
     <SettingsSection title={t('FAQ')}>
       <FormNavigationGuard when={hasChanges || (showDialog && dialogDirty)} />
       <FormDirtyIndicator isDirty={hasChanges} />
+      {conflict && <ContentListConflict />}
       <div className='space-y-4'>
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
@@ -214,7 +221,7 @@ export function FAQSection({ enabled, data }: FAQSectionProps) {
               onClick={handleSaveAll}
               size='sm'
               variant='secondary'
-              disabled={!hasChanges || updateOption.isPending}
+              disabled={!hasChanges || conflict || updateOption.isPending}
             >
               <FloppyDiskIcon className='mr-2 size-4' />
               {updateOption.isPending ? t('Saving...') : t('Save Settings')}

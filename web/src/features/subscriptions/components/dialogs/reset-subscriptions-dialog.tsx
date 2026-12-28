@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -29,6 +29,7 @@ import { useSubscriptions } from '../subscriptions-provider'
 export function ResetSubscriptionsDialog() {
   const { t } = useTranslation()
   const { open, setOpen, currentRow, triggerRefresh } = useSubscriptions()
+  const resetLabelId = useId()
   const [advanceResetTime, setAdvanceResetTime] = useState(true)
   const [resetting, setResetting] = useState(false)
   const isOpen = open === 'reset-subscriptions'
@@ -78,11 +79,11 @@ export function ResetSubscriptionsDialog() {
       isLoading={resetting}
     >
       <label className='flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm'>
-        <span>{t('Advance next reset time')}</span>
+        <span id={resetLabelId}>{t('Advance next reset time')}</span>
         <Switch
           checked={advanceResetTime}
           onCheckedChange={(checked) => setAdvanceResetTime(!!checked)}
-          aria-label={t('Advance next reset time')}
+          aria-labelledby={resetLabelId}
         />
       </label>
     </ConfirmDialog>

@@ -136,19 +136,31 @@ func (user *User) SetSetting(setting dto.UserSetting) {
 	user.Setting = string(settingBytes)
 }
 
-func UpdateUserSetting(userId int, setting dto.UserSetting) error {
-	if userId == 0 {
+// UpdateUserSetting edits only the settings column, using the current row so
+// independent changes to notifications, language and billing can coexist.
+func UpdateUserSetting(userID int, edit func(*dto.UserSetting, int) error) error {
+	if userID == 0 {
 		return common.NewMessage("ID is empty!")
 	}
-	settingBytes, err := common.Marshal(setting)
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var user User
+		if err := lockForUpdate(tx).Select("id", "setting", "role").First(&user, userID).Error; err != nil {
+			return err
+		}
+		settings := user.GetSetting()
+		if err := edit(&settings, user.Role); err != nil {
+			return err
+		}
+		value, err := common.Marshal(settings)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&user).Update("setting", string(value)).Error
+	})
 	if err != nil {
 		return err
 	}
-	settingValue := string(settingBytes)
-	if err = DB.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error; err != nil {
-		return err
-	}
-	return PublishUserAuthCache(userId)
+	return PublishUserAuthCache(userID)
 }
 
 // CheckUserExistOrDeleted check if user exist or deleted, if not exist, return false, nil, if deleted or exist, return true, nil

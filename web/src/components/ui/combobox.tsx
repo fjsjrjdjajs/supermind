@@ -46,6 +46,7 @@ type LegacyComboboxProps = {
   showSelectedIcon?: boolean
   className?: string
   popupClassName?: string
+  popupSide?: 'top' | 'bottom'
   id?: string
   openOnFocus?: boolean
   disabled?: boolean
@@ -156,7 +157,11 @@ function OptionCombobox(props: LegacyComboboxProps) {
           )}
         </ComboboxInput>
       </div>
-      <ComboboxContent anchor={anchor} className={props.popupClassName}>
+      <ComboboxContent
+        anchor={anchor}
+        side={props.popupSide}
+        className={props.popupClassName}
+      >
         <ComboboxEmpty>
           {props.emptyText ?? t('No results found')}
         </ComboboxEmpty>

@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -45,5 +45,56 @@ it.each([
       start,
       end: new Date(2026, 11, 9, 23, 59, 59, 999),
     })
+  }
+)
+
+it.each([
+  ['America/New_York', '2026-11-01T05:20:00.321Z', '2026-11-01T05:40:00.654Z'],
+  ['America/New_York', '2026-11-01T06:20:00.321Z', '2026-11-01T06:40:00.654Z'],
+  ['America/New_York', '2026-11-01T04:00:00Z', '2026-11-02T04:59:59.999Z'],
+  ['UTC', '2026-11-01T06:20:00.321Z', '2026-11-01T06:40:00.654Z'],
+])(
+  'preserves both instants in %s starting at %s',
+  async (zone, from, until) => {
+    vi.stubEnv('TZ', zone)
+    try {
+      const user = userEvent.setup()
+      const onChange = vi.fn()
+      const start = new Date(from)
+      const end = new Date(until)
+      render(
+        <CompactDateTimeRangePicker
+          start={start}
+          end={end}
+          onChange={onChange}
+        />
+      )
+      const trigger = screen.getByRole('button', { name: /^2026/ })
+      await user.click(trigger)
+      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      expect(onChange).toHaveBeenLastCalledWith({ start, end })
+      if (zone === 'America/New_York' && from.includes('06:20')) {
+        expect(trigger).toHaveAccessibleName(/UTC-05:00/)
+        await user.click(trigger)
+        fireEvent.change(screen.getByLabelText('Start Time'), {
+          target: { value: '2026-11-01T01:25:00' },
+        })
+        const offset = screen.getByRole('combobox', {
+          name: 'Start time UTC offset',
+        })
+        expect(offset).toHaveValue(String(Date.parse('2026-11-01T06:25:00Z')))
+        await user.selectOptions(
+          offset,
+          String(Date.parse('2026-11-01T05:25:00Z'))
+        )
+        await user.click(screen.getByRole('button', { name: 'Confirm' }))
+        expect(onChange).toHaveBeenLastCalledWith({
+          start: new Date('2026-11-01T05:25:00Z'),
+          end,
+        })
+      }
+    } finally {
+      vi.unstubAllEnvs()
+    }
   }
 )

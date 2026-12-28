@@ -137,6 +137,7 @@ async function fetchStatus({
 }: {
   signal: AbortSignal
 }): Promise<StatusData | null> {
+  const startedAt = performance.now()
   const status = (await getStatus(signal)) as StatusData | null
 
   if (status) {
@@ -153,6 +154,16 @@ async function fetchStatus({
       }
     }
     writeCachedStatus(status)
+    const delay = status.next_announcement_in_ms
+    // The delay starts on the server, not when the request left the
+    // browser. Recheck promptly if the entire interval may have passed.
+    if (
+      typeof delay === 'number' &&
+      delay > 0 &&
+      performance.now() - startedAt >= delay
+    ) {
+      return { ...status, next_announcement_in_ms: 1 }
+    }
   }
 
   return status

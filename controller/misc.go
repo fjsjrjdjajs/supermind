@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/i18n"
@@ -114,7 +115,12 @@ func GetStatus(c *gin.Context) {
 		data["api_info"] = console_setting.GetApiInfo()
 	}
 	if cs.AnnouncementsEnabled {
-		data["announcements"] = console_setting.GetAnnouncements()
+		now := time.Now()
+		visible, next := console_setting.GetAnnouncements(now)
+		data["announcements"] = visible
+		if !next.IsZero() {
+			data["next_announcement_in_ms"] = next.Sub(now).Milliseconds() + 1
+		}
 	}
 	if cs.FAQEnabled {
 		data["faq"] = console_setting.GetFAQ()

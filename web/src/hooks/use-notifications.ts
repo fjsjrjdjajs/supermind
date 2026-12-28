@@ -15,12 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useNotificationStore } from '@/stores/notification-store'
 
 function hashString(input: string): string {
@@ -87,8 +88,29 @@ export function useNotifications() {
   })
 
   // Fetch Announcements from status
-  const { status, loading: statusLoading } = useStatus()
+  const { status, dataUpdatedAt, loading: statusLoading } = useStatus()
   const announcementsEnabled = status?.announcements_enabled ?? false
+  const queryClient = useQueryClient()
+  const nextPublication = status?.next_announcement_in_ms
+  useEffect(() => {
+    if (
+      !announcementsEnabled ||
+      typeof nextPublication !== 'number' ||
+      nextPublication <= 0
+    ) {
+      return
+    }
+    // Use the server's delay, even if the device clock is wrong. The shared
+    // status may have been loaded before the notification bell mounted.
+    const delay = Math.min(
+      2_147_483_647,
+      Math.max(0, dataUpdatedAt + nextPublication - Date.now())
+    )
+    const timer = window.setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: STATUS_QUERY_KEY })
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [announcementsEnabled, dataUpdatedAt, nextPublication, queryClient])
   const announcements = useMemo<Record<string, unknown>[]>(() => {
     if (!announcementsEnabled) return []
     return ((status?.announcements || []) as Record<string, unknown>[]).slice(

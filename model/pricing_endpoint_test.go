@@ -308,3 +308,47 @@ func TestCacheUpdateChannelSyncsAdvancedCustomConfig(t *testing.T) {
 
 	assert.Nil(t, channel2advancedCustomConfig[401])
 }
+
+func TestPricingEndpointOverridesAreScopedToTheMatchedModel(t *testing.T) {
+	for _, order := range [][]string{{"north", "south"}, {"south", "north"}} {
+		t.Run(order[0]+"-first", func(t *testing.T) {
+			resetPricingEndpointTestTables(t)
+			insertPricingEndpointChannel(t, 105, constant.ChannelTypeOpenAI, dto.ChannelOtherSettings{})
+			for _, name := range []string{"north-chat", "south-chat", "standard-chat"} {
+				insertPricingEndpointAbility(t, 105, name)
+			}
+			metadata := map[string]*Model{
+				"north": {ModelName: "north-", NameRule: NameRulePrefix, Status: 1},
+				"south": {ModelName: "south-chat", NameRule: NameRuleExact, Status: 1},
+			}
+			for _, region := range []string{"north", "south"} {
+				require.NoError(t, DB.Create(metadata[region]).Error)
+			}
+			InitChannelCache()
+			initial, _, initialEndpoints := GetPricingCatalog()
+			require.Len(t, initial, 3)
+			openAI := common.EndpointInfo{Path: "/v1/chat/completions", Method: "POST"}
+			assert.Equal(t, openAI, initialEndpoints["openai"])
+			metadata["north"].Endpoints = `{"openai":{"path":"/north/chat","method":"put"},"regional":"/north","batch":"/batch"}`
+			metadata["south"].Endpoints = `{"openai":"/south/chat","regional":"/south","batch":"/batch"}`
+			for _, region := range order {
+				meta := metadata[region]
+				require.NoError(t, DB.Model(meta).Update("endpoints", meta.Endpoints).Error)
+				RefreshPricing()
+			}
+			prices, _, defaults := GetPricingCatalog()
+			require.Len(t, prices, 3)
+			assert.Equal(t, openAI, defaults["openai"])
+			assert.Equal(t, common.EndpointInfo{Path: "/batch", Method: "POST"}, defaults["batch"])
+			assert.NotContains(t, defaults, "regional")
+			overrides := make(map[string]map[string]common.EndpointInfo)
+			for _, price := range prices {
+				assert.Contains(t, price.SupportedEndpointTypes, constant.EndpointTypeOpenAI)
+				overrides[price.ModelName] = price.EndpointOverrides
+			}
+			assert.Empty(t, overrides["standard-chat"])
+			assert.Equal(t, common.EndpointInfo{Path: "/north/chat", Method: "PUT"}, overrides["north-chat"]["openai"])
+			assert.Equal(t, common.EndpointInfo{Path: "/south/chat", Method: "POST"}, overrides["south-chat"]["openai"])
+		})
+	}
+}

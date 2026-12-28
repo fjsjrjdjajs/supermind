@@ -10,6 +10,7 @@ import (
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
+	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -96,14 +97,11 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 	}
 	pref := common.NormalizeBillingPreference(req.BillingPreference)
 
-	user, err := model.GetUserById(userId, true)
+	err := model.UpdateUserSetting(userId, func(s *dto.UserSetting, _ int) error {
+		s.BillingPreference = pref
+		return nil
+	})
 	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	current := user.GetSetting()
-	current.BillingPreference = pref
-	if err := model.UpdateUserSetting(user.Id, current); err != nil {
 		common.ApiError(c, err)
 		return
 	}

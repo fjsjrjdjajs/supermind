@@ -111,9 +111,13 @@ function renderCatalog(options: {
     path: '/pricing/$modelId/',
     component: ModelDetails,
   })
+  const rankings = createRoute({
+    getParentRoute: () => authenticated,
+    path: '/rankings/',
+  })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
-      authenticated.addChildren([pricing, channels, details]),
+      authenticated.addChildren([pricing, channels, details, rankings]),
     ]),
     history: createMemoryHistory({
       initialEntries: [options.initialEntry ?? '/pricing/'],
@@ -843,3 +847,37 @@ test('counts possible replacements and blocks empty combinations across both fil
   expect(chip(/^OpenAI\s*0$/)).toBeDisabled()
   expect(screen.getByText('flash-a')).toBeVisible()
 })
+
+test.each([true, false])(
+  'returns to the same ranking for a ranked model (available=%s)',
+  async (available) => {
+    const user = userEvent.setup()
+    const model = {
+      id: 1,
+      model_name: 'atlas/chat',
+      enable_groups: ['default'],
+      supported_endpoint_types: ['openai'],
+    }
+    const router = renderCatalog({
+      role: ROLE.USER,
+      initialEntry: '/pricing/atlas%2Fchat?rankingPeriod=month',
+      pricing: { data: available ? [model] : [], vendors: [] },
+    })
+    if (available) {
+      expect(await screen.findByRole('tab', { name: 'API' })).toBeVisible()
+    } else {
+      expect(await screen.findByText('Model unavailable')).toBeVisible()
+      expect(
+        screen.getByText('atlas/chat is unavailable in your catalog.')
+      ).toBeVisible()
+    }
+    await user.click(
+      screen.getByRole('link', {
+        name: available ? 'Back' : 'Back to rankings',
+      })
+    )
+    await waitFor(() =>
+      expect(router.state.location.href).toBe('/rankings?period=month')
+    )
+  }
+)

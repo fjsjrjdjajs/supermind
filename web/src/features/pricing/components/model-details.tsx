@@ -1463,7 +1463,9 @@ export function ModelDetailsDrawer(props: ModelDetailsDrawerProps) {
 export function ModelDetails() {
   const { t } = useTranslation()
   const { modelId } = useParams({ from: '/_authenticated/pricing/$modelId/' })
-  const search = useSearch({ from: '/_authenticated/pricing/$modelId/' })
+  const { rankingPeriod, ...search } = useSearch({
+    from: '/_authenticated/pricing/$modelId/',
+  })
 
   const {
     models,
@@ -1485,6 +1487,10 @@ export function ModelDetails() {
     if (!models || !modelId) return null
     return models.find((m) => m.model_name === modelId) || null
   }, [models, modelId])
+
+  const backTarget = rankingPeriod
+    ? { to: '/rankings' as const, search: { period: rankingPeriod } }
+    : { to: '/pricing' as const, search }
 
   let content: ReactNode
   if (isLoading) {
@@ -1519,15 +1525,18 @@ export function ModelDetails() {
     content = (
       <EmptyState
         compact
-        title={t('Model not found')}
-        description={t("The model you're looking for doesn't exist.")}
+        title={rankingPeriod ? t('Model unavailable') : t('Model not found')}
+        description={
+          rankingPeriod
+            ? t('{{model}} is unavailable in your catalog.', { model: modelId })
+            : t("The model you're looking for doesn't exist.")
+        }
         action={
           <Link
-            to='/pricing'
-            search={search}
+            {...backTarget}
             className={buttonVariants({ variant: 'outline', size: 'sm' })}
           >
-            {t('Back to Models')}
+            {rankingPeriod ? t('Back to rankings') : t('Back to Models')}
           </Link>
         }
       />
@@ -1536,8 +1545,7 @@ export function ModelDetails() {
     content = (
       <>
         <Link
-          to='/pricing'
-          search={search}
+          {...backTarget}
           className={buttonVariants({
             variant: 'ghost',
             size: 'sm',

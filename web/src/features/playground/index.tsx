@@ -122,8 +122,18 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const [pendingAction, setPendingAction] = useState<
     | { kind: 'switch'; conversationId: number | null }
     | { kind: 'edit'; message: Message }
-    | { kind: 'regenerate'; message: Message; fork: boolean }
-    | { kind: 'submit-edit'; content: string }
+    | {
+        kind: 'regenerate'
+        message: Message
+        fork: boolean
+        missingImages: boolean
+      }
+    | {
+        kind: 'submit-edit'
+        content: string
+        fork: boolean
+        missingImages: boolean
+      }
     | { kind: 'discard' }
     | null
   >(null)
@@ -201,21 +211,22 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   })
 
   const requestRegeneration = (message: Message) =>
-    handleRegenerateMessage(message, (fork) => {
-      if (!fork && !dirtyEditor) return false
-      setPendingAction({ kind: 'regenerate', message, fork })
+    handleRegenerateMessage(message, (fork, missingImages) => {
+      if (!missingImages && !fork && !dirtyEditor) return false
+      setPendingAction({ kind: 'regenerate', message, fork, missingImages })
       return true
     })
 
   const requestEditedAnswer = (content: string) =>
-    applyEdit(content, true, () =>
-      setPendingAction({ kind: 'submit-edit', content })
+    applyEdit(content, true, (fork, missingImages) =>
+      setPendingAction({ kind: 'submit-edit', content, fork, missingImages })
     )
 
   const submittingEdit = pendingAction?.kind === 'submit-edit'
-  const confirmingFork =
-    submittingEdit ||
-    (pendingAction?.kind === 'regenerate' && pendingAction.fork)
+  const confirmingAnswer =
+    submittingEdit || pendingAction?.kind === 'regenerate'
+  const confirmingFork = confirmingAnswer && pendingAction.fork
+  const missingImages = confirmingAnswer && pendingAction.missingImages
   const discardsDraft = hasDraft || (!submittingEdit && Boolean(dirtyEditor))
   const canRetry =
     !isLoadingMessages && !conversations.issue && !conversations.isDeleting
@@ -273,7 +284,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   let title = t('Unsaved changes')
   let confirmText = t('Leave')
   let warning = t('You have unsaved changes. Are you sure you want to leave?')
-  if (submittingEdit) {
+  if (submittingEdit && confirmingFork) {
     title = t('Send the edited question in a new chat?')
     confirmText = t('Send')
     warning = t('The unsent draft in the message field will be lost.')
@@ -283,6 +294,11 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   } else if (pendingAction?.kind === 'discard') {
     confirmText = t('Discard changes')
     warning = t('Unsaved edits and drafts in this chat will be lost.')
+  }
+
+  if (missingImages) {
+    if (!confirmingFork) title = t('Send without images?')
+    confirmText = t('Send without images')
   }
 
   // Opening and deleting the same conversation must never overlap. Deleting
@@ -402,12 +418,23 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
         }}
         title={title}
         desc={
-          confirmingFork ? (
+          confirmingFork || missingImages ? (
             <>
-              {t(
-                'The new chat will start from this question. You can reopen the full conversation from the chat list.'
+              {missingImages && (
+                <p>
+                  {t(
+                    'Some images in this conversation are unavailable. To include them, attach them to a new message.'
+                  )}
+                </p>
               )}
-              {discardsDraft && <p>{warning}</p>}
+              {confirmingFork &&
+                t(
+                  'The new chat will start from this question. You can reopen the full conversation from the chat list.'
+                )}
+              {((confirmingFork && discardsDraft) ||
+                (!confirmingFork && dirtyEditor && !submittingEdit)) && (
+                <p>{warning}</p>
+              )}
             </>
           ) : (
             warning

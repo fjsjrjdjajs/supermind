@@ -110,6 +110,7 @@ export function Rankings() {
               />
 
               <PulseSection
+                period={displayedPeriod}
                 periodLabel={displayedLabel}
                 models={snapshot.models}
                 movers={snapshot.top_movers}

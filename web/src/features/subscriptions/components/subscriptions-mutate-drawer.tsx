@@ -98,6 +98,10 @@ import {
 import type { PlanRecord } from '../types'
 import { useSubscriptions } from './subscriptions-provider'
 
+// These popups contain only options. The search field stays in the drawer.
+const planOptionsPopupClass =
+  '[&_[data-slot=combobox-list]]:max-h-[min(--spacing(63),calc(var(--available-height)-2px))]'
+
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -439,6 +443,7 @@ export function SubscriptionsMutateDrawer({
                       <FormLabel>{t('Upgrade Group')}</FormLabel>
                       <FormControl>
                         <Combobox
+                          popupClassName={planOptionsPopupClass}
                           options={[
                             { value: '', label: t('No Upgrade') },
                             ...getGroupOptions(groupNames, t, field.value),
@@ -462,6 +467,7 @@ export function SubscriptionsMutateDrawer({
                       <FormLabel>{t('Downgrade Group')}</FormLabel>
                       <FormControl>
                         <Combobox
+                          popupClassName={planOptionsPopupClass}
                           options={[
                             {
                               value: '',
@@ -791,6 +797,8 @@ export function SubscriptionsMutateDrawer({
                       <FormLabel>Waffo Pancake Product ID</FormLabel>
                       <div className='flex gap-2'>
                         <Combobox
+                          popupClassName={planOptionsPopupClass}
+                          popupSide='top'
                           options={items}
                           value={field.value || ''}
                           onValueChange={(v) => field.onChange(v)}

@@ -89,6 +89,23 @@ afterEach(() => {
 })
 
 describe('shared status query deduplication', () => {
+  test('a stored status from a previous build cannot flash an unpublished announcement', async () => {
+    const client = createQueryClient()
+    localStorage.setItem(
+      'status',
+      JSON.stringify({
+        system_name: 'Stored',
+        announcements: [{ content: 'Hidden' }],
+      })
+    )
+    stubStatusEndpoint('New console name')
+    const hook = renderHook(() => useStatus(), { wrapper: wrapper(client) })
+    expect(hook.result.current.status?.system_name).toBe('Stored')
+    expect(hook.result.current.status?.announcements).toBeUndefined()
+    await waitFor(() =>
+      expect(hook.result.current.status?.system_name).toBe('New console name')
+    )
+  })
   test('a refreshed system name reaches the browser tab without a reload', async () => {
     const client = createQueryClient()
     stubStatusEndpoint('New console name')

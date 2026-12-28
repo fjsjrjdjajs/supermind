@@ -231,7 +231,7 @@ export function SubscriptionPlansCard({
     return Math.round((used / total) * 100)
   }
 
-  if (plans.length === 0 && !hasAny) {
+  if (plans.length === 0 && !hasAny && !showPreference) {
     return null
   }
 

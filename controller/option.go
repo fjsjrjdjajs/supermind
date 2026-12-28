@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"strconv"
@@ -67,8 +68,9 @@ func GetOptions(c *gin.Context) {
 }
 
 type OptionUpdateRequest struct {
-	Key   string `json:"key"`
-	Value any    `json:"value"`
+	Key           string  `json:"key"`
+	Value         any     `json:"value"`
+	ExpectedValue *string `json:"expected_value,omitempty"`
 }
 
 func UpdateOption(c *gin.Context) {
@@ -138,6 +140,7 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	var contentType string
 	switch option.Key {
 	case "PasswordLoginEnabled":
 		// Without another sign-in method nobody, root included, could sign in
@@ -269,31 +272,28 @@ func UpdateOption(c *gin.Context) {
 			}
 		}
 	case "console_setting.api_info":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "ApiInfo")
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		contentType = "ApiInfo"
 	case "console_setting.announcements":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "Announcements")
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		contentType = "Announcements"
 	case "console_setting.faq":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "FAQ")
-		if err != nil {
-			common.ApiError(c, err)
-			return
-		}
+		contentType = "FAQ"
 	case "console_setting.uptime_kuma_groups":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "UptimeKumaGroups")
-		if err != nil {
+		contentType = "UptimeKumaGroups"
+	}
+	value := option.Value.(string)
+	if contentType != "" {
+		if err = console_setting.ValidateConsoleSettings(value, contentType); err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		err = model.UpdateConsoleList(option.Key, value, option.ExpectedValue)
+		if errors.Is(err, model.ErrConsoleListChanged) {
+			common.ApiErrorStatus(c, http.StatusConflict, err)
+			return
+		}
+	} else {
+		err = model.UpdateOption(option.Key, value)
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
 		common.ApiError(c, err)
 		return

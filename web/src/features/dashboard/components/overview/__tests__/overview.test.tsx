@@ -313,6 +313,20 @@ test('a super admin sees populated content without console setup or inventory re
     screen.queryByRole('heading', { name: 'Performance health' })
   ).not.toBeInTheDocument()
   expect(reads((url) => url === '/api/uptime/status')).toHaveLength(0)
+  const user = userEvent.setup()
+  const details = screen.getByRole('button', { name: 'API details for main' })
+  expect(details).toHaveAttribute('aria-expanded', 'false')
+  details.focus()
+  await user.keyboard('{Enter}')
+  expect(details).toHaveAttribute('aria-expanded', 'true')
+  const panel = document.querySelector(
+    `[id="${details.getAttribute('aria-controls')}"]`
+  )
+  expect(panel).toHaveTextContent('Main route')
+  expect(panel).toHaveTextContent('https://api.example.com')
+  expect(screen.getByRole('button', { name: 'Copy URL' })).toBeEnabled()
+  await user.click(details)
+  expect(details).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('the period lives in the address and reads its own window', async () => {

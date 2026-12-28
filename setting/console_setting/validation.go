@@ -11,8 +11,9 @@ import (
 	"github.com/SuperMind/supermind/common"
 )
 
+const httpHostPattern = `^https?://(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))(?:\:[0-9]{1,5})?`
+
 var (
-	urlRegex       = regexp.MustCompile(`^https?://(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))(?:\:[0-9]{1,5})?(?:/.*)?$`)
 	dangerousChars = []string{"<script", "<iframe", "javascript:", "onload=", "onerror=", "onclick="}
 	validColors    = map[string]bool{
 		"blue": true, "green": true, "cyan": true, "purple": true, "pink": true,
@@ -35,9 +36,10 @@ func exceedsMaxCharacters(s string, max int) bool {
 	return len(utf16.Encode([]rune(s))) > max
 }
 
-// itemMessages are the keys of the URL and content checks shared by the
+// itemMessages holds the URL format and validation messages for the
 // API info and Uptime Kuma group lists.
 type itemMessages struct {
+	urlFormat     *regexp.Regexp
 	invalidURL    string
 	unparsableURL string
 	unsafeContent string
@@ -45,11 +47,13 @@ type itemMessages struct {
 
 var (
 	apiInfoMessages = itemMessages{
+		urlFormat:     regexp.MustCompile(httpHostPattern + `(?:[/?#].*)?$`),
 		invalidURL:    "API info #{{index}} has an invalid URL format",
 		unparsableURL: "API info #{{index}} has a URL that cannot be parsed: {{error}}",
 		unsafeContent: "API info #{{index}} contains disallowed content",
 	}
 	groupMessages = itemMessages{
+		urlFormat:     regexp.MustCompile(httpHostPattern + `(?:/.*)?$`),
 		invalidURL:    "Group #{{index}} has an invalid URL format",
 		unparsableURL: "Group #{{index}} has a URL that cannot be parsed: {{error}}",
 		unsafeContent: "Group #{{index}} contains disallowed content",
@@ -57,7 +61,7 @@ var (
 )
 
 func validateURL(urlStr string, index int, messages itemMessages) error {
-	if !urlRegex.MatchString(urlStr) {
+	if !messages.urlFormat.MatchString(urlStr) {
 		return common.NewMessage(messages.invalidURL, map[string]any{"index": index})
 	}
 	if _, err := url.Parse(urlStr); err != nil {
@@ -248,12 +252,22 @@ func getPublishTime(item map[string]any) time.Time {
 	return time.Time{}
 }
 
-func GetAnnouncements() []map[string]any {
+// GetAnnouncements keeps future content out of the public status response.
+// The next publication lets an open console refresh without polling.
+func GetAnnouncements(now time.Time) ([]map[string]any, time.Time) {
 	list := getJSONList(GetConsoleSetting().Announcements)
 	sort.SliceStable(list, func(i, j int) bool {
 		return getPublishTime(list[i]).After(getPublishTime(list[j]))
 	})
-	return list
+	var next time.Time
+	for i, item := range list {
+		when := getPublishTime(item)
+		if !when.After(now) {
+			return list[i:], next
+		}
+		next = when
+	}
+	return []map[string]any{}, next
 }
 
 func GetFAQ() []map[string]any {

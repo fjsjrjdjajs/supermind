@@ -24,10 +24,11 @@ import { formatNumber } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
-import type { ModelRanking, RankingMover } from '../types'
+import type { ModelRanking, RankingMover, RankingPeriod } from '../types'
 import { ModelLink, VendorLink } from './entity-links'
 
 type PulseSectionProps = {
+  period: RankingPeriod
   periodLabel: string
   models: ModelRanking[]
   movers: RankingMover[]
@@ -62,14 +63,22 @@ export function PulseSection(props: PulseSectionProps) {
         {emptyReason && <p className='mt-1 text-sm'>{emptyReason}</p>}
       </header>
       <div className='grid grid-cols-1 gap-4 lg:grid-cols-2'>
-        <PulseCard direction='up' rows={props.movers} />
-        <PulseCard direction='down' rows={props.droppers} />
+        <PulseCard period={props.period} direction='up' rows={props.movers} />
+        <PulseCard
+          period={props.period}
+          direction='down'
+          rows={props.droppers}
+        />
       </div>
     </section>
   )
 }
 
-function PulseCard(props: { direction: 'up' | 'down'; rows: RankingMover[] }) {
+function PulseCard(props: {
+  period: RankingPeriod
+  direction: 'up' | 'down'
+  rows: RankingMover[]
+}) {
   const { t, i18n } = useTranslation()
   const up = props.direction === 'up'
   const Icon = up ? TrendUpIcon : TrendDownIcon
@@ -107,6 +116,7 @@ function PulseCard(props: { direction: 'up' | 'down'; rows: RankingMover[] }) {
                 </span>
                 <div className='min-w-0 flex-1'>
                   <ModelLink
+                    period={props.period}
                     modelName={row.model_name}
                     className='text-foreground block truncate font-mono text-xs font-medium'
                   />

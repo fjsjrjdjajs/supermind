@@ -248,18 +248,27 @@ func TestEditingARedemptionCodeCannotUndoItsRedemption(t *testing.T) {
 	var stale Redemption
 	require.NoError(t, DB.First(&stale, "name = ?", "redeem-test").Error)
 
+	missingID := Redemption{Quota: 600, Name: "missing ID"}
+	require.Error(t, missingID.UpdateDetails())
+	require.NoError(t, stale.UpdateDetails(), "saving unchanged details is valid for an unused code")
 	_, err := Redeem(key, userId)
 	require.NoError(t, err)
+	var redeemed Redemption
+	require.NoError(t, DB.First(&redeemed, stale.Id).Error)
 
+	stale.UserId = userId
+	stale.ExpiredTime = common.GetTimestamp() + 3600
 	stale.Name = "renamed"
 	stale.Quota = 600
-	require.NoError(t, stale.UpdateDetails())
+	require.EqualError(t, stale.UpdateDetails(), "A used redemption code cannot be edited")
 
 	var saved Redemption
 	require.NoError(t, DB.First(&saved, stale.Id).Error)
 	assert.Equal(t, common.RedemptionCodeStatusUsed, saved.Status)
 	assert.NotZero(t, saved.RedeemedTime)
-	assert.Equal(t, "renamed", saved.Name)
+	assert.Equal(t, redeemed, saved)
+	assert.Equal(t, 500, saved.Quota)
+	assert.Equal(t, userId, saved.UsedUserId)
 	_, err = Redeem(key, userId)
 	require.Error(t, err)
 	var user User

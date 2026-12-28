@@ -186,6 +186,8 @@ func InitOptionMap() {
 // LoadOptionsFromDatabase applies every stored option. A failed read keeps
 // the options in memory as they are.
 func LoadOptionsFromDatabase() error {
+	consoleListMutex.Lock()
+	defer consoleListMutex.Unlock()
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
 	checkinOptionMutex.Lock()
@@ -487,6 +489,38 @@ func pendingCheckinOptions(tx *gorm.DB, changes map[string]string) (map[string]s
 		return nil, common.NewMessage("The minimum check-in reward cannot exceed the maximum.")
 	}
 	return pending, nil
+}
+
+var consoleListMutex sync.Mutex
+var ErrConsoleListChanged = common.NewMessage("This list has changed in another session. Your edits are still here. Open the latest version in a new tab to compare.")
+
+// UpdateConsoleList compares the original JSON under a row lock. Comparing
+// in Go also catches case-only edits on case-insensitive databases.
+func UpdateConsoleList(key, value string, original *string) error {
+	consoleListMutex.Lock()
+	defer consoleListMutex.Unlock()
+
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		// The first two editors can both start without a row. This insert
+		// also takes the SQLite write lock before reading the current value.
+		option := Option{Key: key}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&option).Error; err != nil {
+			return err
+		}
+		if err := lockForUpdate(tx).First(&option).Error; err != nil {
+			return err
+		}
+		// Clients predating the editor snapshot still submit full replacements.
+		if original != nil && *original != option.Value && value != option.Value {
+			return ErrConsoleListChanged
+		}
+		return tx.Model(&option).Update("value", value).Error
+	})
+	if err != nil {
+		return err
+	}
+	BumpSyncTopic(SyncTopicOptions)
+	return updateOptionMap(key, value)
 }
 
 func UpdateOption(key string, value string) error {

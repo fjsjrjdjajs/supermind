@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   Popover,
   PopoverContent,
@@ -41,10 +42,74 @@ function toInputValue(date?: Date): string {
   return date ? dayjs(date).format('YYYY-MM-DDTHH:mm:ss') : ''
 }
 
-function fromInputValue(value: string): Date | undefined {
-  if (!value) return undefined
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? undefined : date
+// A repeated local time can have two UTC offsets. Date's local setters
+// choose the earlier occurrence; the following day's offset yields the
+// later candidate, including zones that move by less than an hour.
+function repeatedLocalTimes(date?: Date): Date[] {
+  if (!date) return []
+  const early = new Date(date)
+  early.setHours(date.getHours())
+  const tomorrow = new Date(early)
+  tomorrow.setDate(early.getDate() + 1)
+  const shift = tomorrow.getTimezoneOffset() - early.getTimezoneOffset()
+  if (shift <= 0) return []
+  const late = new Date(early.getTime() + shift * 60_000)
+  return toInputValue(late) === toInputValue(early) ? [early, late] : []
+}
+
+function displayTime(date: Date, format: string): string {
+  return dayjs(date).format(
+    repeatedLocalTimes(date).length ? `${format} [UTC]Z` : format
+  )
+}
+
+function LocalTimeField(props: {
+  label: string
+  offsetLabel: string
+  date?: Date
+  onChange: (date?: Date) => void
+}) {
+  const choices = repeatedLocalTimes(props.date)
+  return (
+    <div className='min-w-0 space-y-1.5'>
+      <div className='text-muted-foreground text-xs'>{props.label}</div>
+      <Input
+        type='datetime-local'
+        step={1}
+        value={toInputValue(props.date)}
+        aria-label={props.label}
+        onChange={(event) => {
+          const value = new Date(event.target.value)
+          if (Number.isNaN(value.getTime())) {
+            props.onChange(undefined)
+            return
+          }
+          const matchingOffset = repeatedLocalTimes(value).find(
+            (time) =>
+              time.getTimezoneOffset() === props.date?.getTimezoneOffset()
+          )
+          props.onChange(matchingOffset ?? value)
+        }}
+        className='h-8 text-sm leading-5 tabular-nums'
+      />
+      {choices.length > 0 && (
+        <NativeSelect
+          size='sm'
+          aria-label={props.offsetLabel}
+          value={props.date?.getTime()}
+          onChange={(event) =>
+            props.onChange(new Date(Number(event.target.value)))
+          }
+        >
+          {choices.map((time) => (
+            <NativeSelectOption key={time.getTime()} value={time.getTime()}>
+              {dayjs(time).format('[UTC]Z')}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      )}
+    </div>
+  )
 }
 
 export function CompactDateTimeRangePicker({
@@ -55,20 +120,20 @@ export function CompactDateTimeRangePicker({
 }: CompactDateTimeRangePickerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [draftStart, setDraftStart] = useState(toInputValue(start))
-  const [draftEnd, setDraftEnd] = useState(toInputValue(end))
+  const [draftStart, setDraftStart] = useState(start)
+  const [draftEnd, setDraftEnd] = useState(end)
 
   const label = useMemo(() => {
     if (!start && !end) return t('Date Range')
-    const startText = start ? dayjs(start).format('YYYY-MM-DD HH:mm:ss') : '-'
-    const endText = end ? dayjs(end).format('YYYY-MM-DD HH:mm:ss') : '-'
+    const startText = start ? displayTime(start, 'YYYY-MM-DD HH:mm:ss') : '-'
+    const endText = end ? displayTime(end, 'YYYY-MM-DD HH:mm:ss') : '-'
     return `${startText} ~ ${endText}`
   }, [end, start, t])
 
   const mobileLabel = useMemo(() => {
     if (!start || !end) return label
     if (dayjs(start).isSame(end, 'day')) {
-      return `${dayjs(start).format('MM/DD HH:mm:ss')}–${dayjs(end).format('HH:mm:ss')}`
+      return `${displayTime(start, 'MM/DD HH:mm:ss')}–${displayTime(end, 'HH:mm:ss')}`
     }
     // Keep the separator on the first line so wrapped timestamps align.
     return label.replace(' ~ ', '\u00a0~ ')
@@ -76,16 +141,16 @@ export function CompactDateTimeRangePicker({
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
-      setDraftStart(toInputValue(start))
-      setDraftEnd(toInputValue(end))
+      setDraftStart(start)
+      setDraftEnd(end)
     }
     setOpen(nextOpen)
   }
 
   const applyDraft = () => {
     onChange({
-      start: fromInputValue(draftStart),
-      end: fromInputValue(draftEnd),
+      start: draftStart,
+      end: draftEnd,
     })
     setOpen(false)
   }
@@ -115,8 +180,6 @@ export function CompactDateTimeRangePicker({
       },
     }
     const range = presets[kind]
-    setDraftStart(toInputValue(range.start))
-    setDraftEnd(toInputValue(range.end))
     onChange(range)
     setOpen(false)
   }
@@ -149,35 +212,21 @@ export function CompactDateTimeRangePicker({
       >
         <div className='min-w-0 space-y-3'>
           <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-end'>
-            <div className='min-w-0 space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('Start Time')}
-              </div>
-              <Input
-                type='datetime-local'
-                step={1}
-                value={draftStart}
-                aria-label={t('Start Time')}
-                onChange={(e) => setDraftStart(e.target.value)}
-                className='h-8 text-sm leading-5 tabular-nums'
-              />
-            </div>
+            <LocalTimeField
+              label={t('Start Time')}
+              offsetLabel={t('Start time UTC offset')}
+              date={draftStart}
+              onChange={setDraftStart}
+            />
             <span className='text-muted-foreground hidden pb-2 text-xs sm:block'>
               ~
             </span>
-            <div className='min-w-0 space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('End Time')}
-              </div>
-              <Input
-                type='datetime-local'
-                step={1}
-                value={draftEnd}
-                aria-label={t('End Time')}
-                onChange={(e) => setDraftEnd(e.target.value)}
-                className='h-8 text-sm leading-5 tabular-nums'
-              />
-            </div>
+            <LocalTimeField
+              label={t('End Time')}
+              offsetLabel={t('End time UTC offset')}
+              date={draftEnd}
+              onChange={setDraftEnd}
+            />
           </div>
 
           <div className='grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap max-sm:[&>button:last-child]:col-span-full'>
