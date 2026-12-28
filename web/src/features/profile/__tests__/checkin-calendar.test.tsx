@@ -123,6 +123,68 @@ it.each([false, true])(
   }
 )
 
+it('keeps the displayed month, days and amount together while the next response is pending', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 9, 12))
+  const response = (date: string, award: number) => ({
+    success: true,
+    data: {
+      enabled: true,
+      stats: {
+        checked_in_today: false,
+        total_checkins: 2,
+        total_quota: 1500000,
+        checkin_count: 1,
+        records: [{ checkin_date: date, quota_awarded: award }],
+      },
+    },
+  })
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const get = vi
+    .spyOn(api, 'getCheckinStatus')
+    .mockImplementation(async (month) => {
+      if (month === '2026-12') return response('2026-12-08', 875000)
+      await pending
+      return response('2026-11-06', 625000)
+    })
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <CheckinCalendarCard
+        checkinEnabled
+        turnstileEnabled={false}
+        turnstileSiteKey=''
+        onCheckin={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+
+  const user = userEvent.setup()
+  await user.click(
+    await screen.findByRole('button', { name: 'Previous month' })
+  )
+  expect(get).toHaveBeenCalledWith('2026-11')
+  expect(screen.getByText('2026-12')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: '9', current: 'date' })
+  ).toBeVisible()
+  expect(screen.getByText('This month').parentElement).toHaveTextContent(
+    '$1.75'
+  )
+  expect(screen.getByRole('button', { name: 'Check in now' })).toBeEnabled()
+  release()
+  expect(await screen.findByText('2026-11')).toBeVisible()
+  expect(screen.getByText('This month').parentElement).toHaveTextContent(
+    '$1.25'
+  )
+  expect(
+    screen.queryByRole('button', { current: 'date' })
+  ).not.toBeInTheDocument()
+})
+
 it('uses the server day for the award and month across a year boundary', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date(2026, 11, 31, 20))

@@ -30,6 +30,7 @@ import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -60,13 +61,19 @@ interface CheckinCalendarCardProps {
   turnstileSiteKey: string
 }
 
-function useCheckinMonth(month: string, enabled: boolean) {
+function useCheckinMonth(
+  month: string,
+  enabled: boolean,
+  view: 'today' | 'calendar'
+) {
   const { t } = useTranslation()
   return useQuery({
     queryKey: ['checkin-status', month],
+    // Keep the grid and its month together. Eligibility needs a current answer.
+    placeholderData: view === 'calendar' ? (previous) => previous : undefined,
     queryFn: async () => {
       const res = await getCheckinStatus(month)
-      if (res.success && res.data) return res.data
+      if (res.success && res.data) return { ...res.data, month }
       throw createServerError(res, t('Failed to fetch checkin status'))
     },
     enabled,
@@ -95,14 +102,23 @@ export function CheckinCalendarCard({
   const [collapsed, setCollapsed] = useState<boolean>(false)
 
   const localDate = dayjs().format('YYYY-MM-DD')
-  const todayQuery = useCheckinMonth(localDate.slice(0, 7), checkinEnabled)
+  const todayQuery = useCheckinMonth(
+    localDate.slice(0, 7),
+    checkinEnabled,
+    'today'
+  )
   const todayString = todayQuery.data?.stats.today ?? localDate
   const currentMonth = useMemo(
     () => selectedMonth ?? dayjs(todayString).startOf('month').toDate(),
     [selectedMonth, todayString]
   )
   const currentMonthStr = dayjs(currentMonth).format('YYYY-MM')
-  const { data: checkinData } = useCheckinMonth(currentMonthStr, checkinEnabled)
+  const { data: checkinData, isPlaceholderData } = useCheckinMonth(
+    currentMonthStr,
+    checkinEnabled,
+    'calendar'
+  )
+  const displayedMonth = checkinData?.month ?? currentMonthStr
 
   const checkinRecordsMap = useMemo(() => {
     const map: Record<string, number> = {}
@@ -233,9 +249,9 @@ export function CheckinCalendarCard({
 
   // Build calendar grid
   const calendarDays = useMemo(() => {
-    const year = currentMonth.getFullYear()
-    const month = currentMonth.getMonth()
-    const firstDay = new Date(year, month, 1)
+    const firstDay = dayjs(`${displayedMonth}-01`).toDate()
+    const year = firstDay.getFullYear()
+    const month = firstDay.getMonth()
     const lastDay = new Date(year, month + 1, 0)
     const daysInMonth = lastDay.getDate()
     const startDayOfWeek = (firstDay.getDay() - weekStart + 7) % 7
@@ -265,7 +281,7 @@ export function CheckinCalendarCard({
     }
 
     return days
-  }, [currentMonth, weekStart])
+  }, [displayedMonth, weekStart])
 
   const weekdays = [0, 1, 2, 3, 4, 5, 6] as const
   const weekDays = [
@@ -400,7 +416,10 @@ export function CheckinCalendarCard({
         {!collapsed ? (
           <>
             {/* Stats */}
-            <dl className='grid gap-y-3 border-b p-4 @2xl/checkin:grid-cols-3 @2xl/checkin:gap-x-5 @2xl/checkin:p-5'>
+            <dl
+              aria-busy={isPlaceholderData}
+              className='grid gap-y-3 border-b p-4 @2xl/checkin:grid-cols-3 @2xl/checkin:gap-x-5 @2xl/checkin:p-5'
+            >
               {[
                 {
                   label: t('Total check-ins'),
@@ -443,9 +462,12 @@ export function CheckinCalendarCard({
                 {/* Month navigation */}
                 <div className='flex items-center justify-between'>
                   <h4 className='text-ui font-mono font-semibold tabular-nums'>
-                    {dayjs(currentMonth).format('YYYY-MM')}
+                    {displayedMonth}
                   </h4>
                   <div className='flex items-center gap-0.5 sm:gap-1'>
+                    {isPlaceholderData && (
+                      <LoadingState inline size='sm' className='me-2' />
+                    )}
                     <Button
                       variant='ghost'
                       size='icon'
@@ -468,7 +490,10 @@ export function CheckinCalendarCard({
                 </div>
 
                 {/* Calendar grid */}
-                <div className='grid grid-cols-7 gap-0.5 sm:gap-1'>
+                <div
+                  aria-busy={isPlaceholderData}
+                  className='grid grid-cols-7 gap-0.5 sm:gap-1'
+                >
                   {/* Week day headers */}
                   {weekDays.map((day) => (
                     <div
