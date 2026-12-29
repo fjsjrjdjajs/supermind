@@ -480,10 +480,12 @@ test.each([true, false])(
       const models = await screen.findByDisplayValue('custom-model')
       await user.type(models, 'x{Backspace}')
     } else {
-      await user.type(
-        await screen.findByPlaceholderText('Custom model (comma-separated)'),
-        'extra{Enter}'
-      )
+      const custom = await screen.findByRole('textbox', {
+        name: 'Custom model (comma-separated)',
+      })
+      expect(custom).toHaveAttribute('placeholder', 'Model name')
+      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled()
+      await user.type(custom, 'extra{Enter}')
       await user.click(screen.getByText('extra ×'))
     }
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -573,7 +575,9 @@ test.each([true, false])(
       await user.type(await screen.findByDisplayValue('custom-model'), ',extra')
     } else {
       await user.type(
-        await screen.findByPlaceholderText('Custom model (comma-separated)'),
+        await screen.findByRole('textbox', {
+          name: 'Custom model (comma-separated)',
+        }),
         'extra{Enter}'
       )
     }

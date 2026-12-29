@@ -158,7 +158,6 @@ export function TagBatchEditDialog({
           <strong className='wrap-anywhere'>{currentTag}</strong>
         </>
       }
-      contentClassName='max-w-2xl'
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
@@ -249,7 +248,7 @@ export function TagBatchEditDialog({
             selected={groups}
             onChange={setGroups}
             disabled={isSaving}
-            placeholder={t('Select groups (leave empty to keep current)')}
+            placeholder={t('Select groups')}
           />
           <p className='text-muted-foreground text-xs'>
             {t('User groups that can access channels with this tag')}

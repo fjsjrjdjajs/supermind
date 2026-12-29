@@ -29,7 +29,6 @@ import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -194,9 +193,8 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
       description={t(
         'Changes apply to all channels with this tag. Empty model, mapping and group fields keep their current values.'
       )}
-      contentClassName='max-h-[min(90dvh,var(--dialog-available-height))] max-w-2xl'
       contentHeight='auto'
-      bodyClassName='space-y-4'
+      bodyClassName='space-y-5'
       footer={
         <>
           <Button variant='outline' onClick={handleClose}>
@@ -214,172 +212,175 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
         </>
       }
     >
-      <ScrollArea className='max-h-[60vh] pr-4'>
-        <div className='space-y-6'>
-          <ChannelTagField
-            editing
-            value={newTag}
-            onChange={setNewTag}
-            disabled={isSubmitting}
-            length={tagLength}
+      <ChannelTagField
+        editing
+        value={newTag}
+        onChange={setNewTag}
+        disabled={isSubmitting}
+        length={tagLength}
+      />
+      <Separator />
+
+      {/* Models */}
+      <div className='space-y-2'>
+        <Label className='flex-wrap gap-y-1'>
+          {t('Models')}
+          <span className='text-muted-foreground text-xs font-normal'>
+            {t("(Override all channels' models)")}
+          </span>
+        </Label>
+
+        {tagModels.models === null ? (
+          <TagModelsStatus
+            failed={tagModels.failed}
+            retry={tagModels.retry}
+            onDiscardDraft={
+              modelSaveBlocked ? () => setModelDraft(null) : undefined
+            }
           />
-          <Separator />
-
-          {/* Models */}
-          <div className='space-y-2'>
-            <Label>
-              {t('Models')}
-              <span className='text-muted-foreground ml-2 text-xs'>
-                {t("(Override all channels' models)")}
-              </span>
-            </Label>
-
-            {tagModels.models === null ? (
-              <TagModelsStatus
-                failed={tagModels.failed}
-                retry={tagModels.retry}
-                onDiscardDraft={
-                  modelSaveBlocked ? () => setModelDraft(null) : undefined
-                }
-              />
-            ) : (
-              <>
-                <div className='flex min-h-[60px] flex-wrap gap-2 rounded-md border p-3'>
-                  {selectedModels.length > 0 ? (
-                    selectedModels.map((model) => (
-                      <StatusBadge
-                        key={model}
-                        variant='neutral'
-                        className='cursor-pointer transition-opacity hover:opacity-70'
-                        copyable={false}
-                        onClick={() => handleRemoveModel(model)}
-                      >
-                        {model} ×
-                      </StatusBadge>
-                    ))
-                  ) : (
-                    <span className='text-muted-foreground text-sm'>
-                      {t('No models selected')}
-                    </span>
-                  )}
-                </div>
-
-                <div className='flex gap-2'>
-                  <Combobox
-                    options={availableModels.map((model) => ({
-                      value: model,
-                      label: model,
-                    }))}
-                    onValueChange={(value: string | null) => {
-                      if (value !== null && !selectedModels.includes(value)) {
-                        setSelectedModels([...selectedModels, value])
-                      }
-                    }}
-                    className='flex-1'
-                    placeholder={t('Add from available models')}
-                    aria-label={t('Add from available models')}
-                  />
-                </div>
-
-                <div className='flex gap-2'>
-                  <Input
-                    placeholder={t('Custom model (comma-separated)')}
-                    value={customModel}
-                    onChange={(e) => setCustomModel(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        handleAddCustomModel()
-                      }
-                    }}
-                  />
-                  <Button
-                    type='button'
-                    variant='secondary'
-                    onClick={handleAddCustomModel}
+        ) : (
+          <>
+            <div className='flex min-h-[60px] flex-wrap gap-2 rounded-md border p-3'>
+              {selectedModels.length > 0 ? (
+                selectedModels.map((model) => (
+                  <StatusBadge
+                    key={model}
+                    variant='neutral'
+                    className='cursor-pointer transition-opacity hover:opacity-70'
+                    copyable={false}
+                    onClick={() => handleRemoveModel(model)}
                   >
-                    {t('Add')}
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
+                    {model} ×
+                  </StatusBadge>
+                ))
+              ) : (
+                <span className='text-muted-foreground text-sm'>
+                  {t('No models selected')}
+                </span>
+              )}
+            </div>
 
-          <Separator />
-
-          {/* Model Mapping */}
-          <div className='space-y-2'>
-            <Label htmlFor='model-mapping'>
-              {t('Model Mapping (JSON)')}
-              <span className='text-muted-foreground ml-2 text-xs'>
-                {t('(Optional: redirect model names)')}
-              </span>
-            </Label>
-            <JsonCodeEditor
-              id='model-mapping'
-              value={modelMapping}
-              onChange={setModelMapping}
-              placeholder={'{\n  "gpt-3.5-turbo": "gpt-3.5-turbo-0125"\n}'}
-              heightClassName='h-40 min-h-40 max-h-40'
-            />
             <div className='flex gap-2'>
+              <Combobox
+                options={availableModels.map((model) => ({
+                  value: model,
+                  label: model,
+                }))}
+                onValueChange={(value: string | null) => {
+                  if (value !== null && !selectedModels.includes(value)) {
+                    setSelectedModels([...selectedModels, value])
+                  }
+                }}
+                className='flex-1'
+                disabled={isSubmitting}
+                placeholder={t('Select model')}
+                aria-label={t('Add from available models')}
+              />
+            </div>
+
+            <div className='flex gap-2'>
+              <Input
+                aria-label={t('Custom model (comma-separated)')}
+                placeholder={t('Model name')}
+                disabled={isSubmitting}
+                value={customModel}
+                onChange={(e) => setCustomModel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    handleAddCustomModel()
+                  }
+                }}
+              />
               <Button
                 type='button'
-                variant='outline'
-                size='sm'
-                onClick={() =>
-                  setModelMapping(
-                    JSON.stringify(
-                      { 'gpt-3.5-turbo': 'gpt-3.5-turbo-0125' },
-                      null,
-                      2
-                    )
-                  )
-                }
+                variant='secondary'
+                disabled={!customModel.trim() || isSubmitting}
+                onClick={handleAddCustomModel}
               >
-                {t('Example')}
-              </Button>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => setModelMapping(JSON.stringify({}, null, 2))}
-              >
-                {t('Clear Mapping')}
-              </Button>
-              <Button
-                type='button'
-                variant='outline'
-                size='sm'
-                onClick={() => setModelMapping('')}
-              >
-                {t('No Change')}
+                {t('Add')}
               </Button>
             </div>
-          </div>
+            <p className='text-muted-foreground text-xs'>
+              {t('Separate several values with commas')}
+            </p>
+          </>
+        )}
+      </div>
 
-          <Separator />
+      <Separator />
 
-          {/* Groups */}
-          <div className='space-y-2'>
-            <Label htmlFor='groups'>
-              {t('Groups')}
-              <span className='text-muted-foreground ml-2 text-xs'>
-                {t("(Override all channels' groups)")}
-              </span>
-            </Label>
-            <MultiSelect
-              id='groups'
-              options={groupOptions}
-              searchByLabel
-              selected={selectedGroups}
-              onChange={setSelectedGroups}
-              disabled={isSubmitting}
-              placeholder={t('Select groups (leave empty to keep current)')}
-            />
-          </div>
+      {/* Model Mapping */}
+      <div className='space-y-2'>
+        <Label htmlFor='model-mapping' className='flex-wrap gap-y-1'>
+          {t('Model Mapping (JSON)')}
+          <span className='text-muted-foreground text-xs font-normal'>
+            {t('(Optional: redirect model names)')}
+          </span>
+        </Label>
+        <JsonCodeEditor
+          id='model-mapping'
+          value={modelMapping}
+          onChange={setModelMapping}
+          placeholder={'{\n  "gpt-3.5-turbo": "gpt-3.5-turbo-0125"\n}'}
+          heightClassName='h-40 min-h-40 max-h-40'
+        />
+        <div className='grid gap-2 sm:flex sm:flex-wrap'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() =>
+              setModelMapping(
+                JSON.stringify(
+                  { 'gpt-3.5-turbo': 'gpt-3.5-turbo-0125' },
+                  null,
+                  2
+                )
+              )
+            }
+          >
+            {t('Example')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => setModelMapping(JSON.stringify({}, null, 2))}
+          >
+            {t('Clear Mapping')}
+          </Button>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={() => setModelMapping('')}
+          >
+            {t('No Change')}
+          </Button>
         </div>
-      </ScrollArea>
+      </div>
+
+      <Separator />
+
+      {/* Groups */}
+      <div className='space-y-2'>
+        <Label htmlFor='groups' className='flex-wrap gap-y-1'>
+          {t('Groups')}
+          <span className='text-muted-foreground text-xs font-normal'>
+            {t("(Override all channels' groups)")}
+          </span>
+        </Label>
+        <MultiSelect
+          id='groups'
+          options={groupOptions}
+          searchByLabel
+          selected={selectedGroups}
+          onChange={setSelectedGroups}
+          disabled={isSubmitting}
+          placeholder={t('Select groups')}
+        />
+      </div>
     </Dialog>
   )
 }
