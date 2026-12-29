@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
+	"github.com/SuperMind/supermind/relaykit/dto"
+	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 
@@ -209,6 +212,43 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				}, result, test.filter)
 			}
 		})
+	}
+}
+
+func TestLogAffinityStatsKeepExactRuleNames(t *testing.T) {
+	policy, err := model.BuildRequestPolicy(map[string]string{
+		"channel_affinity_setting.enabled":             "true",
+		"channel_affinity_setting.default_ttl_seconds": "60",
+		"channel_affinity_setting.rules": `[
+			{"name":"chat","model_regex":["^one$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true},
+			{"name":"chat ","model_regex":["^two$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true}
+		]`,
+	})
+	require.NoError(t, err)
+	session := common.GetUUID()
+	var fingerprint string
+	for i, modelName := range []string{"one", "two"} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", session)
+		service.RequestPolicy(ctx).ChannelRoutingPolicy = policy.ChannelRoutingPolicy
+		service.GetPreferredChannelByAffinity(ctx, modelName, "default")
+		stats, ok := service.GetChannelAffinityStatsContext(ctx)
+		require.True(t, ok)
+		fingerprint = stats.KeyFingerprint
+		usage := &dto.Usage{PromptTokens: 10, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: i}}
+		service.ObserveChannelAffinityUsageCacheByRelayFormat(ctx, usage, types.RelayFormatOpenAI)
+	}
+
+	for i, name := range []string{"chat", "chat "} {
+		query := "rule_name=" + url.QueryEscape(name) + "&using_group=default&key_fp=" + fingerprint
+		result := callLogHandler(t, GetChannelAffinityUsageCacheStats, 1, common.RoleAdminUser, query)[0]
+		require.Equal(t, true, result["success"])
+		stats, ok := result["data"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, name, stats["rule_name"])
+		assert.EqualValues(t, 1, stats["total"])
+		assert.EqualValues(t, i, stats["hit"])
 	}
 }
 

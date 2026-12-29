@@ -32,7 +32,7 @@ const (
 	// A v1 key can represent several rules. Let those entries expire rather
 	// than reusing a channel that may belong to another session.
 	channelAffinityCacheNamespace           = "supermind:channel_affinity:v2"
-	channelAffinityUsageCacheStatsNamespace = "supermind:channel_affinity_usage_cache_stats:v1"
+	channelAffinityUsageCacheStatsNamespace = "supermind:channel_affinity_usage_cache_stats:v2"
 )
 
 var (
@@ -371,10 +371,9 @@ func GetChannelAffinityStatsContext(c *gin.Context) (ChannelAffinityStatsContext
 	if !ok {
 		return ChannelAffinityStatsContext{}, false
 	}
-	ruleName := strings.TrimSpace(meta.RuleName)
 	keyFp := strings.TrimSpace(meta.KeyFingerprint)
 	usingGroup := strings.TrimSpace(meta.UsingGroup)
-	if ruleName == "" || keyFp == "" {
+	if strings.TrimSpace(meta.RuleName) == "" || keyFp == "" {
 		return ChannelAffinityStatsContext{}, false
 	}
 	ttlSeconds := int64(meta.TTLSeconds)
@@ -382,7 +381,7 @@ func GetChannelAffinityStatsContext(c *gin.Context) (ChannelAffinityStatsContext
 		return ChannelAffinityStatsContext{}, false
 	}
 	return ChannelAffinityStatsContext{
-		RuleName:       ruleName,
+		RuleName:       meta.RuleName,
 		UsingGroup:     usingGroup,
 		KeyFingerprint: keyFp,
 		TTLSeconds:     ttlSeconds,
@@ -773,7 +772,6 @@ func ObserveChannelAffinityUsageCacheFromContext(c *gin.Context, usage *dto.Usag
 }
 
 func GetChannelAffinityUsageCacheStats(ruleName, usingGroup, keyFp string) ChannelAffinityUsageCacheStats {
-	ruleName = strings.TrimSpace(ruleName)
 	usingGroup = strings.TrimSpace(usingGroup)
 	keyFp = strings.TrimSpace(keyFp)
 
@@ -886,13 +884,12 @@ func cachedTokenRateModeByRelayFormat(relayFormat types.RelayFormat) string {
 }
 
 func channelAffinityUsageCacheEntryKey(ruleName, usingGroup, keyFp string) string {
-	ruleName = strings.TrimSpace(ruleName)
-	usingGroup = strings.TrimSpace(usingGroup)
-	keyFp = strings.TrimSpace(keyFp)
-	if ruleName == "" || keyFp == "" {
+	if strings.TrimSpace(ruleName) == "" || keyFp == "" {
 		return ""
 	}
-	return ruleName + "\n" + usingGroup + "\n" + keyFp
+	// Match the exact rule scope used by session bindings. A v1 counter
+	// may already contain observations from several distinct rules.
+	return channelAffinityRuleScope(ruleName) + ":" + url.QueryEscape(usingGroup) + ":" + keyFp
 }
 
 func usageCacheSignals(usage *dto.Usage) (hit bool, cachedTokens int64, promptCacheHitTokens int64) {

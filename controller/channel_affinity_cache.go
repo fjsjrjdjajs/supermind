@@ -55,11 +55,11 @@ func ClearChannelAffinityCache(c *gin.Context) {
 }
 
 func GetChannelAffinityUsageCacheStats(c *gin.Context) {
-	ruleName := strings.TrimSpace(c.Query("rule_name"))
+	ruleName := c.Query("rule_name")
 	usingGroup := strings.TrimSpace(c.Query("using_group"))
 	keyFp := strings.TrimSpace(c.Query("key_fp"))
 
-	if ruleName == "" {
+	if strings.TrimSpace(ruleName) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "missing param: rule_name",
