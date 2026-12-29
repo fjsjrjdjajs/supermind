@@ -40,6 +40,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { ResponsiveTabsList } from '@/components/responsive-tabs-list'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -68,7 +69,7 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
@@ -680,8 +681,8 @@ export function AdvancedCustomEditorDialog({
       title={t('Custom Routes')}
       description={t('Custom')}
       contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col gap-0 p-0 sm:max-w-5xl'
-      headerClassName='border-b px-6 py-4'
-      footerClassName='border-t px-6 py-4'
+      headerClassName='border-b px-4 py-4 sm:px-6'
+      footerClassName='m-0 rounded-none border-t px-4 py-3 sm:m-0 sm:px-6 sm:py-4'
       contentHeight='70vh'
       footer={
         <>
@@ -694,7 +695,7 @@ export function AdvancedCustomEditorDialog({
           </Button>
           <Button type='button' onClick={saveConfig}>
             <CheckIcon data-icon='inline-start' />
-            {t('Save changes')}
+            {t('Apply')}
           </Button>
         </>
       }
@@ -705,31 +706,65 @@ export function AdvancedCustomEditorDialog({
         className='min-w-0 gap-0'
       >
         <div className='border-b px-4 py-3'>
-          <TabsList className='grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4'>
-            <TabsTrigger value='forwarding'>
-              <TreeStructureIcon className='size-4' aria-hidden='true' />
-              {t('Forwarding Routes')}
-              <Badge appearance='outline'>{routeRows.length}</Badge>
-            </TabsTrigger>
-            <TabsTrigger value='models'>
-              <TreeStructureIcon className='size-4' aria-hidden='true' />
-              {t('Model List')}
-              <Badge appearance='outline'>
-                {modelListRoute ? t('Configured') : t('Not configured')}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value='balance'>
-              <CurrencyCircleDollarIcon className='size-4' aria-hidden='true' />
-              {t('Balance Query')}
-              <Badge appearance='outline'>
-                {balanceRoute ? t('Configured') : t('Not configured')}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value='json'>
-              <CodeIcon className='size-4' aria-hidden='true' />
-              {t('Full JSON')}
-            </TabsTrigger>
-          </TabsList>
+          <ResponsiveTabsList<AdvancedCustomEditorTab>
+            label={t('Custom Routes')}
+            value={activeTab}
+            onValueChange={switchTab}
+            listClassName='grid w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto lg:grid-cols-4'
+            tabClassName='h-auto min-w-0 flex-wrap py-1.5 whitespace-normal'
+            options={[
+              {
+                value: 'forwarding',
+                label: t('Forwarding Routes'),
+                content: (
+                  <>
+                    <TreeStructureIcon className='size-4' aria-hidden='true' />
+                    {t('Forwarding Routes')}
+                    <Badge appearance='outline'>{routeRows.length}</Badge>
+                  </>
+                ),
+              },
+              {
+                value: 'models',
+                label: t('Model List'),
+                content: (
+                  <>
+                    <TreeStructureIcon className='size-4' aria-hidden='true' />
+                    {t('Model List')}
+                    <Badge appearance='outline'>
+                      {modelListRoute ? t('Configured') : t('Not configured')}
+                    </Badge>
+                  </>
+                ),
+              },
+              {
+                value: 'balance',
+                label: t('Balance Query'),
+                content: (
+                  <>
+                    <CurrencyCircleDollarIcon
+                      className='size-4'
+                      aria-hidden='true'
+                    />
+                    {t('Balance Query')}
+                    <Badge appearance='outline'>
+                      {balanceRoute ? t('Configured') : t('Not configured')}
+                    </Badge>
+                  </>
+                ),
+              },
+              {
+                value: 'json',
+                label: t('Full JSON'),
+                content: (
+                  <>
+                    <CodeIcon className='size-4' aria-hidden='true' />
+                    {t('Full JSON')}
+                  </>
+                ),
+              },
+            ]}
+          />
         </div>
 
         <TabsContent value='forwarding' className='flex flex-col gap-4 p-4'>
@@ -868,7 +903,9 @@ export function AdvancedCustomEditorDialog({
                     </span>
                   </span>
                   <Badge appearance='outline'>
-                    {routeGroup.routeRows.length} {t('Routes')}
+                    {t('Routes: {{count}}', {
+                      count: routeGroup.routeRows.length,
+                    })}
                   </Badge>
                 </CollapsibleTrigger>
                 <CollapsibleContent className='border-t'>
@@ -1175,7 +1212,7 @@ function RouteGroupEditor({
             <div className='flex flex-wrap items-center gap-2'>
               <span className='text-sm font-medium'>{t('Route group')}</span>
               <Badge>
-                {group.routeRows.length} {t('Routes')}
+                {t('Routes: {{count}}', { count: group.routeRows.length })}
               </Badge>
               {isModelListGroup ? (
                 <Badge appearance='outline'>

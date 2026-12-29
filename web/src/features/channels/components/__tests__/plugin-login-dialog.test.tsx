@@ -265,7 +265,9 @@ test('the paste step sends the trimmed address and retries a failed attempt', as
   }
   expect(post).toHaveBeenNthCalledWith(2, CONTINUE_URL, body, expect.anything())
   expect(post).toHaveBeenNthCalledWith(3, CONTINUE_URL, body, expect.anything())
-  expect(within(dialog).getByRole('button', { name: 'Done' })).toBeVisible()
+  expect(
+    within(dialog).getByText('Close', { ignore: '.sr-only' })
+  ).toBeVisible()
 })
 
 test('the paste step shows where sign-in ends and an example address from redirect_uri', async () => {

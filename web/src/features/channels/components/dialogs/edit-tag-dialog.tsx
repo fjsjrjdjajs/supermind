@@ -33,12 +33,18 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { textLengthState } from '@/lib/text-length'
 
 import { editTagChannels, getEnabledModels } from '../../api'
 import { useChannelGroupOptions } from '../../hooks/use-channel-group-options'
 import { useTagModels } from '../../hooks/use-tag-models'
-import { parseModelsList, refreshChannelsAfterTagChange } from '../../lib'
+import {
+  channelTagLimit,
+  parseModelsList,
+  refreshChannelsAfterTagChange,
+} from '../../lib'
 import type { TagOperationParams } from '../../types'
+import { ChannelTagField } from '../channel-tag-field'
 import { useChannels } from '../channels-provider'
 import { TagModelsStatus } from '../tag-models-status'
 
@@ -54,6 +60,7 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
   // Form state
   const [newTag, setNewTag] = useState('')
+  const tagLength = textLengthState(channelTagLimit(newTag, currentTag))
   const [modelDraft, setModelDraft] = useState<string[] | null>(null)
   const [customModel, setCustomModel] = useState('')
   const [modelMapping, setModelMapping] = useState('')
@@ -128,11 +135,11 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
   }
 
   const handleSubmit = async () => {
-    if (!currentTag || modelSaveBlocked) return
+    if (!currentTag || modelSaveBlocked || tagLength.overLimit) return
     if (!validateForm()) return
 
     const params: TagOperationParams = { tag: currentTag }
-    if (newTag && newTag !== currentTag) {
+    if (newTag !== currentTag) {
       params.new_tag = newTag
     }
     if (modelMapping.trim()) {
@@ -181,12 +188,11 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
       onOpenChange={handleClose}
       title={
         <>
-          {t('Edit Tag:')}
-          {currentTag}
+          {t('Edit Tag:')} <span className='wrap-anywhere'>{currentTag}</span>
         </>
       }
       description={t(
-        'Batch edit all channels with this tag. Leave fields empty to keep current values.'
+        'Changes apply to all channels with this tag. Empty model, mapping and group fields keep their current values.'
       )}
       contentClassName='max-h-[min(90dvh,var(--dialog-available-height))] max-w-2xl'
       contentHeight='auto'
@@ -198,34 +204,25 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={isSubmitting || modelSaveBlocked}
+            disabled={isSubmitting || modelSaveBlocked || tagLength.overLimit}
           >
             {isSubmitting && (
               <CircleNotchIcon className='mr-2 size-4 animate-spin' />
             )}
-            {t('Save Changes')}
+            {isSubmitting ? t('Saving...') : t('Save')}
           </Button>
         </>
       }
     >
       <ScrollArea className='max-h-[60vh] pr-4'>
         <div className='space-y-6'>
-          {/* Tag Name */}
-          <div className='space-y-2'>
-            <Label htmlFor='new-tag'>
-              {t('Tag Name')}
-              <span className='text-muted-foreground ml-2 text-xs'>
-                {t('(Leave empty to dissolve tag)')}
-              </span>
-            </Label>
-            <Input
-              id='new-tag'
-              value={newTag}
-              onChange={(e) => setNewTag(e.target.value)}
-              placeholder={t('Enter new tag name or leave empty')}
-            />
-          </div>
-
+          <ChannelTagField
+            editing
+            value={newTag}
+            onChange={setNewTag}
+            disabled={isSubmitting}
+            length={tagLength}
+          />
           <Separator />
 
           {/* Models */}

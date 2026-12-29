@@ -73,27 +73,39 @@ test('phone category picker keeps the search, available types and the selected p
   const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
   const select = vi.fn()
   const user = userEvent.setup()
+  const props = {
+    plugins,
+    canBindPlugin: true,
+    loading: false,
+    failed: false,
+    disabled: false,
+    onRetry: vi.fn(),
+    onSelect: select,
+  }
   try {
-    render(
-      <ChannelProviderPicker
-        plugins={plugins}
-        canBindPlugin
-        loading={false}
-        failed={false}
-        disabled={false}
-        onRetry={vi.fn()}
-        onSelect={select}
-      />
-    )
+    const { rerender } = render(<ChannelProviderPicker {...props} />)
     const search = screen.getByRole('combobox', {
       name: 'Search by connection type, plugin, or number',
     })
     expect(search).toHaveAttribute('placeholder', 'Search')
     await user.type(search, 'video')
-    screen.getByRole('combobox', { name: 'Connection type' }).focus()
+    const category = screen.getByRole('combobox', { name: 'Connection type' })
+    await user.tab()
+    expect(category).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(search).toHaveFocus()
+    await user.tab()
     await user.keyboard('{Enter}')
     expect(select).not.toHaveBeenCalled()
     await user.click(await screen.findByRole('option', { name: 'Plugins' }))
+    width.mockReturnValue(1440)
+    rerender(<ChannelProviderPicker {...props} />)
+    expect(screen.getByRole('tab', { name: 'Plugins' })).toHaveFocus()
+    width.mockReturnValue(320)
+    rerender(<ChannelProviderPicker {...props} />)
+    expect(
+      screen.getByRole('combobox', { name: 'Connection type' })
+    ).toHaveFocus()
     expect(search).toHaveValue('video')
     const provider = screen.getByRole('option', {
       name: 'Video Provider Plugin another-video',

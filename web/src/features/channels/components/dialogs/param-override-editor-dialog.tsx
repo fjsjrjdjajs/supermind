@@ -1794,7 +1794,7 @@ export function ParamOverrideEditorDialog(
             {t('Cancel')}
           </Button>
           <Button type='button' onClick={handleSave}>
-            {t('Save')}
+            {t('Apply')}
           </Button>
         </>
       }

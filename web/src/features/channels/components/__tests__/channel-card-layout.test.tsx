@@ -24,7 +24,9 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -36,8 +38,10 @@ import { I18nextProvider } from 'react-i18next'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 
+import { channelsQueryKeys } from '../../lib'
 import type { Channel } from '../../types'
 import { ChannelsProvider } from '../channels-provider'
 import { ChannelsTable } from '../channels-table'
@@ -48,6 +52,7 @@ const i18n = createInstance()
 await i18n.init({
   lng: 'en',
   resources: { en: { translation: {} } },
+  nsSeparator: false,
   initAsync: false,
 })
 const clients: QueryClient[] = []
@@ -96,14 +101,44 @@ afterEach(() => {
 // change on the server.
 let served: Channel = channel
 
-async function renderChannels(overrides: Partial<Channel> = {}) {
+function mockPhoneLayout() {
+  const media = window.matchMedia(PHONE_LAYOUT_QUERY)
+  const changes = new EventTarget()
+  const original = window.matchMedia
+  let phone = false
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) =>
+    query === PHONE_LAYOUT_QUERY
+      ? {
+          ...media,
+          matches: phone,
+          addEventListener: changes.addEventListener.bind(changes),
+          removeEventListener: changes.removeEventListener.bind(changes),
+        }
+      : original(query)
+  )
+  return (matches: boolean) => {
+    phone = matches
+    act(() => {
+      changes.dispatchEvent(new Event('change'))
+    })
+  }
+}
+
+async function renderChannels(
+  overrides: Partial<Channel> = {},
+  others: Channel[] = []
+) {
   served = { ...channel, ...overrides }
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/channel') {
       return {
         data: {
           success: true,
-          data: { items: [served], total: 1, type_counts: {} },
+          data: {
+            items: [served, ...others],
+            total: 1 + others.length,
+            type_counts: {},
+          },
         },
       }
     }
@@ -136,7 +171,9 @@ async function renderChannels(overrides: Partial<Channel> = {}) {
       </QueryClientProvider>
     </I18nextProvider>
   )
-  return screen.findByText(channel.name)
+  return screen.findByText(
+    others.length && served.tag ? served.tag : channel.name
+  )
 }
 
 async function renderChannelCard(
@@ -164,21 +201,63 @@ describe('channel card layout', () => {
   })
 
   it('gives the name a growing block with an 8rem minimum and keeps priority and weight in one group that wraps as a whole', async () => {
-    const card = await renderChannelCard()
+    const card = await renderChannelCard({ priority: 10000, weight: 1 })
     const name = within(card).getByText(channel.name)
     const priority = within(card).getByText('Priority')
     const weight = within(card).getByText('Weight')
 
     const spinners = priority.parentElement?.parentElement
     expect(weight.parentElement?.parentElement).toBe(spinners)
+    expect(spinners).toHaveClass('@max-[23.75rem]/channel:w-full')
+    for (const name of ['10000', '1']) {
+      expect(within(card).getByRole('button', { name })).toHaveClass(
+        '@min-[23.75rem]/channel:min-w-16',
+        '@max-[23.75rem]/channel:flex-1'
+      )
+    }
     const identityRow = spinners?.parentElement
-    expect(identityRow).toHaveClass('flex', 'flex-wrap')
+    expect(identityRow).toHaveClass(
+      'flex',
+      'flex-wrap',
+      '@max-[23.75rem]/channel:content-end'
+    )
     const identity = [...(identityRow?.children ?? [])].find((child) =>
       child.contains(name)
     )
-    expect(identity).toHaveClass('min-w-32', 'flex-1')
+    expect(identity).toHaveClass(
+      'min-w-32',
+      'flex-1',
+      '@max-[23.75rem]/channel:flex-row'
+    )
     expect(identity?.contains(priority)).toBe(false)
     expect(card.contains(identityRow as Node)).toBe(true)
+  })
+
+  it('keeps the name readable when a long ID, flags and both upstream actions share a card', async () => {
+    const card = within(
+      await renderChannelCard({
+        id: 2147483647,
+        setting: JSON.stringify({ pass_through_body_enabled: true }),
+        param_override: '{"temperature":0.5}',
+        settings: JSON.stringify({
+          upstream_model_update_check_enabled: true,
+          upstream_model_update_last_detected_models: ['a', 'b'],
+          upstream_model_update_last_removed_models: ['c'],
+        }),
+      })
+    )
+    expect(card.getByText('#2147483647')).toBeVisible()
+    const title = card.getByText(channel.name).parentElement
+    expect(title).toHaveClass('in-data-[slot=data-table-card]:basis-32')
+    expect(title?.parentElement).toHaveClass(
+      'in-data-[slot=data-table-card]:flex-wrap'
+    )
+    for (const name of ['New Models (2)', 'Removed Models (1)']) {
+      expect(card.getByRole('button', { name })).toHaveAttribute(
+        'aria-haspopup',
+        'dialog'
+      )
+    }
   })
 
   it('puts the balance, response time and last test in one list of three equal columns, apart from priority and weight', async () => {
@@ -326,6 +405,235 @@ describe('channel card state and actions', () => {
     ])
   })
 
+  it('keeps keyboard navigation on the edited field when cancelling or saving', async () => {
+    const user = userEvent.setup()
+    const card = within(await renderChannelCard({ priority: 8, weight: 10 }))
+    const update = vi.spyOn(api, 'put').mockImplementation(async () => {
+      served = { ...served, weight: 13 }
+      return { data: { success: true } }
+    })
+
+    await user.click(card.getByRole('button', { name: '8' }))
+    const priority = card.getByRole('textbox')
+    await user.clear(priority)
+    await user.keyboard('9{Escape}')
+    expect(card.getByRole('button', { name: '8' })).toHaveFocus()
+    expect(update).not.toHaveBeenCalled()
+
+    await user.tab()
+    expect(card.getByRole('button', { name: '10' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await user.clear(card.getByRole('textbox'))
+    await user.keyboard('13{Enter}')
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1]).toEqual({ id: CHANNEL_ID, weight: 13 })
+    await waitFor(() => expect(clients[0].isMutating()).toBe(0))
+    expect(card.getByRole('button', { name: '13' })).toHaveFocus()
+    expect(
+      card.getByRole('button', { name: '13' })
+    ).toHaveAccessibleDescription('Weight updated to 13')
+    expect(screen.getByText('Weight updated to 13')).toHaveAttribute(
+      'aria-live',
+      'polite'
+    )
+  })
+
+  it.each(['card', 'table'])(
+    'keeps the draft on the same channel when switching phone layout in %s view',
+    async (mode) => {
+      const setPhone = mockPhoneLayout()
+      localStorage.setItem('channels:view-mode', mode)
+      const user = userEvent.setup()
+      const update = vi.spyOn(api, 'put')
+      await renderChannels({ priority: 8, weight: 10 })
+      await user.click(screen.getByRole('button', { name: '8' }))
+      const input = screen.getByDisplayValue('8')
+      await user.clear(input)
+      await user.keyboard('777{ArrowLeft}')
+      for (const mobile of [true, false]) {
+        setPhone(mobile)
+        const draft = screen.getByDisplayValue('777') as HTMLInputElement
+        expect(draft).toHaveFocus()
+        expect(draft.selectionStart).toBe(2)
+        expect(screen.getByRole('button', { name: '10' })).toBeVisible()
+      }
+      await user.keyboard('{Escape}')
+      expect(screen.getByRole('button', { name: '8' })).toHaveFocus()
+      expect(update).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not resubmit an untouched priority when the previous change was refused', async () => {
+    const user = userEvent.setup()
+    const card = within(await renderChannelCard({ priority: 11, weight: 20 }))
+    const update = vi.spyOn(api, 'put')
+    await user.click(card.getByRole('button', { name: '11' }))
+    served = { ...served, priority: 10, weight: 21 }
+    await clients[0].invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    await card.findByRole('button', { name: '21' })
+    await user.tab()
+    expect(update).not.toHaveBeenCalled()
+    expect(card.getByRole('button', { name: '10' })).toBeVisible()
+  })
+
+  it('discards the edit if the channel leaves the list and later comes back', async () => {
+    const user = userEvent.setup()
+    await renderChannels({ priority: 8, weight: 10 })
+    const update = vi.spyOn(api, 'put')
+    await user.click(screen.getByRole('button', { name: '8' }))
+    await user.clear(screen.getByDisplayValue('8'))
+    await user.keyboard('17')
+    served = { ...served, id: 21, priority: 11 }
+    await clients[0].invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    await screen.findByRole('button', { name: '11' })
+    served = { ...served, id: CHANNEL_ID, priority: 12, weight: 18 }
+    await clients[0].invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    await screen.findByRole('button', { name: '18' })
+    expect(screen.queryByDisplayValue('17')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '12' })).toBeVisible()
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('never sends rounded or infinite numbers when editing a channel', async () => {
+    const user = userEvent.setup()
+    const card = within(
+      await renderChannelCard({ priority: 8, weight: Number.MAX_SAFE_INTEGER })
+    )
+    const update = vi.spyOn(api, 'put')
+    for (const text of ['9007199254740993', '9'.repeat(310)]) {
+      await user.click(card.getByRole('button', { name: '8' }))
+      fireEvent.change(card.getByRole('textbox'), { target: { value: text } })
+      await user.tab()
+      expect(update).not.toHaveBeenCalled()
+      expect(card.getByRole('button', { name: '8' })).toBeVisible()
+    }
+    const weight = within(card.getByRole('group', { name: 'Weight' }))
+    expect(weight.getByRole('button', { name: 'Increase' })).toBeDisabled()
+  })
+
+  it('labels the enabled subset and shows the spent amount once for a tag', async () => {
+    localStorage.setItem('enable-tag-mode', 'true')
+    const tag = 'West'
+    const name = await renderChannels({ tag, status: 1, used_quota: 500_000 }, [
+      { ...channel, id: 42, tag, status: 2, used_quota: 1_000_000 },
+    ])
+    const region = name.closest<HTMLElement>('[data-slot=data-table-card]')
+    if (!region) throw new Error('Expected the channel group to be a card')
+    const card = within(region)
+    expect(card.getByText('1 of 2 enabled')).toBeVisible()
+    expect(card.getByText('Used', { selector: 'dt' })).toBeVisible()
+    expect(
+      card.getByText('Used', { selector: 'dt' }).nextElementSibling
+    ).toHaveTextContent(/^\$3$/)
+  })
+
+  it('shows a tag as a group name, without inventing a channel ID, in the phone table', async () => {
+    const setPhone = mockPhoneLayout()
+    setPhone(true)
+    localStorage.setItem('enable-tag-mode', 'true')
+    localStorage.setItem('channels:view-mode', 'table')
+    const tag = 'A long group label with two channels'
+    const name = await renderChannels({ tag, used_quota: 500_000 }, [
+      { ...channel, id: 42, tag, used_quota: 1_000_000 },
+    ])
+    const row = name.closest('tr')
+    if (!row) throw new Error('Expected the channel group to be a table row')
+    expect(row.querySelector('[data-record-field=id]')).toBeEmptyDOMElement()
+    expect(within(row).getByText(tag)).toBeVisible()
+    expect(within(row).getByText('Used: $3')).toBeVisible()
+    const user = userEvent.setup()
+    await user.click(within(row).getByRole('button', { name: tag }))
+    expect(await screen.findByText('42', { selector: 'span' })).toBeVisible()
+  })
+
+  it('confirms an explicit zero for a mixed tag once, even after rotation', async () => {
+    const setPhone = mockPhoneLayout()
+    localStorage.setItem('enable-tag-mode', 'true')
+    const user = userEvent.setup()
+    const tag = 'West'
+    await renderChannels({ tag, priority: -1, weight: 8 }, [
+      { ...channel, id: 42, tag, priority: 4, weight: 8 },
+    ])
+    const update = vi.spyOn(api, 'put')
+    let finish!: () => void
+    update.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ data: { success: true } })
+        })
+    )
+    const priority = within(screen.getByRole('group', { name: 'Priority' }))
+    await user.click(priority.getByRole('button', { name: '—' }))
+    await user.keyboard('0{Enter}')
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      /priority to 0.*West/
+    )
+    setPhone(true)
+    const confirm = screen.getByRole('button', { name: 'Update' })
+    await user.click(confirm)
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update.mock.calls[0].slice(0, 2)).toEqual([
+      '/api/channel/tag',
+      { tag, priority: 0 },
+    ])
+    expect(confirm).toBeDisabled()
+    await user.click(confirm)
+    expect(update).toHaveBeenCalledTimes(1)
+    finish()
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    )
+  })
+
+  it('clears the previous success when repeating a tag edit, even if the value is identical', async () => {
+    localStorage.setItem('enable-tag-mode', 'true')
+    const user = userEvent.setup()
+    const tag = 'West'
+    await renderChannels({ tag, weight: 22 }, [
+      { ...channel, id: 42, tag, weight: 22 },
+    ])
+    const update = vi
+      .spyOn(api, 'put')
+      .mockResolvedValueOnce({ data: { success: true } })
+      .mockResolvedValueOnce({ data: { success: false, message: 'Rejected' } })
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+    const message = 'Weight updated to 22 for tag West'
+    for (const attempt of [1, 2]) {
+      await user.click(screen.getByRole('button', { name: '22' }))
+      const weight = screen.getByRole('textbox', { name: 'Weight' })
+      await user.clear(weight)
+      await user.keyboard('22{Enter}')
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Update' }))
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(attempt))
+      if (attempt === 1) {
+        expect(await screen.findByText(message)).toHaveAttribute(
+          'aria-live',
+          'polite'
+        )
+        await waitFor(() =>
+          expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        )
+      }
+    }
+    await waitFor(() => expect(error).toHaveBeenCalledOnce())
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled()
+  })
+
+  it('increments an existing negative priority by exactly one', async () => {
+    const user = userEvent.setup()
+    const card = within(await renderChannelCard({ priority: -1500, weight: 8 }))
+    const update = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const priority = within(card.getByRole('group', { name: 'Priority' }))
+    await user.click(priority.getByRole('button', { name: 'Increase' }))
+    await user.tab()
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+    expect(update.mock.calls[0][1]).toEqual({ id: CHANNEL_ID, priority: -1499 })
+  })
+
   it('keeps the most recent weight when a second edit starts before the first save returns', async () => {
     const user = userEvent.setup()
     const card = await renderChannelCard({ weight: 10 })
@@ -398,6 +706,27 @@ describe('channel card state and actions', () => {
       'in-data-[slot=data-table-card]:whitespace-normal'
     )
     expect(name).toHaveClass('truncate')
+  })
+
+  it('gives a long ID its intrinsic width and puts changes below the name in a phone table', async () => {
+    const setPhone = mockPhoneLayout()
+    setPhone(true)
+    localStorage.setItem('channels:view-mode', 'table')
+    const name = await renderChannels({
+      id: 9007199254700041,
+      settings: JSON.stringify({
+        upstream_model_update_check_enabled: true,
+        upstream_model_update_last_detected_models: ['a'],
+      }),
+    })
+    const id = screen.getByText('9007199254700041')
+    expect(id.closest('.channel-table .table-records')).not.toBeNull()
+    expect(id.closest('td')).toHaveAttribute('data-record-field', 'id')
+    expect(name.closest('td')).toHaveAttribute('data-record-field', 'name')
+    expect(name.parentElement).toHaveClass(
+      'in-data-[record-field=name]:basis-full'
+    )
+    expect(screen.getByRole('button', { name: 'New Models (1)' })).toBeVisible()
   })
 
   it('keeps the inline switch in the table view', async () => {

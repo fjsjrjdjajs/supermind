@@ -147,7 +147,8 @@ export function getChannelConfigurationState(
   values: ChannelFormValues,
   errors: FieldErrors<ChannelFormValues>,
   keyOptional: boolean,
-  plugin?: Pick<TaskPluginOption, 'provider' | 'responsesWebsocket'>
+  plugin?: Pick<TaskPluginOption, 'provider' | 'responsesWebsocket'>,
+  schema = channelFormSchema
 ) {
   const pluginChannel = values.type === CHANNEL_TYPE_TASK_PLUGIN
   const relays = !pluginChannel || plugin?.provider === true
@@ -234,7 +235,7 @@ export function getChannelConfigurationState(
   }
 
   // Reuse provider-specific validation without displaying errors before submit.
-  const validation = channelFormSchema.safeParse(values)
+  const validation = schema.safeParse(values)
   const connectionInvalid =
     !validation.success &&
     validation.error.issues.some(

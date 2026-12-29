@@ -205,75 +205,68 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
     currentProviderId = `plugin:${props.currentProvider.key}`
   }
 
-  const categories = (
-    <ResponsiveTabsList
-      label={t('Connection type')}
-      value={filter}
-      onValueChange={setSelectedFilter}
-      listClassName='max-w-full shrink-0 flex-wrap justify-start group-data-horizontal/tabs:h-auto'
-      tabClassName='h-auto'
-      options={[
-        { value: 'all', label: t('All') },
-        { value: 'builtin', label: t('Built-in') },
-        ...(props.canBindPlugin
-          ? [{ value: 'plugin', label: t('Plugins') }]
-          : []),
-        { value: 'gateway', label: t('Gateways') },
-        { value: 'custom', label: t('Custom') },
-      ]}
-    />
-  )
-
   return (
     <Tabs
       value={filter}
       onValueChange={(value) => setSelectedFilter(String(value))}
       className='min-h-0 flex-1 gap-2 p-4 md:gap-4 md:p-6'
     >
-      {!mobile && categories}
-      {/* Keep the search and command state when changing categories. */}
-      <TabsContent
-        value={filter}
-        keepMounted
-        className='flex min-h-0 flex-1 flex-col gap-4'
+      <Command
+        label={t('Search by connection type, plugin, or number')}
+        defaultValue={currentProviderId}
+        shouldFilter={false}
+        className='min-h-0 flex-1 gap-2 bg-transparent p-0 md:gap-3'
       >
-        <Command
-          label={t('Search by connection type, plugin, or number')}
-          defaultValue={currentProviderId}
-          shouldFilter={false}
-          className='min-h-0 flex-1 bg-transparent p-0'
-        >
-          <div className='grid shrink-0 items-center gap-2 max-md:grid-cols-2 md:contents max-md:[&_[data-slot=command-input-wrapper]]:p-0 max-md:[&_[data-slot=select-trigger]]:min-h-8'>
-            <CommandInput
-              ref={props.searchRef}
-              className='placeholder:text-muted-foreground'
-              value={search}
-              onValueChange={setSearch}
-              placeholder={
-                mobile
-                  ? t('Search')
-                  : t('Search by connection type, plugin, or number')
+        <div className='grid shrink-0 items-center gap-2 max-md:grid-cols-2 md:gap-4 max-md:[&_[data-slot=command-input-wrapper]]:p-0 max-md:[&_[data-slot=select-trigger]]:min-h-8'>
+          <CommandInput
+            ref={props.searchRef}
+            className='placeholder:text-muted-foreground'
+            value={search}
+            onValueChange={setSearch}
+            placeholder={
+              mobile
+                ? t('Search')
+                : t('Search by connection type, plugin, or number')
+            }
+            aria-label={t('Search by connection type, plugin, or number')}
+          />
+          <div
+            className='min-w-0 md:order-first'
+            onKeyDown={(event) => {
+              // Selecting a category must not also select the active command.
+              if (
+                ['Enter', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
+                  event.key
+                )
+              ) {
+                event.stopPropagation()
               }
-              aria-label={t('Search by connection type, plugin, or number')}
+            }}
+          >
+            <ResponsiveTabsList
+              label={t('Connection type')}
+              value={filter}
+              onValueChange={setSelectedFilter}
+              listClassName='max-w-full shrink-0 flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+              tabClassName='h-auto'
+              options={[
+                { value: 'all', label: t('All') },
+                { value: 'builtin', label: t('Built-in') },
+                ...(props.canBindPlugin
+                  ? [{ value: 'plugin', label: t('Plugins') }]
+                  : []),
+                { value: 'gateway', label: t('Gateways') },
+                { value: 'custom', label: t('Custom') },
+              ]}
             />
-            {mobile && (
-              <div
-                onKeyDown={(event) => {
-                  // Selecting a category must not also select the active command.
-                  if (
-                    ['Enter', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(
-                      event.key
-                    )
-                  ) {
-                    event.stopPropagation()
-                  }
-                }}
-              >
-                {categories}
-              </div>
-            )}
           </div>
-          <CommandList className='mt-2 max-h-none min-h-0 flex-1 overscroll-contain md:mt-3'>
+        </div>
+        <TabsContent
+          value={filter}
+          keepMounted
+          className='flex min-h-0 flex-1 flex-col'
+        >
+          <CommandList className='max-h-none min-h-0 flex-1 overscroll-contain'>
             <CommandEmpty>{t('No matching connection type')}</CommandEmpty>
             <CommandGroup className='p-0 md:p-1 [&_[cmdk-group-items]]:grid [&_[cmdk-group-items]]:grid-cols-1 [&_[cmdk-group-items]]:gap-2.5 md:[&_[cmdk-group-items]]:grid-cols-2 xl:[&_[cmdk-group-items]]:grid-cols-3'>
               {options.map((option) => (
@@ -417,27 +410,27 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
               )}
             </CommandGroup>
           </CommandList>
-        </Command>
-        {showPluginStatus && props.loading && (
-          <LoadingState inline message={t('Loading plugins...')} />
-        )}
-        {showPluginStatus && props.failed && (
-          <ErrorState
+        </TabsContent>
+      </Command>
+      {showPluginStatus && props.loading && (
+        <LoadingState inline message={t('Loading plugins...')} />
+      )}
+      {showPluginStatus && props.failed && (
+        <ErrorState
+          className='min-h-0 p-3'
+          title={t('Failed to load plugins')}
+          onRetry={props.onRetry}
+        />
+      )}
+      {showPluginStatus &&
+        !props.loading &&
+        !props.failed &&
+        props.plugins.length === 0 && (
+          <EmptyState
             className='min-h-0 p-3'
-            title={t('Failed to load plugins')}
-            onRetry={props.onRetry}
+            title={t('No plugins available for binding')}
           />
         )}
-        {showPluginStatus &&
-          !props.loading &&
-          !props.failed &&
-          props.plugins.length === 0 && (
-            <EmptyState
-              className='min-h-0 p-3'
-              title={t('No plugins available for binding')}
-            />
-          )}
-      </TabsContent>
     </Tabs>
   )
 }

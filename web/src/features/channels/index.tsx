@@ -27,6 +27,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { NodeSyncIndicator } from '@/features/system-info/components/node-sync-indicator'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -86,13 +87,15 @@ export function Channels() {
 
   return (
     <ChannelsProvider>
-      <SectionPageLayout fixedContent>
+      <SectionPageLayout
+        fixedContent
+        headerGridClassName='grid-cols-1 sm:grid-cols-2 @min-[71rem]/section-header:grid-cols-[minmax(0,1fr)_auto_auto_22rem] @min-[78rem]/section-header:grid-cols-[minmax(0,1fr)_auto_auto_25rem]'
+      >
         <SectionPageLayout.Title>{t('Channels')}</SectionPageLayout.Title>
-        {retryBadge && (
-          <SectionPageLayout.TitleMeta>
-            {retryBadge}
-          </SectionPageLayout.TitleMeta>
-        )}
+        <SectionPageLayout.TitleMeta>
+          {retryBadge}
+          <NodeSyncIndicator topics={['channels']} />
+        </SectionPageLayout.TitleMeta>
         <SectionPageLayout.Actions>
           <ChannelsPrimaryButtons />
         </SectionPageLayout.Actions>

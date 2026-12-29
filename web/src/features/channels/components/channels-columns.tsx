@@ -30,11 +30,10 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { useState, useMemo, useEffect } from 'react'
+import { useContext, useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   BadgeListCell,
   TruncatedCell,
@@ -56,6 +55,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { captureRequestSession } from '@/lib/api'
 import { formatQuotaWithCurrency, getCurrencyLabel } from '@/lib/currency'
 import {
+  formatNumber,
   formatTimestampRelative,
   formatTimestampToDate,
   formatWalletAmount,
@@ -70,6 +70,7 @@ import { truncateText } from '@/lib/utils'
 
 import { getCodexUsage, updateChannel, updateChannelBalance } from '../api'
 import {
+  CHANNEL_STATUS,
   CHANNEL_STATUS_CONFIG,
   ERROR_MESSAGES,
   CHANNEL_TYPE_TASK_PLUGIN,
@@ -91,7 +92,6 @@ import {
   parseGroupsList,
   parseChannelSettings,
   channelsQueryKeys,
-  handleUpdateTagField,
   createChannelFieldUpdateScheduler,
   isTagAggregateRow,
   type TagRow,
@@ -103,8 +103,9 @@ import {
 import { parseUpstreamUpdateMeta } from '../lib/upstream-update-utils'
 import type { Channel } from '../types'
 import { ChannelBalanceDetails } from './channel-balance-details'
+import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
 import { TaskPluginChannelBadge } from './channel-type-badge'
-import { useChannels } from './channels-provider'
+import { useChannelFieldDraft, useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
 import { DataTableTagRowActions } from './data-table-tag-row-actions'
 import { BalanceQueryDialog } from './dialogs/balance-query-dialog'
@@ -112,12 +113,13 @@ import {
   CodexUsageDialog,
   type CodexUsageDialogData,
 } from './dialogs/codex-usage-dialog'
-import { NumericSpinnerInput } from './numeric-spinner-input'
+import { NumericSpinnerInput, TagNumberInput } from './numeric-spinner-input'
 
 /**
  * Upstream update tags (+N / -N) shown on channel name for model-fetchable channels
  */
 function UpstreamUpdateTags({ channel }: { channel: Channel }) {
+  const { t, i18n } = useTranslation()
   const { upstream, setCurrentRow } = useChannels()
   const modelFetchable = useChannelModelFetchable(channel)
   if (!modelFetchable) {
@@ -135,105 +137,77 @@ function UpstreamUpdateTags({ channel }: { channel: Channel }) {
     return null
   }
 
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
     <div className='flex items-center gap-0.5'>
-      {addCount > 0 && (
-        <StatusBadge
-          label={`+${addCount}`}
-          variant='success'
-          size='sm'
-          copyable={false}
-          className='cursor-pointer'
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation()
-            setCurrentRow(channel)
-            upstream.openModal(
-              channel,
-              meta.pendingAddModels,
-              meta.pendingRemoveModels,
-              'add'
-            )
-          }}
-        />
-      )}
-      {removeCount > 0 && (
-        <StatusBadge
-          label={`-${removeCount}`}
-          variant='danger'
-          size='sm'
-          copyable={false}
-          className='cursor-pointer'
-          onClick={(e: React.MouseEvent) => {
-            e.stopPropagation()
-            setCurrentRow(channel)
-            upstream.openModal(
-              channel,
-              meta.pendingAddModels,
-              meta.pendingRemoveModels,
-              'remove'
-            )
-          }}
-        />
-      )}
+      {(['add', 'remove'] as const).map((action) => {
+        const adding = action === 'add'
+        const count = adding ? addCount : removeCount
+        if (!count) return null
+        const label = adding
+          ? t('New Models ({{count}})', { count })
+          : t('Removed Models ({{count}})', { count })
+        return (
+          <Button
+            key={action}
+            type='button'
+            size='xs'
+            variant='ghost'
+            className='min-w-6 border-0 p-0'
+            aria-label={label}
+            aria-haspopup='dialog'
+            title={label}
+            onClick={(event) => {
+              event.stopPropagation()
+              setCurrentRow(channel)
+              upstream.openModal(
+                channel,
+                meta.pendingAddModels,
+                meta.pendingRemoveModels,
+                action
+              )
+            }}
+          >
+            <StatusBadge
+              label={(adding ? '+' : '-') + formatNumber(count, locale)}
+              variant={adding ? 'success' : 'danger'}
+              size='sm'
+              copyable={false}
+              title={label}
+            />
+          </Button>
+        )
+      })}
     </div>
   )
 }
 
-/**
- * Priority cell component with inline editing
- */
-function PriorityCell({ channel }: { channel: Channel }) {
+function RoutingFieldCell({
+  channel,
+  field,
+}: {
+  channel: Channel
+  field: 'priority' | 'weight'
+}) {
+  const min = field === 'priority' ? Number.MIN_SAFE_INTEGER : 0
   if (isTagAggregateRow(channel)) {
-    return <TagPriorityCell channel={channel} />
+    return (
+      <TagNumberInput
+        tag={channel.tag || ''}
+        field={field}
+        min={min}
+        value={channel[field]}
+      />
+    )
   }
-
   return (
     <ChannelFieldCell
       key={channel.id}
       channelId={channel.id}
-      value={channel.priority}
-      field='priority'
-      min={-999}
+      value={channel[field]}
+      field={field}
+      min={min}
     />
-  )
-}
-
-function TagPriorityCell({ channel }: { channel: TagRow }) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const priority = channel.priority
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [pendingValue, setPendingValue] = useState<number | null>(null)
-  const tag = channel.tag || ''
-  const channelCount = channel.children?.length || 0
-
-  return (
-    <>
-      <NumericSpinnerInput
-        value={confirmOpen ? pendingValue : priority}
-        onChange={(value) => {
-          setPendingValue(value)
-          setConfirmOpen(true)
-        }}
-        min={-999}
-      />
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={t('Confirm Batch Update')}
-        desc={t(
-          'This will update the priority to {{value}} for all {{count}} channel(s) with tag "{{tag}}". Continue?',
-          { value: pendingValue, count: channelCount, tag }
-        )}
-        confirmText={t('Update')}
-        handleConfirm={() => {
-          if (pendingValue !== null) {
-            handleUpdateTagField(tag, 'priority', pendingValue, queryClient)
-          }
-          setConfirmOpen(false)
-        }}
-      />
-    </>
   )
 }
 
@@ -248,6 +222,7 @@ function ChannelFieldCell({
   field: 'priority' | 'weight'
   min: number
 }) {
+  const { setSaved } = useChannelFieldDraft()
   const queryClient = useQueryClient()
   const { t } = useTranslation()
   type Edit = {
@@ -276,11 +251,15 @@ function ChannelFieldCell({
       if (!response.success) throw createServerError(response)
     },
     onSuccess: (_, { next }) => {
-      toast.success(
-        field === 'priority'
-          ? t('Priority updated to {{value}}', { value: next })
-          : t('Weight updated to {{value}}', { value: next })
-      )
+      setSaved({
+        row: channelId,
+        field,
+        value: next,
+        message:
+          field === 'priority'
+            ? t('Priority updated to {{value}}', { value: next })
+            : t('Weight updated to {{value}}', { value: next }),
+      })
     },
     onError: (error) =>
       handleServerError(error, t(ERROR_MESSAGES.UPDATE_FAILED)),
@@ -304,6 +283,8 @@ function ChannelFieldCell({
 
   return (
     <NumericSpinnerInput
+      row={channelId}
+      field={field}
       value={pending?.next ?? inFlight.at(-1) ?? value ?? 0}
       onChange={(next) => {
         const edit = { next, session: captureRequestSession() }
@@ -313,64 +294,6 @@ function ChannelFieldCell({
       onCommit={fieldUpdateScheduler.flush}
       min={min}
     />
-  )
-}
-
-/**
- * Weight cell component with inline editing
- */
-function WeightCell({ channel }: { channel: Channel }) {
-  if (isTagAggregateRow(channel)) {
-    return <TagWeightCell channel={channel} />
-  }
-
-  return (
-    <ChannelFieldCell
-      key={channel.id}
-      channelId={channel.id}
-      value={channel.weight}
-      field='weight'
-      min={0}
-    />
-  )
-}
-
-function TagWeightCell({ channel }: { channel: TagRow }) {
-  const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const weight = channel.weight
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [pendingValue, setPendingValue] = useState<number | null>(null)
-  const tag = channel.tag || ''
-  const channelCount = channel.children?.length || 0
-
-  return (
-    <>
-      <NumericSpinnerInput
-        value={confirmOpen ? pendingValue : weight}
-        onChange={(value) => {
-          setPendingValue(value)
-          setConfirmOpen(true)
-        }}
-        min={0}
-      />
-      <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={t('Confirm Batch Update')}
-        desc={t(
-          'This will update the weight to {{value}} for all {{count}} channel(s) with tag "{{tag}}". Continue?',
-          { value: pendingValue, count: channelCount, tag }
-        )}
-        confirmText={t('Update')}
-        handleConfirm={() => {
-          if (pendingValue !== null) {
-            handleUpdateTagField(tag, 'weight', pendingValue, queryClient)
-          }
-          setConfirmOpen(false)
-        }}
-      />
-    </>
   )
 }
 
@@ -389,6 +312,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const queryClient = useQueryClient()
   const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
+  const layout = useContext(ChannelRowActionsLayoutContext)
   const balance = channel.balance || 0
   const usedQuota = channel.used_quota || 0
   const balanceQueryable = useChannelBalanceQueryable(channel)
@@ -454,24 +378,22 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   const maskedUsedLabel = `${t('Used:')} ${SENSITIVE_MASK}`
   const maskedRemainingLabel = `${t('Remaining:')} ${SENSITIVE_MASK}`
 
-  // Tag row: only show cumulative used quota
+  // The card has its own field label. In a table the header also mentions
+  // the remaining balance, so identify which amount the tag provides.
   if (isTagRow) {
+    const amount = sensitiveVisible ? usedDisplay : SENSITIVE_MASK
     return (
       <TooltipProvider>
         <Tooltip>
           <TooltipTrigger
             render={
               <StatusBadge
-                label={
-                  sensitiveVisible
-                    ? `${t('Used:')} ${usedDisplay}`
-                    : maskedUsedLabel
-                }
+                label={layout === 'card' ? amount : `${t('Used:')} ${amount}`}
                 variant='neutral'
                 size='sm'
                 copyable={false}
                 showDot={false}
-                className='cursor-help'
+                className='cursor-help in-data-[record-field=balance]:h-auto in-data-[record-field=balance]:min-h-5'
               />
             }
           />
@@ -544,19 +466,29 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       setIsUpdating(false)
     }
   }
+  const isCodexAccount = channel.type === 57 && balanceQueryable
   let remainingBadgeLabel = sensitiveVisible ? remainingDisplay : SENSITIVE_MASK
   if (sensitiveVisible && isUpdating) {
     remainingBadgeLabel = t('Updating...')
-  } else if (sensitiveVisible && channel.type === 57) {
-    remainingBadgeLabel = t('Account Info')
+  } else if (sensitiveVisible && isCodexAccount) {
+    remainingBadgeLabel = t('Account')
   } else if (sensitiveVisible && isInferenceChannel) {
     remainingBadgeLabel = inferenceStatusLabel
   }
   let remainingTooltipLabel = remainingLabel
   if (!sensitiveVisible) {
     remainingTooltipLabel = maskedRemainingLabel
-  } else if (channel.type === 57) {
+  } else if (isCodexAccount) {
     remainingTooltipLabel = t('Click to view Codex usage')
+  } else if (
+    !balanceQueryable &&
+    isMultiKeyChannel(channel) &&
+    !isInferenceChannel &&
+    channel.type !== CHANNEL_TYPE_TASK_PLUGIN
+  ) {
+    remainingTooltipLabel = t(
+      'Multi-key channels do not support balance queries'
+    )
   } else if (isInferenceChannel) {
     remainingTooltipLabel = inferenceStatusLabel
   }
@@ -572,7 +504,8 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     if (usedPercent >= 70) remainingBadgeVariant = 'warning'
     if (usedPercent >= 90) remainingBadgeVariant = 'danger'
   }
-  const balanceClickable = !isInferenceChannel && balanceQueryable
+  const opensDialog = isInferenceChannel || isCodexAccount
+  const interactive = opensDialog || balanceQueryable
   const remainingBadge = (
     <StatusBadge
       label={remainingBadgeLabel}
@@ -581,11 +514,11 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       size='sm'
       copyable={false}
       showDot={false}
-      className={balanceClickable ? 'cursor-pointer' : 'cursor-help'}
-      onClick={balanceClickable ? handleClickUpdate : undefined}
+      className={interactive ? 'cursor-pointer' : 'cursor-help'}
+      title=''
     />
   )
-  const balanceQueryHint = balanceClickable && channel.type !== 57
+  const balanceQueryHint = interactive && !opensDialog
 
   return (
     <TooltipProvider>
@@ -607,15 +540,25 @@ export function BalanceCell({ channel }: { channel: Channel }) {
             <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
           </TooltipContent>
         </Tooltip>
-        <Tooltip>
+        {/* Loading plugin capabilities can replace a passive span with a
+            button. Bind the tooltip's hover listeners to the new element. */}
+        <Tooltip key={interactive ? 'action' : 'value'}>
           <TooltipTrigger
             render={
-              isInferenceChannel ? (
+              interactive ? (
                 <Button
+                  type='button'
                   variant='ghost'
                   size='sm'
-                  className='h-auto rounded-full p-0'
-                  aria-haspopup='dialog'
+                  className='h-auto max-w-full min-w-0 rounded-sm border-0 p-0'
+                  aria-label={
+                    sensitiveVisible && isCodexAccount
+                      ? t('Account Info')
+                      : undefined
+                  }
+                  aria-haspopup={opensDialog ? 'dialog' : undefined}
+                  aria-busy={isUpdating || undefined}
+                  aria-disabled={isUpdating || undefined}
                   onClick={handleClickUpdate}
                 >
                   {remainingBadge}
@@ -736,6 +679,7 @@ export function useChannelsColumns(
         header: t('ID'),
         meta: { mobileHidden: true },
         cell: ({ row }) => {
+          if (isTagAggregateRow(row.original)) return null
           const id = row.getValue('id') as number
           return <TableId value={sensitiveVisible ? id : SENSITIVE_MASK} />
         },
@@ -757,10 +701,12 @@ export function useChannelsColumns(
             const childrenCount = (row.original as TagRow).children?.length || 0
 
             return (
-              <div className='flex items-center gap-2'>
+              <div className='flex max-w-full min-w-0 items-center gap-2'>
                 <Button
                   variant='ghost'
                   size='sm'
+                  aria-label={tag}
+                  aria-expanded={row.getIsExpanded()}
                   className='size-6 p-0'
                   onClick={row.getToggleExpandedHandler()}
                 >
@@ -770,10 +716,15 @@ export function useChannelsColumns(
                     <CaretRightIcon className='size-4' />
                   )}
                 </Button>
-                <div className='flex items-center gap-1.5'>
-                  <span className='font-semibold'>Tag：{tag}</span>
+                <div className='flex min-w-0 items-center gap-1.5 in-data-[record-field=name]:flex-wrap in-data-[slot=data-table-card]:flex-wrap'>
+                  <TruncatedCell
+                    className='max-w-48 font-semibold in-data-[record-field=name]:max-w-full in-data-[slot=data-table-card]:max-w-full'
+                    contentClassName='in-data-[slot=data-table-card]:line-clamp-2 in-data-[slot=data-table-card]:wrap-anywhere in-data-[slot=data-table-card]:whitespace-normal'
+                  >
+                    {tag}
+                  </TruncatedCell>
                   <StatusBadge
-                    label={`${childrenCount} channels`}
+                    label={t('Channels ({{count}})', { count: childrenCount })}
                     variant='blue'
                     size='sm'
                     copyable={false}
@@ -789,48 +740,50 @@ export function useChannelsColumns(
           const hasParamOverride = Boolean(channel.param_override?.trim())
 
           return (
-            <div className='flex max-w-full min-w-0 items-center gap-2'>
-              <div className='flex max-w-full min-w-0 flex-col gap-1'>
-                <div className='flex max-w-full min-w-0 items-center gap-1.5'>
+            <div className='flex max-w-full min-w-0 items-center gap-2 @max-[23.75rem]/channel:flex-[1_1_12rem]'>
+              <div className='flex max-w-full min-w-0 flex-col gap-1 in-data-[slot=data-table-card]:w-full'>
+                <div className='flex max-w-full min-w-0 items-center gap-1.5 in-data-[record-field=name]:flex-wrap in-data-[slot=data-table-card]:flex-wrap'>
                   {/* A card has room for the name on two lines; the
                     table row keeps it on one. */}
                   <TruncatedCell
-                    className='max-w-full font-medium'
+                    className='max-w-full font-medium in-data-[record-field=name]:basis-full in-data-[slot=data-table-card]:grow in-data-[slot=data-table-card]:basis-32'
                     contentClassName='in-data-[slot=data-table-card]:line-clamp-2 in-data-[slot=data-table-card]:break-words in-data-[slot=data-table-card]:whitespace-normal'
                   >
                     {sensitiveVisible ? name : SENSITIVE_MASK}
                   </TruncatedCell>
-                  {isPassThrough && (
-                    <TooltipProvider delay={100}>
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <WarningIcon className='text-warning-text size-3.5 flex-shrink-0' />
-                          }
-                        />
-                        <TooltipContent side='top'>
-                          {t(
-                            'Request body pass-through is enabled. The request body will be sent directly to the upstream without any conversion.'
-                          )}
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  {hasParamOverride && (
-                    <TooltipProvider delay={100}>
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <SlidersHorizontalIcon className='text-info size-3.5 flex-shrink-0' />
-                          }
-                        />
-                        <TooltipContent side='top'>
-                          {t('Override request parameters')}
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  <UpstreamUpdateTags channel={channel} />
+                  <div className='contents max-w-full flex-wrap items-center gap-1.5 empty:hidden in-data-[record-field=name]:flex in-data-[slot=data-table-card]:flex'>
+                    {isPassThrough && (
+                      <TooltipProvider delay={100}>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <WarningIcon className='text-warning-text size-3.5 flex-shrink-0' />
+                            }
+                          />
+                          <TooltipContent side='top'>
+                            {t(
+                              'Request body pass-through is enabled. The request body will be sent directly to the upstream without any conversion.'
+                            )}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+                    {hasParamOverride && (
+                      <TooltipProvider delay={100}>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <SlidersHorizontalIcon className='text-info size-3.5 flex-shrink-0' />
+                            }
+                          />
+                          <TooltipContent side='top'>
+                            {t('Override request parameters')}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TooltipProvider>
+                    )}
+                    <UpstreamUpdateTags channel={channel} />
+                  </div>
                 </div>
                 {channel.remark && (
                   <TooltipProvider delay={200}>
@@ -953,34 +906,28 @@ export function useChannelsColumns(
         header: t('Status'),
         meta: { mobileBadge: true },
         cell: ({ row }) => {
-          const isTagRow = isTagAggregateRow(row.original)
           const status = row.getValue('status') as number
-          const channel = row.original as Channel
+          const channel = row.original
 
-          // Tag row: show aggregated status
-          if (isTagRow) {
-            const childrenCount = (row.original as TagRow).children?.length || 0
-            const hasEnabled = status === 1
-
-            if (hasEnabled) {
-              return (
-                <StatusBadge
-                  label={`Active (${childrenCount})`}
-                  variant='success'
-                  size='sm'
-                  copyable={false}
-                />
-              )
-            } else {
-              return (
-                <StatusBadge
-                  label={`Inactive (${childrenCount})`}
-                  variant='neutral'
-                  size='sm'
-                  copyable={false}
-                />
-              )
-            }
+          if (isTagAggregateRow(channel)) {
+            const children = channel.children
+            const enabled = children.filter(
+              (item) => item.status === CHANNEL_STATUS.ENABLED
+            ).length
+            let variant: StatusBadgeProps['variant'] = 'warning'
+            if (enabled === 0) variant = 'neutral'
+            else if (enabled === children.length) variant = 'success'
+            return (
+              <StatusBadge
+                label={t('{{enabled}} of {{total}} enabled', {
+                  enabled: formatNumber(enabled, locale),
+                  total: formatNumber(children.length, locale),
+                })}
+                variant={variant}
+                size='sm'
+                copyable={false}
+              />
+            )
           }
 
           // Regular channel row
@@ -1158,7 +1105,9 @@ export function useChannelsColumns(
         accessorKey: 'priority',
         header: t('Priority'),
         meta: { mobileHidden: true },
-        cell: ({ row }) => <PriorityCell channel={row.original} />,
+        cell: ({ row }) => (
+          <RoutingFieldCell channel={row.original} field='priority' />
+        ),
         size: 100,
       },
 
@@ -1167,7 +1116,9 @@ export function useChannelsColumns(
         accessorKey: 'weight',
         header: t('Weight'),
         meta: { mobileHidden: true },
-        cell: ({ row }) => <WeightCell channel={row.original} />,
+        cell: ({ row }) => (
+          <RoutingFieldCell channel={row.original} field='weight' />
+        ),
         size: 90,
         enableSorting: false,
       },

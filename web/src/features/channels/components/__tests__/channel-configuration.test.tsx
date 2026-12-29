@@ -261,7 +261,7 @@ test('a new channel can remove and restore default twice with an empty group dir
   await user.click(await screen.findByRole('option', { name: /Video A/ }))
   await user.type(screen.getByLabelText('API Key *'), 'test-key')
   const groups = await screen.findByRole('combobox', { name: /groups/i })
-  const create = screen.getByRole('button', { name: 'Create Channel' })
+  const create = screen.getByRole('button', { name: 'Create' })
   for (const search of ['default', 'Main']) {
     await user.click(groups)
     await user.keyboard('{Backspace}{Escape}')
@@ -311,7 +311,7 @@ test('custom-only channels can restore a removed legacy group without enabling d
   await user.click(legacy)
   await user.click(screen.getByRole('option', { name: 'vip2' }))
   await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   expect(put.mock.calls[0][1]).toMatchObject({ id: 42, group: 'vip,old,vip2' })
 })
@@ -334,7 +334,7 @@ test('an unavailable group directory keeps the saved selection and the editor op
   ).toHaveAttribute('aria-selected', 'false')
   expect(redirect).not.toHaveBeenCalled()
   await user.keyboard('{Escape}')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   expect(put.mock.calls[0][1]).toMatchObject({ group: 'vip' })
 })
@@ -347,7 +347,7 @@ test('a saved empty group never grants access implicitly', async () => {
     .mockResolvedValue({ data: { success: true } })
   render(<ConfigurationHarness currentRow={editingChannel} />)
   await screen.findByDisplayValue('Existing channel')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Group is required')).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
@@ -420,6 +420,59 @@ async function selectDefaultTagGroup(user: ReturnType<typeof userEvent.setup>) {
 }
 
 test.each([true, false])(
+  'clearing a tag explicitly removes only that tag (batch=%s)',
+  async (batch) => {
+    const { user, put } = await openTagEditor(batch)
+    const field = await screen.findByDisplayValue('test-tag')
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      batch ? 'Edit all channels with tag: test-tag' : 'Edit Tag: test-tag'
+    )
+    expect(
+      screen.getByText(/Empty model, mapping and group fields/)
+    ).toBeVisible()
+    await user.clear(field)
+    expect(field).toHaveAccessibleDescription(
+      /Clearing the name removes this tag/
+    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(put.mock.calls[0][1]).toStrictEqual({ tag: 'test-tag', new_tag: '' })
+  }
+)
+
+test.each([true, false])(
+  'checks a tag before saving without dropping pasted characters (batch=%s)',
+  async (batch) => {
+    const { user, put } = await openTagEditor(batch)
+    const field = await screen.findByDisplayValue('test-tag')
+    await user.clear(field)
+    const tag = '🚀'.repeat(64)
+    await user.paste(`\uFEFF${tag}`)
+    expect(field).toBeInvalid()
+    await user.clear(field)
+    await user.paste(`\u0085${tag}`)
+    expect(field).toBeValid()
+    await user.clear(field)
+    await user.paste(`${tag}x`)
+    expect(field).toBeInvalid()
+    expect(field).toHaveAccessibleDescription(
+      /Maximum 64 characters. Entered 65/
+    )
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    expect(put).not.toHaveBeenCalled()
+    await user.keyboard('{Backspace}')
+    expect(field).toBeValid()
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      new_tag: tag,
+    })
+  }
+)
+
+test.each([true, false])(
   'tag editing offers default and clearing groups keeps existing access (batch=%s)',
   async (batch) => {
     const { user, put } = await openTagEditor(batch)
@@ -433,12 +486,12 @@ test.each([true, false])(
       )
       await user.click(screen.getByText('extra ×'))
     }
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put).not.toHaveBeenCalled()
     await selectDefaultTagGroup(user)
     await user.keyboard('{Backspace}')
     await user.type(screen.getByDisplayValue('test-tag'), '-updated')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     expect(put.mock.calls[0][1]).toStrictEqual({
       tag: 'test-tag',
@@ -456,7 +509,7 @@ test('tag editing preserves the name, mapping and groups while models load', asy
   await selectDefaultTagGroup(user)
   pending.resolve('custom-model')
   await screen.findByText('custom-model ×')
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(put.mock.calls[0][1]).toStrictEqual({
     tag: 'test-tag',
     new_tag: 'test-tag-updated',
@@ -499,7 +552,7 @@ test.each([true, false])(
     } else {
       expect(screen.getByText('next-model ×')).toBeVisible()
     }
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put.mock.calls[0][0]).toBe('/api/channel/tag')
     expect(put.mock.calls[0][1]).toStrictEqual({
       tag: 'another-tag',
@@ -524,7 +577,7 @@ test.each([true, false])(
         'extra{Enter}'
       )
     }
-    const save = screen.getByRole('button', { name: 'Save Changes' })
+    const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)
     const update = { tag: 'test-tag', models: 'custom-model,extra' }
     expect(put.mock.calls[0][1]).toStrictEqual(update)
@@ -546,7 +599,7 @@ test.each([true, false])(
     if (batch) await screen.findByDisplayValue('custom-model,extra')
     else await screen.findByText('extra ×')
     await selectDefaultTagGroup(user)
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put.mock.calls[2][1]).toStrictEqual({
       tag: 'test-tag',
       groups: 'default',
@@ -572,7 +625,7 @@ test.each([true, false])(
     await user.type(screen.getByDisplayValue('test-tag'), '-new')
     pending.resolve(null)
     await screen.findByText('Failed to load tag data')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put.mock.calls[0][1]).toStrictEqual({
       tag: 'test-tag',
       new_tag: 'test-tag-new',
@@ -599,7 +652,7 @@ test.each([true, false])(
     if (groups.getAttribute('aria-expanded') === 'true') {
       await user.keyboard('{Escape}')
     }
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put.mock.calls[0][1]).toStrictEqual({
       tag: 'test-tag',
       groups: 'vip',
@@ -624,7 +677,7 @@ test.each([true, false])(
     fireEvent.change(screen.getByLabelText('Weight'), {
       target: { value: '7' },
     })
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
     expect(put.mock.calls[1][1]).toMatchObject({
       id: 42,
@@ -641,7 +694,7 @@ test.each([true, false])(
     if (batch) await user.clear(await screen.findByDisplayValue('custom-model'))
     else await user.click(await screen.findByText('custom-model ×'))
     await selectDefaultTagGroup(user)
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(put.mock.calls[0][1]).toStrictEqual({
       tag: 'test-tag',
       groups: 'default',
@@ -739,7 +792,7 @@ test.each([
     await user.clear(address)
     expect(address).toHaveValue('')
     if (savedUrl) await user.type(address, savedUrl)
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
     expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, base_url: savedUrl })
   }
@@ -768,7 +821,7 @@ test('an unavailable default URL endpoint keeps the fallback placeholder and all
   expect(address).toHaveValue('https://saved.example')
   await user.clear(address)
   await user.type(address, 'https://custom.example')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({
     id: 42,
@@ -871,7 +924,7 @@ test('selecting a plugin opens a prefilled channel and creates its explicit bind
   fireEvent.change(screen.getByLabelText('API Key *'), {
     target: { value: 'channel-secret' },
   })
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() => expect(post).toHaveBeenCalled())
   const [url, payload] = post.mock.calls[0]
   expect(url).toBe('/api/channel')
@@ -931,7 +984,7 @@ test('changing plugins preserves credentials and custom settings while applying 
   await user.click(screen.getByRole('option', { name: /Video A/ }))
   expect(screen.getByDisplayValue('https://custom.example')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  expect(screen.getByLabelText('Priority')).toHaveValue(7)
+  expect(screen.getByLabelText('Priority')).toHaveValue('7')
 })
 
 test('canceling provider selection or selecting the same provider preserves adjusted models', async () => {
@@ -970,26 +1023,37 @@ test('canceling provider selection or selecting the same provider preserves adju
   ).toBeDisabled()
 })
 
-test('closing a new channel with a draft name allows keeping the form or discarding it', async () => {
-  const user = userEvent.setup()
-  render(<ConfigurationHarness />)
-  await user.click(await screen.findByRole('option', { name: /^OpenAI / }))
-  const field = await screen.findByDisplayValue('OpenAI')
-  fireEvent.change(field, { target: { value: 'My channel draft' } })
-  await user.keyboard('{Escape}')
-  const warning = await screen.findByRole('alertdialog', {
-    name: 'Discard unsaved changes?',
-  })
-  await user.click(within(warning).getByRole('button', { name: 'Stay' }))
-  expect(await screen.findByDisplayValue('My channel draft')).toBeVisible()
-  await user.keyboard('{Escape}')
-  await user.click(
-    await screen.findByRole('button', { name: 'Discard changes' })
-  )
-  await waitFor(() =>
-    expect(screen.queryByDisplayValue('My channel draft')).toBeNull()
-  )
-})
+test.each(['new', 'existing'])(
+  'closing the %s channel with a draft name allows keeping the form or discarding it',
+  async (mode) => {
+    const user = userEvent.setup()
+    render(
+      <ConfigurationHarness
+        currentRow={mode === 'new' ? undefined : editingChannel}
+      />
+    )
+    if (mode === 'new') {
+      await user.click(await screen.findByRole('option', { name: /^OpenAI / }))
+    }
+    const field = await screen.findByDisplayValue(
+      mode === 'new' ? 'OpenAI' : 'Existing channel'
+    )
+    fireEvent.change(field, { target: { value: 'My channel draft' } })
+    await user.keyboard('{Escape}')
+    const warning = await screen.findByRole('alertdialog', {
+      name: 'Discard unsaved changes?',
+    })
+    await user.click(within(warning).getByRole('button', { name: 'Stay' }))
+    expect(await screen.findByDisplayValue('My channel draft')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+    await waitFor(() =>
+      expect(screen.queryByDisplayValue('My channel draft')).toBeNull()
+    )
+  }
+)
 
 test.each(['Cancel', 'Escape'])(
   '%s while changing an existing provider returns to the same draft and category',
@@ -1013,7 +1077,7 @@ test.each(['Cancel', 'Escape'])(
     expect(
       screen.getByRole('tab', { name: /Routing & Mapping/ })
     ).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByLabelText('Priority')).toHaveValue(8)
+    expect(screen.getByLabelText('Priority')).toHaveValue('8')
     const providerControl = screen.getByRole('button', {
       name: 'Change connection type',
     })
@@ -1031,7 +1095,7 @@ test('submitting a missing plugin address focuses its field without leaving crea
     target: { value: 'test-key' },
   })
   await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(
       screen.getByRole('tab', { name: /Connection & Models/ })
@@ -1177,7 +1241,7 @@ test('creating a migrated provider uses its plugin binding instead of the legacy
   fireEvent.change(screen.getByLabelText('API Key *'), {
     target: { value: 'test-key' },
   })
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/channel',
@@ -1279,7 +1343,7 @@ test.each(['create', 'edit'])(
     )
     expect(screen.getByRole('button', { name: 'sora-2' })).toBeVisible()
     const selector = screen.getByRole('combobox', {
-      name: 'Select models or add custom ones',
+      name: 'Select or add models',
     })
     await user.click(selector)
     expect(
@@ -1290,7 +1354,7 @@ test.each(['create', 'edit'])(
       'true'
     )
     await user.keyboard('{Escape}')
-    const submitLabel = mode === 'create' ? 'Create Channel' : 'Update Channel'
+    const submitLabel = mode === 'create' ? 'Create' : 'Save'
     await user.click(screen.getByRole('button', { name: submitLabel }))
     if (mode === 'create') {
       await waitFor(() =>
@@ -1383,7 +1447,7 @@ test('plugin model selection shares the field state, preserves other sources, an
     screen.queryByRole('button', { name: 'custom-model' })
   ).not.toBeInTheDocument()
   const selector = screen.getByRole('combobox', {
-    name: 'Select models or add custom ones',
+    name: 'Select or add models',
   })
   await user.click(selector)
   await user.click(screen.getByRole('option', { name: 'sora-2' }))
@@ -1471,7 +1535,7 @@ test('loading a replacement plugin preserves an already selected legacy creation
     target: { value: 'https://draft.example' },
   })
   await user.type(
-    screen.getByRole('combobox', { name: 'Select models or add custom ones' }),
+    screen.getByRole('combobox', { name: 'Select or add models' }),
     'draft-model,'
   )
   await user.keyboard('{Escape}')
@@ -1492,7 +1556,7 @@ test('loading a replacement plugin preserves an already selected legacy creation
   expect(screen.getByLabelText('API Key *')).toHaveValue('draft-key')
   expect(screen.getByLabelText(/Base URL/)).toHaveValue('https://draft.example')
   expect(screen.getByRole('button', { name: 'draft-model' })).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/channel',
@@ -1520,7 +1584,7 @@ test('an invalid setting in another category is revealed and focused on submissi
     target: { value: 'invalid-proxy' },
   })
   await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(screen.getByLabelText('Proxy Address')).toHaveFocus()
   )
@@ -1549,7 +1613,7 @@ test.each([
   fireEvent.change(screen.getByLabelText('API Key *'), {
     target: { value: 'first-key\nsecond-key' },
   })
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/channel',
@@ -1576,9 +1640,9 @@ test('a failed creation keeps its draft and prevents duplicate submission while 
   fireEvent.change(screen.getByLabelText('API Key *'), {
     target: { value: 'keep-secret' },
   })
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
-  expect(screen.getByRole('button', { name: 'Create Channel' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Create Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  expect(screen.getByRole('button', { name: 'Creating...' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Creating...' }))
   expect(post).toHaveBeenCalledTimes(1)
   await act(async () => {
     reply.resolve({
@@ -1587,7 +1651,7 @@ test('a failed creation keeps its draft and prevents duplicate submission while 
     await reply.promise
   })
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Create Channel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
   )
   expect(screen.getByLabelText('API Key *')).toHaveValue('keep-secret')
   expect(screen.getByLabelText('Name *')).toHaveValue('Video A')
@@ -1609,7 +1673,7 @@ test('model discovery discards a response for old credentials and retains manual
     target: { value: 'first-key' },
   })
   await user.type(
-    screen.getByRole('combobox', { name: 'Select models or add custom ones' }),
+    screen.getByRole('combobox', { name: 'Select or add models' }),
     'custom-model,'
   )
   await user.keyboard('{Escape}')
@@ -1652,7 +1716,7 @@ test('model discovery reports failures inline and allows an empty result to fall
     await screen.findByText('No models returned by the upstream')
   ).toBeVisible()
   await user.type(
-    screen.getByRole('combobox', { name: 'Select models or add custom ones' }),
+    screen.getByRole('combobox', { name: 'Select or add models' }),
     'custom-model,'
   )
   await user.keyboard('{Escape}')
@@ -1733,7 +1797,7 @@ test('quick options and detailed settings share changes across tabs and save the
   expect(
     quick.getByRole('switch', { name: 'Responses WebSocket' })
   ).not.toBeChecked()
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as {
     auto_ban: number
@@ -1804,7 +1868,7 @@ test.each(['stacked', 'inline'])(
       await screen.findByRole('button', { name: 'Enable passthrough' })
     )
     expect(toggle).toBeChecked()
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     expect(JSON.parse(editingChannel.setting ?? '{}')).toMatchObject({
       pass_through_body_enabled: true,
@@ -1818,7 +1882,7 @@ test.each(['stacked', 'inline'])(
 
     await waitFor(() =>
       expect(
-        screen.queryByRole('button', { name: 'Update Channel' })
+        screen.queryByRole('button', { name: 'Save' })
       ).not.toBeInTheDocument()
     )
     await user.click(screen.getByRole('button', { name: 'Open channel' }))
@@ -1836,7 +1900,7 @@ test.each(['stacked', 'inline'])(
     expect(detailed).toBeChecked()
     await user.click(detailed)
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
     expect(JSON.parse(editingChannel.setting ?? '{}')).toMatchObject({
       pass_through_body_enabled: false,
@@ -1927,7 +1991,7 @@ test('editing opens the shared configuration and omits an unchanged key on updat
   fireEvent.change(screen.getByLabelText('Name *'), {
     target: { value: 'Renamed channel' },
   })
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith(
       '/api/channel/',
@@ -1972,7 +2036,7 @@ test('editing legacy channels retains the full provider list and saves the origi
   fireEvent.change(screen.getByLabelText('Name *'), {
     target: { value: 'Renamed legacy channel' },
   })
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith(
       '/api/channel/',
@@ -2023,7 +2087,7 @@ test('opening and reselecting an existing plugin preserves its saved configurati
   expect(screen.getByDisplayValue('https://saved.example')).toBeVisible()
   expect(screen.getByText('video-b-1')).toBeVisible()
   await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
-  expect(screen.getByLabelText('Priority')).toHaveValue(7)
+  expect(screen.getByLabelText('Priority')).toHaveValue('7')
 })
 
 test('an unavailable plugin keeps its identifier and binding when other fields are updated', async () => {
@@ -2040,7 +2104,7 @@ test('an unavailable plugin keeps its identifier and binding when other fields a
   fireEvent.change(screen.getByLabelText('Name *'), {
     target: { value: 'Updated name' },
   })
-  await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { setting: string }
   expect(JSON.parse(payload.setting).task_plugin_key).toBe('removed-plugin')
@@ -2095,14 +2159,14 @@ test('a failed detail request blocks updating until retry loads the saved channe
   await waitFor(() =>
     expect(screen.getByText('Failed to load channel')).toBeVisible()
   )
-  expect(screen.getByRole('button', { name: 'Update Channel' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(
     screen.getByRole('button', { name: 'Change connection type' })
   ).toBeDisabled()
   expect(screen.queryByLabelText('Name *')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByDisplayValue('Existing channel')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Update Channel' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
 test('restoring routing defaults clears the configured indicator for both the block and category', async () => {
@@ -2195,7 +2259,7 @@ test('channel request processing plugins save in their order and a deleted insta
   await user.click(
     within(field).getByRole('button', { name: 'Move VIP filter up' })
   )
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
 
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { setting: string }
@@ -2336,7 +2400,7 @@ test('an Ollama channel marks a saved OpenAI-compatible chat setting in Request 
   await user.click(toggle)
   expect(toggle).not.toBeChecked()
   expect(requestTab).not.toHaveAccessibleName(/Configured/)
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { settings: string }
   expect(JSON.parse(payload.settings)).toMatchObject({
@@ -2365,7 +2429,7 @@ test('a saved upstream TLS verification skip marks Other Settings and turning it
   await user.click(toggle)
   expect(toggle).not.toBeChecked()
   expect(otherTab).not.toHaveAccessibleName(/Configured/)
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { setting: string }
   expect(JSON.parse(payload.setting)).not.toHaveProperty(
@@ -2386,7 +2450,7 @@ test('turning on the upstream TLS verification skip saves it in the channel sett
   })
   expect(toggle).not.toBeChecked()
   await user.click(toggle)
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { setting: string }
   expect(JSON.parse(payload.setting)).toMatchObject({
@@ -2403,7 +2467,7 @@ test('an invalid edit switches categories and replaces configured styling with t
     target: { value: 'invalid-proxy' },
   })
   await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(screen.getByLabelText('Proxy Address')).toHaveFocus()
   )
@@ -2454,7 +2518,7 @@ test('ordinary edits discover models with saved settings and keep removed draft 
   expect(screen.getByRole('tab', { name: 'New Models (1)' })).toBeVisible()
   expect(screen.getByRole('tab', { name: 'Removed Models (1)' })).toBeVisible()
   await user.type(
-    screen.getByRole('combobox', { name: 'Select models or add custom ones' }),
+    screen.getByRole('combobox', { name: 'Select or add models' }),
     'manual-draft,'
   )
   await user.keyboard('{Escape}')
@@ -2482,7 +2546,7 @@ test('model configuration replaces the selected-count badge at the right of the 
 
   const models = screen.getByRole('group', { name: 'Models' })
   const input = within(models).getByRole('combobox', {
-    name: 'Select models or add custom ones',
+    name: 'Select or add models',
   })
   const configure = within(models).getByRole('button', {
     name: 'Configure Models',
@@ -2514,7 +2578,7 @@ test('model configuration uses only the current form models and persists changes
   await user.click(screen.getByRole('button', { name: 'Fetch from Upstream' }))
   await screen.findByRole('checkbox', { name: 'upstream-model' })
   await user.type(
-    screen.getByRole('combobox', { name: 'Select models or add custom ones' }),
+    screen.getByRole('combobox', { name: 'Select or add models' }),
     'gpt-two,'
   )
   await user.keyboard('{Escape}')
@@ -2562,7 +2626,7 @@ test('model configuration uses only the current form models and persists changes
   ).not.toBeInTheDocument()
   expect(reopened.getByRole('checkbox', { name: 'gpt-two' })).toBeChecked()
   await user.click(reopened.getByRole('button', { name: 'Cancel' }))
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({
     id: 42,
@@ -2778,7 +2842,7 @@ test('an operator without sensitive write permission can discover saved models a
   fireEvent.change(screen.getByLabelText('Priority'), {
     target: { value: '8' },
   })
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, priority: 8 })
   expect(put.mock.calls[0]?.[1]).not.toHaveProperty('setting')
@@ -2810,7 +2874,7 @@ test.each([
     await user.click(strategy)
     await user.click(screen.getByRole('option', { name: nextLabel }))
     expect(strategy).toHaveTextContent(nextLabel)
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
     expect(put.mock.calls[0]?.[1]).toMatchObject({
       id: 42,
@@ -2830,7 +2894,7 @@ test('single-key editing omits the multi-key strategy control and update field',
   expect(
     screen.queryByRole('combobox', { name: 'Multi-Key Strategy' })
   ).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).not.toHaveProperty('multi_key_mode')
 })
@@ -2863,7 +2927,7 @@ test.each(['append', 'replace'])(
     fireEvent.change(screen.getByLabelText('API Key *'), {
       target: { value: 'next-key' },
     })
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
     expect(put.mock.calls[0]?.[1]).toMatchObject({
       key: 'next-key',
@@ -2882,9 +2946,9 @@ test('a failed update retains the draft through a background detail refetch', as
   fireEvent.change(screen.getByLabelText('Name *'), {
     target: { value: 'Unsaved name' },
   })
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Update Channel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   )
   await act(async () => {
     await client.refetchQueries({ queryKey: ['channels'] })
@@ -2935,9 +2999,109 @@ test('an unknown saved type remains editable without selecting a new provider', 
   render(<ConfigurationHarness currentRow={editingChannel} />)
   expect(await screen.findByDisplayValue('Existing channel')).toBeVisible()
   expect(screen.getByText('#999')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({ id: 42, type: 999 })
+})
+
+test.each([
+  ['Priority', '9007199254740993'],
+  ['Priority', '1e350'],
+  ['Weight', '9'.repeat(310)],
+  ['Weight', '1.0000000000000001'],
+  ['Weight', '-1'],
+])(
+  'invalid routing draft %s=%s stays editable and blocks updating',
+  async (label, value) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+    const field = screen.getByLabelText(label)
+    fireEvent.change(field, { target: { value } })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(put).not.toHaveBeenCalled()
+    expect(field).toHaveAttribute('aria-invalid', 'true')
+    expect(field).toHaveDisplayValue(value)
+    await user.clear(field)
+    await user.type(field, label === 'Priority' ? '-1001' : '5')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    expect(put.mock.calls[0][1]).toMatchObject({
+      [label.toLowerCase()]: label === 'Priority' ? -1001 : 5,
+    })
+  }
+)
+
+test('creating a channel distinguishes explicit zero from an unset routing value', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness />)
+  await user.click(await screen.findByRole('option', { name: /Video A/ }))
+  fireEvent.change(screen.getByLabelText('API Key *'), {
+    target: { value: 'test-fixture' },
+  })
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  const weight = screen.getByLabelText('Weight')
+  await user.type(weight, '-1')
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  expect(weight).toHaveAttribute('aria-invalid', 'true')
+  expect(post).not.toHaveBeenCalled()
+  await user.clear(weight)
+  await user.type(weight, '0')
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  expect(post.mock.calls[0][1]).toMatchObject({
+    channel: { priority: null, weight: 0 },
+  })
+})
+
+test('canceling an invalid routing draft restores the saved priority when reopened', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  editingChannel = { ...editingChannel, priority: -1500 }
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  fireEvent.change(screen.getByLabelText('Priority'), {
+    target: { value: '1e350' },
+  })
+  await user.keyboard('{Escape}')
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  await user.click(await screen.findByRole('button', { name: 'Open channel' }))
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
+  expect(screen.getByLabelText('Priority')).toHaveValue('-1500')
+  expect(put).not.toHaveBeenCalled()
+})
+
+test('renaming a channel leaves existing out-of-range routing values untouched', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  editingChannel = {
+    ...editingChannel,
+    priority: Number.MIN_SAFE_INTEGER - 1,
+    weight: -7,
+  }
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  const name = await screen.findByDisplayValue('Existing channel')
+  fireEvent.change(name, { target: { value: 'Renamed' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const update = put.mock.calls[0][1]
+  expect(update).toMatchObject({ name: 'Renamed' })
+  expect(update).not.toHaveProperty('priority')
+  expect(update).not.toHaveProperty('weight')
 })
 
 test('saving a draft name does not revert routing edits completed while it was open', async () => {
@@ -2952,7 +3116,7 @@ test('saving a draft name does not revert routing edits completed while it was o
   await act(async () => {
     await client.refetchQueries({ queryKey: ['channels'] })
   })
-  await userEvent.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const update = put.mock.calls[0][1]
   expect(update).toMatchObject({ name: 'Renamed' })
@@ -2972,7 +3136,9 @@ test('a background refresh updates untouched values without moving the selected 
   expect(
     screen.getByRole('tab', { name: /Routing & Mapping/ })
   ).toHaveAttribute('aria-selected', 'true')
-  await waitFor(() => expect(screen.getByLabelText('Priority')).toHaveValue(5))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Priority')).toHaveValue('5')
+  )
 })
 
 test('closing an edited channel retains its left exit direction after the parent clears the row', async () => {
@@ -3207,7 +3373,7 @@ test('a synced batch redirect after switching channels does not restore models h
   await screen.findByDisplayValue('Second channel')
   await batchRedirectExistingModel(user, 'other-model', '-model')
 
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({
     id: 43,
@@ -3229,7 +3395,7 @@ test('a synced batch redirect does not revert mapping rows deleted without synci
   await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
   await batchRedirectExistingModel(user, 'upstream-model', '-model')
 
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put.mock.calls[0]?.[1]).toMatchObject({
     id: 42,
@@ -3593,7 +3759,7 @@ test('header passthrough quick option confirms before writing the wildcard rule 
   await user.click(
     await screen.findByRole('button', { name: 'Enable passthrough' })
   )
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { header_override: string }
   expect(JSON.parse(payload.header_override)).toEqual({ '*': true })
@@ -3634,6 +3800,9 @@ test('the header override passthrough template button confirms before filling th
 })
 
 test('a SuperMind channel binds upstream task plugins and publishes their models', async () => {
+  pluginOptions = plugins.map((option) =>
+    option.key === 'video-b' ? { ...option, name: 'Video B (Cinema)' } : option
+  )
   const channel = channelSchema.parse({
     ...editingChannel,
     type: 60,
@@ -3670,10 +3839,16 @@ test('a SuperMind channel binds upstream task plugins and publishes their models
   expect(
     screen.queryByRole('option', { name: /^No Address/ })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('option', { name: /^Video B/ }))
-  await user.keyboard('{Escape}')
+  await user.keyboard('Cinema')
   expect(
-    extensions.getByRole('button', { name: 'Video B Selected 1 / 1' })
+    screen.queryByRole('option', { name: /^Video A/ })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: /^Video B/ }))
+  if (selector.getAttribute('aria-expanded') === 'true') {
+    await user.keyboard('{Escape}')
+  }
+  expect(
+    extensions.getByRole('button', { name: 'Video B (Cinema) Selected 1 / 1' })
   ).toBeVisible()
   expect(screen.getByRole('button', { name: 'video-b-1' })).toBeVisible()
 
@@ -3685,7 +3860,7 @@ test('a SuperMind channel binds upstream task plugins and publishes their models
   ).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'gpt-5' })).toBeVisible()
 
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as {
     setting?: string
@@ -3733,7 +3908,7 @@ test.each([
     await user.click(selector)
     await user.click(screen.getByRole('option', { name: next }))
     expect(selector).toHaveTextContent(next)
-    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
     const payload = put.mock.calls[0]?.[1] as { settings: string }
     expect(JSON.parse(payload.settings)).toMatchObject({
@@ -3994,7 +4169,7 @@ test('adding an account to a single-key login channel shows it as a multi-key ch
     { add: true },
     expect.anything()
   )
-  await user.click(within(dialog).getByRole('button', { name: 'Done' }))
+  await user.click(within(dialog).getByText('Close', { ignore: '.sr-only' }))
 
   await waitFor(() =>
     expect(
@@ -4116,7 +4291,7 @@ test('a provider plugin without login keeps the API key input', async () => {
   )
 
   expect(screen.getByLabelText('API Key *')).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Create Channel' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Create' })).toBeVisible()
   expect(
     screen.queryByRole('button', { name: 'Save and log in' })
   ).not.toBeInTheDocument()
@@ -4225,7 +4400,7 @@ test('a plugin channel edits the settings its plugin declares, shows its key for
 
   await user.clear(address)
   await user.type(address, 'upload.example')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(
     within(settings).getByText(
       'Enter a full address starting with http:// or https://'
@@ -4235,7 +4410,7 @@ test('a plugin channel edits the settings its plugin declares, shows its key for
 
   await user.clear(address)
   await user.type(address, 'https://eu-upload.example')
-  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
   const payload = put.mock.calls[0]?.[1] as { settings: string }
   expect(JSON.parse(payload.settings).plugin_config).toEqual({

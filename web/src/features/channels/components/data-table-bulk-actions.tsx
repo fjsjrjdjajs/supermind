@@ -35,8 +35,6 @@ import {
 } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Tooltip,
   TooltipContent,
@@ -47,16 +45,19 @@ import {
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { textLengthState } from '@/lib/text-length'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  channelTagLimit,
   handleBatchDelete,
   handleBatchDisable,
   handleBatchEnable,
   handleBatchSetTag,
 } from '../lib'
 import type { Channel } from '../types'
+import { ChannelTagField } from './channel-tag-field'
 
 interface ChannelAction {
   kind: 'delete' | 'tag'
@@ -68,6 +69,7 @@ export function DataTableBulkActions({ table }: { table: Table<Channel> }) {
   const queryClient = useQueryClient()
   const [action, setAction] = useState<ChannelAction | null>(null)
   const [tagValue, setTagValue] = useState('')
+  const tagLength = textLengthState(channelTagLimit(tagValue))
   const [batchPending, setBatchPending] = useState(false)
   const batchInFlight = useRef(false)
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -115,6 +117,7 @@ export function DataTableBulkActions({ table }: { table: Table<Channel> }) {
       closeDialog()
     }
     if (action.kind === 'tag') {
+      if (tagLength.overLimit) return
       await handleBatchSetTag(ids, tagValue || null, queryClient, onSuccess)
     } else if (canEditSensitive) {
       await handleBatchDelete(ids, queryClient, onSuccess)
@@ -263,7 +266,9 @@ export function DataTableBulkActions({ table }: { table: Table<Channel> }) {
             </Button>
             <Button
               onClick={() => runBatch(confirmAction)}
-              disabled={batchPending || action?.kind !== 'tag'}
+              disabled={
+                batchPending || action?.kind !== 'tag' || tagLength.overLimit
+              }
             >
               {t('Set Tag')}
             </Button>
@@ -273,18 +278,12 @@ export function DataTableBulkActions({ table }: { table: Table<Channel> }) {
         {action?.kind === 'tag' && (
           <BulkActionTargetList targets={action.targets} />
         )}
-        <div className='grid gap-4'>
-          <div className='grid gap-2'>
-            <Label htmlFor='tag'>{t('Tag')}</Label>
-            <Input
-              id='tag'
-              placeholder={t('Enter tag name (optional)')}
-              value={tagValue}
-              disabled={batchPending}
-              onChange={(e) => setTagValue(e.target.value)}
-            />
-          </div>
-        </div>
+        <ChannelTagField
+          value={tagValue}
+          disabled={batchPending}
+          length={tagLength}
+          onChange={setTagValue}
+        />
       </Dialog>
 
       {/* Delete Confirmation Dialog */}

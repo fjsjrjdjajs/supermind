@@ -16,15 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
 import { fetchModels } from '../../api'
-import { ChannelsProvider } from '../channels-provider'
+import { channelSchema } from '../../types'
+import { ChannelsProvider, useChannels } from '../channels-provider'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
 import { UpstreamModelSelection } from '../upstream-model-selection'
 
@@ -104,7 +105,7 @@ test.each([
       screen.getByRole('tab', { name: `Removed Models (${removedCount})` })
     ).toHaveAttribute('aria-selected', 'true')
     expect(select).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Save Models' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
     expect(select).toHaveBeenCalledWith(savedModels)
     expect(close).toHaveBeenCalledWith(false)
     view.unmount()
@@ -272,4 +273,66 @@ test('long model names remain fully labeled and selectable in a container-respon
   expect(screen.getByText(model)).toBeVisible()
   await user.click(checkbox)
   expect(onChange).toHaveBeenCalledWith([model])
+})
+
+function StandaloneFetch({ id }: { id: number }) {
+  const { setCurrentRow } = useChannels()
+  useEffect(() => {
+    setCurrentRow(
+      channelSchema.parse({
+        id,
+        name: `Channel ${id}`,
+        type: 1,
+        status: 1,
+        models: `model-${id}`,
+        key: '',
+        created_time: 1,
+        test_time: 0,
+        response_time: 0,
+        balance_updated_time: 0,
+      })
+    )
+  }, [id, setCurrentRow])
+  return <FetchModelsDialog open onOpenChange={vi.fn()} />
+}
+
+test('standalone selection ignores a previous channel response and prevents an empty save', async () => {
+  const client = new QueryClient()
+  const user = userEvent.setup()
+  let release!: () => void
+  const pause = new Promise<void>((done) => {
+    release = done
+  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    const id = url.split('/').at(-1)
+    if (id === '1') await pause
+    return { data: { success: true, data: [`model-${id}`] } }
+  })
+  const update = vi.spyOn(api, 'put')
+  const view = (id: number) => (
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <StandaloneFetch id={id} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(1))
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/channel/fetch_models/1',
+      expect.anything()
+    )
+  )
+  rerender(view(2))
+  expect(await screen.findByRole('checkbox', { name: 'model-2' })).toBeChecked()
+  await act(async () => release())
+  expect(screen.queryByRole('checkbox', { name: 'model-1' })).toBeNull()
+  const current = screen.getByRole('checkbox', { name: 'model-2' })
+  const save = screen.getByRole('button', { name: 'Save' })
+  await user.click(current)
+  expect(save).toBeDisabled()
+  expect(screen.getByText('Pick at least one model')).toBeVisible()
+  expect(update).not.toHaveBeenCalled()
+  await user.click(current)
+  expect(save).toBeEnabled()
 })

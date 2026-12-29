@@ -25,16 +25,21 @@ import { Dialog } from '@/components/dialog'
 import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
+import { textLengthState } from '@/lib/text-length'
 
 import { editTagChannels } from '../../api'
 import { useChannelGroupOptions } from '../../hooks/use-channel-group-options'
 import { useTagModels } from '../../hooks/use-tag-models'
-import { parseModelsList, refreshChannelsAfterTagChange } from '../../lib'
+import {
+  channelTagLimit,
+  parseModelsList,
+  refreshChannelsAfterTagChange,
+} from '../../lib'
 import type { TagOperationParams } from '../../types'
+import { ChannelTagField } from '../channel-tag-field'
 import { useChannels } from '../channels-provider'
 import { ModelMappingEditor } from '../model-mapping-editor'
 import { TagModelsStatus } from '../tag-models-status'
@@ -55,6 +60,7 @@ export function TagBatchEditDialog({
 
   // Form fields
   const [newTag, setNewTag] = useState('')
+  const tagLength = textLengthState(channelTagLimit(newTag, currentTag))
   const [modelDraft, setModelDraft] = useState<string | null>(null)
   const [modelMapping, setModelMapping] = useState('')
   const [groups, setGroups] = useState<string[]>([])
@@ -77,7 +83,7 @@ export function TagBatchEditDialog({
   }, [open, currentTag])
 
   const handleSave = async () => {
-    if (!currentTag || modelSaveBlocked) return
+    if (!currentTag || modelSaveBlocked || tagLength.overLimit) return
 
     // Validate model mapping JSON if provided
     if (modelMapping.trim()) {
@@ -94,7 +100,7 @@ export function TagBatchEditDialog({
       const params: TagOperationParams = { tag: currentTag }
 
       if (newTag !== currentTag) {
-        params.new_tag = newTag || undefined
+        params.new_tag = newTag
       }
 
       // Only an explicit edit may replace the different lists across this tag.
@@ -148,8 +154,8 @@ export function TagBatchEditDialog({
       title={t('Batch Edit by Tag')}
       description={
         <>
-          {t('Edit all channels with tag:')}
-          <strong>{currentTag}</strong>
+          {t('Edit all channels with tag:')}{' '}
+          <strong className='wrap-anywhere'>{currentTag}</strong>
         </>
       }
       contentClassName='max-w-2xl'
@@ -160,11 +166,14 @@ export function TagBatchEditDialog({
           <Button variant='outline' onClick={handleClose} disabled={isSaving}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleSave} disabled={isSaving || modelSaveBlocked}>
+          <Button
+            onClick={handleSave}
+            disabled={isSaving || modelSaveBlocked || tagLength.overLimit}
+          >
             {isSaving ? (
               <CircleNotchIcon className='mr-2 size-4 animate-spin' />
             ) : null}
-            {isSaving ? t('Saving...') : t('Save Changes')}
+            {isSaving ? t('Saving...') : t('Save')}
           </Button>
         </>
       }
@@ -174,26 +183,18 @@ export function TagBatchEditDialog({
           <WarningCircleIcon className='size-4' />
           <AlertDescription>
             {t(
-              'All edits are overwrite operations. Leave fields empty to keep current values unchanged.'
+              'Changes apply to all channels with this tag. Empty model, mapping and group fields keep their current values.'
             )}
           </AlertDescription>
         </Alert>
 
-        {/* Tag Name */}
-        <div className='space-y-2'>
-          <Label htmlFor='new-tag'>{t('Tag Name')}</Label>
-          <Input
-            id='new-tag'
-            placeholder={t('Enter new tag name (leave empty to disband tag)')}
-            value={newTag}
-            onChange={(e) => setNewTag(e.target.value)}
-            disabled={isSaving}
-          />
-          <p className='text-muted-foreground text-xs'>
-            {t('Leave empty to disband the tag')}
-          </p>
-        </div>
-
+        <ChannelTagField
+          editing
+          value={newTag}
+          onChange={setNewTag}
+          disabled={isSaving}
+          length={tagLength}
+        />
         {/* Models */}
         <div className='space-y-2'>
           <Label htmlFor='models'>{t('Models')}</Label>
