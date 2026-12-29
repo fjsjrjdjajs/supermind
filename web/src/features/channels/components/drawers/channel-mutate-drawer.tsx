@@ -190,7 +190,6 @@ import {
   extractMappingSourceModels,
   hasModelConfigChanged,
   findMissingModelsInMapping,
-  validateModelMappingJson,
 } from '../../lib'
 import {
   getChannelConfigurationSection,
@@ -472,9 +471,7 @@ export function ChannelMutateDrawer({
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
-  const initialModelsRef = useRef<string[]>([])
-  const initialModelMappingRef = useRef<string>('')
-  const initialStatusCodeMappingRef = useRef<string>('')
+  const [initialChannel, setInitialChannel] = useState<Channel>()
   const [statusCodeRiskOpen, setStatusCodeRiskOpen] = useState(false)
   const [statusCodeRiskDetailItems, setStatusCodeRiskDetailItems] = useState<
     string[]
@@ -625,7 +622,14 @@ export function ChannelMutateDrawer({
     isEditing && channelData?.data?.channel_info?.is_multi_key === true
 
   // Form setup
-  const original = isEditing ? channelData?.data : undefined
+  // Keep validation and the submitted changes relative to the same snapshot.
+  // A background refetch can replace the query data while a draft is open.
+  const original =
+    isEditing && initialChannel?.id === channelId ? initialChannel : undefined
+  const initialModels = useMemo(
+    () => parseModelsString(original?.models ?? ''),
+    [original?.models]
+  )
   const channelFormSchema = useMemo(
     () =>
       getChannelFormSchema(original, {
@@ -1117,6 +1121,7 @@ export function ChannelMutateDrawer({
       setModelConfiguration(null)
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       loadedForm.current = null
+      setInitialChannel(undefined)
       setProviderTarget(null)
       setChoosingProvider(true)
       setConfigurationSection('connection')
@@ -1135,6 +1140,7 @@ export function ChannelMutateDrawer({
         return
       }
       const defaults = transformChannelToFormDefaults(channelData.data)
+      setInitialChannel(channelData.data)
       form.reset(defaults)
       resetModelMappingSync(defaults.model_mapping, defaults.models)
       loadedForm.current = {
@@ -1152,19 +1158,10 @@ export function ChannelMutateDrawer({
         setConfigurationSection('connection')
         setPendingErrorFocus(null)
       }
-      // Store initial values for comparison
-      initialModelsRef.current = parseModelsString(
-        channelData.data.models || ''
-      )
-      initialModelMappingRef.current = channelData.data.model_mapping || ''
-      initialStatusCodeMappingRef.current =
-        channelData.data.status_code_mapping || ''
     } else if (!isEditing) {
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       resetModelMappingSync()
-      initialModelsRef.current = []
-      initialModelMappingRef.current = ''
-      initialStatusCodeMappingRef.current = ''
+      setInitialChannel(undefined)
     }
   }, [isEditing, channelId, channelData, form, open, resetModelMappingSync])
 
@@ -1747,7 +1744,7 @@ export function ChannelMutateDrawer({
         }
 
         const riskyRedirects = collectNewDisallowedStatusCodeRedirects(
-          initialStatusCodeMappingRef.current,
+          original?.status_code_mapping ?? '',
           data.status_code_mapping
         )
         if (riskyRedirects.length > 0) {
@@ -1756,27 +1753,11 @@ export function ChannelMutateDrawer({
         }
       }
 
-      // Validate model_mapping JSON format
-      const hasModelMapping =
-        typeof data.model_mapping === 'string' &&
-        data.model_mapping.trim() !== ''
       const modelMappingValue = data.model_mapping || ''
-
-      if (hasModelMapping) {
-        const validation = validateModelMappingJson(modelMappingValue)
-        if (!validation.valid) {
-          form.setError('model_mapping', {
-            type: 'manual',
-            message: t(validation.error || 'Invalid model mapping'),
-          })
-          setConfigurationSection('routing')
-          setPendingErrorFocus('model_mapping')
-          handleServerError(
-            validation,
-            t(validation.error || 'Invalid model mapping')
-          )
-          return
-        }
+      const hasModelMapping = modelMappingValue.trim() !== ''
+      if (!hasModelMapping && modelMappingValue !== original?.model_mapping) {
+        // A cleared single-channel override is sent as the empty string.
+        data.model_mapping = ''
       }
 
       // Normalize models array
@@ -1794,8 +1775,8 @@ export function ChannelMutateDrawer({
           hasModelConfigChanged(
             normalizedModels,
             data.model_mapping || '',
-            initialModelsRef.current,
-            initialModelMappingRef.current
+            initialModels,
+            original?.model_mapping ?? ''
           )
 
         if (shouldPromptMissing) {
@@ -1840,6 +1821,8 @@ export function ChannelMutateDrawer({
       canEditSensitive,
       sensitiveLocked,
       channelData,
+      original,
+      initialModels,
       form,
       confirmMissingModelMappings,
       confirmStatusCodeRisk,
@@ -2634,15 +2617,18 @@ export function ChannelMutateDrawer({
                 onDraftRequestHandled={() => setMappingDraftRequest(null)}
               />
             </FormControl>
-            {modelMappingGuardrail.invalidJson && (
-              <Alert tone='danger'>
-                <AlertDescription>
-                  {t('Model Mapping must be a JSON object like')}{' '}
-                  <code className='font-mono'>{'{"gpt-4":"Azure-GPT4"}'}</code>
-                  {t('. Please fix the JSON before saving.')}
-                </AlertDescription>
-              </Alert>
-            )}
+            {modelMappingGuardrail.invalidJson &&
+              field.value !== original?.model_mapping && (
+                <Alert tone='danger'>
+                  <AlertDescription>
+                    {t('Model Mapping must be a JSON object like')}{' '}
+                    <code className='font-mono'>
+                      {'{"gpt-4":"Azure-GPT4"}'}
+                    </code>
+                    {t('. Please fix the JSON before saving.')}
+                  </AlertDescription>
+                </Alert>
+              )}
             {modelMappingGuardrail.missingSourceModels.length > 0 && (
               <Alert tone='warning'>
                 <AlertDescription className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
@@ -3527,9 +3513,7 @@ export function ChannelMutateDrawer({
                         models={discovery.models}
                         selected={currentModelsArray}
                         existingModels={
-                          isEditing
-                            ? initialModelsRef.current
-                            : currentModelsArray
+                          isEditing ? initialModels : currentModelsArray
                         }
                         onChange={handleModelsChange}
                         showChanges={isEditing}

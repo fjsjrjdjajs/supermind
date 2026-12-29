@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useMutation } from '@tanstack/react-query'
+import type { FormState } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -41,7 +42,7 @@ type UseChannelMutateFormParams = {
   currentRow?: Channel | null
   isEditing: boolean
   isMultiKeyChannel: boolean
-  initialRouting?: Pick<ChannelFormValues, 'priority' | 'weight'>
+  initialRouting?: FormState<ChannelFormValues>['defaultValues']
   onSuccess: () => void
 }
 
@@ -79,13 +80,23 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
           data,
           props.currentRow.id
         )
-        // Inline edits can finish while this form is open. Do not write a
-        // stale routing value back when saving an unrelated field.
-        if (props.initialRouting?.priority === data.priority) {
-          delete payload.priority
+        // Inline and tag-wide edits can finish while this form is open.
+        // Submit only routing fields changed from this draft's initial values.
+        const initial = props.initialRouting
+        for (const field of [
+          'priority',
+          'weight',
+          'model_mapping',
+          'models',
+          'tag',
+        ] as const) {
+          if (initial?.[field] === data[field]) delete payload[field]
         }
-        if (props.initialRouting?.weight === data.weight) {
-          delete payload.weight
+        if (
+          initial?.group?.length === data.group.length &&
+          initial.group.every((group, i) => group === data.group[i])
+        ) {
+          delete payload.group
         }
         if (!data.key?.trim()) {
           delete payload.key

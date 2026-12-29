@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
@@ -369,6 +370,105 @@ func TestAddChannelSeparatesBatchNamesAndBoundsText(t *testing.T) {
 	var single model.Channel
 	require.NoError(t, model.DB.First(&single, output.Results[0].ChannelID).Error)
 	assert.Equal(t, base.Name, single.Name)
+}
+
+func TestChannelModelMappingChanges(t *testing.T) {
+	setupChannelCreateTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	created, _ := callChannelAPI(t, AddChannel, http.MethodPost, "/api/channel",
+		`{"mode":"single","channel":{"type":1,"name":"invalid","key":"fixture-only","models":"alpha","group":"default","model_mapping":"[]"}}`)
+	assert.False(t, created.Success)
+
+	// A legacy value must not prevent a rename or an explicit repair.
+	legacy := "[]"
+	channel := model.Channel{Name: "original", Type: constant.ChannelTypeOpenAI, Key: "fixture-only", Models: "alpha",
+		Status: common.ChannelStatusEnabled, Group: "default", ModelMapping: &legacy}
+	require.NoError(t, channel.Insert())
+	// Another administrator repairs the mapping between the rename's initial
+	// read and the write. Use the same connection to make the order deterministic.
+	const repair = `{"alpha":"fixed"}`
+	const callback = "test:repair_mapping"
+	var repaired atomic.Bool
+	require.NoError(t, model.DB.Callback().Query().After("gorm:query").Register(callback, func(db *gorm.DB) {
+		read, ok := db.Statement.Dest.(*model.Channel)
+		if !ok || read.Id != channel.Id || !repaired.CompareAndSwap(false, true) {
+			return
+		}
+		require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Model(&model.Channel{}).
+			Where("id = ?", channel.Id).Update("model_mapping", repair).Error)
+	}))
+	t.Cleanup(func() { _ = model.DB.Callback().Query().Remove(callback) })
+	for _, tc := range []struct {
+		name, mapping, wantName, wantMapping string
+		success                              bool
+	}{
+		{"renamed", legacy, "renamed", repair, true},
+		{"invalid", `{"alpha":3}`, "renamed", repair, false},
+		{"updated", `{"alpha":"new"}`, "updated", `{"alpha":"new"}`, true},
+	} {
+		body, err := common.Marshal(map[string]any{
+			"id": channel.Id, "type": channel.Type, "models": channel.Models, "group": channel.Group,
+			"name": tc.name, "model_mapping": tc.mapping,
+		})
+		require.NoError(t, err)
+		result, _ := callChannelAPI(t, UpdateChannel, http.MethodPut, "/api/channel", string(body))
+		require.True(t, repaired.Load())
+		assert.Equal(t, tc.success, result.Success, tc.name)
+		stored, err := model.GetChannelById(channel.Id, false)
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantName, stored.Name)
+		assert.Equal(t, tc.wantMapping, stored.GetModelMapping())
+	}
+
+	// Choosing more models leaves their existing redirects to the server.
+	body, err := common.Marshal(map[string]any{
+		"id": channel.Id, "type": channel.Type, "group": channel.Group,
+		"name": "updated", "models": "alpha,beta",
+	})
+	require.NoError(t, err)
+	result, _ := callChannelAPI(t, UpdateChannel, http.MethodPut, "/api/channel", string(body))
+	require.True(t, result.Success)
+	stored, err := model.GetChannelById(channel.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, "alpha,beta", stored.Models)
+	assert.Equal(t, `{"alpha":"new"}`, stored.GetModelMapping())
+}
+
+func TestEditTagChannelsValidatesMappingBeforeWriting(t *testing.T) {
+	setupChannelCreateTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SystemTask{}))
+	tag := "mapping"
+	initial := []string{`{"m":"first"}`, `{"m":"second"}`}
+	for i := range initial {
+		channel := model.Channel{
+			Name: fmt.Sprintf("route-%d", i), Type: constant.ChannelTypeOpenAI,
+			Tag: &tag, Status: common.ChannelStatusEnabled, Models: "m", Group: "default",
+			ModelMapping: &initial[i],
+		}
+		require.NoError(t, channel.Insert())
+	}
+	for _, invalid := range []string{" ", "[]", "null", `{"m":1}`, `{"m":null}`, `{" ":"x"}`, `{"m":" "}`} {
+		body, err := common.Marshal(map[string]string{"tag": tag, "new_tag": "moved", "model_mapping": invalid})
+		require.NoError(t, err)
+		result, _ := callChannelAPI(t, EditTagChannels, http.MethodPut, "/api/channel/tag", string(body))
+		assert.False(t, result.Success, "mapping %q", invalid)
+	}
+	for _, tc := range []struct {
+		payload string
+		want    []string
+	}{
+		{`{"tag":"mapping","priority":2}`, initial},
+		{`{"tag":"mapping","model_mapping":null}`, initial},
+		{`{"tag":"mapping","model_mapping":""}`, []string{"", ""}},
+		{`{"tag":"mapping","model_mapping":"{\"m\":\"new\"}"}`, []string{`{"m":"new"}`, `{"m":"new"}`}},
+		{`{"tag":"mapping","model_mapping":"{}"}`, []string{"{}", "{}"}},
+	} {
+		result, _ := callChannelAPI(t, EditTagChannels, http.MethodPut, "/api/channel/tag", tc.payload)
+		require.True(t, result.Success, tc.payload)
+		var got []string
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("tag = ?", tag).Order("id").Pluck("model_mapping", &got).Error)
+		require.Equal(t, tc.want, got)
+	}
 }
 
 func TestChannelCopyAndTagLimits(t *testing.T) {

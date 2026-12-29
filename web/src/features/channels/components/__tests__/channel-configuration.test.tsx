@@ -332,11 +332,15 @@ test('an unavailable group directory keeps the saved selection and the editor op
   expect(
     await screen.findByRole('option', { name: 'Main group' })
   ).toHaveAttribute('aria-selected', 'false')
+  expect(screen.getByRole('option', { name: 'vip' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   expect(redirect).not.toHaveBeenCalled()
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
-  expect(put.mock.calls[0][1]).toMatchObject({ group: 'vip' })
+  expect(put.mock.calls[0][1]).not.toHaveProperty('group')
 })
 
 test('a saved empty group never grants access implicitly', async () => {
@@ -732,6 +736,12 @@ test.each([true, false])(
     expect(screen.queryByDisplayValue('Old channel')).not.toBeInTheDocument()
     pending.resolve(editingChannel)
     await screen.findByDisplayValue('Existing channel')
+    await user.click(screen.getByRole('combobox', { name: /groups/i }))
+    expect(await screen.findByRole('option', { name: 'vip' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.keyboard('{Escape}')
     await user.click(screen.getByRole('tab', { name: /Routing & Mapping/ }))
     fireEvent.change(screen.getByLabelText('Weight'), {
       target: { value: '7' },
@@ -741,8 +751,8 @@ test.each([true, false])(
     expect(put.mock.calls[1][1]).toMatchObject({
       id: 42,
       weight: 7,
-      group: 'vip',
     })
+    expect(put.mock.calls[1][1]).not.toHaveProperty('group')
   }
 )
 
@@ -1413,6 +1423,9 @@ test.each(['create', 'edit'])(
       'true'
     )
     await user.keyboard('{Escape}')
+    if (mode === 'edit') {
+      expect(screen.getByText('1 model(s) redirected')).toBeVisible()
+    }
     const submitLabel = mode === 'create' ? 'Create' : 'Save'
     await user.click(screen.getByRole('button', { name: submitLabel }))
     if (mode === 'create') {
@@ -1445,12 +1458,12 @@ test.each(['create', 'edit'])(
             type: 1,
             base_url: 'https://saved.example',
             models: 'custom-model,sora-2',
-            model_mapping: '{"custom-model":"upstream-model"}',
           }),
           expect.anything()
         )
       )
       const payload = put.mock.calls[0]?.[1] as { setting: string }
+      expect(payload).not.toHaveProperty('model_mapping')
       expect(JSON.parse(payload.setting)).not.toHaveProperty('task_plugin_key')
     }
   }
@@ -3163,24 +3176,63 @@ test('renaming a channel leaves existing out-of-range routing values untouched',
   expect(update).not.toHaveProperty('weight')
 })
 
-test('saving a draft name does not revert routing edits completed while it was open', async () => {
+test.each(['{"custom-model":"original"}', '[]'])(
+  'saving a draft name preserves newer routing edits even with the original mapping %s',
+  async (mapping) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    editingChannel = {
+      ...editingChannel,
+      weight: 10,
+      priority: 2,
+      tag: 'original-tag',
+      model_mapping: mapping,
+    }
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    const name = await screen.findByDisplayValue('Existing channel')
+    fireEvent.change(name, { target: { value: 'Renamed' } })
+    editingChannel = {
+      ...editingChannel,
+      weight: 11,
+      priority: 3,
+      models: 'replacement-model',
+      group: 'vip',
+      tag: 'new-tag',
+      model_mapping: '{"custom-model":"updated"}',
+    }
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['channels'] })
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    const update = put.mock.calls[0][1]
+    expect(update).toMatchObject({ name: 'Renamed' })
+    expect(update).not.toHaveProperty('priority')
+    expect(update).not.toHaveProperty('weight')
+    expect(update).not.toHaveProperty('models')
+    expect(update).not.toHaveProperty('group')
+    expect(update).not.toHaveProperty('tag')
+    expect(update).not.toHaveProperty('model_mapping')
+  }
+)
+
+test('clearing a channel tag explicitly leaves its model access unchanged', async () => {
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
-  editingChannel = { ...editingChannel, weight: 10, priority: 2 }
+  editingChannel.tag = 'previous-tag'
+  const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
-  const name = await screen.findByDisplayValue('Existing channel')
-  fireEvent.change(name, { target: { value: 'Renamed' } })
-  editingChannel = { ...editingChannel, weight: 11, priority: 3 }
-  await act(async () => {
-    await client.refetchQueries({ queryKey: ['channels'] })
-  })
-  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(put).toHaveBeenCalled())
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  await user.clear(await screen.findByDisplayValue('previous-tag'))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
   const update = put.mock.calls[0][1]
-  expect(update).toMatchObject({ name: 'Renamed' })
-  expect(update).not.toHaveProperty('priority')
-  expect(update).not.toHaveProperty('weight')
+  expect(update).toMatchObject({ id: 42, tag: '' })
+  expect(update).not.toHaveProperty('group')
+  expect(update).not.toHaveProperty('models')
 })
 
 test('a background refresh updates untouched values without moving the selected category', async () => {
@@ -3248,6 +3300,32 @@ test('closing an edited channel retains its left exit direction after the parent
       Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
     }
   }
+})
+
+test('a channel rejects blank redirect names and clears a blank mapping editor explicitly', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  editingChannel.model_mapping = '{"custom-model":"upstream"}'
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await user.click(await screen.findByRole('button', { name: 'Edit mapping' }))
+  await user.click(screen.getByRole('tab', { name: 'JSON' }))
+  const field = await screen.findByRole('textbox', { name: /Model Mapping/ })
+  const save = screen.getByRole('button', { name: 'Save' })
+  fireEvent.input(field, { target: { value: '{"custom-model":" "}' } })
+  await user.click(save)
+  expect(await screen.findByText('Model name cannot be empty')).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.input(field, { target: { value: '  \n' } })
+  await user.click(save)
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/channel/',
+      expect.objectContaining({ id: 42, model_mapping: '' }),
+      expect.anything()
+    )
+  )
 })
 
 test('the model list summarizes redirects, counts them on the routing tab, and jumps to the mapping editor', async () => {

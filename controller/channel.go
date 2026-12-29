@@ -600,8 +600,26 @@ const (
 	channelRemarkLimit = 255
 )
 
-// Keep an unchanged legacy label editable alongside unrelated channel settings.
-func validateChannelText(channel, original *model.Channel) error {
+func validateChannelModelMapping(raw *string) error {
+	// Omission leaves existing mappings alone. An empty string and {} are
+	// explicit clears supported by older clients.
+	if raw == nil || *raw == "" {
+		return nil
+	}
+	var redirects map[string]string
+	if err := common.UnmarshalJsonStr(*raw, &redirects); err != nil || redirects == nil {
+		return common.NewMessage("Model mapping must be a JSON object with string values")
+	}
+	for from, to := range redirects {
+		if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+			return common.NewMessage("Model name cannot be empty")
+		}
+	}
+	return nil
+}
+
+// Keep unchanged legacy values editable alongside unrelated channel settings.
+func validateChannelEdits(channel, original *model.Channel) error {
 	if original == nil || channel.Name != original.Name {
 		if err := common.ValidateTextLength(channel.Name, channelNameLimit); err != nil {
 			return err
@@ -611,6 +629,9 @@ func validateChannelText(channel, original *model.Channel) error {
 		if err := common.ValidateTextLength(channel.GetTag(), channelTagLimit); err != nil {
 			return err
 		}
+	}
+	if err := validateChannelModelMapping(channel.ModelMapping); err != nil {
+		return err
 	}
 	if channel.Remark != nil && (original == nil || original.Remark == nil || *channel.Remark != *original.Remark) {
 		return common.ValidateTextLength(*channel.Remark, channelRemarkLimit)
@@ -625,7 +646,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	}
 	channel.Tag = model.NormalizeChannelTag(channel.Tag)
 	if isAdd {
-		if err := validateChannelText(channel, nil); err != nil {
+		if err := validateChannelEdits(channel, nil); err != nil {
 			return err
 		}
 	}
@@ -1191,6 +1212,10 @@ func EditTagChannels(c *gin.Context) {
 		common.ApiErrorT(c, "Unauthorized, insufficient privileges")
 		return
 	}
+	if err := validateChannelModelMapping(channelTag.ModelMapping); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if channelTag.ParamOverride != nil {
 		trimmed := strings.TrimSpace(*channelTag.ParamOverride)
 		if trimmed != "" && !json.Valid([]byte(trimmed)) {
@@ -1350,7 +1375,12 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := validateChannelText(&channel.Channel, originChannel); err != nil {
+	// Older editors submit the original mapping on a rename. Do not write it
+	// back over a repair made after this read.
+	if channel.ModelMapping != nil && *channel.ModelMapping == originChannel.GetModelMapping() {
+		channel.ModelMapping = nil
+	}
+	if err := validateChannelEdits(&channel.Channel, originChannel); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -2030,7 +2060,7 @@ func CopyChannel(c *gin.Context) {
 	clone.Id = 0     // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()
 	clone.Name = origin.Name + suffix
-	if err := validateChannelText(&clone, nil); err != nil {
+	if err := validateChannelEdits(&clone, nil); err != nil {
 		common.ApiError(c, err)
 		return
 	}

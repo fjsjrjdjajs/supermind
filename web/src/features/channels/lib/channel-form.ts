@@ -43,6 +43,7 @@ import {
   validateAdvancedCustomConfig,
 } from './advanced-custom'
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
+import { validateModelMappingJson } from './model-mapping-validation'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 // ============================================================================
@@ -130,17 +131,6 @@ function isOptionalJsonObject(value: string | undefined): boolean {
   }
 }
 
-function isOptionalModelMapping(value: string | undefined): boolean {
-  try {
-    const parsed = parseOptionalJson(value)
-    if (parsed === undefined) return true
-    if (!isJsonObjectValue(parsed)) return false
-    return Object.values(parsed).every((item) => typeof item === 'string')
-  } catch {
-    return false
-  }
-}
-
 function isOptionalStatusCodeMapping(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -216,13 +206,7 @@ const channelFields = z
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
-    model_mapping: z
-      .string()
-      .optional()
-      .refine(
-        isOptionalModelMapping,
-        'Model mapping must be a JSON object with string values'
-      ),
+    model_mapping: z.string().optional(),
     priority: z.union([z.number(), z.string()]).optional(),
     weight: z.union([z.number(), z.string()]).optional(),
     test_model: z.string().optional(),
@@ -443,7 +427,7 @@ function optionalRoutingNumber(value: string | number | undefined) {
 }
 
 export function getChannelFormSchema(
-  original?: Pick<Channel, 'name' | 'tag' | 'remark'> & {
+  original?: Pick<Channel, 'name' | 'tag' | 'remark' | 'model_mapping'> & {
     priority?: number | string | null
     weight?: number | string | null
   },
@@ -453,6 +437,21 @@ export function getChannelFormSchema(
   }
 ) {
   const schema = channelFields.superRefine((channel, ctx) => {
+    if (
+      channel.model_mapping &&
+      channel.model_mapping !== original?.model_mapping
+    ) {
+      const validation = validateModelMappingJson(channel.model_mapping, {
+        requireModelNames: true,
+      })
+      if (!validation.valid) {
+        addRequiredIssue(
+          ctx,
+          'model_mapping',
+          validation.error || ERROR_MESSAGES.INVALID_MODEL_MAPPING
+        )
+      }
+    }
     for (const field of ['priority', 'weight'] as const) {
       const value = channel[field]
       // Existing routing values are omitted from updates when left untouched.
