@@ -49,7 +49,7 @@ export function ResetPasswordConfirm({
   const navigate = useNavigate()
   const [newPassword, setNewPassword] = useState('')
   const [loading, setLoading] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<boolean | null>(null)
   const {
     secondsLeft,
     isActive,
@@ -74,16 +74,7 @@ export function ResetPasswordConfirm({
       if (res?.data?.success) {
         const password = res.data.data
         setNewPassword(password)
-        const copySuccess = await copyToClipboard(password)
-        if (copySuccess) {
-          toast.success(
-            t('Password reset and copied to clipboard: {{password}}', {
-              password,
-            })
-          )
-        } else {
-          toast.success(t('Password reset: {{password}}', { password }))
-        }
+        await copyPassword(password)
       } else {
         handleServerError(createServerError(res.data, t('Request failed')))
       }
@@ -94,19 +85,9 @@ export function ResetPasswordConfirm({
     }
   }
 
-  async function handleCopy() {
-    if (!newPassword) return
-
-    const copySuccess = await copyToClipboard(newPassword)
-    if (copySuccess) {
-      setCopied(true)
-      toast.success(
-        t('Password copied to clipboard: {{password}}', {
-          password: newPassword,
-        })
-      )
-      setTimeout(() => setCopied(false), 2000)
-    }
+  async function copyPassword(password: string) {
+    setCopied(null)
+    setCopied(await copyToClipboard(password))
   }
 
   return (
@@ -150,20 +131,26 @@ export function ResetPasswordConfirm({
                 <Input
                   id='password'
                   value={newPassword}
-                  disabled
+                  readOnly
                   className='font-mono'
                 />
                 <Button
                   type='button'
                   size='icon-lg'
                   variant='outline'
-                  onClick={handleCopy}
+                  aria-label={t('Copy to clipboard')}
+                  disabled={copied === null}
+                  onClick={() => copyPassword(newPassword)}
                 >
                   {copied ? <CheckIcon /> : <CopyIcon />}
                 </Button>
               </div>
-              <p className='text-muted-foreground text-xs'>
-                {t('Password has been copied to clipboard')}
+              <p role='status' className='text-muted-foreground text-xs'>
+                {copied === true && t('Password has been copied to clipboard')}
+                {copied === false &&
+                  t(
+                    'Could not copy the password. Select it and copy it manually.'
+                  )}
               </p>
             </div>
           )}

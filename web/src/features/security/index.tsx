@@ -130,9 +130,9 @@ export function Security() {
             aria-labelledby='security-authentication'
             className='space-y-3'
           >
-            <h3 id='security-authentication' className='text-ui font-semibold'>
+            <h2 id='security-authentication' className='text-ui font-semibold'>
               {t('Login & Authentication')}
-            </h3>
+            </h2>
             <AccountActionCard
               action='password'
               username={profile.username}
@@ -142,17 +142,11 @@ export function Security() {
             <AccountBindings profile={profile} onUpdate={refreshProfile} />
           </section>
           <section aria-labelledby='security-access' className='space-y-4'>
-            <h3 id='security-access' className='text-ui font-semibold'>
+            <h2 id='security-access' className='text-ui font-semibold'>
               {t('Sessions & Access')}
-            </h3>
+            </h2>
             <LoginSessionsCard />
             <AccessTokensCard />
-          </section>
-          <section aria-labelledby='security-account' className='space-y-4'>
-            <h3 id='security-account' className='text-ui font-semibold'>
-              {t('Account Actions')}
-            </h3>
-            <AccountActionCard action='delete' username={profile.username} />
           </section>
         </div>
         <aside
@@ -160,12 +154,21 @@ export function Security() {
           className='min-w-0 space-y-4 sm:space-y-6 xl:sticky xl:top-0'
         >
           <div className='space-y-3'>
-            <h3 id='security-verification' className='text-ui font-semibold'>
+            <h2 id='security-verification' className='text-ui font-semibold'>
               {t('Security verification')}
-            </h3>
+            </h2>
             <TwoFACard />
           </div>
         </aside>
+        <section
+          aria-labelledby='security-account'
+          className='min-w-0 space-y-4 xl:col-start-1'
+        >
+          <h2 id='security-account' className='text-ui font-semibold'>
+            {t('Account Actions')}
+          </h2>
+          <AccountActionCard action='delete' username={profile.username} />
+        </section>
       </div>
     )
   }

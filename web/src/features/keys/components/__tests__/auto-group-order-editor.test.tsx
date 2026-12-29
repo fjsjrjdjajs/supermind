@@ -179,6 +179,16 @@ describe('Auto group order editor', () => {
     )
   })
 
+  test('returns to an adjacent reorder handle or the add field after removing a step', () => {
+    const { container } = render(<Harness />)
+    const remove = findButton(container, 'Remove vip')
+    remove.focus()
+    fireEvent.click(remove)
+    expect(findButton(container, 'Drag Main group to reorder')).toHaveFocus()
+    fireEvent.click(findButton(container, 'Remove Main group'))
+    expect(within(container).getByRole('combobox')).toHaveFocus()
+  })
+
   test('adds and removes groups, then restores inheritance as an empty value', () => {
     const { container } = render(<Harness />)
     fireEvent.click(findButton(container, 'Remove vip'))

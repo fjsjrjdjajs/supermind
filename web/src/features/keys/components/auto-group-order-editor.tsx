@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { CaretRightIcon } from '@phosphor-icons/react'
 import { Reorder } from 'motion/react'
-import { useMemo, type ComponentProps } from 'react'
+import { useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
@@ -71,7 +71,21 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
     })
   }
 
+  const handles = useRef<(HTMLButtonElement | null)[]>([])
+  const addGroup = useRef<HTMLButtonElement>(null)
+  const restore = useRef<HTMLButtonElement>(null)
+  const removedIndex = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (removedIndex.current === null) return
+    const index = Math.min(removedIndex.current, props.value.length - 1)
+    removedIndex.current = null
+    if (index >= 0) handles.current[index]?.focus()
+    else if (!addGroup.current?.disabled) addGroup.current?.focus()
+    else restore.current?.focus()
+  }, [props.value])
+
   const handleRemove = (group: string) => {
+    removedIndex.current = props.value.indexOf(group)
     props.onChange({
       groups: props.value.filter((item) => item !== group),
       mode: 'custom',
@@ -96,9 +110,12 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
       aria-label={props['aria-label'] || t('Auto group order')}
       aria-describedby={props['aria-describedby']}
       aria-invalid={props['aria-invalid']}
-      className={cn('flex flex-col gap-3', props.className)}
+      className={cn(
+        '@container/order flex min-w-0 flex-col gap-3',
+        props.className
+      )}
     >
-      <div className='flex items-center justify-between gap-3'>
+      <div className='flex flex-col gap-2 @lg/order:flex-row @lg/order:items-center @lg/order:justify-between'>
         <p className='text-muted-foreground text-xs' aria-live='polite'>
           {isInheriting
             ? t('Using the complete global Auto order ({{count}} groups)', {
@@ -110,9 +127,11 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
               })}
         </p>
         <Button
+          ref={restore}
           type='button'
           variant='outline'
           size='sm'
+          className='h-auto min-h-7 py-1 whitespace-normal'
           disabled={isInheriting}
           onClick={() => {
             props.onChange({ groups: [], mode: 'inherit' })
@@ -123,6 +142,7 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
       </div>
 
       <ApiKeyGroupCombobox
+        ref={addGroup}
         options={candidates}
         value={undefined}
         onValueChange={handleAdd}
@@ -218,6 +238,9 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
               key={group}
               group={getGroupLabel(group, t)}
               value={group}
+              handleRef={(element) => {
+                handles.current[index] = element
+              }}
               index={index}
               count={props.value.length}
               onMove={handleMove}

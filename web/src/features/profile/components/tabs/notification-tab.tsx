@@ -224,197 +224,192 @@ function NotificationForm({
     settings.channel_notify_enabled ?? role >= ROLE.SUPER_ADMIN
   const tokensOnly = getCurrencyDisplay().meta.kind === 'tokens'
 
+  if (!quotaRemindEnabled && !isAdmin) {
+    return (
+      <p className='text-muted-foreground text-sm'>
+        {t('No notifications are available to you right now')}
+      </p>
+    )
+  }
+
   return (
     <div className='@container/notifications space-y-4'>
-      {!quotaRemindEnabled && !isAdmin && (
-        <p className='text-muted-foreground text-sm'>
-          {t('No notifications are available to you right now')}
-        </p>
-      )}
+      <div className='grid grid-cols-1 items-start gap-4 @3xl/notifications:grid-cols-[2fr_3fr] @3xl/notifications:gap-6'>
+        <div className='min-w-0 space-y-4'>
+          {/* Notification Type */}
+          <div className='space-y-2.5'>
+            <Label className='font-semibold'>{t('Notification Method')}</Label>
+            <ToggleGroup
+              value={[notifyType]}
+              onValueChange={(value) => {
+                const nextValue = value.find((item) => item !== notifyType)
+                if (nextValue) {
+                  updateField('notify_type', nextValue as NotifyType)
+                }
+              }}
+              aria-label={t('Notification Method')}
+              variant='outline'
+              spacing={0}
+              className='grid w-full grid-cols-2 items-stretch'
+            >
+              {NOTIFICATION_METHODS.map((method) => {
+                const Icon = NOTIFICATION_ICONS[method.value]
+                return (
+                  <ToggleGroupItem
+                    key={method.value}
+                    value={method.value}
+                    className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal h-auto min-h-9 w-full min-w-0 gap-1.5 py-1 whitespace-normal @max-sm/notifications:flex-col @max-sm/notifications:py-2'
+                  >
+                    <Icon className='size-4' />
+                    <span className='text-ui min-w-0 font-medium'>
+                      {t(method.label)}
+                    </span>
+                  </ToggleGroupItem>
+                )
+              })}
+            </ToggleGroup>
+          </div>
 
-      {(quotaRemindEnabled || isAdmin) && (
-        <div className='grid grid-cols-1 items-start gap-4 @3xl/notifications:grid-cols-[2fr_3fr] @3xl/notifications:gap-6'>
-          <div className='min-w-0 space-y-4'>
-            {/* Notification Type */}
-            <div className='space-y-2.5'>
-              <Label className='font-semibold'>
-                {t('Notification Method')}
-              </Label>
-              <ToggleGroup
-                value={[notifyType]}
-                onValueChange={(value) => {
-                  const nextValue = value.find((item) => item !== notifyType)
-                  if (nextValue) {
-                    updateField('notify_type', nextValue as NotifyType)
-                  }
-                }}
-                aria-label={t('Notification Method')}
-                variant='outline'
-                spacing={0}
-                className='grid w-full grid-cols-2 items-stretch'
+          {/* Email Settings */}
+          {notifyType === 'email' && (
+            <div className='space-y-1.5'>
+              <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
+              <Input
+                id='notifyEmail'
+                placeholder={t('name@example.com')}
+                type='email'
+                className='h-9'
+                value={settings.notification_email}
+                onChange={(e) =>
+                  updateField('notification_email', e.target.value)
+                }
+                aria-describedby='notifyEmail-hint'
+              />
+              <p
+                id='notifyEmail-hint'
+                className='text-muted-foreground text-xs'
               >
-                {NOTIFICATION_METHODS.map((method) => {
-                  const Icon = NOTIFICATION_ICONS[method.value]
-                  return (
-                    <ToggleGroupItem
-                      key={method.value}
-                      value={method.value}
-                      className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal h-auto min-h-9 w-full min-w-0 gap-1.5 py-1 whitespace-normal @max-sm/notifications:flex-col @max-sm/notifications:py-2'
-                    >
-                      <Icon className='size-4' />
-                      <span className='text-ui min-w-0 font-medium'>
-                        {t(method.label)}
-                      </span>
-                    </ToggleGroupItem>
-                  )
-                })}
-              </ToggleGroup>
+                {emailDeliveryConfigured === false
+                  ? t(
+                      'Email delivery is not configured on this server. Select Webhook to receive notifications.'
+                    )
+                  : t('Leave empty to use account email')}
+              </p>
             </div>
+          )}
 
-            {/* Email Settings */}
-            {notifyType === 'email' && (
+          {/* Webhook Settings */}
+          {notifyType === 'webhook' && (
+            <>
               <div className='space-y-1.5'>
-                <Label htmlFor='notifyEmail'>{t('Notification Email')}</Label>
+                <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
                 <Input
-                  id='notifyEmail'
-                  placeholder={t('name@example.com')}
-                  type='email'
+                  id='webhookUrl'
+                  type='url'
                   className='h-9'
-                  value={settings.notification_email}
-                  onChange={(e) =>
-                    updateField('notification_email', e.target.value)
-                  }
-                  aria-describedby='notifyEmail-hint'
+                  value={settings.webhook_url}
+                  onChange={(e) => updateField('webhook_url', e.target.value)}
+                  placeholder={t('https://example.com/webhook')}
                 />
-                <p
-                  id='notifyEmail-hint'
-                  className='text-muted-foreground text-xs'
-                >
-                  {emailDeliveryConfigured === false
-                    ? t(
-                        'Email delivery is not configured on this server. Select Webhook to receive notifications.'
-                      )
-                    : t('Leave empty to use account email')}
-                </p>
               </div>
-            )}
-
-            {/* Webhook Settings */}
-            {notifyType === 'webhook' && (
+              <div className='space-y-1.5'>
+                <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
+                <PasswordInput
+                  id='webhookSecret'
+                  value={settings.webhook_secret}
+                  onChange={(e) =>
+                    updateField('webhook_secret', e.target.value)
+                  }
+                  placeholder={t('Enter secret key')}
+                />
+              </div>
+            </>
+          )}
+        </div>
+        {/* Notifications to receive */}
+        <div className='min-w-0 space-y-2.5 @3xl/notifications:border-s @3xl/notifications:ps-6'>
+          <h3 className='text-ui font-semibold'>
+            {t('Notifications to receive')}
+          </h3>
+          <SettingsControlGroup className='space-y-0 rounded-none border-0 bg-transparent p-0 [&_p]:max-w-none'>
+            {quotaRemindEnabled && (
               <>
-                <div className='space-y-1.5'>
-                  <Label htmlFor='webhookUrl'>{t('Webhook URL')}</Label>
-                  <Input
-                    id='webhookUrl'
-                    type='url'
-                    className='h-9'
-                    value={settings.webhook_url}
-                    onChange={(e) => updateField('webhook_url', e.target.value)}
-                    placeholder={t('https://example.com/webhook')}
-                  />
-                </div>
-                <div className='space-y-1.5'>
-                  <Label htmlFor='webhookSecret'>{t('Webhook Secret')}</Label>
-                  <PasswordInput
-                    id='webhookSecret'
-                    value={settings.webhook_secret}
-                    onChange={(e) =>
-                      updateField('webhook_secret', e.target.value)
-                    }
-                    placeholder={t('Enter secret key')}
-                  />
-                </div>
+                <SettingsSwitchField
+                  controlId='quotaWarningEnabled'
+                  label={t('Low balance reminder')}
+                  description={t(
+                    'Remind me once when my balance drops below the threshold'
+                  )}
+                  checked={quotaWarningEnabled}
+                  onCheckedChange={(checked) =>
+                    updateField('quota_warning_enabled', checked)
+                  }
+                />
+                {quotaWarningEnabled && (
+                  <SettingsControlChildren className='mx-0 mb-3 grid items-center gap-x-3 gap-y-1 border-0 pl-0 @3xl/notifications:grid-cols-[1fr_minmax(6rem,9rem)] @3xl/notifications:[&>p]:col-span-full'>
+                    <Label htmlFor='threshold'>
+                      {t('Reminder threshold')} ({getCurrencyLabel()})
+                    </Label>
+                    <Input
+                      id='threshold'
+                      type='number'
+                      className='h-9'
+                      min={0}
+                      step={tokensOnly ? 1 : 0.000001}
+                      value={settings.quota_warning_threshold}
+                      onChange={(e) =>
+                        updateField('quota_warning_threshold', e.target.value)
+                      }
+                      placeholder={String(
+                        quotaUnitsToDollars(quotaRemindThreshold)
+                      )}
+                    />
+                    <p className='text-muted-foreground text-xs'>
+                      {t('Leave empty to use the site default ({{amount}})', {
+                        amount: formatQuota(quotaRemindThreshold),
+                      })}
+                    </p>
+                  </SettingsControlChildren>
+                )}
               </>
             )}
-          </div>
-          {/* Notifications to receive */}
-          <div className='min-w-0 space-y-2.5 @3xl/notifications:border-s @3xl/notifications:ps-6'>
-            <h4 className='text-ui font-semibold'>
-              {t('Notifications to receive')}
-            </h4>
-            <SettingsControlGroup className='space-y-0 rounded-none border-0 bg-transparent p-0 [&_p]:max-w-none'>
-              {quotaRemindEnabled && (
-                <>
-                  <SettingsSwitchField
-                    controlId='quotaWarningEnabled'
-                    label={t('Low balance reminder')}
-                    description={t(
-                      'Remind me once when my balance drops below the threshold'
-                    )}
-                    checked={quotaWarningEnabled}
-                    onCheckedChange={(checked) =>
-                      updateField('quota_warning_enabled', checked)
-                    }
-                  />
-                  {quotaWarningEnabled && (
-                    <SettingsControlChildren className='mx-0 mb-3 grid items-center gap-x-3 gap-y-1 border-0 pl-0 @3xl/notifications:grid-cols-[1fr_minmax(6rem,9rem)] @3xl/notifications:[&>p]:col-span-full'>
-                      <Label htmlFor='threshold'>
-                        {t('Reminder threshold')} ({getCurrencyLabel()})
-                      </Label>
-                      <Input
-                        id='threshold'
-                        type='number'
-                        className='h-9'
-                        min={0}
-                        step={tokensOnly ? 1 : 0.000001}
-                        value={settings.quota_warning_threshold}
-                        onChange={(e) =>
-                          updateField('quota_warning_threshold', e.target.value)
-                        }
-                        placeholder={String(
-                          quotaUnitsToDollars(quotaRemindThreshold)
-                        )}
-                      />
-                      <p className='text-muted-foreground text-xs'>
-                        {t('Leave empty to use the site default ({{amount}})', {
-                          amount: formatQuota(quotaRemindThreshold),
-                        })}
-                      </p>
-                    </SettingsControlChildren>
+            {isAdmin && (
+              <>
+                <SettingsSwitchField
+                  className='border-t py-3 first:border-t-0'
+                  controlId='channelNotify'
+                  label={t('Channel notifications')}
+                  description={t(
+                    'When a channel is disabled or re-enabled automatically, or a test of all channels finishes'
                   )}
-                </>
-              )}
-              {isAdmin && (
-                <>
-                  <SettingsSwitchField
-                    className='border-t py-3 first:border-t-0'
-                    controlId='channelNotify'
-                    label={t('Channel notifications')}
-                    description={t(
-                      'When a channel is disabled or re-enabled automatically, or a test of all channels finishes'
-                    )}
-                    checked={channelNotifyEnabled}
-                    onCheckedChange={(checked) =>
-                      updateField('channel_notify_enabled', checked)
-                    }
-                  />
-                  <SettingsSwitchField
-                    className='border-t pt-3 pb-0'
-                    controlId='upstreamModelUpdateNotify'
-                    label={t('Upstream Model Updates')}
-                    description={t(
-                      'Only available for admins. When enabled, you will receive a summary notification via your selected method when the scheduled model check detects upstream model changes or check failures.'
-                    )}
-                    checked={settings.upstream_model_update_notify_enabled}
-                    onCheckedChange={(checked) =>
-                      updateField(
-                        'upstream_model_update_notify_enabled',
-                        checked
-                      )
-                    }
-                  />
-                </>
-              )}
-            </SettingsControlGroup>
-          </div>
+                  checked={channelNotifyEnabled}
+                  onCheckedChange={(checked) =>
+                    updateField('channel_notify_enabled', checked)
+                  }
+                />
+                <SettingsSwitchField
+                  className='border-t pt-3 pb-0'
+                  controlId='upstreamModelUpdateNotify'
+                  label={t('Upstream Model Updates')}
+                  description={t(
+                    'Only available for admins. When enabled, you will receive a summary notification via your selected method when the scheduled model check detects upstream model changes or check failures.'
+                  )}
+                  checked={settings.upstream_model_update_notify_enabled}
+                  onCheckedChange={(checked) =>
+                    updateField('upstream_model_update_notify_enabled', checked)
+                  }
+                />
+              </>
+            )}
+          </SettingsControlGroup>
         </div>
-      )}
+      </div>
 
       {/* Save Button */}
       <div className='flex justify-end border-t pt-3'>
         <Button onClick={handleSave} disabled={loading}>
           {loading && <CircleNotchIcon className='mr-2 size-4 animate-spin' />}
-          {loading ? t('Saving...') : t('Save Settings')}
+          {loading ? t('Saving...') : t('Save')}
         </Button>
       </div>
     </div>

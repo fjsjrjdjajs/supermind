@@ -77,7 +77,10 @@ export function UserQuotaCell(props: UserQuotaCellProps) {
             data-table-text='secondary'
             className='text-muted-foreground flex flex-wrap items-baseline gap-x-1 text-xs font-normal in-data-[slot=table-cell]:justify-center-safe'
           >
-            <span>{t('Used amount')}</span> <span>{formattedUsed}</span>
+            <span>{t('Used amount')}</span>{' '}
+            <span className='text-foreground font-medium tabular-nums'>
+              {formattedUsed}
+            </span>
           </span>
         </span>
       ) : (

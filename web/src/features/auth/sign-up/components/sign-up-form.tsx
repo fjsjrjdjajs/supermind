@@ -65,7 +65,6 @@ export function SignUpForm({
   const [verificationCode, setVerificationCode] = useState('')
   const [agreedToLegal, setAgreedToLegal] = useState(false)
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
-  const [showPasswords, setShowPasswords] = useState(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
@@ -232,8 +231,6 @@ export function SignUpForm({
                 <PasswordInput
                   placeholder={t('Enter password')}
                   autoComplete='new-password'
-                  visible={showPasswords}
-                  onVisibleChange={setShowPasswords}
                   {...field}
                 />
               </FormControl>
@@ -257,8 +254,6 @@ export function SignUpForm({
                 <PasswordInput
                   placeholder={t('Repeat password')}
                   autoComplete='new-password'
-                  visible={showPasswords}
-                  onVisibleChange={setShowPasswords}
                   {...field}
                 />
               </FormControl>

@@ -145,7 +145,7 @@ it.each([undefined, true])(
     )
     expect(toggle).toHaveAccessibleDescription(description)
     await userEvent.click(toggle)
-    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     // The permission matrix changed, so the save waits for verification.
     expect(put).not.toHaveBeenCalled()
     await userEvent.type(
@@ -177,7 +177,7 @@ it('root saving an administrator without changing permissions or password does n
   const displayName = await screen.findByDisplayValue('Managed admin')
   await userEvent.clear(displayName)
   await userEvent.type(displayName, 'Renamed admin')
-  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith(
       '/api/user/',
@@ -251,10 +251,10 @@ it.each(['edit', 'create', 'failed load'])(
     })
     expect(screen.queryByDisplayValue('Managed admin')).not.toBeInTheDocument()
     if (mode === 'create') {
-      expect(screen.getByRole('button', { name: 'Create User' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
       return
     }
-    const save = screen.getByRole('button', { name: 'Save changes' })
+    const save = screen.getByRole('button', { name: 'Save' })
     if (mode === 'failed load') {
       expect(save).toBeDisabled()
       expect(put).not.toHaveBeenCalled()
@@ -305,7 +305,7 @@ it('refreshes only the balance while the administrator edits a profile', async (
     'aria-pressed',
     'false'
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   const payload = put.mock.calls[0][1]
   expect(payload).toMatchObject({

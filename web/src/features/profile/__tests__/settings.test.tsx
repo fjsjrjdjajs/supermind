@@ -194,7 +194,7 @@ describe('user settings saves across profile and security', () => {
     expect(screen.getByLabelText('Webhook URL')).toHaveValue(
       settings.webhook_url
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledOnce())
     expect(sentBody(put)).toMatchObject({
       expected_delivery: {
@@ -236,7 +236,7 @@ describe('user settings saves across profile and security', () => {
       screen.getByRole('spinbutton', { name: 'Reminder threshold (USD)' }),
       { target: { value: '0.0054' } }
     )
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
     expect(put).toHaveBeenCalledWith('/api/user/setting', {
       ...settings,
@@ -345,7 +345,7 @@ describe('notifications a user receives', () => {
       fireEvent.change(screen.getByLabelText('Notification Email'), {
         target: { value: 'draft@example.invalid' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await act(async () => {
         original.auth.setUser({ ...profile, id: 2 })
         finishRead()
@@ -426,7 +426,7 @@ describe('notifications a user receives', () => {
       const email = screen.getByLabelText('Notification Email')
       const threshold = screen.getByRole('spinbutton')
       const submit = () =>
-        fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       fireEvent.change(email, { target: { value: 'first@example.invalid' } })
       submit()
       await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
@@ -499,7 +499,7 @@ describe('notifications a user receives', () => {
             })
         )
       render(<LoadedNotifications />)
-      const save = () => screen.getByRole('button', { name: 'Save Settings' })
+      const save = () => screen.getByRole('button', { name: 'Save' })
       const change = (key: string, value: string) =>
         fireEvent.change(screen.getByLabelText(key), { target: { value } })
       fireEvent.click(await screen.findByText(email ? 'Webhook' : 'Email'))
@@ -519,7 +519,7 @@ describe('notifications a user receives', () => {
       }
       current = email ? byWebhook : byEmail
       finish()
-      await screen.findByRole('button', { name: 'Save Settings' })
+      await screen.findByRole('button', { name: 'Save' })
       if (email) {
         expect(screen.getByLabelText('Notification Email')).toHaveValue(
           byEmail.notification_email
@@ -568,14 +568,14 @@ describe('notifications a user receives', () => {
     fireEvent.change(screen.getByLabelText('Webhook URL'), {
       target: { value: 'https://hooks.example.invalid/failed' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByText('Email'))
     fireEvent.change(screen.getByLabelText('Notification Email'), {
       target: { value: '' },
     })
     reject()
-    await screen.findByRole('button', { name: 'Save Settings' })
+    await screen.findByRole('button', { name: 'Save' })
     expect(screen.getByLabelText('Notification Email')).toHaveValue('')
     await save(onUpdate)
     expect(put.mock.calls[1][1]).toMatchObject({
@@ -603,8 +603,8 @@ describe('notifications a user receives', () => {
     fireEvent.change(screen.getByLabelText('Webhook URL'), {
       target: { value: 'https://hooks.example.invalid/' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
-    await screen.findByRole('button', { name: 'Save Settings' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('button', { name: 'Save' })
     fireEvent.click(screen.getByText('Email'))
     expect(screen.getByLabelText('Notification Email')).toHaveValue('')
   })
@@ -644,10 +644,10 @@ describe('notifications a user receives', () => {
       />
     )
     finishRefresh()
-    await screen.findByRole('button', { name: 'Save Settings' })
+    await screen.findByRole('button', { name: 'Save' })
     expect(email).toHaveValue('')
     expect(screen.getByRole('spinbutton')).toHaveValue(0.003)
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2))
     expect(put.mock.calls[1][1]).toMatchObject({ notification_email: '' })
   })
@@ -671,7 +671,7 @@ describe('notifications a user receives', () => {
     const view = render(<NotificationTab {...props} />)
     const email = screen.getByLabelText('Notification Email')
     fireEvent.change(email, { target: { value: 'old@example.invalid' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     fireEvent.change(email, { target: { value: 'draft@example.invalid' } })
     view.rerender(
@@ -696,11 +696,11 @@ describe('notifications a user receives', () => {
     fireEvent.click(screen.getByText('Webhook'))
     const url = screen.getByLabelText('Webhook URL')
     fireEvent.change(url, { target: { value: 'https://first.invalid' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     fireEvent.change(url, { target: { value: 'https://retry.invalid' } })
     fail()
-    await screen.findByRole('button', { name: 'Save Settings' })
+    await screen.findByRole('button', { name: 'Save' })
     expect(onUpdate).not.toHaveBeenCalled()
     expect(url).toHaveValue('https://retry.invalid')
     await save(onUpdate)
@@ -739,7 +739,7 @@ describe('notifications a user receives', () => {
   }
 
   async function save(onUpdate: () => void) {
-    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
   }
 
@@ -791,6 +791,7 @@ describe('notifications a user receives', () => {
       screen.getByText('No notifications are available to you right now')
     ).toBeInTheDocument()
     expect(screen.queryByText('Notification Method')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(
       screen.queryByRole('switch', { name: 'Low balance reminder' })
     ).not.toBeInTheDocument()

@@ -254,8 +254,9 @@ export function UsersTable() {
       getColumnClassName={centeredColumnClassName}
       toolbarProps={{
         collapsibleOnMobile: true,
-        preActions: isMobile && (
+        preActions: (
           <DataTableSortMenu
+            onlyForDetailColumns={!isMobile}
             options={USER_SORT_FIELDS.map((id) => ({
               id,
               label: sortLabels[id],

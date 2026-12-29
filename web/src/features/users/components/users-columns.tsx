@@ -231,7 +231,7 @@ export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
           return group.includes(searchValue)
         },
         size: 140,
-        meta: { mobileOrder: 30 },
+        meta: { mobileOrder: 30, detailsBelow: 544, hasToolbarSort: true },
       },
       {
         accessorKey: 'active_subscriptions',
@@ -349,7 +349,7 @@ export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
         ),
         size: 260,
         minSize: 240,
-        meta: { mobileHidden: true },
+        meta: { mobileHidden: true, detailsBelow: 640, hasToolbarSort: true },
       },
       {
         id: 'actions',

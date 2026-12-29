@@ -28,6 +28,7 @@ import userEvent from '@testing-library/user-event'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -229,7 +230,7 @@ describe('access tokens card', () => {
     const dialog = await openEdit(userEvent.setup())
     const input = within(dialog).getByLabelText('Token name')
     expect(input).toHaveValue(name)
-    expect(input).toHaveAccessibleDescription('Enter at most 64 characters')
+    expect(input).toHaveAccessibleDescription('64 / 64')
   })
 
   it('lists tokens with their permissions and expiry state', async () => {
@@ -543,6 +544,36 @@ describe('access tokens card', () => {
     ).toBeVisible()
     expect(patch).not.toHaveBeenCalled()
     expect(verifyCalls()).toHaveLength(0)
+  })
+
+  it('keeps focus in the mobile history filter and dismisses just one layer per Escape', async () => {
+    const media = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...media(query),
+      matches: query === PHONE_LAYOUT_QUERY,
+    }))
+    list = { items: [tokenItem({ id: 7 })] }
+    renderCard()
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: 'Access records' })
+    )
+    const history = await screen.findByRole('dialog', {
+      name: 'Access records',
+    })
+    const trigger = await within(history).findByRole('button', {
+      name: 'Filter',
+    })
+    await user.click(trigger)
+    const panel = await screen.findByRole('dialog', { name: 'Filter' })
+    await user.tab()
+    expect(panel).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(panel).not.toBeInTheDocument())
+    expect(history).toBeVisible()
+    await waitFor(() => expect(trigger).toHaveFocus())
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(history).not.toBeInTheDocument())
   })
 
   it('opens access records for every token or for one token', async () => {

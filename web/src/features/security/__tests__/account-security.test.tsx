@@ -299,9 +299,42 @@ it('regenerates backup codes through scoped verification and keeps the result vi
     })
   )
   expect(success).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByText('Close', { ignore: '.sr-only' }))
   expect(close).toHaveBeenCalledWith(false)
   expect(success).toHaveBeenCalledTimes(1)
+})
+
+it('reveals only the selected password and masks every field when reopened', async () => {
+  const user = userEvent.setup()
+  const onOpenChange = vi.fn()
+  const dialog = (
+    <ChangePasswordDialog open username='user' onOpenChange={onOpenChange} />
+  )
+  const view = render(dialog)
+  const toggles = screen.getAllByRole('button', { name: 'Show password' })
+  await user.click(toggles[1])
+  expect(screen.getByLabelText('New Password')).toHaveAttribute('type', 'text')
+  expect(screen.getByLabelText('Current Password')).toHaveAttribute(
+    'type',
+    'password'
+  )
+  expect(screen.getByLabelText('Confirm New Password')).toHaveAttribute(
+    'type',
+    'password'
+  )
+  await user.keyboard('{Escape}')
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  view.rerender(
+    <ChangePasswordDialog
+      open={false}
+      username='user'
+      onOpenChange={onOpenChange}
+    />
+  )
+  view.rerender(dialog)
+  expect(screen.getAllByRole('button', { name: 'Show password' })).toHaveLength(
+    3
+  )
 })
 
 it('allows a common new password after verifying the current password once', async () => {

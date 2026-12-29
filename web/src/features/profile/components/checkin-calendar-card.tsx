@@ -30,18 +30,13 @@ import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
+import { HelpPopover } from '@/components/help-popover'
 import { LoadingState } from '@/components/loading-state'
 import { Turnstile } from '@/components/turnstile'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  TooltipProvider,
-} from '@/components/ui/tooltip'
 import { selfQueryOptions } from '@/hooks/use-self-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { dayPickerLocale } from '@/lib/day-picker-locale'
@@ -333,7 +328,7 @@ export function CheckinCalendarCard({
   }
 
   return (
-    <TooltipProvider delay={100}>
+    <>
       <Dialog
         open={turnstileModalVisible}
         onOpenChange={(open) => {
@@ -516,45 +511,59 @@ export function CheckinCalendarCard({
                     const isCheckedIn = quotaAwarded !== undefined
                     const dayNum = dayObj.date.getDate()
 
-                    const dayButton = (
-                      <Button
-                        key={dateStr}
-                        aria-current={
-                          isToday && dayObj.isCurrentMonth ? 'date' : undefined
-                        }
-                        variant={isToday ? 'default' : 'ghost'}
-                        disabled={!dayObj.isCurrentMonth}
-                        className={cn(
-                          'relative flex h-9 w-full flex-col items-center justify-center rounded-lg px-0 text-xs font-medium disabled:cursor-default disabled:text-muted-foreground/40 sm:h-10 sm:text-sm',
-                          !isToday && isCheckedIn && 'font-semibold'
-                        )}
-                      >
-                        <span className='tabular-nums'>{dayNum}</span>
-                        {isCheckedIn && !isToday && (
-                          <span className='bg-success absolute bottom-0.5 size-1 rounded-full sm:bottom-1' />
-                        )}
-                      </Button>
-                    )
-
-                    if (isCheckedIn && dayObj.isCurrentMonth) {
+                    const current = isToday && dayObj.isCurrentMonth
+                    const dayClass =
+                      'relative flex h-9 w-full items-center justify-center rounded-lg px-0 text-xs font-medium tabular-nums sm:h-10 sm:text-sm'
+                    if (!isCheckedIn || !dayObj.isCurrentMonth) {
                       return (
-                        <Tooltip key={dateStr}>
-                          <TooltipTrigger render={dayButton} />
-                          <TooltipContent>
-                            <div className='text-xs'>
-                              <div className='font-medium'>
-                                {t('Checked in')}
-                              </div>
-                              <div className='text-muted-foreground mt-0.5'>
-                                +{formatWalletAmount(quotaAwarded, locale, 6)}
-                              </div>
-                            </div>
-                          </TooltipContent>
-                        </Tooltip>
+                        <time
+                          key={dateStr}
+                          dateTime={dateStr}
+                          aria-current={current ? 'date' : undefined}
+                          className={cn(
+                            dayClass,
+                            current && 'bg-primary text-primary-foreground',
+                            !dayObj.isCurrentMonth && 'text-subtle-foreground'
+                          )}
+                        >
+                          {dayNum}
+                        </time>
                       )
                     }
-
-                    return dayButton
+                    const reward = `+${formatWalletAmount(quotaAwarded, locale, 6)}`
+                    return (
+                      <HelpPopover
+                        key={dateStr}
+                        label={dateStr}
+                        trigger={
+                          <Button
+                            type='button'
+                            aria-current={current ? 'date' : undefined}
+                            aria-description={`${t('Checked in')} · ${reward}`}
+                            variant={current ? 'default' : 'ghost'}
+                            className={cn(
+                              dayClass,
+                              !current && 'font-semibold'
+                            )}
+                          >
+                            {dayNum}
+                            {!current && (
+                              <span
+                                aria-hidden='true'
+                                className='bg-success absolute bottom-0.5 size-1 rounded-full sm:bottom-1'
+                              />
+                            )}
+                          </Button>
+                        }
+                      >
+                        <div className='flex flex-wrap items-center justify-between gap-2'>
+                          <span>{t('Checked in')}</span>
+                          <span className='font-mono font-semibold'>
+                            {reward}
+                          </span>
+                        </div>
+                      </HelpPopover>
+                    )
                   })}
                 </div>
 
@@ -577,6 +586,6 @@ export function CheckinCalendarCard({
           </>
         ) : null}
       </Card>
-    </TooltipProvider>
+    </>
   )
 }

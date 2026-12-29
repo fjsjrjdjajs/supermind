@@ -49,6 +49,7 @@ import {
 } from '@/components/data-table'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import {
   getServerErrorMessage,
   getServerErrorStatus,
@@ -128,10 +129,12 @@ function QuotaTable(props: { apiKey: ApiKey }) {
   )
 }
 
-function renderQuota(apiKey: ApiKey = key) {
-  const client = new QueryClient({
+function renderQuota(
+  apiKey: ApiKey = key,
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false, enabled: false } },
   })
+) {
   clients.push(client)
   return render(
     <I18nextProvider i18n={i18n}>
@@ -158,6 +161,21 @@ afterEach(() => {
   useSystemConfigStore
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+})
+
+it('keeps the keys table available when optional group ratios return HTTP 500', async () => {
+  const redirect = vi.fn()
+  const notify = vi.spyOn(toast, 'error')
+  const client = createAppQueryClient(redirect)
+  vi.mocked(api.get).mockRejectedValue({ response: { status: 500 } })
+  renderQuota(key, client)
+  await waitFor(() => {
+    expect(client.getQueryState(['user-groups'])?.status).toBe('error')
+  })
+  expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/user/self/groups')
+  expect(redirect).not.toHaveBeenCalled()
+  expect(notify).not.toHaveBeenCalled()
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
 })
 
 it('shows desktop remaining and used amounts side by side without labels, with the currency only in the header', () => {
@@ -427,6 +445,25 @@ it.each([
   }
 )
 
+it('never offers a masked key as its full value and waits for an explicit retry', async () => {
+  const { post } = await renderKeysPage()
+  const user = userEvent.setup()
+  post.mockResolvedValueOnce({
+    data: { success: false, message: 'Unavailable' },
+  })
+  await user.click(screen.getByText('sk-demo…1234'))
+  const details = await screen.findByRole('dialog')
+  const retry = await within(details).findByRole('button', { name: 'Retry' })
+  expect(within(details).queryByRole('textbox')).not.toBeInTheDocument()
+  expect(post).toHaveBeenCalledTimes(1)
+  await user.click(retry)
+  expect(
+    await within(details).findByRole('textbox', { name: 'Full API Key' })
+  ).toHaveValue('sk-fake-key-for-test-only')
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(post).toHaveBeenLastCalledWith('/api/token/7/key')
+})
+
 it('names the icon-only copy button and copies the full key', async () => {
   const { post } = await renderKeysPage()
   const user = userEvent.setup()
@@ -492,6 +529,46 @@ it('shows a key that expires while the page is open as expired at the next clock
 
     expect(within(row).getByText('Expired')).toBeInTheDocument()
     expect(row).toHaveClass(...DISABLED_ROW_DESKTOP.split(' '))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('keeps keyboard focus and the row menu while key timestamps refresh', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    const user = userEvent.setup()
+    const { post } = await renderKeysPage()
+    const row = within(screen.getByRole('row', { name: /production/ }))
+    const tick = () => act(() => vi.advanceTimersByTime(30_000))
+
+    const select = row.getByRole('checkbox', { name: 'Select row' })
+    act(() => select.focus())
+    tick()
+    expect(row.getByRole('checkbox', { name: 'Select row' })).toHaveFocus()
+
+    const copy = row.getByRole('button', { name: 'Copy API key' })
+    act(() => copy.focus())
+    tick()
+    expect(row.getByRole('button', { name: 'Copy API key' })).toHaveFocus()
+
+    const limit = row.getByRole('button', { name: /Remaining percentage/ })
+    await user.click(limit)
+    expect(await screen.findByRole('dialog')).toBeVisible()
+    tick()
+    expect(screen.getByRole('dialog')).toHaveTextContent('Total limit')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(limit).toHaveFocus())
+
+    await user.click(row.getByRole('button', { name: 'Open menu' }))
+    expect(await screen.findByRole('menu')).toBeVisible()
+    tick()
+    expect(screen.getByRole('menuitem', { name: 'Copy Key' })).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(row.getByRole('button', { name: 'Open menu' })).toHaveFocus()
+    )
   } finally {
     vi.useRealTimers()
   }

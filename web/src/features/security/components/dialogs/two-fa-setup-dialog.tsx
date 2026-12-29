@@ -55,6 +55,8 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
   ]
   return (
     <Dialog
+      focusTitle
+      bodyKey={step}
       open={props.open}
       onOpenChange={(open) => {
         if (!open) props.onCancel()
@@ -65,7 +67,8 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
         total: stepLabels.length,
         label: stepLabels[step],
       })}
-      contentClassName='sm:max-w-lg'
+      contentClassName='sm:max-w-xl [@media(max-height:30rem)]:gap-2 [@media(max-height:30rem)]:pt-3'
+      footerClassName='[@media(max-height:30rem)]:py-2'
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
@@ -100,7 +103,7 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
         </>
       }
     >
-      <div className='space-y-4 py-4'>
+      <div className='space-y-4'>
         {props.error && (
           <p role='alert' className='text-destructive text-sm'>
             {t(props.error)}
@@ -125,22 +128,26 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
           <>
             {/* Step 0: QR Code */}
             {step === 0 && (
-              <div className='space-y-4'>
-                <p className='text-muted-foreground text-sm'>
+              <div className='grid min-w-0 items-center gap-4 sm:grid-cols-[auto_minmax(0,1fr)]'>
+                <p className='text-muted-foreground text-sm sm:self-end'>
                   {t(
                     'Scan this QR code with your authenticator app (Google Authenticator, Microsoft Authenticator, etc.)'
                   )}
                 </p>
-                <div className='flex justify-center rounded-lg bg-white p-4'>
-                  <QRCodeSVG value={props.setupData.qr_code_data} size={200} />
+                <div className='justify-self-center rounded-lg bg-white p-3 sm:row-span-2 sm:row-start-1 sm:self-start'>
+                  <QRCodeSVG
+                    value={props.setupData.qr_code_data}
+                    size={200}
+                    className='block size-[clamp(8.5rem,calc(100dvh-12rem),12.5rem)] max-w-full'
+                  />
                 </div>
-                <div className='bg-muted rounded-lg p-3'>
-                  <div className='flex items-center justify-between'>
-                    <div>
+                <div className='bg-muted min-w-0 rounded-lg p-3 sm:self-start'>
+                  <div className='flex items-center justify-between gap-2'>
+                    <div className='min-w-0'>
                       <p className='text-muted-foreground text-xs'>
                         {t('Or enter this key manually:')}
                       </p>
-                      <code className='font-mono text-sm'>
+                      <code className='font-mono text-sm break-all'>
                         {props.setupData.secret}
                       </code>
                     </div>
@@ -157,7 +164,7 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
 
             {/* Step 1: Backup Codes */}
             {step === 1 && (
-              <div className='space-y-4'>
+              <div className='space-y-4 [@media(max-height:30rem)]:space-y-2'>
                 <Alert>
                   <AlertDescription>
                     {t(
@@ -170,7 +177,7 @@ export function TwoFASetupDialog(props: TwoFASetupDialogProps) {
                     {props.setupData.backup_codes.map((code) => (
                       <div
                         key={code}
-                        className='bg-muted rounded-md p-2 text-center font-mono text-sm'
+                        className='bg-muted rounded-md p-2 text-center font-mono text-sm break-all'
                       >
                         {code}
                       </div>
