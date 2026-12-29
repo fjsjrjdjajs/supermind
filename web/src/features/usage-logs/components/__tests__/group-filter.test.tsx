@@ -324,6 +324,17 @@ it.each([{}, null])(
   }
 )
 
+it('applies a typed group on the first Enter when there are no options', async () => {
+  const router = await renderFilter('/usage-logs/common', {})
+  const input = screen.getByRole('combobox', { name: 'Request group' })
+  await userEvent.type(input, 'retired')
+  expect(input).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ group: 'retired' })
+  )
+})
+
 it('displays a historical main group without granting an extra group option', async () => {
   const router = await renderFilter('/usage-logs/common?group=default', {})
   const input = screen.getByRole('combobox', { name: 'Request group' })

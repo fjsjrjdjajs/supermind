@@ -512,6 +512,8 @@ test('adding a blank mapping does not clear channel mappings when renaming a tag
   const source = screen.getByRole('combobox', { name: 'Request Model Name' })
   const target = screen.getByRole('combobox', { name: 'Upstream Model Name' })
   await user.type(source, 'alias')
+  expect(source).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('No matching items')).not.toBeInTheDocument()
   await user.click(save)
   expect(put).not.toHaveBeenCalled()
   await user.type(target, 'upstream')
