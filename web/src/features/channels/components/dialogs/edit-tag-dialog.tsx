@@ -41,6 +41,7 @@ import {
   channelTagLimit,
   parseModelsList,
   refreshChannelsAfterTagChange,
+  validateModelMappingJson,
 } from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { ChannelTagField } from '../channel-tag-field'
@@ -120,22 +121,15 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
     setSelectedModels(selectedModels.filter((m) => m !== model))
   }
 
-  const validateForm = () => {
-    // Validate model mapping if provided
-    if (modelMapping.trim()) {
-      try {
-        JSON.parse(modelMapping)
-      } catch {
-        toast.error(t('Model mapping must be valid JSON'))
-        return false
-      }
-    }
-    return true
-  }
-
   const handleSubmit = async () => {
     if (!currentTag || modelSaveBlocked || tagLength.overLimit) return
-    if (!validateForm()) return
+    const validation = validateModelMappingJson(modelMapping, {
+      requireModelNames: true,
+    })
+    if (!validation.valid) {
+      toast.error(t(validation.error || 'Invalid model mapping format'))
+      return
+    }
 
     const params: TagOperationParams = { tag: currentTag }
     if (newTag !== currentTag) {

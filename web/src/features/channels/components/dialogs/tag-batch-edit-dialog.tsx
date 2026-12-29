@@ -37,6 +37,7 @@ import {
   channelTagLimit,
   parseModelsList,
   refreshChannelsAfterTagChange,
+  validateModelMappingJson,
 } from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { ChannelTagField } from '../channel-tag-field'
@@ -85,14 +86,12 @@ export function TagBatchEditDialog({
   const handleSave = async () => {
     if (!currentTag || modelSaveBlocked || tagLength.overLimit) return
 
-    // Validate model mapping JSON if provided
-    if (modelMapping.trim()) {
-      try {
-        JSON.parse(modelMapping)
-      } catch {
-        toast.error(t('Model mapping must be valid JSON'))
-        return
-      }
+    const validation = validateModelMappingJson(modelMapping, {
+      requireModelNames: true,
+    })
+    if (!validation.valid) {
+      toast.error(t(validation.error || 'Invalid model mapping format'))
+      return
     }
 
     setIsSaving(true)

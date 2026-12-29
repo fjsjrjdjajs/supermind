@@ -208,6 +208,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   }
 
   const syncExternalValue = useEffectEvent(() => {
+    // Keep an unfinished row when the parent echoes its empty mapping.
+    if (!props.value && !lastEmittedRef.current) return
     lastEmittedRef.current = props.value
     setJsonValue(props.value)
     parseJsonToRows(props.value)
@@ -276,16 +278,13 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   }, [props.draftRequest])
 
   const convertRowsToJson = (updatedRows: MappingRow[]): string => {
-    if (updatedRows.length === 0) {
-      return ''
-    }
-    const obj: Record<string, string> = {}
-    updatedRows.forEach((row) => {
-      if (row.from.trim()) {
-        obj[row.from.trim()] = row.to.trim()
-      }
-    })
-    return JSON.stringify(obj, null, 2)
+    const entries = updatedRows
+      .filter(({ from }) => from.trim())
+      .map(({ from, to }) => [from.trim(), to.trim()])
+    // In a tag edit, an explicit {} clears mappings on every channel.
+    return entries.length
+      ? JSON.stringify(Object.fromEntries(entries), null, 2)
+      : ''
   }
 
   const syncRows = (updatedRows: MappingRow[]) => {

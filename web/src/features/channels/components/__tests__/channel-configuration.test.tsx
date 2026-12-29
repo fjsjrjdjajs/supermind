@@ -502,6 +502,59 @@ test.each([true, false])(
   }
 )
 
+test('adding a blank mapping does not clear channel mappings when renaming a tag', async () => {
+  const { user, put } = await openTagEditor(true)
+  await user.click(screen.getByRole('button', { name: 'Add Mapping' }))
+  const save = screen.getByRole('button', { name: 'Save' })
+  await user.click(save)
+  expect(put).not.toHaveBeenCalled()
+
+  const source = screen.getByRole('combobox', { name: 'Request Model Name' })
+  const target = screen.getByRole('combobox', { name: 'Upstream Model Name' })
+  await user.type(source, 'alias')
+  await user.click(save)
+  expect(put).not.toHaveBeenCalled()
+  await user.type(target, 'upstream')
+  await user.clear(source)
+  expect(source).toHaveFocus()
+  expect(target).toHaveValue('upstream')
+  await user.type(screen.getByDisplayValue('test-tag'), '-updated')
+  await user.click(save)
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put.mock.calls[0][1]).toStrictEqual({
+    tag: 'test-tag',
+    new_tag: 'test-tag-updated',
+  })
+})
+
+test.each([true, false])(
+  'tag editing rejects non-mapping JSON before saving a valid mapping (batch=%s)',
+  async (batch) => {
+    const { user, put } = await openTagEditor(batch)
+    if (batch) await user.click(screen.getByRole('tab', { name: 'JSON' }))
+    const editor = await screen.findByRole('textbox', { name: /Model Mapping/ })
+    const save = screen.getByRole('button', { name: 'Save' })
+    for (const value of [
+      '[]',
+      '{"alias":5}',
+      '{"alias":" "}',
+      '{"":"upstream"}',
+    ]) {
+      fireEvent.input(editor, { target: { value } })
+      await user.click(save)
+      expect(put).not.toHaveBeenCalled()
+    }
+    const mapping = '{"alias":"upstream"}'
+    fireEvent.input(editor, { target: { value: mapping } })
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(put.mock.calls[0][1]).toStrictEqual({
+      tag: 'test-tag',
+      model_mapping: mapping,
+    })
+  }
+)
+
 test('tag editing preserves the name, mapping and groups while models load', async () => {
   const pending = deferredResponse<string>()
   tagModels = pending.promise
