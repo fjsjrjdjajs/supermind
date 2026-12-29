@@ -594,12 +594,41 @@ func normalizePluginConfig(channel *model.Channel, plugin *jsplugin.LoadedPlugin
 	return nil
 }
 
+const (
+	channelNameLimit   = 128
+	channelTagLimit    = 64
+	channelRemarkLimit = 255
+)
+
+// Keep an unchanged legacy label editable alongside unrelated channel settings.
+func validateChannelText(channel, original *model.Channel) error {
+	if original == nil || channel.Name != original.Name {
+		if err := common.ValidateTextLength(channel.Name, channelNameLimit); err != nil {
+			return err
+		}
+	}
+	if original == nil || channel.GetTag() != strings.TrimSpace(original.GetTag()) {
+		if err := common.ValidateTextLength(channel.GetTag(), channelTagLimit); err != nil {
+			return err
+		}
+	}
+	if channel.Remark != nil && (original == nil || original.Remark == nil || *channel.Remark != *original.Remark) {
+		return common.ValidateTextLength(*channel.Remark, channelRemarkLimit)
+	}
+	return nil
+}
+
 // validateChannel validates channels on creation and update.
 func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
 		return fmt.Errorf("channel cannot be empty")
 	}
 	channel.Tag = model.NormalizeChannelTag(channel.Tag)
+	if isAdd {
+		if err := validateChannelText(channel, nil); err != nil {
+			return err
+		}
+	}
 
 	// Validate the channel settings.
 	if err := channel.ValidateSettings(); err != nil {
@@ -918,8 +947,13 @@ func AddChannel(c *gin.Context) {
 				return
 			}
 		} else {
-			keys = strings.Split(addChannelRequest.Channel.Key, "\n")
-			for i := range keys {
+			// A blank line contributes neither a channel nor a name suffix.
+			// Keep original indices so the result still matches each input row.
+			for i, key := range strings.Split(addChannelRequest.Channel.Key, "\n") {
+				if key == "" {
+					continue
+				}
+				keys = append(keys, key)
 				inputIndices = append(inputIndices, i)
 			}
 		}
@@ -937,16 +971,23 @@ func AddChannel(c *gin.Context) {
 		if key == "" {
 			continue
 		}
-		localChannel := addChannelRequest.Channel
+		// Each generated name starts with the submitted name, never the
+		// preceding channel's suffix. Check the batch before inserting any row.
+		localChannel := *addChannelRequest.Channel
 		localChannel.Key = key
 		if addChannelRequest.BatchAddSetKeyPrefix2Name && len(keys) > 1 {
 			keyPrefix := localChannel.Key
 			if len(localChannel.Key) > 8 {
-				keyPrefix = localChannel.Key[:8]
+				// Keep the eight-byte cap without splitting a UTF-8 character.
+				keyPrefix = strings.ToValidUTF8(localChannel.Key[:8], "")
 			}
 			localChannel.Name = fmt.Sprintf("%s %s", localChannel.Name, keyPrefix)
+			if err := common.ValidateTextLength(localChannel.Name, channelNameLimit); err != nil {
+				common.ApiError(c, err)
+				return
+			}
 		}
-		channels = append(channels, *localChannel)
+		channels = append(channels, localChannel)
 		if addChannelRequest.Mode == "multi_to_single" {
 			channelInputIndices = append(channelInputIndices, inputIndices)
 		} else {
@@ -1190,7 +1231,14 @@ func EditTagChannels(c *gin.Context) {
 			return nil
 		}
 	}
-	err = model.EditChannelByTag(channelTag.Tag, checkTagged, model.NormalizeChannelTag(channelTag.NewTag), channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.ParamOverride, channelTag.HeaderOverride)
+	newTag := model.NormalizeChannelTag(channelTag.NewTag)
+	if newTag != nil && *newTag != strings.TrimSpace(channelTag.Tag) {
+		if err := common.ValidateTextLength(*newTag, channelTagLimit); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	err = model.EditChannelByTag(channelTag.Tag, checkTagged, newTag, channelTag.ModelMapping, channelTag.Models, channelTag.Groups, channelTag.Priority, channelTag.Weight, channelTag.ParamOverride, channelTag.HeaderOverride)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1299,6 +1347,10 @@ func UpdateChannel(c *gin.Context) {
 	// Preserve existing ChannelInfo to ensure multi-key channels keep correct state even if the client does not send ChannelInfo in the request.
 	originChannel, err := model.GetChannelById(channel.Id, true)
 	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := validateChannelText(&channel.Channel, originChannel); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -1879,7 +1931,14 @@ func BatchSetChannelTag(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	err = model.BatchSetChannelTag(channelBatch.Ids, model.NormalizeChannelTag(channelBatch.Tag))
+	tag := model.NormalizeChannelTag(channelBatch.Tag)
+	if tag != nil {
+		if err := common.ValidateTextLength(*tag, channelTagLimit); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	err = model.BatchSetChannelTag(channelBatch.Ids, tag)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1971,6 +2030,10 @@ func CopyChannel(c *gin.Context) {
 	clone.Id = 0     // let DB auto-generate
 	clone.CreatedTime = common.GetTimestamp()
 	clone.Name = origin.Name + suffix
+	if err := validateChannelText(&clone, nil); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	clone.TestTime = 0
 	clone.ResponseTime = 0
 	if resetBalance {

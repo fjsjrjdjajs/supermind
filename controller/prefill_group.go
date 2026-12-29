@@ -2,6 +2,7 @@ package controller
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
@@ -20,6 +21,26 @@ func GetPrefillGroups(c *gin.Context) {
 	common.ApiSuccess(c, groups)
 }
 
+// These are the character widths of the existing prefill group columns.
+func validatePrefillGroupText(group, original *model.PrefillGroup) error {
+	// Compare before trimming. An item-only edit preserves legacy text, but
+	// intentionally removing spaces must still go through the duplicate check.
+	if original == nil || group.Name != original.Name {
+		group.Name = strings.TrimSpace(group.Name)
+		if err := common.ValidateTextLength(group.Name, 64); err != nil {
+			return err
+		}
+	}
+	if group.Name == "" || group.Type == "" {
+		return common.NewMessage("Group name and type cannot be empty")
+	}
+	if original != nil && group.Description == original.Description {
+		return nil
+	}
+	group.Description = strings.TrimSpace(group.Description)
+	return common.ValidateTextLength(group.Description, 255)
+}
+
 // CreatePrefillGroup creates a prefill group.
 func CreatePrefillGroup(c *gin.Context) {
 	var g model.PrefillGroup
@@ -27,8 +48,8 @@ func CreatePrefillGroup(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if g.Name == "" || g.Type == "" {
-		common.ApiErrorT(c, "Group name and type cannot be empty")
+	if err := validatePrefillGroupText(&g, nil); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	// Check the name before creating the group.
@@ -56,6 +77,16 @@ func UpdatePrefillGroup(c *gin.Context) {
 	}
 	if g.Id == 0 {
 		common.ApiErrorT(c, "Missing group ID")
+		return
+	}
+	var original model.PrefillGroup
+	if err := model.DB.First(&original, g.Id).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	g.CreatedTime = original.CreatedTime
+	if err := validatePrefillGroupText(&g, &original); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	// Check for a name conflict.

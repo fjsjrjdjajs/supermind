@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/MoeForge/moego/regexp"
 	"github.com/SuperMind/supermind/common"
@@ -33,7 +33,7 @@ func parseJSONArray(jsonStr string, formatErrorKey string) ([]map[string]any, er
 }
 
 func exceedsMaxCharacters(s string, max int) bool {
-	return len(utf16.Encode([]rune(s))) > max
+	return utf8.RuneCountInString(s) > max
 }
 
 // itemMessages holds the URL format and validation messages for the

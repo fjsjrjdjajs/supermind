@@ -29,3 +29,14 @@ func NormalizeCatalogName(name string) (string, error) {
 	}
 	return name, nil
 }
+
+// ValidateTextLength reports how to correct a name or label without echoing its contents.
+func ValidateTextLength(value string, maxRunes int) error {
+	count := utf8.RuneCountInString(value)
+	if count <= maxRunes {
+		return nil
+	}
+	return NewMessage("Maximum {{max}} characters. Entered {{current}} ({{over}} over).", map[string]any{
+		"max": maxRunes, "current": count, "over": count - maxRunes,
+	})
+}

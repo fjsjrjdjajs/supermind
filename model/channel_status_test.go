@@ -163,11 +163,13 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 
 				// Without a models or group change the abilities are updated in place.
 				newPriority = 11
-				require.NoError(t, EditChannelByTag(renamedTag, nil, nil, nil, nil, nil, &newPriority, nil, nil, nil))
+				zero := uint(0)
+				require.NoError(t, EditChannelByTag(renamedTag, nil, nil, nil, nil, nil, &newPriority, &zero, nil, nil))
 				for _, channel := range edited {
 					var stored Channel
 					require.NoError(t, db.First(&stored, channel.Id).Error)
 					assert.Equal(t, renamedTag, stored.GetTag())
+					assert.Equal(t, &zero, stored.Weight)
 					assert.Equal(t, editedParams, *stored.ParamOverride)
 					assert.Equal(t, models, stored.Models)
 					var abilities []Ability
@@ -176,6 +178,7 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 					for _, ability := range abilities {
 						assert.Equal(t, renamedTag, *ability.Tag)
 						assert.Equal(t, newPriority, *ability.Priority)
+						assert.Zero(t, ability.Weight, "routing must use the weight stored on the channel")
 					}
 				}
 				var stored Channel
@@ -184,6 +187,7 @@ func TestBatchSetChannelTagDatabaseMatrix(t *testing.T) {
 				assert.Equal(t, storedParams, *stored.ParamOverride)
 				assert.Equal(t, "model-a", stored.Models)
 				assert.Equal(t, priority, *stored.Priority)
+				assert.Equal(t, &weight, stored.Weight)
 			})
 		})
 	}

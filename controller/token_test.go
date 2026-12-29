@@ -745,6 +745,7 @@ func TestTokenNameLimitCountsCharacters(t *testing.T) {
 		name, tokenName string
 		ok              bool
 	}{
+		{"50 emoji", strings.Repeat("🚀", 50), true},
 		{"50 Cyrillic letters", strings.Repeat("ж", 50), true},
 		{"51 Cyrillic letters", strings.Repeat("ж", 51), false},
 		{"51 ASCII letters", strings.Repeat("k", 51), false},
@@ -766,6 +767,9 @@ func TestTokenNameLimitCountsCharacters(t *testing.T) {
 				}
 				response := decodeAPIResponse(t, recorder)
 				assert.Equal(t, tc.ok, response.Success, response.Message)
+				if !tc.ok {
+					assert.Equal(t, "Maximum 50 characters. Entered 51 (1 over).", response.Message)
+				}
 				var count int64
 				require.NoError(t, db.Model(&model.Token{}).Where("name = ?", tc.tokenName).Count(&count).Error)
 				assert.Equal(t, map[bool]int64{true: 1, false: 0}[tc.ok], count)

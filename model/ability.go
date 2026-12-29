@@ -334,17 +334,21 @@ func UpdateAbilityStatusByTag(tag string, status bool) error {
 
 // UpdateAbilityByTag updates the abilities of the channels channelIDs that are tagged tag.
 func UpdateAbilityByTag(tx *gorm.DB, tag string, channelIDs []int, newTag *string, priority *int64, weight *uint) error {
-	ability := Ability{}
+	// A zero weight is an explicit routing change. Struct updates omit it.
+	changes := make(map[string]any)
 	if newTag != nil {
-		ability.Tag = newTag
+		changes["tag"] = *newTag
 	}
 	if priority != nil {
-		ability.Priority = priority
+		changes["priority"] = *priority
 	}
 	if weight != nil {
-		ability.Weight = *weight
+		changes["weight"] = *weight
 	}
-	return tx.Model(&Ability{}).Where("tag = ? AND channel_id IN ?", tag, channelIDs).Updates(ability).Error
+	if len(changes) == 0 {
+		return nil
+	}
+	return tx.Model(&Ability{}).Where("tag = ? AND channel_id IN ?", tag, channelIDs).Updates(changes).Error
 }
 
 var fixLock = sync.Mutex{}
