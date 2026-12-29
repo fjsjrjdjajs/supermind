@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import {
   WarningIcon,
-  CaretDownIcon,
   MagnifyingGlassIcon,
   XIcon,
   InfoIcon,
@@ -60,11 +59,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
 import { DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -88,6 +83,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import { safeJsonParse } from '../utils/json-parser'
+import { GroupRuleHeader, UnknownGroupBadge } from './group-rule-header'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
 
 export type GroupSettingsSection =
@@ -245,16 +241,6 @@ function sourceGroupPricingSignature(
     userUsableGroups: parseUsableMap(userUsableGroups),
     topupGroupRatio: parseRatioMap(topupGroupRatio),
   })
-}
-
-function UnknownGroupBadge() {
-  const { t } = useTranslation()
-  return (
-    <StatusBadge variant='danger' copyable={false}>
-      <WarningIcon className='mr-1 size-3' />
-      {t('Not in pricing table')}
-    </StatusBadge>
-  )
 }
 
 type GroupNameSelectProps = {
@@ -956,6 +942,7 @@ function GroupOverrideRules({
               setUserGroupDialogOpen(true)
             }}
             size='sm'
+            className='h-auto min-h-8 py-1 whitespace-normal max-sm:w-full'
           >
             <PlusIcon className='mr-2 size-4' />
             {t('Add user group')}
@@ -974,62 +961,16 @@ function GroupOverrideRules({
               {groupGroupRatioList.map((userGroupData) => (
                 <Collapsible key={userGroupData.userGroup}>
                   <div className='rounded-lg border'>
-                    <div className='flex items-center justify-between gap-2 p-3'>
-                      <CollapsibleTrigger
-                        render={
-                          <Button
-                            variant='ghost'
-                            className='h-auto min-w-0 justify-start whitespace-normal'
-                          />
-                        }
-                        aria-label={t('Rules for {{group}}', {
-                          group: userGroupData.userGroup,
-                        })}
-                      >
-                        <CaretDownIcon
-                          className='size-4 shrink-0'
-                          aria-hidden='true'
-                        />
-                        <span className='min-w-0 truncate font-semibold'>
-                          {userGroupData.userGroup}
-                        </span>
-                        {!registryNames.includes(userGroupData.userGroup) && (
-                          <WarningIcon
-                            className='text-destructive size-4'
-                            aria-label={t('Not in pricing table')}
-                          />
-                        )}
-                        <span className='text-muted-foreground text-sm'>
-                          {t('{{count}} override', {
-                            count: userGroupData.overrides.length,
-                          })}
-                        </span>
-                      </CollapsibleTrigger>
-                      <div className='flex shrink-0 gap-1'>
-                        <Button
-                          variant='ghost'
-                          size='sm'
-                          aria-label={t('Add ratio override')}
-                          onClick={() =>
-                            handleOverrideAdd(userGroupData.userGroup)
-                          }
-                        >
-                          <PlusIcon className='size-4' />
-                        </Button>
-                        <Button
-                          variant='ghost'
-                          size='sm'
-                          aria-label={t('Remove {{group}}', {
-                            group: userGroupData.userGroup,
-                          })}
-                          onClick={() =>
-                            handleUserGroupDelete(userGroupData.userGroup)
-                          }
-                        >
-                          <TrashIcon className='size-4' />
-                        </Button>
-                      </div>
-                    </div>
+                    <GroupRuleHeader
+                      group={userGroupData.userGroup}
+                      known={registryNames.includes(userGroupData.userGroup)}
+                      count={userGroupData.overrides.length}
+                      addLabel={t('Add ratio override')}
+                      onAdd={() => handleOverrideAdd(userGroupData.userGroup)}
+                      onRemove={() =>
+                        handleUserGroupDelete(userGroupData.userGroup)
+                      }
+                    />
                     <CollapsibleContent>
                       {userGroupData.overrides.length > 0 && (
                         <div className='border-t'>

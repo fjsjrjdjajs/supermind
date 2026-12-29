@@ -678,6 +678,84 @@ it('keeps the active tab and draft when the available panel width changes', () =
   }
 })
 
+it('keeps the rule count and actions reachable beside a long group name in both editors', async () => {
+  const user = userEvent.setup()
+  const group = 'previously-configured-group-without-spaces'
+  render(
+    <Fixture
+      initial={{
+        GroupGroupRatio: JSON.stringify({ [group]: { default: 0.9 } }),
+        GroupSpecialUsableGroup: JSON.stringify({
+          [group]: { '+:vip': 'VIP' },
+        }),
+      }}
+    />
+  )
+
+  for (const [tab, add] of [
+    ['Special ratio rules', 'Add ratio override'],
+    ['Group visibility', 'Add rule'],
+  ]) {
+    await user.click(screen.getByRole('tab', { name: tab }))
+    const header = screen.getByRole('button', { name: `Rules for ${group}` })
+    expect(header).toHaveAccessibleDescription('Rules: 1')
+    expect(within(header).getByText(group)).toHaveClass(
+      '[overflow-wrap:anywhere]'
+    )
+    expect(screen.getByRole('button', { name: add })).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: `Remove ${group}` })
+    ).toBeVisible()
+    const panel = within(screen.getByRole('tabpanel', { name: tab }))
+    expect(panel.getByText('Not in pricing table')).toBeVisible()
+  }
+  const picker = screen.getByRole('combobox', {
+    name: 'Add rules for a user group',
+  })
+  expect(picker).toHaveAttribute('placeholder', 'Select a group')
+  expect(screen.getByText('Add rules for a user group')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Add rule' }))
+  expect(
+    screen.getByRole('button', { name: `Rules for ${group}` })
+  ).toHaveAccessibleDescription('Rules: 2')
+})
+
+it('keeps a visibility description through a temporary hide and saves only the current mode', async () => {
+  const user = userEvent.setup()
+  const onSave = vi.fn(async (_values: typeof defaults) => {})
+  render(
+    <Fixture
+      onSave={onSave}
+      initial={{ GroupSpecialUsableGroup: '{"vip":{"+:default":"Standard"}}' }}
+    />
+  )
+  await user.click(screen.getByRole('tab', { name: 'Group visibility' }))
+  const visibility = screen.getByRole('combobox', { name: 'Group visibility' })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), {
+    target: { value: 'New caption' },
+  })
+  await user.click(visibility)
+  await user.click(screen.getByRole('option', { name: 'Hidden' }))
+  expect(screen.queryByRole('textbox', { name: 'Description' })).toBeNull()
+  await user.click(visibility)
+  await user.click(screen.getByRole('option', { name: 'Visible' }))
+  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue(
+    'New caption'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+  expect(JSON.parse(onSave.mock.calls[0][0].GroupSpecialUsableGroup)).toEqual({
+    vip: { '+:default': 'New caption' },
+  })
+  await user.click(visibility)
+  await user.click(screen.getByRole('option', { name: 'Hidden' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(onSave.mock.calls[1][0].GroupSpecialUsableGroup)).toEqual({
+    vip: { '-:default': 'remove' },
+  })
+})
+
 it('switches group settings on a phone and keeps the unsaved ratio', async () => {
   const media = window.matchMedia
   let narrow = true

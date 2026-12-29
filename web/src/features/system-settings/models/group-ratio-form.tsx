@@ -802,7 +802,7 @@ vip          0.5     ${t('No')}                ${t('Assigned by administrator on
 }`}</GuideCodeBlock>
                 <p className='text-muted-foreground text-ui leading-6'>
                   {t(
-                    'In the visual editor these appear as Extra visible and Hidden. In JSON, +: (or no prefix) adds a group and -: removes one.'
+                    'In the visual editor these appear as Visible and Hidden. In JSON, +: (or no prefix) adds a group and -: removes one.'
                   )}
                 </p>
               </AccordionContent>
