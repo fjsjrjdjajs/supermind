@@ -90,6 +90,9 @@ function RuntimeOwner() {
       void queryClient.invalidateQueries({
         queryKey: chatModelsKey(userId, null),
       })
+      void queryClient.invalidateQueries({
+        queryKey: ['playground-groups', userId],
+      })
       void queryClient.invalidateQueries({ queryKey })
     },
   })
@@ -204,6 +207,10 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
 
   const {
     models,
+    pickerGroup,
+    pickerModel,
+    onGroupChange,
+    onModelChange,
     isLoadingModels,
     areModelsUnavailable,
     hasUnavailableModels,
@@ -217,9 +224,24 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     setGroups,
     updateConfig,
   })
-  // The gateway refuses a request without a model of the chosen group, so the
-  // chat sends nothing until one is chosen.
-  const canSend = isModelAvailable(models, config.model, isLoadingModels)
+  // Only a choice made for this rejected answer authorizes a replacement.
+  // Even identical model IDs can have different prices in different groups.
+  const [replacement, setReplacement] = useState<{
+    answer: Message
+    group: string
+    model: string
+  }>()
+  const latest = messages.at(-1)
+  const needsReplacement =
+    latest?.errorCode === 'model_not_found' &&
+    (latest.requestedModel !== pickerModel ||
+      (latest.requestedGroup !== undefined &&
+        latest.requestedGroup !== pickerGroup)) &&
+    (replacement?.answer !== latest ||
+      replacement.group !== pickerGroup ||
+      replacement.model !== pickerModel)
+  const selectedModel = needsReplacement ? '' : pickerModel
+  const canSend = isModelAvailable(models, selectedModel, isLoadingModels)
   const noModelsNotice = areModelsUnavailable ? (
     <NoModelsNotice
       hasModelsInOtherGroups={hasModelsInOtherGroups}
@@ -463,14 +485,19 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             shortScreen={shortScreen}
             onExpandedChange={setExpanded}
             groups={groups}
-            groupValue={config.group}
+            groupValue={pickerGroup}
             isGenerating={isGenerating}
             isModelLoading={isLoadingModels}
-            modelValue={config.model}
+            modelValue={selectedModel}
             models={models}
-            onGroupChange={(value) => updateConfig('group', value)}
+            onGroupChange={onGroupChange}
             onConfigChange={updateConfig}
-            onModelChange={(value) => updateConfig('model', value)}
+            onModelChange={(model) => {
+              if (latest?.errorCode === 'model_not_found') {
+                setReplacement({ answer: latest, group: pickerGroup, model })
+              }
+              onModelChange(model)
+            }}
             onParameterEnabledChange={updateParameterEnabled}
             onStop={stopGeneration}
             onSubmit={handleSendMessage}

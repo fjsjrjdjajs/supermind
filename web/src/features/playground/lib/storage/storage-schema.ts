@@ -98,6 +98,7 @@ const messageSchema = z.object({
   errorCode: z.string().nullable().optional(),
   retryAt: z.number().optional(),
   requestedModel: z.string().optional(),
+  requestedGroup: z.string().optional(),
   usage: usageSchema.optional(),
   requestId: z.string().optional(),
   quota: z.number().optional(),

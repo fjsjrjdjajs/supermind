@@ -222,7 +222,11 @@ export function useChatHandler({
           )
           if (retryAt !== undefined) return { ...failed, retryAt }
           return errorCode === 'model_not_found'
-            ? { ...failed, requestedModel: config.model }
+            ? {
+                ...failed,
+                requestedModel: config.model,
+                requestedGroup: config.group,
+              }
             : failed
         },
         'failed'

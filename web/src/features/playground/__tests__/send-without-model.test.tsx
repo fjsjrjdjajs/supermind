@@ -866,6 +866,128 @@ test('a background request still requires an explicit replacement after the cata
   expect(JSON.parse(request.payload).model).toBe('gpt-b')
 })
 
+test.each(['choose a replacement', 'restore the original group'])(
+  'a rejected group that disappeared must wait to %s',
+  async (decision) => {
+    const user = userEvent.setup()
+    const options = {
+      role: ROLE.USER,
+      models: ['backup', 'original'],
+      otherGroups: { special: ['original'] } as Record<string, string[]>,
+    }
+    const { client } = await renderChat(options)
+    const selector = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(selector()).toHaveTextContent('backup'))
+    await user.click(selector())
+    await user.click(await screen.findByRole('button', { name: 'special' }))
+    await user.keyboard('{Escape}')
+    await vi.waitFor(() => expect(selector()).toHaveTextContent('original'))
+    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+    delete options.otherGroups.special
+    if (decision === 'restore the original group') {
+      await act(() =>
+        client.invalidateQueries({ queryKey: ['playground-groups', 1] })
+      )
+    }
+    act(() => {
+      const error = { code: 'model_not_found', message: 'Unknown model' }
+      createSource.mock.results[0].value.dispatchEvent(
+        new MessageEvent('error', { data: JSON.stringify({ error }) })
+      )
+    })
+    await screen.findByText('Choose another model or try again later.')
+    await vi.waitFor(() => expect(selector()).toBeEnabled())
+    await user.click(selector())
+    await screen.findByRole('option', { name: 'backup' })
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+    if (decision === 'choose a replacement') {
+      await user.click(selector())
+      await user.click(await screen.findByRole('option', { name: 'backup' }))
+    } else {
+      options.otherGroups.special = ['original']
+      await act(() =>
+        client.invalidateQueries({ queryKey: ['playground-groups', 1] })
+      )
+      await act(() =>
+        client.invalidateQueries({ queryKey: chatModelsKey(1, 'special') })
+      )
+    }
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+    const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject(
+      decision === 'choose a replacement'
+        ? { group: 'default', model: 'backup' }
+        : { group: 'special', model: 'original' }
+    )
+  }
+)
+
+test.each([
+  { model: 'replacement', selectInOtherChat: false },
+  { model: 'original', selectInOtherChat: false },
+  { model: 'replacement', selectInOtherChat: true },
+  { model: 'original', selectInOtherChat: true },
+])(
+  'a different group needs confirmation in the rejected chat (model $model, picked elsewhere $selectInOtherChat)',
+  async ({ model, selectInOtherChat }) => {
+    const user = userEvent.setup()
+    await renderChat({
+      role: ROLE.USER,
+      savedChat: true,
+      models: ['original'],
+      otherGroups: { premium: [model] },
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const picker = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('original'))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask anything' }),
+      'Question{Enter}'
+    )
+    const first = await history.findByRole('button', { name: /^Question/ })
+    await user.click(history.getByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Earlier answer')
+    await user.click(picker())
+    await user.click(await screen.findByRole('button', { name: 'premium' }))
+    if (selectInOtherChat) {
+      await user.click(await screen.findByRole('option', { name: model }))
+    } else {
+      await user.keyboard('{Escape}')
+    }
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('premium'))
+    await vi.waitFor(() => expect(picker()).toHaveTextContent(model))
+
+    act(() => {
+      const error = { code: 'model_not_found', message: 'Unknown model' }
+      createSource.mock.results[0].value.dispatchEvent(
+        new MessageEvent('error', { data: JSON.stringify({ error }) })
+      )
+    })
+    expect(picker()).toHaveTextContent(model)
+    await user.click(first)
+    await screen.findByText('Choose another model or try again later.')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(SSE).toHaveBeenCalledOnce()
+    await user.click(picker())
+    await user.click(await screen.findByRole('option', { name: model }))
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+    const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject({
+      group: 'premium',
+      model,
+    })
+  }
+)
+
 test('a group named any-group cannot use the combined list of models', async () => {
   const user = userEvent.setup()
   await renderChat({
