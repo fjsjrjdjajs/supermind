@@ -17,8 +17,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 /* Each record keeps its table headers for screen readers. On phones the same
    cells form a card, so actions and polling updates have one live instance. */
-@media (max-width: 767px),
-  (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+@custom-variant stacked-records {
+  @media (max-width: 767px),
+    (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+    @slot;
+  }
+  /* Wide tables opt in when the open sidebar leaves too little room for
+     their columns, even on a desktop or tablet. */
+  @container records (width < 60rem) {
+    @slot;
+  }
+}
+
+@custom-variant tablet-record {
+  @container records (36rem <= width < 60rem) {
+    @slot;
+  }
+}
+
+@variant stacked-records {
   .table-records,
   .table-records tbody {
     display: block;
@@ -96,17 +113,49 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     grid-column: span 3;
   }
 
-  /* Keep the channel number beside the name when there's no selection
-     column, and the two numeric controls level below the groups. */
-  .table-records
-    td[data-column-id='id']:first-child:has(+ td[data-column-id='name']) {
-    grid-column: span 2;
+  /* Let long channel IDs claim their intrinsic width. The name moves below
+     when needed, while the two numeric controls still split a row evenly. */
+  .channel-table .table-records tbody tr[data-sortable-id] {
+    display: flex;
+    flex-wrap: wrap;
+
+    & > td {
+      flex: 1 1 100%;
+    }
+
+    & > td[data-half]:not([data-record-field='group']) {
+      flex-basis: calc(50% - 0.375rem);
+    }
+
+    &
+      > td[data-half]:is(
+        [data-record-field='select'],
+        [data-record-field='reorder']
+      ) {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      /* Keep the control aligned with the label and ID when the name wraps. */
+      min-height: 2.25rem;
+    }
+
+    & > td:is([data-record-field='id'], [data-record-field='select']):empty {
+      display: none;
+    }
+
+    & > td[data-record-field='id'] {
+      min-width: max-content;
+    }
+
+    & > td[data-record-field='id']:has(+ td[data-record-field='name']) {
+      flex: 0 0 calc(100% / 3 - 0.5rem);
+    }
+
+    & > td:not(:empty) + td[data-record-field='name'] {
+      flex-basis: 10rem;
+    }
   }
-  .table-records
-    td[data-column-id='id']:first-child
-    + td[data-column-id='name'] {
-    grid-column: span 4;
-  }
+
   .table-records td[data-column-id='group'] {
     grid-column: 1 / -1;
   }

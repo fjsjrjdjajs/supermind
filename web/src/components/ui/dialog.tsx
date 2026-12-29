@@ -47,7 +47,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot='dialog-overlay'
       className={cn(
-        'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 fixed inset-0 isolate z-50 bg-overlay-scrim duration-100 motion-reduce:animate-none',
+        'scrim-motion fixed inset-0 isolate z-50 bg-overlay-scrim',
         className
       )}
       {...props}
@@ -70,7 +70,9 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot='dialog-content'
         className={cn(
-          'bg-popover text-popover-foreground data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 fixed top-[var(--dialog-viewport-center,50dvh)] left-1/2 z-50 grid max-h-[var(--dialog-available-height,calc(100dvh-2rem))] w-full overflow-y-auto overscroll-contain max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm border border-border-strong shadow-lg duration-100 outline-none sm:max-w-sm',
+          'bg-popover text-popover-foreground popup-motion fixed top-[var(--dialog-viewport-center,50dvh)] left-1/2 z-50 grid max-h-[var(--dialog-available-height,calc(100dvh-2rem))] w-full overflow-y-auto overscroll-contain max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl p-4 text-sm border border-border-strong shadow-lg outline-none sm:max-w-sm',
+          showCloseButton &&
+            '[&>[data-slot=dialog-header]>[data-slot=dialog-title]]:pe-6',
           className
         )}
         {...props}
@@ -119,7 +121,7 @@ function DialogFooter({
     <div
       data-slot='dialog-footer'
       className={cn(
-        'bg-muted/50 -mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t px-4 py-3 sm:flex-row sm:flex-wrap sm:justify-end',
+        'bg-muted/50 -mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t px-4 py-3 max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-8 max-sm:[&>button]:py-1 max-sm:[&>button]:whitespace-normal max-sm:[&>button]:wrap-anywhere sm:flex-row sm:flex-wrap sm:justify-end',
         className
       )}
       {...props}

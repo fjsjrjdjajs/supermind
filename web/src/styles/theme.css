@@ -31,14 +31,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --text-title: 0.9375rem;
   --text-title--line-height: 1.25rem;
 
-  /* Fixed radii: controls 6px, panels 8px, overlays 10px. */
+  /* User-selected colors on API cards and in the settings picker. */
+  --color-swatch-blue: #2c7bf2;
+  --color-swatch-green: #1a932e;
+  --color-swatch-cyan: #088aa5;
+  --color-swatch-purple: #d038d5;
+  --color-swatch-pink: #f01a85;
+  --color-swatch-red: #f0323b;
+  --color-swatch-orange: #d65702;
+  --color-swatch-amber: #ab7303;
+  --color-swatch-yellow: #968201;
+  --color-swatch-lime: #618b07;
+  --color-swatch-light-green: #40962e;
+  --color-swatch-teal: #0c8f77;
+  --color-swatch-light-blue: #168bcf;
+  --color-swatch-indigo: #6d65e0;
+  --color-swatch-violet: #a559e7;
+  --color-swatch-grey: #858484;
+  --color-swatch-slate: #697a94;
+
+  /* Fixed radii: controls 8px, panels 12px, overlays 14px. */
   --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.625rem;
-  --radius-2xl: 0.75rem;
-  --radius-3xl: 1rem;
-  --radius-4xl: 1rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+  --radius-4xl: 1.5rem;
 
   /* Blinking terminal caret (keyframes in index.css). Use it as
    * `motion-safe:animate-caret`, so the caret holds still for users who ask
@@ -140,9 +159,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 }
 
 :root {
-  --radius: 0.5rem;
+  --radius: 0.75rem;
   --app-header-height: 3rem;
   --motion-feedback: 160ms;
+  --motion-exit: 110ms;
   --motion-enter: 220ms;
   /* Signature motions (count-up, row entrance) ease out hard and settle
    * slowly; MOTION_TRANSITION.signature in lib/motion.ts mirrors them. */
@@ -159,16 +179,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   color-scheme: light;
 
   /* Surface ladder: canvas, panel, raised, hover, overlay. */
-  --background: #f9fafb;
+  --background: #f6f7fa;
   --foreground: oklch(0.2 0.01 270);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.2 0.01 270);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.2 0.01 270);
-  --muted: oklch(0.965 0.003 270);
-  --secondary: oklch(0.965 0.003 270);
+  --muted: #f0f2f6;
+  --secondary: var(--muted);
   --secondary-foreground: oklch(0.2 0.01 270);
-  --accent: oklch(0.945 0.004 270);
+  --accent: #e8ebf2;
   --accent-foreground: oklch(0.2 0.01 270);
   --control: oklch(1 0 0);
 
@@ -180,10 +200,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
      selection. Its glow is reserved for the dark theme. */
   --primary: var(--brand);
   --primary-foreground: var(--brand-foreground);
-  --brand: #d10f5a;
+  --brand: #6650cf;
   --brand-foreground: oklch(1 0 0);
   /* Readable text form of the brand color. */
-  --signal: #b30d4d;
+  --signal: #5739bc;
   --ring: var(--signal);
   --glow: transparent;
   /* Dots of the canvas grid behind panels. */
@@ -191,11 +211,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
   /* Hairline for structure, strong for emphasis, input for control bounds
      (3:1 against the surfaces it sits on). */
-  --border: oklch(0.915 0.004 270);
+  --border: #e1e4eb;
   --border-strong: oklch(0.85 0.006 270);
   /* Scrollbar thumb: 3.4:1 on the card, so a table that scrolls sideways shows it. */
   --scrollbar-thumb: oklch(0 0 0 / 45%);
-  --input: oklch(0.63 0.012 270);
+  --input: #828797;
 
   /* Status tones: fill/text, tinted surface, tinted border. Errors lean
      orange so they never read as the brand. */
@@ -211,7 +231,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --info-foreground: oklch(1 0 0);
   --neutral: oklch(0.7 0.005 270);
   --neutral-foreground: oklch(0.2 0.01 270);
-  --brand-subtle: oklch(0.948 0.019 9);
+  --brand-subtle: #eeebff;
   --destructive-subtle: oklch(0.953 0.019 30);
   --success-subtle: oklch(0.95 0.012 157);
   --warning-subtle: oklch(0.952 0.01 68);
@@ -232,19 +252,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
      for protan and deutan readers; the -text variants are readable at
      4.5:1 there, also on a 12% tint of their fill. */
   --chart-1: var(--brand);
-  --chart-2: #257de0;
+  --chart-2: #159e7c;
   --chart-3: #b98510;
-  --chart-4: #6a4ce2;
-  --chart-5: #19a381;
-  --chart-6: #ef6640;
-  --chart-7: #3c9bc0;
+  --chart-4: #d10f5a;
+  --chart-5: #257de0;
+  --chart-6: #e96038;
+  --chart-7: #3296bb;
   --chart-8: #008a17;
   --chart-1-text: var(--signal);
-  --chart-2-text: oklch(0.5 0.16 258);
+  --chart-2-text: oklch(0.49 0.09 175);
   --chart-3-text: oklch(0.5 0.105 70);
-  --chart-4-text: oklch(0.48 0.2 285);
-  --chart-5-text: oklch(0.49 0.09 175);
-  --chart-6-text: oklch(0.53 0.15 45);
+  --chart-4-text: #a4144d;
+  --chart-5-text: oklch(0.5 0.16 258);
+  --chart-6-text: oklch(0.52 0.15 45);
   --chart-7-text: oklch(0.5 0.1 230);
   --chart-8-text: oklch(0.49 0.14 145);
   --chart-grid: var(--border);
@@ -260,9 +280,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --sidebar-foreground: oklch(0.2 0.01 270);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: oklch(0.945 0.004 270);
+  --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: oklch(0.2 0.01 270);
-  --sidebar-border: oklch(0.915 0.004 270);
+  --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
   --skeleton-base: oklch(0.955 0.003 270);
   --skeleton-highlight: oklch(0.985 0.002 270);
@@ -295,44 +315,45 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
      the built-in dark theme. */
   color-scheme: dark;
   --elevation-overlay:
-    0 0 0 1px rgb(0 0 0 / 30%), 0 12px 28px -10px rgb(0 0 0 / 70%);
+    inset 0 1px 0 rgb(255 255 255 / 4%), 0 3px 8px rgb(0 0 0 / 18%),
+    0 14px 36px -12px rgb(0 0 0 / 64%);
   --elevation-modal:
-    0 0 0 1px rgb(0 0 0 / 40%), 0 32px 64px -24px rgb(0 0 0 / 80%);
+    inset 0 1px 0 rgb(255 255 255 / 5%), 0 28px 80px -20px rgb(0 0 0 / 72%);
 
-  /* Neon Crimson: near-black graphite where lightness carries depth, and one
-     neon accent that appears only on actions, selection and focus. */
-  --background: #08080b;
+  /* Graphite surfaces separate by lightness. Iris marks actions, selection
+     and focus without borrowing a status color. */
+  --background: #0e0f13;
   --foreground: #ececf2;
-  --card: #0e0f14;
+  --card: #16181e;
   --card-foreground: #ececf2;
-  --popover: #12131a;
+  --popover: #1c1e26;
   --popover-foreground: #ececf2;
-  --muted: #14151c;
-  --secondary: #14151c;
+  --muted: #20222b;
+  --secondary: var(--muted);
   --secondary-foreground: #ececf2;
-  --accent: #1b1c25;
+  --accent: #292c38;
   --accent-foreground: #ececf2;
   --control: oklch(1 0 0 / 3%);
 
-  --muted-foreground: #a3a5b5;
-  --subtle-foreground: #83869a;
+  --muted-foreground: #b0b3c1;
+  --subtle-foreground: #999cac;
 
   --primary: var(--brand);
   --primary-foreground: var(--brand-foreground);
-  --brand: #ff3d81;
-  --brand-foreground: #0a0a0d;
-  --signal: #ff7aa8;
+  --brand: #aa98ff;
+  --brand-foreground: #100f18;
+  --signal: #c3b4ff;
   --ring: var(--signal);
-  --glow: color-mix(in oklab, var(--brand) 35%, transparent);
+  --glow: color-mix(in oklab, var(--brand) 24%, transparent);
   --grid-dot: oklch(1 0 0 / 7%);
 
-  --border: oklch(1 0 0 / 7%);
-  --border-strong: oklch(1 0 0 / 12%);
+  --border: oklch(1 0 0 / 8%);
+  --border-strong: oklch(1 0 0 / 14%);
   /* Scrollbar thumb: 3.2:1 on the card. */
   --scrollbar-thumb: oklch(1 0 0 / 35%);
-  --input: #63667a;
+  --input: #777b8d;
 
-  /* Errors lean orange so they never read as the pink brand. */
+  /* Warm error tones keep failed actions distinct from selection. */
   --destructive: #ff6a3d;
   --destructive-foreground: #1a0904;
   --success: #3ddc97;
@@ -345,20 +366,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --neutral: oklch(0.7 0.004 270);
   --neutral-foreground: #0e0f14;
   /* Tinted fills: 14% of the tone over the card, mixed in oklab. */
-  --brand-subtle: #2b1821;
+  --brand-subtle: #2c2747;
   --destructive-subtle: #2b1c1c;
   --success-subtle: #182724;
   --warning-subtle: #29231e;
   --info-subtle: #19262e;
-  --overlay-scrim: oklch(0 0 0 / 65%);
+  --overlay-scrim: oklch(0.08 0.01 270 / 67%);
 
   --chart-1: var(--brand);
-  --chart-2: #4fd8f5;
+  --chart-2: #3ddc97;
   --chart-3: #ffb547;
-  --chart-4: #c79bff;
-  --chart-5: #3ddc97;
+  --chart-4: #ff79a8;
+  --chart-5: #4fd8f5;
   --chart-6: #ff8a4c;
-  --chart-7: #5b8cff;
+  --chart-7: #759fff;
   --chart-8: #b8e35a;
   --chart-1-text: var(--signal);
   --chart-2-text: var(--chart-2);
@@ -373,9 +394,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   --sidebar-foreground: #ececf2;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: #1b1c25;
+  --sidebar-accent: var(--accent);
   --sidebar-accent-foreground: #ececf2;
-  --sidebar-border: oklch(1 0 0 / 7%);
+  --sidebar-border: var(--border);
   --skeleton-base: var(--muted);
   --skeleton-highlight: color-mix(in oklab, var(--brand) 10%, var(--muted));
   --table-header: color-mix(in oklab, var(--foreground) 5%, var(--table-row));

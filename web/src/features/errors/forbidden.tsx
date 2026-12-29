@@ -15,27 +15,20 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
+import { ErrorPage, ErrorPageActions, type ErrorViewProps } from './error-page'
 
-import { ErrorPage } from './error-page'
-
-export function ForbiddenError() {
+export function ForbiddenError({ embedded }: ErrorViewProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const { history } = useRouter()
   return (
     <ErrorPage
+      embedded={embedded}
       status={403}
       title={t('Access Forbidden')}
       description={t("You don't have permission to view this resource.")}
     >
-      <Button variant='outline' onClick={() => history.go(-1)}>
-        {t('Go Back')}
-      </Button>
-      <Button onClick={() => navigate({ to: '/' })}>{t('Back to Home')}</Button>
+      <ErrorPageActions />
     </ErrorPage>
   )
 }

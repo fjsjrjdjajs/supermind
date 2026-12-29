@@ -24,7 +24,13 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { assert, describe, expect, test } from 'vitest'
 
+import { CopyButton } from '@/components/copy-button'
+import { MaskedValueDisplay } from '@/components/masked-value-display'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { TooltipProvider } from '@/components/ui/tooltip'
+
 import { getResolvedColumnClassName } from '../../core/column-pinning'
+import { DataTableRowActionMenu } from '../../core/row-action-menu'
 import { DataTablePage } from '../data-table-page'
 import { MobileCardList } from '../mobile-card-list'
 
@@ -35,6 +41,7 @@ const columns: ColumnDef<(typeof rows)[number]>[] = [
 ]
 
 function Fixture(props: {
+  columns?: typeof columns
   toolbar?: React.ReactNode
   viewMode?: 'table' | 'card'
   mobileList?: boolean
@@ -45,6 +52,7 @@ function Fixture(props: {
   failed?: boolean
   empty?: boolean
 }) {
+  const tableColumns = props.columns ?? columns
   const table = useReactTable({
     data: props.empty ? [] : rows,
     meta: { isPlaceholderData: props.placeholder },
@@ -53,7 +61,7 @@ function Fixture(props: {
       rowCount: props.empty ? 0 : 40,
       pageCount: props.empty ? 0 : 2,
     }),
-    columns,
+    columns: tableColumns,
     getCoreRowModel: getCoreRowModel(),
   })
   if (props.mobileList) {
@@ -62,7 +70,7 @@ function Fixture(props: {
   return (
     <DataTablePage
       table={table}
-      columns={columns}
+      columns={tableColumns}
       showPagination={props.paginate === true}
       paginationInFooter={false}
       isLoading={props.loading}
@@ -138,6 +146,26 @@ describe('data table frame', () => {
     expect(className).not.toContain('bg-background')
   })
 
+  test('a phone card keeps focus when a preceding field disappears', () => {
+    const fields: typeof columns = [
+      { accessorKey: 'name', header: 'Name', meta: { mobileTitle: true } },
+      { accessorKey: 'id', header: 'ID' },
+      {
+        id: 'copy',
+        header: 'Code',
+        cell: () => <CopyButton value='example' aria-label='Copy code' />,
+      },
+    ]
+    const { rerender } = render(<Fixture mobileList columns={fields} />)
+    screen.getByRole('button', { name: 'Copy code' }).focus()
+
+    rerender(
+      <Fixture mobileList columns={fields.filter((c) => c.header !== 'ID')} />
+    )
+    expect(screen.queryByText('ID')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy code' })).toHaveFocus()
+  })
+
   test('a phone row highlights on selection and clears when the page is deselected', async () => {
     const user = userEvent.setup()
     render(<Fixture mobileList />)
@@ -199,6 +227,62 @@ test('only the previous page is inert while fetching, not a refresh of the curre
   rerender(<Fixture paginate fetching />)
   expect(tableFrame()).not.toHaveAttribute('inert')
 })
+
+test.each([
+  ['Open actions', 'Edit record'],
+  ['exam…ple', 'example value'],
+])(
+  'closes the %s popup only when its rows become placeholders',
+  async (trigger, content) => {
+    const user = userEvent.setup()
+    const fields: typeof columns = [
+      ...columns,
+      {
+        id: 'code',
+        header: 'Code',
+        cell: () => (
+          <MaskedValueDisplay
+            label='Full code'
+            maskedValue='exam…ple'
+            fullValue='example value'
+            copyTooltip='Copy code'
+            copyAriaLabel='Copy code'
+          />
+        ),
+      },
+      {
+        id: 'actions',
+        header: 'Actions',
+        cell: () => (
+          <DataTableRowActionMenu ariaLabel='Open actions' modal={false}>
+            <DropdownMenuItem>Edit record</DropdownMenuItem>
+          </DataTableRowActionMenu>
+        ),
+      },
+    ]
+    const page = (fetching: boolean, placeholder = false) => (
+      <TooltipProvider>
+        <Fixture
+          columns={fields}
+          fetching={fetching}
+          placeholder={placeholder}
+        />
+      </TooltipProvider>
+    )
+    const { rerender } = render(page(false))
+    await user.click(screen.getByRole('button', { name: trigger }))
+    expect(await screen.findByText(content)).toBeVisible()
+    rerender(page(true))
+    expect(screen.getByText(content)).toBeVisible()
+    rerender(page(true, true))
+    expect(screen.getByText('Production gateway')).toBeVisible()
+    expect(screen.queryByText(content)).not.toBeInTheDocument()
+    rerender(page(false))
+    expect(screen.queryByText(content)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: trigger }))
+    expect(await screen.findByText(content)).toBeVisible()
+  }
+)
 
 test('the total is unknown while the first page loads', () => {
   const { rerender } = render(<Fixture paginate loading />)

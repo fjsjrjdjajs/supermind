@@ -227,7 +227,7 @@ function Sidebar({
       <div
         data-slot='sidebar-gap'
         className={cn(
-          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear',
+          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear motion-reduce:transition-none',
           'group-data-[collapsible=offcanvas]:w-0',
           'group-data-[side=right]:rotate-180',
           'group-data-[collapsible=icon]:w-(--sidebar-width-icon)'
@@ -237,7 +237,7 @@ function Sidebar({
         data-slot='sidebar-container'
         data-side={side}
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex',
+          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear motion-reduce:transition-none data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex',
           'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l',
           className
         )}
@@ -413,7 +413,7 @@ function SidebarGroupLabel({
     props: mergeProps<'div'>(
       {
         className: cn(
-          'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-subtle-foreground transition-[margin,opacity,color] duration-200 ease-linear focus-ring group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:-outline-offset-2 [&>svg]:size-4 [&>svg]:shrink-0',
+          'flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-subtle-foreground transition-[margin,opacity,color] duration-200 ease-linear motion-reduce:transition-none focus-ring group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:-outline-offset-2 [&>svg]:size-4 [&>svg]:shrink-0',
           className
         ),
       },
@@ -488,7 +488,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<'li'>) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  'peer/menu-button group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm text-muted-foreground transition-[width,height,padding,color,background-color] duration-(--motion-feedback) focus-ring group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:h-[var(--nav-row,2rem)]! group-data-[collapsible=icon]:w-8! group-data-[collapsible=icon]:px-2! group-data-[collapsible=icon]:py-0! hover:bg-muted hover:text-foreground focus-visible:-outline-offset-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:bg-brand-subtle data-active:font-medium data-active:text-foreground data-active:hover:bg-brand-subtle [&_svg]:text-subtle-foreground hover:[&_svg]:text-muted-foreground data-active:[&_svg]:text-signal [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
+  'peer/menu-button group/menu-button relative flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm text-muted-foreground transition-[width,height,padding,color,background-color] duration-(--motion-feedback) motion-reduce:transition-none focus-ring group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:h-[var(--nav-row,2rem)]! group-data-[collapsible=icon]:w-8! group-data-[collapsible=icon]:px-2! group-data-[collapsible=icon]:py-0! hover:bg-muted hover:text-foreground focus-visible:-outline-offset-2 active:bg-sidebar-accent disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-active:bg-brand-subtle data-active:font-medium data-active:text-foreground data-active:hover:bg-brand-subtle [&_svg]:text-subtle-foreground hover:[&_svg]:text-muted-foreground data-active:[&_svg]:text-signal [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate',
   {
     variants: {
       variant: {

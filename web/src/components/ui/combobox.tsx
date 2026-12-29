@@ -76,6 +76,7 @@ function Combobox(
         id={props.id}
         aria-label={props['aria-label']}
         aria-labelledby={props['aria-labelledby']}
+        aria-describedby={props['aria-describedby']}
         aria-invalid={props['aria-invalid']}
         onKeyDown={props.onKeyDown}
         options={props.options}
@@ -117,7 +118,10 @@ function OptionCombobox(props: LegacyComboboxProps) {
         setOpen(nextOpen)
         if (details.reason !== 'input-change') setSearch('')
       }}
-      onValueChange={(option) => {
+      onValueChange={(option, details) => {
+        // A selected value is controlled. Escape in a closed field belongs
+        // to the surrounding dialog, even when there is a selection.
+        if (!open && details.reason === 'escape-key') details.allowPropagation()
         if (option) props.onValueChange?.(option.value)
       }}
       filter={(option, query) => {
@@ -129,7 +133,23 @@ function OptionCombobox(props: LegacyComboboxProps) {
       }}
       isItemEqualToValue={(item, value) => item.value === value.value}
     >
-      <div ref={anchor} className={cn('min-w-0', props.className)}>
+      <div
+        ref={anchor}
+        className={cn('min-w-0', props.className)}
+        onKeyDown={(event) => {
+          // Tapping the arrow can leave focus on the trigger instead of the input.
+          if (
+            open &&
+            event.key === 'Escape' &&
+            event.target instanceof HTMLButtonElement
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            setOpen(false)
+            setSearch('')
+          }
+        }}
+      >
         <ComboboxInput
           ref={props.ref}
           id={props.id}
@@ -148,7 +168,7 @@ function OptionCombobox(props: LegacyComboboxProps) {
             props.searchPlaceholder ?? props.placeholder ?? t('Search')
           }
           triggerAriaLabel={props['aria-label'] ?? t('Open')}
-          className='h-full min-h-8 w-full'
+          className='w-full'
         >
           {props.showSelectedIcon && !open && selected?.icon && (
             <InputGroupAddon align='inline-start' aria-hidden='true'>
@@ -297,7 +317,7 @@ function ComboboxContent({
           data-slot='combobox-content'
           data-chips={!!anchor}
           className={cn(
-            'group/combobox-content bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 *:data-[slot=input-group]:border-border *:data-[slot=input-group]:bg-transparent data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg border shadow-md duration-100 data-[chips=true]:min-w-(--anchor-width) *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:shadow-none',
+            'group/combobox-content bg-popover text-popover-foreground *:data-[slot=input-group]:border-border *:data-[slot=input-group]:bg-transparent popup-motion relative max-h-(--available-height) w-(--anchor-width) max-w-(--available-width) min-w-[calc(var(--anchor-width)+--spacing(7))] origin-(--transform-origin) overflow-hidden rounded-lg border border-border-strong shadow-md data-[chips=true]:min-w-(--anchor-width) *:data-[slot=input-group]:m-1 *:data-[slot=input-group]:mb-0 *:data-[slot=input-group]:h-8 *:data-[slot=input-group]:shadow-none',
             className
           )}
           {...props}
@@ -430,7 +450,7 @@ function ComboboxChip({
     <ComboboxPrimitive.Chip
       data-slot='combobox-chip'
       className={cn(
-        'bg-muted text-foreground flex h-[calc(--spacing(5.25))] w-fit items-center justify-center gap-1 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap has-disabled:pointer-events-none has-disabled:cursor-not-allowed has-disabled:opacity-50 has-data-[slot=combobox-chip-remove]:pr-0',
+        'bg-muted text-foreground flex min-h-[calc(--spacing(5.25))] w-fit max-w-full min-w-0 items-center justify-center gap-1 rounded-sm px-1.5 text-xs font-medium whitespace-nowrap has-disabled:pointer-events-none has-disabled:cursor-not-allowed has-disabled:opacity-50 has-data-[slot=combobox-chip-remove]:pr-0',
         className
       )}
       {...props}

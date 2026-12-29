@@ -48,7 +48,12 @@ export { DataTableRowActionMenu } from './row-action-menu'
 
 export function DataTableView<TData>(props: DataTableViewProps<TData>) {
   const rows = props.rows ?? props.table.getRowModel().rows
-  const colSpan = props.table.getVisibleLeafColumns().length
+  const detailCount = props.detailColumns?.size ?? 0
+  // All fields moved to row details share the same disclosure column.
+  const colSpan =
+    props.table.getVisibleLeafColumns().length -
+    detailCount +
+    (detailCount ? 1 : 0)
   const columnClassName = useResolvedColumnClassName(
     props.table,
     props.getColumnClassName,

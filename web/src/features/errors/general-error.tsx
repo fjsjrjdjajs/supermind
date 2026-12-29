@@ -15,20 +15,19 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
 import { isServerUnreachable } from '@/lib/server-error-message'
 
-import { ErrorPage } from './error-page'
+import { ErrorPage, ErrorPageActions, type ErrorViewProps } from './error-page'
 
-type GeneralErrorProps = React.HTMLAttributes<HTMLDivElement> & {
-  minimal?: boolean
-  httpStatus?: number
-  error?: unknown
-}
+type GeneralErrorProps = ErrorViewProps &
+  React.HTMLAttributes<HTMLDivElement> & {
+    minimal?: boolean
+    httpStatus?: number
+    error?: unknown
+  }
 
 const GATEWAY_STATUSES = new Set([502, 503, 504])
 
@@ -42,13 +41,12 @@ function getHttpStatus(error: unknown): number | undefined {
 
 export function GeneralError({
   className,
+  embedded,
   minimal = false,
   httpStatus,
   error,
 }: GeneralErrorProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const { history } = useRouter()
   useEffect(() => {
     if (
       !(error instanceof Error) ||
@@ -92,27 +90,13 @@ export function GeneralError({
 
   return (
     <ErrorPage
+      embedded={embedded}
       className={className}
       status={minimal ? undefined : status}
       title={title}
       description={description}
     >
-      {!minimal && (
-        <>
-          <Button variant='outline' onClick={() => history.go(-1)}>
-            {t('Go Back')}
-          </Button>
-          {isUnreachable ? (
-            <Button onClick={() => window.location.reload()}>
-              {t('Retry')}
-            </Button>
-          ) : (
-            <Button onClick={() => navigate({ to: '/' })}>
-              {t('Back to Home')}
-            </Button>
-          )}
-        </>
-      )}
+      {!minimal && <ErrorPageActions retry={isUnreachable} />}
     </ErrorPage>
   )
 }

@@ -21,6 +21,7 @@ import {
   createRootRouteWithContext,
   Outlet,
   redirect,
+  useLocation,
   useNavigate,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
@@ -32,6 +33,7 @@ import { saveAffiliateCode } from '@/features/auth/lib/storage'
 import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import {
   bootstrapAuthentication,
@@ -44,6 +46,10 @@ import { useAuthStore } from '@/stores/auth-store'
 function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const isMobile = useIsMobile()
+  const inSettings = useLocation({
+    select: (location) => location.pathname.startsWith('/system-settings/'),
+  })
 
   // Load system configuration (logo, system name, etc.) from backend
   useSystemConfig({ autoLoad: true })
@@ -93,7 +99,12 @@ function RootComponent() {
     <>
       <NavigationProgress />
       <Outlet />
-      <Toaster closeButton duration={5000} position='top-center' />
+      {/* Phone settings keep their save actions immediately below the header. */}
+      <Toaster
+        closeButton
+        duration={5000}
+        position={isMobile && inSettings ? 'bottom-center' : 'top-center'}
+      />
       {import.meta.env.MODE === 'development' && (
         <>
           <ReactQueryDevtools buttonPosition='bottom-left' />
@@ -141,6 +152,6 @@ export const Route = createRootRouteWithContext<{
     }
   },
   component: RootComponent,
-  notFoundComponent: NotFoundError,
+  notFoundComponent: () => <NotFoundError />,
   errorComponent: GeneralError,
 })

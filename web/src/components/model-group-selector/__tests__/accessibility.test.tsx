@@ -147,6 +147,9 @@ it('centers the selected model only inside the phone list and keeps groups avail
     const opener = screen.getByRole('combobox', { name: 'Select model' })
     await user.click(opener)
     const dialog = await screen.findByRole('dialog', { name: 'Select Model' })
+    expect(
+      within(dialog).getByRole('heading', { name: 'Select Model' })
+    ).toHaveFocus()
     const selected = within(dialog).getByRole('option', { name: 'last' })
     const list = within(dialog).getByRole('listbox')
     await waitFor(() => expect(list.scrollTop).toBe(172))
@@ -163,11 +166,87 @@ it('centers the selected model only inside the phone list and keeps groups avail
     expect(search).toHaveValue('las')
     await user.click(selected)
     await waitFor(() => expect(opener).toHaveFocus())
+
+    await user.click(opener)
+    const reopened = await screen.findByRole('dialog', { name: 'Select Model' })
+    await user.click(
+      within(reopened).getByRole('combobox', { name: 'Model Group' })
+    )
+    await screen.findByRole('option', { name: /Premium/ })
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(
+        within(reopened).getByRole('combobox', { name: 'Model Group' })
+      ).toHaveFocus()
+    )
+    await user.click(within(reopened).getByPlaceholderText('Search models'))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(opener).toHaveFocus())
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(changeGroup).toHaveBeenCalledTimes(1)
   } finally {
     top.mockRestore()
     height.mockRestore()
     viewport.mockRestore()
     scroll.mockRestore()
+    width.mockRestore()
+  }
+})
+
+it('preserves trigger focus, outside focus and the selected search text across phone and desktop layouts', async () => {
+  const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(390)
+  const user = userEvent.setup()
+  const view = () => (
+    <>
+      <textarea aria-label='Draft' />
+      <ModelGroupSelector
+        selectedModel='gpt-4o'
+        models={[{ label: 'gpt-4o', value: 'gpt-4o' }]}
+        onModelChange={vi.fn()}
+        selectedGroup='default'
+        groups={[{ label: 'default', value: 'default' }]}
+        onGroupChange={vi.fn()}
+      />
+    </>
+  )
+  const trigger = () => screen.getByRole('combobox', { name: 'Select model' })
+  const search = () =>
+    screen.getByPlaceholderText<HTMLInputElement>('Search models')
+  try {
+    const { rerender } = render(view())
+    const resize = (next: number) => {
+      width.mockReturnValue(next)
+      rerender(view())
+    }
+    trigger().focus()
+    for (const w of [960, 390]) {
+      resize(w)
+      expect(trigger()).toHaveFocus()
+    }
+
+    const draft = screen.getByRole('textbox', { name: 'Draft' })
+    draft.focus()
+    for (const w of [960, 390]) {
+      resize(w)
+      expect(draft).toHaveFocus()
+    }
+
+    await user.click(trigger())
+    await user.type(search(), 'gpt')
+    search().setSelectionRange(1, 3, 'backward')
+    for (const w of [960, 390]) {
+      resize(w)
+      await waitFor(() => expect(search()).toHaveFocus())
+      expect(search()).toHaveValue('gpt')
+      expect([
+        search().selectionStart,
+        search().selectionEnd,
+        search().selectionDirection,
+      ]).toEqual([1, 3, 'backward'])
+    }
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(trigger()).toHaveFocus())
+  } finally {
     width.mockRestore()
   }
 })

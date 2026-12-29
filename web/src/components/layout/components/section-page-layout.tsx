@@ -23,6 +23,8 @@ import {
   type ReactNode,
 } from 'react'
 
+import { cn } from '@/lib/utils'
+
 import { Main } from './main'
 import { PageFooterProvider } from './page-footer'
 
@@ -58,6 +60,8 @@ export type SectionPageLayoutProps = {
   children: ReactNode
   fixedContent?: boolean
   stackActionsOnMobile?: boolean
+  /** Place the title and individual action groups on one responsive grid. */
+  headerGridClassName?: string
 }
 
 export function SectionPageLayout(props: SectionPageLayoutProps) {
@@ -90,11 +94,22 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
     <PageFooterProvider container={footerContainer}>
       <Main>
         <div className='short-table-page:overflow-y-auto short-table-page:has-[[aria-describedby=bulk-actions-description]]:scroll-pb-20 mx-auto flex min-h-0 w-full max-w-[96rem] flex-1 flex-col'>
-          <div className='shrink-0 px-4 pt-4 pb-1 sm:px-6 sm:pt-5'>
+          <div
+            className={cn(
+              'shrink-0 px-4 pt-4 pb-1 sm:px-6 sm:pt-5',
+              props.headerGridClassName && '@container/section-header'
+            )}
+          >
             {breadcrumb != null && (
               <div className='mb-2 sm:mb-3'>{breadcrumb}</div>
             )}
-            <div className='flex flex-wrap items-end justify-between gap-x-3 gap-y-2 sm:gap-x-4'>
+            <div
+              className={
+                props.headerGridClassName
+                  ? cn('grid items-center gap-2', props.headerGridClassName)
+                  : 'flex flex-wrap items-end justify-between gap-x-3 gap-y-2 sm:gap-x-4'
+              }
+            >
               <div
                 className={
                   props.stackActionsOnMobile
@@ -117,15 +132,24 @@ export function SectionPageLayout(props: SectionPageLayoutProps) {
                   </div>
                 )}
               </div>
-              {actions != null && (
-                <div className='flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:gap-x-4'>
-                  {actions}
-                </div>
-              )}
+              {props.headerGridClassName
+                ? actions
+                : actions != null && (
+                    <div
+                      className={cn(
+                        'flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2 max-sm:grow sm:gap-x-4',
+                        props.stackActionsOnMobile &&
+                          'max-sm:w-full sm:@max-[36rem]/content:has-[>button+button]:w-full sm:@max-[36rem]/content:[&>button]:flex-1'
+                      )}
+                    >
+                      {actions}
+                    </div>
+                  )}
             </div>
           </div>
 
           <div
+            data-slot='section-page-content'
             className={
               props.fixedContent
                 ? 'short-table-page:flex-none short-table-page:overflow-visible min-h-0 flex-1 overflow-hidden px-4 pt-3 pb-4 sm:px-6 sm:pb-5'

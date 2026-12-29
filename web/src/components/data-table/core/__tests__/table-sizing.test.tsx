@@ -331,6 +331,16 @@ it('keeps one header and exposes secondary fields on demand when the pane narrow
     expect(screen.queryByRole('button', { name: /row 1/i })).toBeNull()
     expect(screen.queryByText('first')).toBeNull()
     expect(screen.queryByText('Note')).toBeNull()
+
+    // Filtering out the last row must not suddenly widen the header.
+    rerender(<Fixture withPicker empty />)
+    expect(screen.queryByRole('columnheader', { name: 'Note' })).toBeNull()
+    expect(screen.getByText('No Data').closest('td')?.colSpan).toBe(
+      screen.getAllByRole('columnheader').length
+    )
+    width = 1050
+    act(() => resize())
+    expect(screen.getByRole('columnheader', { name: 'Note' })).toBeVisible()
   } finally {
     vi.unstubAllGlobals()
   }

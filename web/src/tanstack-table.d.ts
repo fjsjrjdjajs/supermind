@@ -27,7 +27,11 @@ declare module '@tanstack/react-table' {
     description?: string
     className?: string
     pinned?: 'left' | 'right'
+    // Reference time shared by age, limit and expiry displays.
+    asOfMs?: number
     detailsBelow?: number
+    // The toolbar preserves sorting when the header moves to row details.
+    hasToolbarSort?: boolean
     // Mobile card list layout hints (used by MobileCardList)
     mobileTitle?: boolean // card title area (left, larger text)
     mobileBadge?: boolean // status badge alongside title (right)

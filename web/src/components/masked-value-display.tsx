@@ -26,17 +26,25 @@ import {
 } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
-export function MaskedValueTrigger(props: ComponentProps<typeof Button>) {
+export function MaskedValueTrigger({
+  children,
+  className,
+  ...props
+}: ComponentProps<typeof Button>) {
   return (
     <Button
       variant='ghost'
       size='sm'
       {...props}
       className={cn(
-        'text-muted-foreground h-7 max-w-full min-w-0 justify-start truncate px-0 font-mono text-xs hover:bg-transparent aria-expanded:bg-transparent',
-        props.className
+        'text-muted-foreground me-2 h-auto min-h-7 max-w-full min-w-0 shrink justify-start px-0 font-mono text-xs hover:bg-transparent aria-expanded:bg-transparent',
+        className
       )}
-    />
+    >
+      <span className='min-w-0 text-balance break-all whitespace-normal'>
+        {children}
+      </span>
+    </Button>
   )
 }
 
@@ -61,7 +69,7 @@ export function MaskedValueDisplay(props: MaskedValueDisplayProps) {
     <div className='flex max-w-full min-w-0 items-center'>
       <Popover>
         <PopoverTrigger render={<MaskedValueTrigger />}>
-          <span className='truncate'>{props.maskedValue}</span>
+          {props.maskedValue}
         </PopoverTrigger>
         <PopoverContent
           className='w-auto max-w-[min(90vw,28rem)]'

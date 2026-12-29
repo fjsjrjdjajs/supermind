@@ -199,6 +199,21 @@ describe('audit log sidebar entry', () => {
   })
 })
 
+it('keeps only Models highlighted on a catalog detail page', () => {
+  const { result } = sidebarFor()
+  const items = result.current.groups.flatMap((group) => group.items)
+  expect(
+    items
+      .filter((item) =>
+        checkIsActive('/pricing/gpt-4o-mini?view=prices#info', item)
+      )
+      .map((item) => item.title)
+  ).toEqual(['Models'])
+  expect(items.some((item) => checkIsActive('/pricing-settings', item))).toBe(
+    false
+  )
+})
+
 describe('analytics sidebar entry', () => {
   it('reaches the analytics from the Activity group and marks each of its tabs', () => {
     const { result } = sidebarFor()

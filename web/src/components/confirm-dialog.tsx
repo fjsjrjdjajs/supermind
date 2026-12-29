@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -42,11 +43,13 @@ type ConfirmDialogProps = {
   isLoading?: boolean
   className?: string
   children?: React.ReactNode
+  focusTitle?: boolean
   finalFocus?: React.ComponentProps<typeof AlertDialogContent>['finalFocus']
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const { t } = useTranslation()
+  const heading = useRef<HTMLHeadingElement>(null)
   const {
     title,
     desc,
@@ -59,13 +62,36 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     disabled = false,
     handleConfirm,
     finalFocus,
+    focusTitle,
     ...actions
   } = props
+  // Both actions can be disabled during submission. Keep keyboard navigation
+  // in the dialog if the browser drops focus from the submit button.
+  useLayoutEffect(() => {
+    if (!props.open || !isLoading) return
+    const active = document.activeElement
+    if (active === document.body || active?.matches(':disabled')) {
+      heading.current?.focus({ preventScroll: true })
+    }
+  }, [props.open, isLoading])
+
   return (
     <AlertDialog {...actions}>
-      <AlertDialogContent className={cn(className)} finalFocus={finalFocus}>
-        <AlertDialogHeader className='text-start'>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
+      <AlertDialogContent
+        className={cn('max-sm:w-[calc(100%-2rem)]', className)}
+        initialFocus={focusTitle ? heading : undefined}
+        finalFocus={finalFocus}
+      >
+        <AlertDialogHeader
+          className={
+            typeof desc === 'string' && !children
+              ? undefined
+              : 'place-items-start text-start'
+          }
+        >
+          <AlertDialogTitle ref={heading} tabIndex={-1}>
+            {title}
+          </AlertDialogTitle>
           <AlertDialogDescription render={<div />}>
             {desc}
           </AlertDialogDescription>

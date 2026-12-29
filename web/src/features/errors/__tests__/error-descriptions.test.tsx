@@ -28,8 +28,9 @@ import { NotFoundError } from '../not-found-error'
 import { UnauthorisedError } from '../unauthorized-error'
 
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
-  useRouter: () => ({ history: { go: vi.fn() } }),
+  Link: 'a',
+  useCanGoBack: () => false,
+  useRouter: () => ({ history: { back: vi.fn() } }),
 }))
 
 beforeAll(async () => {

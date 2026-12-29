@@ -28,6 +28,8 @@ import { Toaster as Sonner, type ToasterProps } from 'sonner'
 
 import { useTheme } from '@/context/theme-provider'
 
+import './sonner.css'
+
 const Toaster = (props: ToasterProps) => {
   const { resolvedTheme } = useTheme()
 

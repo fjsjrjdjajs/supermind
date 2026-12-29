@@ -46,7 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { PHONE_LAYOUT_QUERY, useIsMobile } from '@/hooks/use-mobile'
 import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
@@ -107,6 +107,48 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
   const modelListRef = useRef<HTMLDivElement | null>(null)
   const selectedModelOptionRef = useRef<HTMLDivElement | null>(null)
+
+  // Switching between the drawer and popover replaces their DOM nodes.
+  // Transfer only the focus owned by the control that is being replaced.
+  const searchInput = useRef<HTMLInputElement | null>(null)
+  const restoreTrigger = useRef(false)
+  const searchSelection = useRef<{
+    start: number
+    end: number
+    direction: 'forward' | 'backward' | 'none'
+  } | null>(null)
+  const triggerRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      if (!node) return
+      if (restoreTrigger.current) {
+        restoreTrigger.current = false
+        node.focus({ preventScroll: true })
+      }
+      return () => {
+        if (window.matchMedia(PHONE_LAYOUT_QUERY).matches === isMobile) return
+        restoreTrigger.current = node === document.activeElement
+        // Capture the selection before the old portal removes its input.
+        const input = searchInput.current
+        if (input && input === document.activeElement) {
+          searchSelection.current = {
+            start: input.selectionStart ?? 0,
+            end: input.selectionEnd ?? 0,
+            direction: input.selectionDirection ?? 'none',
+          }
+        }
+      }
+    },
+    [isMobile]
+  )
+  const searchRef = useCallback((node: HTMLInputElement | null) => {
+    searchInput.current = node
+    const saved = searchSelection.current
+    if (node && saved) {
+      searchSelection.current = null
+      node.focus({ preventScroll: true })
+      node.setSelectionRange(saved.start, saved.end, saved.direction)
+    }
+  }, [])
 
   const currentModel = useMemo(
     () => models.find((model) => model.value === selectedModel),
@@ -185,6 +227,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderTrigger = () => (
     <Button
+      ref={triggerRef}
       aria-expanded={open}
       aria-label={t('Select model')}
       className={cn(
@@ -273,6 +316,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       shouldFilter={false}
     >
       <CommandInput
+        ref={searchRef}
         className='h-8 text-[13px]'
         onValueChange={setSearchQuery}
         placeholder={t('Search models')}

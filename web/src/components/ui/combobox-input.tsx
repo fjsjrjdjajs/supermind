@@ -48,6 +48,7 @@ interface ComboboxInputProps {
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
   'aria-label'?: string
   'aria-labelledby'?: string
+  'aria-describedby'?: string
   'aria-invalid'?: React.AriaAttributes['aria-invalid']
 }
 
@@ -68,6 +69,7 @@ export function ComboboxInput({
   onKeyDown,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
   'aria-invalid': ariaInvalid,
 }: ComboboxInputProps) {
   const { t } = useTranslation()
@@ -202,7 +204,7 @@ export function ComboboxInput({
     (filteredOptions.length > 0 || (allowCustomValue && customValue))
 
   return (
-    <div ref={containerRef} className='relative'>
+    <div ref={containerRef} className='relative min-w-0 flex-1'>
       <Input
         ref={attachInput}
         id={id}
@@ -211,6 +213,7 @@ export function ComboboxInput({
         disabled={disabled}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         aria-expanded={!!showDropdown}
         aria-controls={

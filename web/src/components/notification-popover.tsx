@@ -57,6 +57,8 @@ interface NotificationPopoverProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   unreadCount: number
+  unreadNoticeCount?: number
+  unreadAnnouncementsCount?: number
   activeTab: 'notice' | 'announcements'
   onTabChange: (tab: 'notice' | 'announcements') => void
   notice: string
@@ -282,7 +284,12 @@ export function HeaderNotifications() {
   return (
     <NotificationPopover
       open={notifications.popoverOpen}
-      onOpenChange={notifications.setPopoverOpen}
+      onOpenChange={(open) => {
+        if (open) notifications.openPopover()
+        else notifications.closePopover()
+      }}
+      unreadNoticeCount={notifications.unreadNoticeCount}
+      unreadAnnouncementsCount={notifications.unreadAnnouncementsCount}
       unreadCount={notifications.unreadCount}
       activeTab={notifications.activeTab}
       onTabChange={notifications.setActiveTab}
@@ -300,6 +307,8 @@ export function NotificationPopover({
   open,
   onOpenChange,
   unreadCount,
+  unreadNoticeCount = 0,
+  unreadAnnouncementsCount = 0,
   activeTab,
   onTabChange,
   notice,
@@ -350,12 +359,32 @@ export function NotificationPopover({
           onValueChange={onTabChange as (value: string) => void}
         >
           <TabsList className='[&_[data-active]]:bg-brand-subtle! [&_[data-active]]:text-signal! grid w-full grid-cols-2'>
-            <TabsTrigger value='notice' className='gap-1.5'>
-              <BellIcon className='size-3.5' />
+            <TabsTrigger
+              value='notice'
+              aria-description={unreadNoticeCount > 0 ? t('Unread') : undefined}
+              className='gap-1.5'
+            >
+              <span className='relative shrink-0' aria-hidden='true'>
+                <BellIcon className='size-3.5' />
+                {unreadNoticeCount > 0 && (
+                  <span className='bg-brand absolute -end-0.5 -top-0.5 size-1.5 rounded-full' />
+                )}
+              </span>
               {t('Notice')}
             </TabsTrigger>
-            <TabsTrigger value='announcements' className='gap-1.5'>
-              <MegaphoneIcon className='size-3.5' />
+            <TabsTrigger
+              value='announcements'
+              aria-description={
+                unreadAnnouncementsCount > 0 ? t('Unread') : undefined
+              }
+              className='gap-1.5'
+            >
+              <span className='relative shrink-0' aria-hidden='true'>
+                <MegaphoneIcon className='size-3.5' />
+                {unreadAnnouncementsCount > 0 && (
+                  <span className='bg-brand absolute -end-0.5 -top-0.5 size-1.5 rounded-full' />
+                )}
+              </span>
               {t('Timeline')}
             </TabsTrigger>
           </TabsList>

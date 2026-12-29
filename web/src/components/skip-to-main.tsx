@@ -23,6 +23,25 @@ export function SkipToMain() {
     <a
       className='bg-primary text-primary-foreground focus-ring fixed start-3 top-2 z-999 -translate-y-52 rounded-md px-4 py-2 text-sm font-medium focus:translate-y-0'
       href='#content'
+      onClick={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        ) {
+          return
+        }
+        const main = document.querySelector<HTMLElement>('#content')
+        if (!main) return
+
+        // A native fragment change can trigger the unsaved-form guard.
+        // Skipping navigation only needs to move keyboard focus.
+        event.preventDefault()
+        main.focus()
+      }}
     >
       {t('Skip to Main')}
     </a>

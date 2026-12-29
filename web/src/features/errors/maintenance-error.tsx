@@ -17,19 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
+import { ErrorPage, ErrorPageActions, type ErrorViewProps } from './error-page'
 
-import { ErrorPage } from './error-page'
-
-export function MaintenanceError() {
+export function MaintenanceError({ embedded }: ErrorViewProps) {
   const { t } = useTranslation()
   return (
     <ErrorPage
+      embedded={embedded}
       status={503}
       title={t('Website is under maintenance!')}
       description={`${t('The site is not available at the moment.')} ${t("We'll be back online shortly.")}`}
     >
-      <Button variant='outline'>{t('Learn more')}</Button>
+      <ErrorPageActions />
     </ErrorPage>
   )
 }

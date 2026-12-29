@@ -358,12 +358,14 @@ export function MultiSelect(props: MultiSelectProps) {
                           }
                           onPointerDown={(event) => event.stopPropagation()}
                           title={t('Click to copy')}
-                          className='focus-ring max-w-[16rem] cursor-pointer truncate rounded-sm hover:underline'
+                          className='focus-ring max-w-[16rem] min-w-0 cursor-pointer rounded-sm text-start wrap-anywhere whitespace-normal hover:underline'
                         >
                           {label}
                         </button>
                       ) : (
-                        <span className='max-w-[16rem] truncate'>{label}</span>
+                        <span className='max-w-[16rem] min-w-0 wrap-anywhere whitespace-normal'>
+                          {label}
+                        </span>
                       )}
                       {hint && (
                         <span

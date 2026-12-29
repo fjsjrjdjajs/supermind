@@ -1,0 +1,58 @@
+/*
+Copyright (C) 2023-2026 SuperMind
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+*/
+@media (max-width: 767px),
+  (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
+  body:has(header [data-slot='sidebar-trigger']) {
+    .toaster[data-y-position='bottom'] {
+      bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    }
+
+    .toaster[data-y-position='top'] {
+      top: calc(
+        var(--app-header-height) + env(safe-area-inset-top, 0px) + 1rem
+      );
+
+      /* Sonner slides cards upward on dismissal. Clip the animation at the
+       header edge while leaving room for its overhanging close button. */
+      clip-path: inset(-1rem -100vw -100dvh);
+    }
+
+    /* A confirmation must not block the user's next choice in a menu.
+       Keep actionable notifications and errors above floating panels. */
+    &:has(
+        [data-sidebar='sidebar'][data-mobile='true'],
+        [data-slot='dialog-content'] > [data-slot='command'],
+        [data-slot='select-content'],
+        [data-slot='combobox-content'],
+        [data-slot='dropdown-menu-content'],
+        [data-slot='popover-content'],
+        header [aria-haspopup='dialog'][aria-expanded='true']
+      )
+      .toaster:not(
+        :has(
+          [data-sonner-toast]:not([data-type='info'], [data-type='success']),
+          [data-title] > *,
+          [data-description] > *,
+          [data-sonner-toast]
+            > :not([data-close-button], [data-icon], [data-content])
+        )
+      ) {
+      z-index: 40;
+    }
+  }
+}

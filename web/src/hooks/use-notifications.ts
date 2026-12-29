@@ -175,6 +175,9 @@ export function useNotifications() {
 
   const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
     if (tab) setActiveTab(tab)
+    else if (!noticeContent && announcements.length) {
+      setActiveTab('announcements')
+    } else if (noticeContent && !announcements.length) setActiveTab('notice')
     setPopoverOpen(true)
   }
 

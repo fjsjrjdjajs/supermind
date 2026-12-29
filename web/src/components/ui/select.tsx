@@ -66,6 +66,7 @@ function SelectTrigger({
       data-size={size}
       className={cn(
         FIELD_SURFACE,
+        size === 'default' && 'max-md:in-[form]:text-base',
         "data-placeholder:text-subtle-foreground flex w-fit max-w-full min-w-0 items-center justify-between gap-1.5 px-2.5 text-ui whitespace-nowrap select-none data-[size=default]:h-8 data-[size=sm]:h-7 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-1.5 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
@@ -128,7 +129,7 @@ function SelectContent({
           data-slot='select-content'
           data-align-trigger={alignItemWithTrigger}
           className={cn(
-            'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 flex-col origin-(--transform-origin) overflow-hidden rounded-lg border shadow-md duration-100 data-[align-trigger=true]:animate-none',
+            'bg-popover text-popover-foreground popup-motion relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 flex-col origin-(--transform-origin) overflow-hidden rounded-lg border border-border-strong shadow-md',
             className
           )}
           {...props}

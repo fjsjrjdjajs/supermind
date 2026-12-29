@@ -24,6 +24,8 @@ import { getLobeIcon, getLobeIconNames } from '@/lib/lobe-icon'
 
 export function LobeIconField(props: {
   id?: string
+  'aria-invalid'?: boolean
+  'aria-describedby'?: string
   value: string
   onChange: (value: string) => void
   allowInheritance?: boolean
@@ -74,11 +76,13 @@ export function LobeIconField(props: {
         <div className='flex min-w-0 items-center gap-2'>
           <Combobox
             id={props.id}
+            aria-invalid={props['aria-invalid']}
+            aria-describedby={props['aria-describedby']}
             options={options}
             value={props.value}
             onValueChange={(value) => props.onChange(value ?? '')}
             allowCustomValue
-            searchPlaceholder={t('Search icons or enter an icon key')}
+            searchPlaceholder={t('Icon name or key')}
             emptyText={t('No matching icons')}
             className='min-w-0 flex-1'
           />

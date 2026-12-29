@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { ArrowsDownUpIcon } from '@phosphor-icons/react'
+import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -26,18 +27,27 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu'
 
+import { DetailColumnsContext } from '../core/detail-columns'
 import { DataTableRowActionMenu } from '../core/row-action-menu'
 
-/** One sorting control for cards without the table's column headers. */
+/** Sorting for cards and tables whose sortable fields move to row details. */
 export function DataTableSortMenu<T extends string>(props: {
   options: readonly { id: T; label: string }[]
   field?: T
   descending: boolean
   showLabel?: boolean
+  onlyForDetailColumns?: boolean
   onChange: (field: T, descending: boolean) => void
   onReset?: () => void
 }) {
   const { t } = useTranslation()
+  const details = useContext(DetailColumnsContext)
+  if (
+    props.onlyForDetailColumns &&
+    !props.options.some(({ id }) => details.has(id))
+  ) {
+    return null
+  }
   const current = props.options.find((option) => option.id === props.field)
   const direction = props.descending ? t('Descending') : t('Ascending')
   const label = current
@@ -50,12 +60,12 @@ export function DataTableSortMenu<T extends string>(props: {
         <Button
           type='button'
           variant='outline'
-          size={props.showLabel ? 'sm' : 'icon-sm'}
+          size={props.showLabel ? 'sm' : 'default'}
           title={label}
           className={
             props.showLabel
               ? 'h-auto min-h-9 w-full justify-start whitespace-normal sm:w-fit'
-              : ''
+              : 'w-9 px-0'
           }
         >
           <ArrowsDownUpIcon aria-hidden='true' />

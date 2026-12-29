@@ -72,7 +72,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/chat',
             icon: ChatCircleTextIcon,
           },
-          { title: t('Models'), url: '/pricing', icon: CubeIcon },
+          {
+            title: t('Models'),
+            url: '/pricing',
+            icon: CubeIcon,
+            matchDescendants: true,
+          },
           { title: t('Rankings'), url: '/rankings', icon: PulseIcon },
           {
             title: t('API Keys'),

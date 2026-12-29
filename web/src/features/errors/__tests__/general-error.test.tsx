@@ -24,7 +24,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   afterEach,
   beforeEach,
@@ -35,6 +35,7 @@ import {
 } from 'vitest'
 
 import { GeneralError } from '../general-error'
+import { MaintenanceError } from '../maintenance-error'
 
 const reload = vi.fn()
 // The routes below fail on purpose. React logs each caught render error and
@@ -93,6 +94,29 @@ function createTestRouter(error: Error | { response: { status: number } }) {
     defaultPreload: 'intent',
   })
 }
+
+test('a direct maintenance link offers a working way home without a dead back button', async () => {
+  const root = createRootRoute({ component: Outlet })
+  const home = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => <p>Home page</p>,
+  })
+  const maintenance = createRoute({
+    getParentRoute: () => root,
+    path: '/503',
+    component: MaintenanceError,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([home, maintenance]),
+    history: createMemoryHistory({ initialEntries: ['/503'] }),
+  })
+  render(<RouterProvider router={router} />)
+  await screen.findByRole('heading', { name: '503' })
+  expect(screen.queryByRole('button', { name: 'Go Back' })).toBeNull()
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Home' }))
+  expect(await screen.findByText('Home page')).toBeVisible()
+})
 
 test.each([
   Object.assign(
@@ -164,6 +188,8 @@ test.each([undefined, 429, 500])(
       expect(
         screen.getByText(/Please wait a moment before trying again/)
       ).toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: 'Go Back' }))
+      expect(await screen.findByText('Current page')).toBeVisible()
     }
     expect(reload).not.toHaveBeenCalled()
   }

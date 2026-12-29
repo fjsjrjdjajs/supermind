@@ -114,7 +114,7 @@ export function DateTimePicker({
             <Button
               variant='outline'
               className={cn(
-                'w-full justify-between font-normal @min-[21rem]/date-time:w-auto @min-[21rem]/date-time:flex-1',
+                'w-full min-w-0 justify-between text-base font-normal md:text-ui @min-[24rem]/date-time:w-auto @min-[24rem]/date-time:flex-1',
                 !date && 'text-muted-foreground'
               )}
             />
@@ -143,7 +143,7 @@ export function DateTimePicker({
         value={time}
         aria-label={t('Time')}
         onChange={handleTimeChange}
-        className='flex-1 appearance-none @min-[21rem]/date-time:w-36 @min-[21rem]/date-time:flex-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
+        className='flex-1 appearance-none @min-[24rem]/date-time:w-36 @min-[24rem]/date-time:flex-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-calendar-picker-indicator]:appearance-none'
         disabled={!date}
       />
       {date && (

@@ -26,7 +26,7 @@ function Textarea({ className, ...props }: React.ComponentProps<'textarea'>) {
       data-slot='textarea'
       className={cn(
         FIELD_SURFACE,
-        'flex field-sizing-content max-h-96 min-h-16 w-full min-w-0 overflow-y-auto px-2.5 py-1.5 text-base md:text-sm',
+        'flex field-sizing-content max-h-96 min-h-16 w-full min-w-0 overflow-y-auto px-2.5 py-1.5 text-base md:text-ui',
         className
       )}
       {...props}

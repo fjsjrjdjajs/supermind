@@ -24,7 +24,11 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 interface TagInputProps {
+  id?: string
+  'aria-describedby'?: string
+  'aria-invalid'?: boolean
   value: string[]
+  onDraftChange?: (draft: string) => void
   onChange: (tags: string[]) => void
   placeholder?: string
   className?: string
@@ -33,6 +37,10 @@ interface TagInputProps {
 
 export function TagInput({
   value = [],
+  onDraftChange,
+  id,
+  'aria-describedby': describedBy,
+  'aria-invalid': invalid,
   onChange,
   placeholder,
   className,
@@ -45,10 +53,9 @@ export function TagInput({
 
   const addTag = (tag: string) => {
     const trimmed = tag.trim()
-    if (trimmed && !value.includes(trimmed)) {
-      onChange([...value, trimmed])
-      setInputValue('')
-    }
+    if (trimmed && !value.includes(trimmed)) onChange([...value, trimmed])
+    setInputValue('')
+    onDraftChange?.('')
   }
 
   const removeTag = (tagToRemove: string) => {
@@ -56,6 +63,7 @@ export function TagInput({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault()
       addTag(inputValue)
@@ -64,23 +72,19 @@ export function TagInput({
     }
   }
 
-  const handleBlur = () => {
-    if (inputValue.trim()) {
-      addTag(inputValue)
-    }
-  }
+  const handleBlur = () => addTag(inputValue)
 
   return (
     <div
       className={cn(
-        'border-input bg-control flex min-h-8 w-full flex-wrap items-center gap-2 rounded-md border px-2.5 py-1 text-base transition-[border-color,box-shadow] duration-(--motion-feedback) has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 has-[input:focus-visible]:border-ring has-[input:focus-visible]:shadow-[inset_0_0_0_1px_var(--ring)] md:text-sm',
+        'border-input bg-control flex min-h-8 w-full flex-wrap items-center gap-2 rounded-md border px-2.5 py-1 text-base transition-[border-color,box-shadow] duration-(--motion-feedback) has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50 has-[input:focus-visible]:border-ring has-[input:focus-visible]:shadow-[inset_0_0_0_1px_var(--ring)] has-[input:aria-invalid]:border-destructive md:text-ui',
         className
       )}
       onClick={() => inputRef.current?.focus()}
     >
       {value.map((tag) => (
-        <Badge key={tag} className='gap-1 pr-1'>
-          {tag}
+        <Badge key={tag} className='h-auto min-h-5 max-w-full gap-1 pr-1'>
+          <span className='min-w-0 wrap-anywhere whitespace-normal'>{tag}</span>
           {!disabled && (
             <Button
               type='button'
@@ -100,9 +104,17 @@ export function TagInput({
       ))}
       <input
         ref={inputRef}
+        id={id}
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
         type='text'
         value={inputValue}
-        onChange={(e) => setInputValue(e.target.value)}
+        onChange={(e) => {
+          const text = e.target.value
+          setInputValue(text)
+          const draft = text.trim()
+          onDraftChange?.(value.includes(draft) ? '' : draft)
+        }}
         onKeyDown={handleKeyDown}
         onBlur={handleBlur}
         placeholder={value.length === 0 ? placeholderText : ''}

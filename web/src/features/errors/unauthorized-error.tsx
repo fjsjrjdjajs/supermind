@@ -15,29 +15,22 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@/components/ui/button'
+import { ErrorPage, ErrorPageActions, type ErrorViewProps } from './error-page'
 
-import { ErrorPage } from './error-page'
-
-export function UnauthorisedError() {
+export function UnauthorisedError({ embedded }: ErrorViewProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
-  const { history } = useRouter()
   return (
     <ErrorPage
+      embedded={embedded}
       status={401}
       title={t('Unauthorized Access')}
       description={t(
         'Please log in with the appropriate credentials to access this resource.'
       )}
     >
-      <Button variant='outline' onClick={() => history.go(-1)}>
-        {t('Go Back')}
-      </Button>
-      <Button onClick={() => navigate({ to: '/' })}>{t('Back to Home')}</Button>
+      <ErrorPageActions />
     </ErrorPage>
   )
 }

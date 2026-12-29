@@ -28,7 +28,16 @@ import {
 } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import {
+  CharacterCount,
+  TextLimitError,
+} from '@/components/text-limit-feedback'
 import { Label } from '@/components/ui/label'
+import {
+  textLengthState,
+  type TextLengthState,
+  type TextLimit,
+} from '@/lib/text-length'
 import { cn } from '@/lib/utils'
 
 type FormRootContextValue = {
@@ -160,7 +169,8 @@ const useFormField = () => {
     throw new Error('useFormField should be used within <FormField>')
   }
 
-  const { id } = itemContext
+  const { id, length } = itemContext
+  const overLimit = length?.overLimit ?? false
 
   return {
     id,
@@ -168,24 +178,36 @@ const useFormField = () => {
     formItemId: `${id}-form-item`,
     formDescriptionId: `${id}-form-item-description`,
     formMessageId: `${id}-form-item-message`,
+    lengthId: `${id}-form-item-length`,
+    length,
+    overLimit,
     ...fieldState,
+    invalid: fieldState.invalid || overLimit,
   }
 }
 
 type FormItemContextValue = {
   id: string
+  length?: TextLengthState
 }
 
 const FormItemContext = React.createContext<FormItemContextValue>(
   {} as FormItemContextValue
 )
 
-function FormItem({ className, ...props }: React.ComponentProps<'div'>) {
+// Opt in only on fields whose submission schema enforces the same limit.
+// Pass the value as it will be stored (including any trimming).
+type FormItemProps = React.ComponentProps<'div'> & {
+  textLimit?: TextLimit
+}
+
+function FormItem({ className, textLimit, ...props }: FormItemProps) {
   const id = React.useId()
   const formContext = React.useContext(FormRootContext)
+  const length = textLimit && textLengthState(textLimit)
 
   return (
-    <FormItemContext.Provider value={{ id }}>
+    <FormItemContext.Provider value={{ id, length }}>
       <div
         data-slot='form-item'
         data-form-root={formContext?.id}
@@ -200,16 +222,23 @@ function FormLabel({
   className,
   ...props
 }: React.ComponentProps<typeof Label>) {
-  const { error, formItemId } = useFormField()
+  const { invalid, formItemId, lengthId, length } = useFormField()
 
-  return (
+  const label = (
     <Label
       data-slot='form-label'
-      data-error={!!error}
+      data-error={invalid}
       className={cn('data-[error=true]:text-destructive', className)}
       htmlFor={formItemId}
       {...props}
     />
+  )
+  if (!length) return label
+  return (
+    <div className='flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1'>
+      {label}
+      <CharacterCount length={length} id={lengthId} />
+    </div>
   )
 }
 
@@ -221,11 +250,19 @@ function FormControl({
   children: React.ReactElement
   describedBy?: string
 } & Record<string, unknown>) {
-  const { error, formItemId, formDescriptionId, formMessageId } = useFormField()
+  const {
+    invalid,
+    formItemId,
+    formDescriptionId,
+    formMessageId,
+    length,
+    lengthId,
+  } = useFormField()
   const formContext = React.useContext(FormRootContext)
   const ariaDescribedBy = [
     formDescriptionId,
-    error ? formMessageId : undefined,
+    invalid ? formMessageId : undefined,
+    length && !invalid ? lengthId : undefined,
     describedBy,
   ]
     .filter(Boolean)
@@ -238,7 +275,7 @@ function FormControl({
       'data-form-root': formContext?.id,
       id: formItemId,
       'aria-describedby': ariaDescribedBy,
-      'aria-invalid': !!error,
+      'aria-invalid': invalid,
       ...props,
     },
   })
@@ -258,10 +295,11 @@ function FormDescription({ className, ...props }: React.ComponentProps<'p'>) {
 }
 
 function FormMessage({ className, ...props }: React.ComponentProps<'p'>) {
-  const { error, formMessageId } = useFormField()
+  const { error, formMessageId, length } = useFormField()
   const formContext = React.useContext(FormRootContext)
   const { t } = useTranslation()
-  const body = error ? String(error?.message ?? '') : props.children
+  let body = error ? String(error?.message ?? '') : props.children
+  if (length?.overLimit) body = <TextLimitError length={length} />
 
   if (!body) {
     return null
@@ -272,6 +310,7 @@ function FormMessage({ className, ...props }: React.ComponentProps<'p'>) {
   return (
     <p
       data-slot='form-message'
+      aria-live={length ? 'polite' : undefined}
       data-form-root={formContext?.id}
       id={formMessageId}
       className={cn('text-destructive text-sm', className)}
