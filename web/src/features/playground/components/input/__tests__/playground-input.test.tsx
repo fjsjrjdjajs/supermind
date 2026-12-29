@@ -404,6 +404,38 @@ it('rejects a large paste before insertion and keeps the text and pasted image f
   expect(screen.queryByAltText('chat.png')).toBeNull()
 })
 
+it('rejects mixed text and image pastes as a whole when the text exceeds the limit', async () => {
+  const user = userEvent.setup()
+  const { input, onSubmit } = renderComposer()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('data:image/png;base64,AA==')
+  fireEvent.drop(input, {
+    dataTransfer: {
+      types: ['Files', 'text/plain'],
+      files: [new File(['x'], 'keep.png', { type: 'image/png' })],
+      getData: () => 'x'.repeat(20_001),
+    },
+  })
+  await screen.findByAltText('keep.png')
+  await user.type(input, 'draft')
+  const image = new File(['y'], 'clipboard.png', { type: 'image/png' })
+  fireEvent.paste(input, {
+    clipboardData: {
+      types: ['text/plain', 'Files'],
+      items: [
+        { kind: 'string', type: 'text/plain' },
+        { kind: 'file', getAsFile: () => image },
+      ],
+      getData: () => 'x'.repeat(20_001),
+    },
+  })
+  expect(screen.getByRole('alert')).toHaveTextContent('20,000')
+  expect(input).toHaveValue('draft')
+  expect(screen.getByAltText('keep.png')).toBeInTheDocument()
+  expect(screen.queryByAltText('clipboard.png')).toBeNull()
+  await user.keyboard('{Enter}{Control>}{Enter}{/Control}')
+  expect(onSubmit).not.toHaveBeenCalled()
+})
+
 it('counts Unicode characters and allows replacing selected text exactly up to the limit', async () => {
   const user = userEvent.setup()
   const { input, onSubmit } = renderComposer()
