@@ -26,8 +26,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
+        // Menus measure their anchor while the trigger is still pressed.
         default:
-          'bg-primary text-primary-foreground hover:bg-primary/90 hover:glow-brand active:scale-[0.98]',
+          'bg-primary text-primary-foreground hover:bg-primary/90 hover:glow-brand active:not-aria-[haspopup=menu]:scale-[0.98]',
         outline:
           'border-border-strong bg-transparent hover:bg-accent hover:text-foreground aria-expanded:bg-accent',
         secondary:
