@@ -27,9 +27,10 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { CodeBlockEditor } from '@/components/ai-elements/code-block'
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
 import {
   Field,
   FieldDescription,
@@ -179,7 +180,8 @@ export function UploadDialog(props: UploadDialogProps) {
       : result.pricing_issues
 
     return (
-      <Dialog
+      <DraftDialog
+        saving={activateMutation.isPending}
         open={props.open}
         onOpenChange={close}
         showCloseButton={!activateMutation.isPending}
@@ -249,12 +251,16 @@ export function UploadDialog(props: UploadDialogProps) {
             </AlertDescription>
           </Alert>
         )}
-      </Dialog>
+      </DraftDialog>
     )
   }
 
   return (
-    <Dialog
+    <DraftDialog
+      hasChanges={() =>
+        Boolean(source || fileName || icon || remark || importUrl)
+      }
+      saving={mutation.isPending}
       open={props.open}
       onOpenChange={close}
       showCloseButton={!mutation.isPending}
@@ -270,13 +276,11 @@ export function UploadDialog(props: UploadDialogProps) {
       }
       footer={
         <>
-          <Button
-            variant='outline'
-            disabled={mutation.isPending}
-            onClick={() => close(false)}
+          <DialogClose
+            render={<Button variant='outline' disabled={mutation.isPending} />}
           >
-            {t('Close')}
-          </Button>
+            {t('Cancel')}
+          </DialogClose>
           <Button
             disabled={!source.trim() || mutation.isPending}
             onClick={() => mutation.mutate()}
@@ -400,6 +404,6 @@ export function UploadDialog(props: UploadDialogProps) {
           </AlertDescription>
         </Alert>
       ) : null}
-    </Dialog>
+    </DraftDialog>
   )
 }

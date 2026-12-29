@@ -329,6 +329,7 @@ export function RequestProcessing() {
           <NodeSyncIndicator topics={['options']} />
           <Button
             variant='outline'
+            className='max-sm:min-h-9 max-sm:flex-1 max-sm:px-1.5'
             disabled={!instancesQuery.isSuccess}
             onClick={() => setDryRunOpen(true)}
           >
@@ -336,6 +337,7 @@ export function RequestProcessing() {
             {t('Dry run')}
           </Button>
           <Button
+            className='max-sm:min-h-9 max-sm:flex-1 max-sm:px-1.5'
             disabled={!instancesQuery.isSuccess || busy}
             onClick={() => openEditor('new')}
           >

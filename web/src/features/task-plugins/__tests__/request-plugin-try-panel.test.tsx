@@ -30,6 +30,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { TaskPluginOption } from '@/features/channels/api'
 import { api } from '@/lib/api'
 
+import { RequestPluginInstanceEditor } from '../components/request-plugin-instance-editor'
 import { RequestPluginTryPanel } from '../components/request-plugin-try-panel'
 import type { RequestPluginDryRunResult, RequestPluginInstance } from '../types'
 
@@ -593,3 +594,61 @@ test('an effort a plugin sets shows next to the effort the request had', async (
   expect(effort).toHaveTextContent('Not set')
   expect(effort).toHaveTextContent('Extra high')
 })
+
+test.each([
+  ['Request body', '{"unfinished":', 'Escape'],
+  ['Reply to check (optional)', 'unfinished reply', 'Cancel'],
+])(
+  'protects edits to %s in an existing processor',
+  async (label, draft, close) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(
+      <QueryClientProvider client={client}>
+        <RequestPluginInstanceEditor
+          open
+          instance={instance}
+          plugins={[replyPlugin]}
+          instanceCounts={{}}
+          groups={[]}
+          models={[]}
+          saving={false}
+          onOpenChange={onOpenChange}
+          onSave={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    const paste = screen.getByRole('tab', { name: 'Paste a request' })
+    await user.click(paste)
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', {
+      name: label,
+    })
+    const original = field.value
+    fireEvent.input(field, { target: { value: draft } })
+    if (close === 'Escape') {
+      field.focus()
+      await user.keyboard('{Escape}')
+    } else {
+      await user.click(screen.getByRole('tab', { name: 'Sample request' }))
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    }
+    const warning = await screen.findByRole('alertdialog')
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await user.click(within(warning).getByRole('button', { name: 'Cancel' }))
+    await user.click(paste)
+    const restored = screen.getByRole('textbox', { name: label })
+    expect(restored).toHaveValue(draft)
+    if (close === 'Escape') {
+      fireEvent.input(restored, { target: { value: original } })
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    } else {
+      await user.keyboard('{Escape}')
+      await user.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', {
+          name: 'Discard changes',
+        })
+      )
+    }
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  }
+)

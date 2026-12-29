@@ -165,7 +165,7 @@ export function MissingModelsDialog({
             <div className='text-muted-foreground text-sm whitespace-nowrap'>
               {t('Showing')} {displayStart}-{displayEnd} {t('of')} {totalItems}
             </div>
-            <div className='relative w-48'>
+            <div className='relative w-full sm:w-48'>
               <MagnifyingGlassIcon className='text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2' />
               <Input
                 value={searchTerm}
@@ -213,7 +213,7 @@ export function MissingModelsDialog({
                       onClick={() => handleConfigureModel(modelName)}
                     >
                       <PlusIcon className='size-4' />
-                      Configure
+                      {t('Configure model')}
                     </Button>
                   </div>
                 ))}

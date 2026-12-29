@@ -74,13 +74,14 @@ function ModelsContent() {
   if (activeSection === 'vendors') {
     actions = (
       <Button
+        className='max-sm:min-h-9 max-sm:grow'
         onClick={() => {
           setCurrentVendor(null)
           setOpen('create-vendor')
         }}
       >
         <PlusIcon className='size-4' />
-        {t('Add Vendor')}
+        {t('Create Vendor')}
       </Button>
     )
     content = <VendorsTable />
@@ -88,16 +89,13 @@ function ModelsContent() {
 
   return (
     <>
-      <SectionPageLayout
-        fixedContent
-        stackActionsOnMobile={activeSection === 'metadata'}
-      >
+      <SectionPageLayout fixedContent stackActionsOnMobile>
         <SectionPageLayout.Title>{t('Model metadata')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>{actions}</SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
             <Tabs value={activeSection} onValueChange={handleSectionChange}>
-              <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+              <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto max-sm:w-full'>
                 {MODELS_SECTION_IDS.map((section) => (
                   <TabsTrigger key={section} value={section}>
                     {t(SECTION_TAB_KEYS[section])}

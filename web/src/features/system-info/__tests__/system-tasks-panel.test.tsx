@@ -94,14 +94,15 @@ it('filters history on the server and resets pagination without hiding active ta
       })
     )
   )
-  await userEvent.selectOptions(
-    screen.getByRole('combobox', { name: 'Type' }),
-    'model_update'
+  const type = screen.getByRole('combobox', { name: 'Type' })
+  type.focus()
+  await userEvent.keyboard('{Enter}')
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Batch upstream model update' })
   )
-  await userEvent.selectOptions(
-    screen.getByRole('combobox', { name: 'Status' }),
-    'failed'
-  )
+  expect(type).toHaveTextContent('Batch upstream model update')
+  await userEvent.click(screen.getByRole('combobox', { name: 'Status' }))
+  await userEvent.click(await screen.findByRole('option', { name: 'failed' }))
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith(
       '/api/system-task/list',
@@ -146,9 +147,9 @@ it('requires confirmation and cleans all matching history pages using the select
     .spyOn(api, 'delete')
     .mockResolvedValue({ data: { success: true, data: { deleted_count: 20 } } })
   const client = renderPanel()
-  await userEvent.selectOptions(
-    await screen.findByRole('combobox', { name: 'Type' }),
-    'model_update'
+  await userEvent.click(await screen.findByRole('combobox', { name: 'Type' }))
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Batch upstream model update' })
   )
   await waitFor(() =>
     expect(
@@ -322,6 +323,12 @@ it('lets the refresh controls wrap below the description', async () => {
 })
 
 it('keeps history detail, executor, progress and the absolute update time labelled within each narrow row', async () => {
+  const taskError = 'The refresh failed on the worker'
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(
+    function (this: HTMLElement) {
+      return this.textContent === taskError ? 120 : 0
+    }
+  )
   vi.spyOn(api, 'get').mockImplementation(
     async (_url, config?: ApiRequestConfig) => {
       const data =
@@ -330,7 +337,7 @@ it('keeps history detail, executor, progress and the absolute update time labell
               {
                 ...task,
                 status: 'failed',
-                error: 'The refresh failed on the worker',
+                error: taskError,
                 state: { progress: 72 },
               },
             ]
@@ -343,7 +350,7 @@ it('keeps history detail, executor, progress and the absolute update time labell
   for (const [label, value] of [
     ['Executor', 'history-runner'],
     ['Progress', '72%'],
-    ['Detail', 'The refresh failed on the worker'],
+    ['Detail', taskError],
   ]) {
     expect(row?.querySelector(`[data-label="${label}"]`)).toHaveTextContent(
       value
@@ -353,5 +360,12 @@ it('keeps history detail, executor, progress and the absolute update time labell
   expect(time).toHaveTextContent(
     time?.getAttribute('title') ?? 'missing update time'
   )
+  const details = screen.getByRole('button', { name: taskError })
+  await userEvent.click(details)
+  expect(
+    within(await screen.findByRole('dialog')).getByText(taskError)
+  ).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(details).toHaveFocus())
   client.clear()
 })

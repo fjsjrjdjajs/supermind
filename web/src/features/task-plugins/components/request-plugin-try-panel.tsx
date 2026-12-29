@@ -73,6 +73,7 @@ type RequestPluginTryPanelProps = {
   plugin: TaskPluginOption
   /** The instance as edited; null while its settings have problems. */
   instance: RequestPluginInstance | null
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 const SAMPLE_FORMAT = REQUEST_PLUGIN_DRY_RUN_FORMATS[0]
@@ -552,10 +553,18 @@ export function RequestPluginTryPanel(props: RequestPluginTryPanelProps) {
   const [sampleIndex, setSampleIndex] = useState(0)
   const [format, setFormat] = useState<string>(SAMPLE_FORMAT.value)
   const [editedPaste, setPasted] = useState<string | null>(null)
-  const pasted =
-    editedPaste ??
-    JSON.stringify(requestPluginDryRunExample(format, t), null, 2)
+  const example = useMemo(
+    () => JSON.stringify(requestPluginDryRunExample(format, t), null, 2),
+    [format, t]
+  )
+  const pasted = editedPaste ?? example
   const [pastedReply, setPastedReply] = useState('')
+  const hasChanges =
+    pasted !== example || pastedReply !== '' || format !== SAMPLE_FORMAT.value
+  const { onDirtyChange } = props
+  useEffect(() => {
+    onDirtyChange?.(hasChanges)
+  }, [hasChanges, onDirtyChange])
   const [inputError, setInputError] = useState('')
   const [run, setRun] = useState<{
     body: unknown

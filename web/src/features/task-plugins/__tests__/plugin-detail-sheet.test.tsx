@@ -504,7 +504,11 @@ test('mounts sandbox on first visit and preserves input when switching tabs', as
   expect(editor).toHaveTextContent('42')
   await user.click(screen.getByRole('tab', { name: 'Overview' }))
   expect(editor).not.toBeVisible()
-  await user.click(screen.getByRole('tab', { name: 'Plugin sandbox' }))
+  await user.keyboard('{End}{Enter}')
+  expect(screen.getByRole('tab', { name: 'Plugin sandbox' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   expect(
     screen.getByRole('textbox', { name: 'Arguments JSON' })
   ).toHaveTextContent('42')

@@ -79,6 +79,26 @@ function conflict() {
 }
 
 describe('vendor management', () => {
+  it('creates a vendor directly in the directory without selecting it for a model', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { success: true, data: vendor },
+    })
+    const close = vi.fn()
+    const user = userEvent.setup()
+    const client = renderWithClient(
+      <VendorMutateDialog open onOpenChange={close} />
+    )
+    await user.type(await screen.findByLabelText('Vendor Name *'), vendor.name)
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await waitFor(() => expect(close).toHaveBeenCalledWith(false))
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith(
+      '/api/vendors/',
+      expect.objectContaining({ name: vendor.name })
+    )
+    client.clear()
+  })
+
   it('loads the latest vendor before editing and keeps the draft when reloading a conflict fails', async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -121,7 +141,7 @@ describe('vendor management', () => {
         />
       </QueryClientProvider>
     )
-    const save = screen.getByRole('button', { name: 'Save metadata' })
+    const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
     expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
     finish()
@@ -184,7 +204,7 @@ describe('vendor management', () => {
     expect(await screen.findByText('Discard unsaved changes?')).toBeVisible()
     expect(close).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/vendors/', {
         id: 3,
@@ -380,7 +400,7 @@ describe('vendor management', () => {
     expect(screen.getByRole('cell', { name: '24' })).toBeVisible()
     const user = userEvent.setup()
     await user.type(
-      screen.getByPlaceholderText('Search by model name'),
+      screen.getByRole('textbox', { name: 'Search models' }),
       'example'
     )
     await waitFor(() =>

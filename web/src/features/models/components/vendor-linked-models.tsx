@@ -97,22 +97,24 @@ export function VendorLinkedModels({
       cell: ({ row }) => (
         <Button
           variant='link'
-          className='text-foreground h-auto max-w-72 min-w-0 justify-start p-0 font-mono'
+          className='text-foreground h-auto max-w-full min-w-0 justify-start p-0 text-start font-mono'
           title={row.original.model_name}
           onClick={() => setModel(row.original)}
         >
-          <span className='truncate'>{row.original.model_name}</span>
+          <span className='max-w-72 min-w-0 wrap-anywhere whitespace-normal'>
+            {row.original.model_name}
+          </span>
         </Button>
       ),
     },
     {
       accessorKey: 'name_rule',
-      header: t('Name Matching Rule'),
+      header: t('Rule'),
       cell: ({ row }) => rules[row.original.name_rule as 0 | 1 | 2 | 3]?.label,
     },
     {
       accessorKey: 'matched_count',
-      header: t('Matched models'),
+      header: t('Matches'),
       cell: ({ row }) =>
         row.original.name_rule === 0 ? '—' : (row.original.matched_count ?? 0),
     },
@@ -151,7 +153,7 @@ export function VendorLinkedModels({
     .getFilteredSelectedRowModel()
     .rows.map((row) => row.original.id)
   return (
-    <div className='flex min-h-0 flex-1 flex-col gap-3 p-4'>
+    <div className='flex min-h-0 flex-1 flex-col gap-3 p-4 sm:px-6'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <p className='text-muted-foreground text-sm'>
           {t('{{count}} linked model records', {
@@ -161,6 +163,7 @@ export function VendorLinkedModels({
         <Button
           variant='outline'
           size='sm'
+          className='max-sm:min-h-8 max-sm:w-full'
           onClick={() => {
             onNavigate(() => {
               void navigate({
@@ -222,7 +225,8 @@ export function VendorLinkedModels({
             'Assign models from the model list to see them here.'
           )}
           toolbarProps={{
-            searchPlaceholder: t('Search by model name'),
+            className: 'max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto]',
+            searchPlaceholder: t('Search models'),
             searchDebounceMs: 300,
           }}
         />

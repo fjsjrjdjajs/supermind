@@ -188,7 +188,7 @@ export function ModelVendorFields(props: {
         control={form.control}
         name='icon'
         render={({ field }) => (
-          <FormItem>
+          <FormItem textLimit={{ value: field.value, max: 128 }}>
             <FormLabel>{t('Icon')}</FormLabel>
             <FormControl>
               <LobeIconField

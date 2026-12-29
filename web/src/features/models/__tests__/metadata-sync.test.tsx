@@ -105,6 +105,7 @@ describe('metadata sync preview', () => {
       screen.queryByRole('checkbox', { name: 'Select protected-model' })
     ).not.toBeInTheDocument()
     expect(screen.getByText('Metadata sync disabled')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible()
     expect(post).not.toHaveBeenCalled()
     await user.click(
       screen.getByRole('button', { name: 'Preview selected changes' })
@@ -132,6 +133,10 @@ describe('metadata sync preview', () => {
       screen.getByRole('button', { name: 'Apply 2 model changes' })
     )
     await screen.findByText('Metadata sync completed')
+    expect(
+      screen.queryByRole('button', { name: 'Cancel' })
+    ).not.toBeInTheDocument()
+    expect(screen.getByText('Close', { ignore: '.sr-only' })).toBeVisible()
     expect(post).toHaveBeenCalledWith('/api/models/sync_upstream', {
       locale: 'en',
       source_version: 'source-v1',
@@ -809,7 +814,7 @@ describe('metadata sync preview', () => {
     client.clear()
   })
 
-  it('clears old selections when reloading fails and when the metadata language changes', async () => {
+  it('previews English without a language picker and clears old selections on reload failure', async () => {
     vi.spyOn(api, 'get')
       .mockResolvedValueOnce({ data: { success: true, data: preview } })
       .mockResolvedValueOnce({
@@ -849,14 +854,17 @@ describe('metadata sync preview', () => {
     await user.click(
       await screen.findByRole('checkbox', { name: 'Select new-model' })
     )
-    await user.click(
-      screen.getByRole('combobox', { name: 'Metadata language' })
-    )
-    await user.click(screen.getByRole('option', { name: 'English' }))
-    expect(screen.getByText('0 selected models')).toBeVisible()
     expect(
-      screen.queryByRole('checkbox', { name: 'Select new-model' })
-    ).not.toBeInTheDocument()
+      screen.queryByRole('combobox', { name: 'Metadata language' })
+    ).toBeNull()
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).toEqual([
+      '/api/models/sync_upstream/preview?locale=en',
+      '/api/models/sync_upstream/preview?locale=en',
+      '/api/models/sync_upstream/preview?locale=en',
+    ])
+    expect(
+      screen.getByRole('button', { name: 'Preview selected changes' })
+    ).toBeEnabled()
     client.clear()
   })
 

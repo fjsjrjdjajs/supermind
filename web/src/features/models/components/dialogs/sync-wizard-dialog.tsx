@@ -33,7 +33,6 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -49,14 +48,12 @@ import {
 } from '@/lib/server-error-message'
 
 import { previewUpstreamDiff, syncUpstream } from '../../api'
-import { getSyncLocaleOptions } from '../../constants'
 import { vendorAssignmentLabel } from '../../lib/model-utils'
 import type {
   MetadataSyncCandidate,
   MetadataSyncField,
   MetadataSyncPreview,
   MetadataSyncSelection,
-  SyncLocale,
 } from '../../types'
 
 const FIELD_LABELS: Record<MetadataSyncField, string> = {
@@ -106,7 +103,6 @@ export function SyncWizardDialog(props: {
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [locale, setLocale] = useState<SyncLocale>('en')
   const [preview, setPreview] = useState<MetadataSyncPreview | null>(null)
   const [scope, setScope] = useState('site')
   const [search, setSearch] = useState('')
@@ -130,7 +126,7 @@ export function SyncWizardDialog(props: {
       setPage(0)
     },
     mutationFn: async () => {
-      const response = await previewUpstreamDiff({ locale })
+      const response = await previewUpstreamDiff({ locale: 'en' })
       if (!response.success || !response.data) {
         throw createServerError(response, t('Failed to preview metadata'))
       }
@@ -463,7 +459,7 @@ export function SyncWizardDialog(props: {
             disabled={busy}
             onClick={() => props.onOpenChange(false)}
           >
-            {t('Close')}
+            {step < 3 && selected.length > 0 ? t('Cancel') : t('Close')}
           </Button>
           {step > 0 && step < 3 && (
             <Button
@@ -531,44 +527,13 @@ export function SyncWizardDialog(props: {
       </ol>
       {step === 0 && (
         <div className='space-y-4'>
-          <div className='flex flex-wrap items-end gap-3'>
-            <div className='space-y-1'>
-              <Label>{t('Metadata language')}</Label>
-              <Select
-                value={locale}
-                disabled={busy}
-                items={getSyncLocaleOptions(t)}
-                onValueChange={(value) => {
-                  if (value) setLocale(value as SyncLocale)
-                  setPreview(null)
-                  setSelection({})
-                  setPage(0)
-                  load.reset()
-                }}
-              >
-                <SelectTrigger
-                  className='w-44'
-                  aria-label={t('Metadata language')}
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {getSyncLocaleOptions(t).map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <Button
-              variant='outline'
-              disabled={busy}
-              onClick={() => load.mutate()}
-            >
-              {t('Load metadata preview')}
-            </Button>
-          </div>
+          <Button
+            variant='outline'
+            disabled={busy}
+            onClick={() => load.mutate()}
+          >
+            {t('Load metadata preview')}
+          </Button>
           {load.isPending && <LoadingState />}
           {load.isError && (
             <div role='alert' ref={errorPanel}>
@@ -588,9 +553,6 @@ export function SyncWizardDialog(props: {
                 </p>
                 <p>
                   {t('Vendors source')}: {preview.source.vendors_url}
-                </p>
-                <p>
-                  {t('Metadata language')}: {preview.source.locale}
                 </p>
               </div>
               <div className='flex flex-wrap gap-3'>

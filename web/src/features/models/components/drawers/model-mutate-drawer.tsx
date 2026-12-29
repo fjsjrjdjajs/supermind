@@ -62,11 +62,13 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import {
   createServerError,
   getServerErrorMessage,
   getServerErrorSources,
 } from '@/lib/server-error-message'
+import { countCharacters } from '@/lib/text-length'
 
 import { createModel, updateModel, getModel } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
@@ -74,6 +76,7 @@ import { modelVendorChoice, modelsQueryKeys, vendorsQueryKeys } from '../../lib'
 import {
   modelFormSchema,
   MODEL_FORM_DEFAULT_VALUES,
+  formatTagsArray,
   transformModelToFormDefaults,
   transformFormDataToModelPayload,
   type ModelFormValues,
@@ -128,6 +131,7 @@ export function ModelMutateDrawer(props: {
     defaultValues: MODEL_FORM_DEFAULT_VALUES,
   })
   const [creatingVendor, setCreatingVendor] = useState(false)
+  const [tagDraft, setTagDraft] = useState('')
   const [createdVendor, setCreatedVendor] = useState<Vendor>()
   const [ruleAtCreation, setRuleAtCreation] = useState<{
     name: string
@@ -140,7 +144,7 @@ export function ModelMutateDrawer(props: {
     props.open &&
     ready &&
     exact &&
-    draftName.length <= 128 &&
+    countCharacters(draftName) <= 128 &&
     (!isEditing || explicitVendor === 'auto')
       ? draftName
       : ''
@@ -186,6 +190,7 @@ export function ModelMutateDrawer(props: {
     setPendingPricingName(null)
     setCloseConfirm(false)
     setCreatingVendor(false)
+    setTagDraft('')
     setCreatedVendor(undefined)
     setRuleAtCreation(undefined)
   }, [
@@ -316,7 +321,7 @@ export function ModelMutateDrawer(props: {
   const metadataDirty = form.formState.isDirty
   const close = (open: boolean) => {
     if (!open && isSubmitting) return
-    if (!open && (metadataDirty || pricingDirty)) {
+    if (!open && (metadataDirty || tagDraft || pricingDirty)) {
       setCloseConfirm(true)
       return
     }
@@ -345,7 +350,7 @@ export function ModelMutateDrawer(props: {
               setSection(value)
               if (value === 'pricing') setPricingVisited(true)
             }}
-            className='shrink-0 px-4'
+            className='shrink-0 px-4 pt-3 sm:px-6'
           >
             <TabsList className='grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto min-[28rem]:grid-cols-3'>
               <TabsTrigger
@@ -400,7 +405,9 @@ export function ModelMutateDrawer(props: {
                         control={form.control}
                         name='model_name'
                         render={({ field }) => (
-                          <FormItem>
+                          <FormItem
+                            textLimit={{ value: field.value.trim(), max: 128 }}
+                          >
                             <FormLabel required>{t('Model Name')}</FormLabel>
                             <FormControl>
                               <Input
@@ -457,10 +464,19 @@ export function ModelMutateDrawer(props: {
                         control={form.control}
                         name='tags'
                         render={({ field }) => (
-                          <FormItem>
+                          <FormItem
+                            textLimit={{
+                              value: formatTagsArray([
+                                ...(field.value ?? []),
+                                tagDraft,
+                              ]),
+                              max: 255,
+                            }}
+                          >
                             <FormLabel>{t('Tags')}</FormLabel>
                             <FormControl>
                               <TagInput
+                                onDraftChange={setTagDraft}
                                 value={field.value || []}
                                 onChange={field.onChange}
                                 placeholder={t('Add tags')}
@@ -556,8 +572,8 @@ export function ModelMutateDrawer(props: {
                                 onChange={field.onChange}
                                 keyPlaceholder='endpoint_type'
                                 valuePlaceholder='{"path": "/v1/...", "method": "POST"}'
-                                keyLabel='Endpoint Type'
-                                valueLabel='Configuration'
+                                keyLabel={t('Endpoint Type')}
+                                valueLabel={t('Configuration')}
                                 valueType='any'
                                 emptyMessage={t(
                                   'No endpoints configured. Switch to JSON mode or add rows to define endpoints.'
@@ -662,25 +678,25 @@ export function ModelMutateDrawer(props: {
                   onClick={() => close(false)}
                   disabled={isSubmitting}
                 >
-                  {t('Close')}
+                  {t('Cancel')}
                 </Button>
                 <Button
                   form='model-form'
                   type='submit'
                   disabled={isSubmitting || !ready || waitingForPreview}
                 >
-                  {isSubmitting ? t('Saving...') : t('Save metadata')}
+                  {getRecordSubmitLabel(t, {
+                    editing: isEditing,
+                    pending: isSubmitting,
+                  })}
                 </Button>
               </SheetFooter>
             </>
           )}
           {props.open && pricingVisited && savedModel && (
             <div
-              className={
-                section === 'pricing'
-                  ? 'flex min-h-0 flex-1 flex-col'
-                  : 'hidden'
-              }
+              hidden={section !== 'pricing'}
+              className='flex min-h-0 flex-1 flex-col'
             >
               {savedModel.name_rule !== 0 && (
                 <div className='space-y-2 p-4'>

@@ -54,6 +54,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { formatTimestampToDate } from '@/lib/format'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import { createServerError } from '@/lib/server-error-message'
 
 import { createVendor, getVendor, updateVendor } from '../../api'
@@ -65,6 +66,9 @@ import {
 } from '../../types'
 import { invalidateVendorData, vendorErrorMessage } from '../../vendor-api'
 import type { VendorLinkedModels } from '../vendor-linked-models'
+
+const vendorTabClassName =
+  'h-auto min-h-6 min-w-0 px-1 text-balance wrap-anywhere whitespace-normal max-[28rem]:text-xs max-[22rem]:px-4'
 
 export function VendorMutateDialog(props: {
   open: boolean
@@ -184,7 +188,7 @@ export function VendorMutateDialog(props: {
             <SheetDescription>
               {props.onSelectVendor
                 ? t(
-                    'The vendor will be saved in the directory immediately. Save the model to link it to this vendor.'
+                    'The vendor is added to the directory immediately. Submit the model form to link it to this vendor.'
                   )
                 : t('Manage vendor details and linked model records.')}
             </SheetDescription>
@@ -193,11 +197,13 @@ export function VendorMutateDialog(props: {
             <Tabs
               value={section}
               onValueChange={setSection}
-              className='shrink-0 px-4 pb-3'
+              className='shrink-0 px-4 pt-3 sm:px-6'
             >
-              <TabsList>
-                <TabsTrigger value='details'>{t('Vendor details')}</TabsTrigger>
-                <TabsTrigger value='models'>
+              <TabsList className='grid w-full grid-cols-2 items-stretch group-data-horizontal/tabs:h-auto'>
+                <TabsTrigger value='details' className={vendorTabClassName}>
+                  {t('Vendor details')}
+                </TabsTrigger>
+                <TabsTrigger value='models' className={vendorTabClassName}>
                   {t('Linked models')} ({query.data?.model_count ?? 0})
                 </TabsTrigger>
               </TabsList>
@@ -229,10 +235,12 @@ export function VendorMutateDialog(props: {
                         control={form.control}
                         name='name'
                         render={({ field }) => (
-                          <FormItem>
+                          <FormItem
+                            textLimit={{ value: field.value.trim(), max: 128 }}
+                          >
                             <FormLabel required>{t('Vendor Name')}</FormLabel>
                             <FormControl>
-                              <Input maxLength={128} {...field} />
+                              <Input {...field} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -255,7 +263,9 @@ export function VendorMutateDialog(props: {
                         control={form.control}
                         name='icon'
                         render={({ field }) => (
-                          <FormItem>
+                          <FormItem
+                            textLimit={{ value: field.value, max: 128 }}
+                          >
                             <FormLabel>{t('Icon')}</FormLabel>
                             <FormControl>
                               <LobeIconField
@@ -332,18 +342,17 @@ export function VendorMutateDialog(props: {
                   disabled={save.isPending}
                   onClick={() => close(false)}
                 >
-                  {t('Close')}
+                  {t('Cancel')}
                 </Button>
                 <Button
                   type='submit'
                   form='vendor-mutate-form'
                   disabled={save.isPending || !ready}
                 >
-                  {save.isPending && t('Saving...')}
-                  {!save.isPending &&
-                    (props.onSelectVendor
-                      ? t('Create Vendor')
-                      : t('Save metadata'))}
+                  {getRecordSubmitLabel(t, {
+                    editing: Boolean(id),
+                    pending: save.isPending,
+                  })}
                 </Button>
               </SheetFooter>
             </>

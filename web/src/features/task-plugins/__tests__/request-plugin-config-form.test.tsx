@@ -546,3 +546,99 @@ test('localized hints stay visible for saved text and preserve example fallback'
   await user.click(within(dialog).getByRole('button', { name: 'Save' }))
   expect(onSave.mock.calls[0][0].config.message).toBe('Custom text')
 })
+
+test('renaming a request processor counts Unicode characters without truncating the paste', async () => {
+  const { user, dialog, onSave } = await openEditor('Image compress')
+  await user.click(within(dialog).getByRole('button', { name: 'Rename' }))
+  const field = within(dialog).getByRole('textbox', { name: 'Name' })
+  await user.clear(field)
+  const name = '🌸'.repeat(64)
+  await user.paste(`${name}1`)
+  expect(field).toHaveValue(`${name}1`)
+  expect(field).toBeInvalid()
+  expect(field).toHaveAccessibleDescription(/Maximum 64 characters. Entered 65/)
+  const save = within(dialog).getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await user.keyboard('{Backspace}')
+  await user.click(save)
+  expect(onSave).toHaveBeenCalledOnce()
+  expect(onSave.mock.calls[0][0].name).toBe(name)
+})
+
+test('keeps a renamed existing processor and offers the known models in its phone settings', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  const user = userEvent.setup()
+  const onOpenChange = vi.fn()
+  const onSave = vi.fn()
+  const plugin = {
+    ...filterPlugin,
+    configSchema: {
+      type: 'object' as const,
+      properties: {
+        limits: {
+          type: 'object' as const,
+          title: 'Model values',
+          additionalProperties: { type: 'number' as const, title: 'Limit' },
+        },
+      },
+    },
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RequestPluginInstanceEditor
+        open
+        instance={{
+          id: 'existing',
+          plugin: plugin.key,
+          name: 'Original',
+          enabled: true,
+          global: true,
+          groups: [],
+          models: [],
+          config: {},
+        }}
+        plugins={[plugin]}
+        instanceCounts={{}}
+        groups={[]}
+        models={['qa-base']}
+        saving={false}
+        onOpenChange={onOpenChange}
+        onSave={onSave}
+      />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Rename' }))
+  const name = screen.getByRole('textbox', { name: 'Name' })
+  await user.clear(name)
+  await user.type(name, 'Renamed{Enter}{Escape}')
+  const warning = await screen.findByRole('alertdialog', {
+    name: 'Discard unsaved changes?',
+  })
+  await user.click(within(warning).getByRole('button', { name: 'Cancel' }))
+  expect(onOpenChange).not.toHaveBeenCalled()
+  expect(screen.getByText('Renamed')).toBeVisible()
+  const add = screen.getByRole('button', { name: 'Add model' })
+  await user.click(add)
+  const row = screen.getByRole('group', { name: 'Model values 1' })
+  expect(row).toHaveClass('grid')
+  expect(within(row).getByText('Model')).toBeVisible()
+  await user.click(within(row).getByRole('combobox', { name: 'Model' }))
+  await user.click(await screen.findByRole('option', { name: 'qa-base' }))
+  expect(within(row).getByRole('combobox', { name: 'Model' })).toHaveValue(
+    'qa-base'
+  )
+  within(row).getByRole('button', { name: 'Delete Model values 1' }).focus()
+  await user.keyboard('{Enter}')
+  expect(add).toHaveFocus()
+  await user.keyboard('{Escape}')
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Discard changes',
+    })
+  )
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  expect(onSave).not.toHaveBeenCalled()
+})

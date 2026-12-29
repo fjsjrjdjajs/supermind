@@ -28,9 +28,14 @@ import {
 import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { MultiSelect } from '@/components/multi-select'
+import {
+  CharacterCount,
+  TextLimitError,
+} from '@/components/text-limit-feedback'
 import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
 import {
   Field,
   FieldDescription,
@@ -46,6 +51,7 @@ import { getGroupOptions } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { resolveModelProvider } from '@/lib/model-provider'
+import { textLengthState } from '@/lib/text-length'
 
 import { localizedPluginName } from '../lib/plugin-name'
 import { declaredPluginScope, samePluginScope } from '../lib/plugin-scope'
@@ -222,6 +228,9 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
         requestPluginConfigDefaults(plugin?.configSchema)
     )
   )
+  const formValues = { name, enabled, scope, groups, models, modelScope, draft }
+  const [trialDirty, setTrialDirty] = useState(false)
+  const [baseline, setBaseline] = useState(formValues)
   // Problems show as the admin edits; the rest show once a save is tried.
   const [showAllErrors, setShowAllErrors] = useState(false)
   // An instance whose plugin is gone keeps its saved settings untouched.
@@ -233,6 +242,10 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
   const pluginName = plugin
     ? localizedPluginName(plugin, i18n.language)
     : pluginKey
+  const nameLength = textLengthState({
+    value: name.trim() || pluginName,
+    max: 64,
+  })
   const declaredScope = declaredPluginScope(plugin)
   const savedScope = props.instance?.plugin_scope ?? null
   // The scope the instance confirms: the plugin's current one, or the one a
@@ -250,19 +263,27 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
 
   const pick = (key: string) => {
     const next = props.plugins.find((item) => item.key === key)
-    setPluginKey(key)
-    setName(next ? localizedPluginName(next, i18n.language) : key)
-    setScope(declaredPluginScope(next) ? 'plugin' : 'all')
-    setDraft(
-      toRequestPluginConfigDraft(
-        next?.configSchema,
-        requestPluginConfigDefaults(next?.configSchema)
-      )
+    const nextName = next ? localizedPluginName(next, i18n.language) : key
+    const nextScope = declaredPluginScope(next) ? 'plugin' : 'all'
+    const nextDraft = toRequestPluginConfigDraft(
+      next?.configSchema,
+      requestPluginConfigDefaults(next?.configSchema)
     )
+    setPluginKey(key)
+    setName(nextName)
+    setScope(nextScope)
+    setDraft(nextDraft)
+    setBaseline({
+      ...formValues,
+      name: nextName,
+      scope: nextScope,
+      draft: nextDraft,
+    })
     setShowAllErrors(false)
   }
 
   const finishRename = () => {
+    if (nameLength.overLimit) return
     setRenaming(false)
     if (!name.trim()) setName(pluginName)
   }
@@ -291,6 +312,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
   }
 
   const submit = () => {
+    if (nameLength.overLimit) return
     let config = props.instance?.config ?? {}
     if (!pluginMissing) {
       if (Object.keys(parsed.errors).length > 0) {
@@ -308,7 +330,8 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
 
   if (!pluginKey) {
     return (
-      <Dialog
+      <DraftDialog
+        saving={props.saving}
         open={props.open}
         onOpenChange={props.onOpenChange}
         title={t('Add request processing')}
@@ -322,7 +345,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
           instanceCounts={props.instanceCounts}
           onPick={pick}
         />
-      </Dialog>
+      </DraftDialog>
     )
   }
 
@@ -339,7 +362,12 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
               autoFocus
               aria-label={t('Name')}
               value={name}
-              maxLength={64}
+              aria-invalid={nameLength.overLimit}
+              aria-describedby={
+                nameLength.overLimit
+                  ? `${formId}-name-error`
+                  : `${formId}-name-count`
+              }
               className='h-8 max-w-sm text-base font-semibold'
               onChange={(event) => setName(event.target.value)}
               onBlur={finishRename}
@@ -353,7 +381,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
             />
           ) : (
             <>
-              <span className='truncate text-lg font-semibold'>
+              <span className='text-title min-w-0 font-semibold wrap-anywhere'>
                 {name || pluginName}
               </span>
               <Button
@@ -370,17 +398,33 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
             </>
           )}
         </span>
+        {(renaming || nameLength.overLimit) && (
+          <span className='flex w-full max-w-sm flex-wrap items-baseline gap-1'>
+            {nameLength.overLimit && (
+              <span
+                role='alert'
+                className='text-destructive text-xs font-normal'
+                id={`${formId}-name-error`}
+              >
+                <TextLimitError length={nameLength} />
+              </span>
+            )}
+            <CharacterCount length={nameLength} id={`${formId}-name-count`} />
+          </span>
+        )}
         {plugin && <RequestPluginRunLine plugin={plugin} />}
       </span>
     </span>
   )
 
   return (
-    <Dialog
+    <DraftDialog
       open={props.open}
-      onOpenChange={(open) => {
-        if (!props.saving) props.onOpenChange(open)
-      }}
+      onOpenChange={props.onOpenChange}
+      saving={props.saving}
+      hasChanges={() =>
+        trialDirty || JSON.stringify(formValues) !== JSON.stringify(baseline)
+      }
       title={title}
       titleClassName='pe-8'
       description={
@@ -414,15 +458,22 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
             </label>
           </div>
           <div className='flex gap-2'>
-            <Button
-              type='button'
-              variant='outline'
-              disabled={props.saving}
-              onClick={() => props.onOpenChange(false)}
+            <DialogClose
+              render={
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={props.saving}
+                />
+              }
             >
               {t('Cancel')}
-            </Button>
-            <Button type='submit' form={formId} disabled={props.saving}>
+            </DialogClose>
+            <Button
+              type='submit'
+              form={formId}
+              disabled={props.saving || nameLength.overLimit}
+            >
               {props.saving && <Spinner aria-hidden='true' />}
               {props.saving ? t('Saving...') : t('Save')}
             </Button>
@@ -454,6 +505,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
                 pluginKey={pluginKey}
                 schema={plugin.configSchema}
                 draft={draft}
+                models={props.models}
                 errors={parsed.errors}
                 showAllErrors={showAllErrors}
                 disabled={props.saving}
@@ -549,7 +601,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
                 selected={models}
                 onChange={setModels}
                 disabled={props.saving}
-                placeholder={t('Select models or add custom ones')}
+                placeholder={t('Select or add models')}
                 allowCreate
                 createLabel='Add custom model "{{value}}"'
                 maxVisibleChips={8}
@@ -567,6 +619,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
         </form>
         {plugin && (
           <RequestPluginTryPanel
+            onDirtyChange={setTrialDirty}
             plugin={plugin}
             instance={
               Object.keys(parsed.errors).length === 0
@@ -576,6 +629,6 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
           />
         )}
       </div>
-    </Dialog>
+    </DraftDialog>
   )
 }

@@ -18,6 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
+import { LongText } from '@/components/long-text'
 import { Badge, type BadgeTone } from '@/components/ui/badge'
 import { Progress } from '@/components/ui/progress'
 import {
@@ -74,30 +75,26 @@ type SystemTasksTableProps = {
 
 export function SystemTasksTable(props: SystemTasksTableProps) {
   const { t, i18n } = useTranslation()
+  const hasDetails = props.tasks.some((task) => task.error)
 
   return (
     <StaticDataTable
       scrollLabel={t('System Tasks')}
-      tableClassName='table-records md:min-w-[900px]'
+      className='@container/table'
+      tableClassName='table-records table-fixed'
     >
       <TableHeader>
         <TableRow className='bg-muted/40 hover:bg-muted/40'>
-          <TableHead className='h-9 w-[260px] px-4 text-xs'>
-            {t('Type')}
+          <TableHead className='h-9 w-[23%] text-xs'>{t('Type')}</TableHead>
+          <TableHead className='h-9 w-[14%] text-xs @max-[56rem]/table:w-30'>
+            {t('Status')}
           </TableHead>
-          <TableHead className='h-9 w-[130px] text-xs'>{t('Status')}</TableHead>
-          <TableHead className='h-9 w-[180px] text-xs'>
-            {t('Progress')}
-          </TableHead>
-          <TableHead className='h-9 min-w-[260px] text-xs'>
-            {t('Executor')}
-          </TableHead>
-          <TableHead className='h-9 w-[190px] text-xs'>
-            {t('Updated')}
-          </TableHead>
-          <TableHead className='h-9 w-[220px] pr-4 text-xs'>
-            {t('Detail')}
-          </TableHead>
+          <TableHead className='h-9 w-[17%] text-xs'>{t('Progress')}</TableHead>
+          <TableHead className='h-9 text-xs'>{t('Executor')}</TableHead>
+          <TableHead className='h-9 w-[15%] text-xs'>{t('Updated')}</TableHead>
+          {hasDetails && (
+            <TableHead className='h-9 text-xs'>{t('Detail')}</TableHead>
+          )}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -107,7 +104,7 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
             <TableRow key={task.task_id} className='hover:bg-muted/30'>
               <TableCell
                 data-record-field='title'
-                className='px-4 py-3 align-middle'
+                className='py-3 align-middle wrap-anywhere whitespace-normal'
               >
                 <div className='space-y-0.5'>
                   <div className='font-medium'>
@@ -122,10 +119,13 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                 data-record-field='badge'
                 className='py-3 align-middle'
               >
-                <Badge tone={STATUS_TONE[task.status]} className='gap-1.5'>
+                <Badge
+                  tone={STATUS_TONE[task.status]}
+                  className='h-auto min-h-5 max-w-full gap-1.5 wrap-anywhere whitespace-normal'
+                >
                   <span
                     className={cn(
-                      'size-1.5 rounded-full',
+                      'size-1.5 shrink-0 rounded-full',
                       STATUS_DOT_CLASS_NAME[task.status]
                     )}
                     aria-hidden='true'
@@ -137,11 +137,11 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                 data-label={t('Progress')}
                 className='py-3 align-middle'
               >
-                <div className='flex items-center gap-2'>
+                <div className='landscape-phone:max-w-none! flex items-center gap-2 md:max-w-38'>
                   <Progress
                     value={progress ?? 0}
                     className={cn(
-                      'w-24 max-md:flex-1',
+                      'min-w-0 flex-1',
                       PROGRESS_BAR_CLASS_NAME[task.status]
                     )}
                   />
@@ -153,14 +153,16 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
               <TableCell
                 data-half
                 data-label={t('Executor')}
-                className='text-muted-foreground max-w-[280px] truncate py-3 align-middle font-mono text-xs'
+                className='text-muted-foreground py-3 align-middle font-mono text-xs wrap-anywhere whitespace-normal'
               >
-                {task.locked_by || '-'}
+                <LongText lines={2} contentClassName='font-mono'>
+                  {task.locked_by || '-'}
+                </LongText>
               </TableCell>
               <TableCell
                 data-half
                 data-label={t('Updated')}
-                className='text-muted-foreground py-3 align-middle text-xs whitespace-nowrap'
+                className='text-muted-foreground py-3 align-middle text-xs whitespace-normal'
                 title={formatTimestampToDate(task.updated_at)}
               >
                 {formatTimestampRelative(
@@ -168,21 +170,24 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   'seconds',
                   toIntlLocale(i18n.language)
                 )}
-                <span className='text-muted-foreground block md:hidden'>
+                <span className='text-muted-foreground landscape-phone:block! block md:hidden'>
                   {formatTimestampToDate(task.updated_at)}
                 </span>
               </TableCell>
-              <TableCell
-                data-record-field={task.error ? undefined : 'empty'}
-                data-label={t('Detail')}
-                className={cn(
-                  'max-w-[220px] truncate py-3 pr-4 align-middle text-xs',
-                  task.error ? 'text-destructive' : 'text-muted-foreground'
-                )}
-                title={task.error || undefined}
-              >
-                {task.error || '-'}
-              </TableCell>
+              {hasDetails && (
+                <TableCell
+                  data-record-field={task.error ? undefined : 'empty'}
+                  data-label={t('Detail')}
+                  className={cn(
+                    'py-3 align-middle text-xs',
+                    task.error ? 'text-destructive' : 'text-muted-foreground'
+                  )}
+                >
+                  <LongText lines={2} contentClassName='whitespace-pre-wrap'>
+                    {task.error || '-'}
+                  </LongText>
+                </TableCell>
+              )}
             </TableRow>
           )
         })}

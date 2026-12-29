@@ -293,6 +293,12 @@ test('adding an instance starts from the plugin cards and can go back to them', 
   const user = userEvent.setup()
   renderInstances()
   await screen.findByText('Block secrets')
+  for (const name of ['Dry run', 'Add']) {
+    expect(screen.getByRole('button', { name })).toHaveClass(
+      'max-sm:flex-1',
+      'max-sm:min-h-9'
+    )
+  }
   await user.click(screen.getByRole('button', { name: 'Add' }))
   const picker = await screen.findByRole('dialog', {
     name: 'Add request processing',
@@ -493,7 +499,7 @@ test('chosen models, picked or typed in, reach the saved instance', async () => 
   expect(put).not.toHaveBeenCalled()
 
   const picker = within(dialog).getByRole('combobox', {
-    name: 'Select models or add custom ones',
+    name: 'Select or add models',
   })
   await user.click(picker)
   await user.click(await screen.findByRole('option', { name: 'gpt-4o' }))

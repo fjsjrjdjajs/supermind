@@ -486,7 +486,7 @@ describe('UploadDialog upload lifecycle', () => {
     ).toBeInTheDocument()
   })
 
-  test('clears every field when the dialog is closed', async () => {
+  test('keeps the selected file and remark until the administrator discards them', async () => {
     const user = userEvent.setup()
     const { onOpenChange, queryClient, view } = renderDialog()
 
@@ -497,7 +497,19 @@ describe('UploadDialog upload lifecycle', () => {
     await user.type(screen.getByLabelText('Import from URL'), 'plugin.js')
     await screen.findByText('plugin.js')
 
-    await user.click(footerButton('Close'))
+    await user.type(screen.getByLabelText('Remark'), 'draft note')
+    await user.keyboard('{Escape}')
+    const warning = await screen.findByRole('alertdialog')
+    await user.click(within(warning).getByRole('button', { name: 'Cancel' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Remark')).toHaveValue('draft note')
+    expect(screen.getByText('plugin.js')).toBeVisible()
+    await user.click(footerButton('Cancel'))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Discard changes',
+      })
+    )
     expect(onOpenChange).toHaveBeenCalledWith(false)
 
     view.rerender(

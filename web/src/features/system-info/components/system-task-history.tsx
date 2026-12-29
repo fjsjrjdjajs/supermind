@@ -29,7 +29,13 @@ import {
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { listSystemTasks } from '@/features/system-settings/api'
 import type {
@@ -53,6 +59,28 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
     Pick<SystemTaskFilters, 'type' | 'status'>
   >({ type: '', status: '' })
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
+  const filterOptions = [
+    {
+      key: 'type',
+      label: t('Type'),
+      items: [
+        { value: '', label: t('All Types') },
+        ...Object.entries(SYSTEM_TASK_TYPE_LABEL).map(([value, label]) => ({
+          value,
+          label: t(label),
+        })),
+      ],
+    },
+    {
+      key: 'status',
+      label: t('Status'),
+      items: [
+        { value: '', label: t('All Status') },
+        { value: 'succeeded', label: t('succeeded') },
+        { value: 'failed', label: t('failed') },
+      ],
+    },
+  ] as const
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const historyQuery = useQuery({
     queryKey: [...HISTORY_QUERY_KEY, filters, pagination],
@@ -141,65 +169,41 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
           setFilters({ type: '', status: '' })
           setPagination((previous) => ({ ...previous, pageIndex: 0 }))
         }}
-        customSearch={
-          <>
-            <label className='contents max-md:block max-md:w-full'>
-              <span className='text-muted-foreground mb-1 block text-xs md:hidden'>
-                {t('Type')}
-              </span>
-              <NativeSelect
-                aria-label={t('Type')}
-                className='max-w-full max-md:w-full'
-                value={filters.type}
-                onChange={(event) => {
-                  setFilters((previous) => ({
-                    ...previous,
-                    type: event.target.value,
-                  }))
-                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
-                }}
+        customSearch={filterOptions.map(({ key, label, items }) => (
+          <div key={key} className='contents max-md:block max-md:w-full'>
+            <span className='text-muted-foreground mb-1 block text-xs md:hidden'>
+              {label}
+            </span>
+            <Select
+              items={items}
+              value={filters[key]}
+              onValueChange={(value) => {
+                setFilters((previous) => ({
+                  ...previous,
+                  [key]: value ?? '',
+                }))
+                setPagination((previous) => ({ ...previous, pageIndex: 0 }))
+              }}
+            >
+              <SelectTrigger
+                aria-label={label}
+                className='data-placeholder:text-foreground min-h-8 w-full py-0.5 whitespace-normal data-[size=default]:h-auto max-md:text-base md:w-fit md:min-w-32'
               >
-                <NativeSelectOption value=''>
-                  {t('All Types')}
-                </NativeSelectOption>
-                {Object.entries(SYSTEM_TASK_TYPE_LABEL).map(
-                  ([value, label]) => (
-                    <NativeSelectOption key={value} value={value}>
-                      {t(label)}
-                    </NativeSelectOption>
-                  )
-                )}
-              </NativeSelect>
-            </label>
-            <label className='contents max-md:block max-md:w-full'>
-              <span className='text-muted-foreground mb-1 block text-xs md:hidden'>
-                {t('Status')}
-              </span>
-              <NativeSelect
-                aria-label={t('Status')}
-                className='max-w-full max-md:w-full'
-                value={filters.status}
-                onChange={(event) => {
-                  setFilters((previous) => ({
-                    ...previous,
-                    status: event.target.value as '' | 'succeeded' | 'failed',
-                  }))
-                  setPagination((previous) => ({ ...previous, pageIndex: 0 }))
-                }}
+                <SelectValue className='wrap-anywhere' />
+              </SelectTrigger>
+              <SelectContent
+                align='start'
+                className='w-max max-w-(--available-width) min-w-(--anchor-width)'
               >
-                <NativeSelectOption value=''>
-                  {t('All Status')}
-                </NativeSelectOption>
-                <NativeSelectOption value='succeeded'>
-                  {t('succeeded')}
-                </NativeSelectOption>
-                <NativeSelectOption value='failed'>
-                  {t('failed')}
-                </NativeSelectOption>
-              </NativeSelect>
-            </label>
-          </>
-        }
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ))}
         preActions={
           <Button
             variant='destructive'
