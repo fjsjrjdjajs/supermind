@@ -73,7 +73,10 @@ export function PlategaSettings(props: {
   const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const [draft, setDraft] = useState<Partial<Settings>>({})
-  const [secret, setSecret] = useState('')
+  const [keyDraft, setKeyDraft] = useState<{
+    merchantId: string
+    value: string
+  } | null>(null)
   const query = useQuery<Settings>({
     queryKey,
     enabled: props.active,
@@ -111,6 +114,8 @@ export function PlategaSettings(props: {
     })
   }, [saved])
   const values = { ...saved, ...draft }
+  const merchantId = trimUnicodeSpace(values.merchant_id ?? '').toLowerCase()
+  const keyConflict = keyDraft !== null && keyDraft.merchantId !== merchantId
   // A field changed back to its saved value must follow later server updates,
   // even when a different field in this tab is still being edited.
   function edit<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -128,8 +133,8 @@ export function PlategaSettings(props: {
           await api.post<{ data: Settings }>(path, {
             enabled: values.enabled,
             auto_rate: values.auto_rate ?? false,
-            merchant_id: values.merchant_id,
-            secret,
+            merchant_id: keyDraft?.merchantId ?? values.merchant_id,
+            secret: keyDraft?.value ?? '',
             rate: values.rate?.replace(',', '.'),
             minimum: values.minimum,
           })
@@ -140,7 +145,7 @@ export function PlategaSettings(props: {
       // Its older response must not overwrite the confirmed settings.
       await client.cancelQueries({ queryKey, exact: true })
       client.setQueryData(queryKey, settings)
-      setSecret('')
+      setKeyDraft(null)
       setDraft({})
       void client.invalidateQueries({ queryKey: ['wallet-topup-info'] })
       toast.success(t('Platega settings saved'))
@@ -149,7 +154,7 @@ export function PlategaSettings(props: {
       handleServerError(err, t('Failed to save Platega settings')),
   })
   const dirty =
-    secret !== '' ||
+    keyDraft !== null ||
     (Object.keys(draft) as (keyof Settings)[]).some(
       (key) => draft[key] !== query.data?.[key]
     )
@@ -169,9 +174,7 @@ export function PlategaSettings(props: {
     )
   }
   const hasSavedKey =
-    values.configured &&
-    trimUnicodeSpace(values.merchant_id ?? '').toLowerCase() ===
-      query.data.merchant_id
+    !keyConflict && values.configured && merchantId === query.data.merchant_id
   const reference =
     history.data?.rates?.at(-1)?.rate ||
     (values.cbr_valid ? values.cbr?.rate : undefined)
@@ -216,7 +219,7 @@ export function PlategaSettings(props: {
     <fieldset disabled={save.isPending} className='flex min-w-0 flex-col gap-5'>
       <SettingsPageFormActions
         onSave={() => save.mutate()}
-        isSaveDisabled={invalidMinimum}
+        isSaveDisabled={invalidMinimum || keyConflict}
         isSaving={save.isPending}
       />
       <div className='grid min-w-0 gap-4 @4xl/settings:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
@@ -275,7 +278,18 @@ export function PlategaSettings(props: {
                 autoComplete='off'
                 placeholder='UUID'
                 value={values.merchant_id}
-                onChange={(e) => edit('merchant_id', e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value
+                  edit('merchant_id', value)
+                  // Either field may be entered first. Only an explicit edit
+                  // can change the merchant associated with a draft key.
+                  if (keyDraft && !keyConflict) {
+                    setKeyDraft({
+                      ...keyDraft,
+                      merchantId: trimUnicodeSpace(value).toLowerCase(),
+                    })
+                  }
+                }}
               />
             </div>
             <div className={storeFieldClassName}>
@@ -293,12 +307,30 @@ export function PlategaSettings(props: {
                   id='platega-key'
                   autoComplete='new-password'
                   placeholder='X-Secret'
+                  aria-invalid={keyConflict}
                   aria-describedby={
-                    hasSavedKey ? 'platega-key-hint' : undefined
+                    keyConflict || hasSavedKey ? 'platega-key-hint' : undefined
                   }
-                  value={secret}
-                  onChange={(e) => setSecret(e.target.value)}
+                  value={keyDraft?.value ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setKeyDraft(
+                      value
+                        ? {
+                            value,
+                            merchantId: keyDraft?.merchantId ?? merchantId,
+                          }
+                        : null
+                    )
+                  }}
                 />
+                {keyConflict && (
+                  <FieldError id='platega-key-hint'>
+                    {t(
+                      'The merchant ID changed. Restore the original ID or clear the field and enter the new API key.'
+                    )}
+                  </FieldError>
+                )}
                 {hasSavedKey && (
                   <FieldDescription id='platega-key-hint'>
                     {t('Leave blank to keep the current key')}

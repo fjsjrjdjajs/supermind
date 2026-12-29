@@ -6704,6 +6704,7 @@
     "The matching rule changed. Refresh the vendor preview and review your draft.": "The matching rule changed. Refresh the vendor preview and review your draft.",
     "The matching rule refers to a missing vendor.": "The matching rule refers to a missing vendor.",
     "The maximum amount per operation is {{amount}}.": "The maximum amount per operation is {{amount}}.",
+    "The merchant ID changed. Restore the original ID or clear the field and enter the new API key.": "The merchant ID changed. Restore the original ID or clear the field and enter the new API key.",
     "The metadata at the top of the file is invalid": "The metadata at the top of the file is invalid",
     "The minimum check-in reward cannot exceed the maximum.": "The minimum check-in reward cannot exceed the maximum.",
     "The minimum transfer is {{min}}": "The minimum transfer is {{min}}",

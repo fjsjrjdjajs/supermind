@@ -6704,6 +6704,7 @@
     "The matching rule changed. Refresh the vendor preview and review your draft.": "Правило для этой модели изменилось. Обновите данные о поставщике и проверьте черновик.",
     "The matching rule refers to a missing vendor.": "В правиле указан поставщик, которого нет в справочнике.",
     "The maximum amount per operation is {{amount}}.": "Лимит одной операции — {{amount}}.",
+    "The merchant ID changed. Restore the original ID or clear the field and enter the new API key.": "ID мерчанта изменился. Верните прежний ID или очистите поле и введите новый API-ключ.",
     "The metadata at the top of the file is invalid": "Метаданные в начале файла заданы неверно",
     "The minimum check-in reward cannot exceed the maximum.": "Минимальная награда за отметку не может быть больше максимальной.",
     "The minimum transfer is {{min}}": "Минимальная сумма перевода — {{min}}",

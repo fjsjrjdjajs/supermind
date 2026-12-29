@@ -591,6 +591,86 @@ it('saves a rate draft with the latest Platega minimum after a refresh acknowled
   )
 })
 
+it.each(['restore the ID', 'replace the key'])(
+  'blocks saving a Platega key for a merchant replaced by a later refresh until users %s',
+  async (recovery) => {
+    const user = await openEpayTab()
+    let settings = {
+      enabled: false,
+      auto_rate: false,
+      configured: true,
+      merchant_id: 'store-a',
+      minimum: 50,
+      rate: '100',
+    }
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url.endsWith('?view=rates') ? { rates: [] } : settings,
+      },
+    }))
+    const post = vi.spyOn(api, 'post').mockImplementation(async () => ({
+      data: { success: true, data: settings },
+    }))
+    const platega = screen.getByRole('tab', { name: 'Platega' })
+    await user.click(platega)
+    const merchant = await screen.findByLabelText('Merchant ID')
+    const draft = screen.getByLabelText('Platega API key')
+    if (recovery === 'restore the ID') {
+      await user.type(draft, 'example-b')
+      fireEvent.change(merchant, { target: { value: 'store-b' } })
+    } else {
+      fireEvent.change(merchant, { target: { value: 'store-b' } })
+      await user.type(draft, 'example-b')
+    }
+    for (const [nextMerchant, minimum] of [
+      ['store-b', 57],
+      ['store-c', 60],
+    ] as const) {
+      await user.click(screen.getByRole('tab', { name: 'Stripe' }))
+      settings = { ...settings, merchant_id: nextMerchant, minimum }
+      await user.click(platega)
+      await waitFor(() =>
+        expect(screen.getByLabelText('Minimum payment in RUB')).toHaveValue(
+          minimum
+        )
+      )
+      expect(screen.getByLabelText('Merchant ID')).toHaveValue(nextMerchant)
+    }
+
+    const save = screen.getByRole('button', { name: 'Save' })
+    const key = screen.getByLabelText('Platega API key')
+    expect(save).toBeDisabled()
+    expect(key).toHaveAttribute('type', 'password')
+    expect(key).toHaveValue('example-b')
+    expect(screen.queryByText('Key saved')).not.toBeInTheDocument()
+    expect(key).toHaveAccessibleDescription(/merchant ID changed/i)
+    if (recovery === 'restore the ID') {
+      fireEvent.change(screen.getByLabelText('Merchant ID'), {
+        target: { value: ' STORE-B ' },
+      })
+    } else {
+      await user.type(key, 'x')
+      expect(save).toBeDisabled()
+      await user.clear(key)
+      await user.type(key, 'example-c')
+    }
+    expect(post).not.toHaveBeenCalled()
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/platega',
+        expect.objectContaining({
+          merchant_id: recovery === 'restore the ID' ? 'store-b' : 'store-c',
+          secret: recovery === 'restore the ID' ? 'example-b' : 'example-c',
+          minimum: 60,
+        })
+      )
+    )
+  }
+)
+
 it('keeps the saved Platega minimum when a tab refresh finishes late', async () => {
   const user = userEvent.setup()
   const client = new QueryClient()
