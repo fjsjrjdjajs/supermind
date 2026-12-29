@@ -44,7 +44,7 @@ await i18n.use(initReactI18next).init({
       translation: {
         'Failed to load': 'Failed to load',
         'Loading...': 'Loading...',
-        'Save changes': 'Save changes',
+        Save: 'Save',
         'Something went wrong!': 'Something went wrong!',
       },
     },
@@ -145,7 +145,7 @@ async function rerenderDrawer(
 }
 
 function getSaveButton(): HTMLButtonElement {
-  return screen.getByRole('button', { name: 'Save changes' })
+  return screen.getByRole('button', { name: 'Save' })
 }
 
 function getControlByLabel(labelText: 'Name'): HTMLInputElement
@@ -218,6 +218,9 @@ describe('redemption drawer', () => {
     const name = getControlByLabel('Name')
     expect(name).toHaveValue('')
     changeInput(name, 'x'.repeat(21))
+    expect(name).toHaveAccessibleDescription(
+      /Maximum 20 characters. Entered 21 .1 over./
+    )
     await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'true'))
     changeInput(name, '')
     await waitFor(() => expect(name).toHaveAttribute('aria-invalid', 'false'))

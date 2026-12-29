@@ -58,6 +58,7 @@ import {
   getWalletOperationQuotaLimit,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import { addTimeToDate } from '@/lib/time'
 
 import { createRedemption, updateRedemption, getRedemption } from '../api'
@@ -263,14 +264,9 @@ export function RedemptionsMutateDrawer({
   const quotaPlaceholder = tokensOnly
     ? t('Enter an amount in tokens')
     : t('Enter an amount in {{currency}}', { currency: currencyLabel })
-  let submitButtonLabel = isUpdate
-    ? t('Save changes')
-    : t('Create Redemption Code')
-  if (isLoadingRedemption) {
-    submitButtonLabel = t('Loading...')
-  } else if (isSubmitting) {
-    submitButtonLabel = isUpdate ? t('Saving...') : t('Creating...')
-  }
+  const submitButtonLabel = isLoadingRedemption
+    ? t('Loading...')
+    : getRecordSubmitLabel(t, { editing: isUpdate, pending: isSubmitting })
 
   return (
     <>
@@ -306,7 +302,12 @@ export function RedemptionsMutateDrawer({
                     control={form.control}
                     name='name'
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem
+                        textLimit={{
+                          value: field.value.trim(),
+                          max: REDEMPTION_VALIDATION.NAME_MAX_LENGTH,
+                        }}
+                      >
                         <FormLabel>{t('Name')}</FormLabel>
                         <FormControl>
                           <Input {...field} placeholder={t('Enter a name')} />
@@ -325,48 +326,80 @@ export function RedemptionsMutateDrawer({
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name='quota_dollars'
-                    render={({ field }) => (
-                      <FormItem>
-                        <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
-                          <FormLabel>{quotaLabel}</FormLabel>
-                          <span className='text-muted-foreground text-xs tabular-nums'>
-                            {t('Up to {{amount}}', {
-                              amount: formatWalletOperationLimit(locale),
-                            })}
-                          </span>
-                        </div>
-                        <FormControl>
-                          <DraftNumberInput
-                            {...field}
-                            step={tokensOnly ? 1 : 'any'}
-                            placeholder={quotaPlaceholder}
-                            onValueChange={(value) => {
-                              field.onChange(value)
-                              if ((form.getValues('count') ?? 1) > 1) {
-                                void form.trigger('count')
-                              }
-                            }}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {tokensOnly
-                            ? t(
-                                'Added to the balance when the code is redeemed, in tokens'
-                              )
-                            : t(
-                                'Added to the balance when the code is redeemed, in {{currency}}',
-                                {
-                                  currency: currencyLabel,
+                  <div
+                    className={isUpdate ? 'grid' : 'grid gap-4 sm:grid-cols-2'}
+                  >
+                    <FormField
+                      control={form.control}
+                      name='quota_dollars'
+                      render={({ field }) => (
+                        <FormItem>
+                          <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
+                            <FormLabel>{quotaLabel}</FormLabel>
+                            <span className='text-muted-foreground text-xs tabular-nums'>
+                              {t('Up to {{amount}}', {
+                                amount: formatWalletOperationLimit(locale),
+                              })}
+                            </span>
+                          </div>
+                          <FormControl>
+                            <DraftNumberInput
+                              {...field}
+                              step={tokensOnly ? 1 : 'any'}
+                              placeholder={quotaPlaceholder}
+                              onValueChange={(value) => {
+                                field.onChange(value)
+                                if ((form.getValues('count') ?? 1) > 1) {
+                                  void form.trigger('count')
                                 }
+                              }}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {tokensOnly
+                              ? t(
+                                  'Added to the balance when the code is redeemed, in tokens'
+                                )
+                              : t(
+                                  'Added to the balance when the code is redeemed, in {{currency}}',
+                                  {
+                                    currency: currencyLabel,
+                                  }
+                                )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    {!isUpdate && (
+                      <FormField
+                        control={form.control}
+                        name='count'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Quantity')}</FormLabel>
+                            <FormControl>
+                              <DraftNumberInput
+                                {...field}
+                                min='1'
+                                max='100'
+                                placeholder={t('Number of codes to create')}
+                                emptyValue={1}
+                                onValueChange={field.onChange}
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t(
+                                'Create multiple redemption codes at once (1-100)'
                               )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     )}
-                  />
+                  </div>
 
                   <FormField
                     control={form.control}
@@ -424,41 +457,13 @@ export function RedemptionsMutateDrawer({
                       </FormItem>
                     )}
                   />
-
-                  {!isUpdate && (
-                    <FormField
-                      control={form.control}
-                      name='count'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Quantity')}</FormLabel>
-                          <FormControl>
-                            <DraftNumberInput
-                              {...field}
-                              min='1'
-                              max='100'
-                              placeholder={t('Number of codes to create')}
-                              emptyValue={1}
-                              onValueChange={field.onChange}
-                            />
-                          </FormControl>
-                          <FormDescription>
-                            {t(
-                              'Create multiple redemption codes at once (1-100)'
-                            )}
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  )}
                 </SideDrawerSection>
               </fieldset>
             </form>
           </Form>
           <SheetFooter className={sideDrawerFooterClassName()}>
             <SheetClose render={<Button variant='outline' />}>
-              {t('Close')}
+              {isSubmitting ? t('Close') : t('Cancel')}
             </SheetClose>
             <Button
               form='redemption-form'

@@ -44,6 +44,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
+import { isHttpUrl } from '@/lib/content-format'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -162,6 +163,8 @@ export function RechargeFormCard({
     amountError = t('Invalid top-up amount')
   }
 
+  const externalTopup =
+    topupLink && isHttpUrl(topupLink) ? new URL(topupLink) : null
   const hasConfigurableTopup =
     topupInfo?.enable_online_topup ||
     topupInfo?.enable_stripe_topup ||
@@ -171,6 +174,11 @@ export function RechargeFormCard({
     hasConfigurableTopup ||
     (enableCreemTopup && !!creemProducts?.length) ||
     !!topupInfo?.platega
+  let topUpDescription = t('Add funds with a redemption code')
+  if (hasAnyTopup) topUpDescription = t('Choose an amount and payment method')
+  else if (externalTopup) {
+    topUpDescription = t('Use a code or open the external top-up page.')
+  }
   const hasStandardPaymentMethods =
     Array.isArray(topupInfo?.pay_methods) && topupInfo.pay_methods.length > 0
   const hasWaffoPaymentMethods =
@@ -182,11 +190,7 @@ export function RechargeFormCard({
         <CardTitle>
           <h2>{t('Add Funds')}</h2>
         </CardTitle>
-        <CardDescription>
-          {hasAnyTopup
-            ? t('Choose an amount and payment method')
-            : t('Add funds with a redemption code')}
-        </CardDescription>
+        <CardDescription>{topUpDescription}</CardDescription>
         {onOpenBilling ? (
           <CardAction className='@max-sm/funds:mt-2'>
             <Button variant='outline' size='sm' onClick={onOpenBilling}>
@@ -522,14 +526,16 @@ export function RechargeFormCard({
             )}
           </div>
         ) : (
-          <Alert>
-            <InfoIcon aria-hidden='true' />
-            <AlertDescription>
-              {t(
-                'Online top-up is turned off. Redeem a code or contact your administrator.'
-              )}
-            </AlertDescription>
-          </Alert>
+          !externalTopup && (
+            <Alert>
+              <InfoIcon aria-hidden='true' />
+              <AlertDescription>
+                {t(
+                  'Online top-up is turned off. Redeem a code or contact your administrator.'
+                )}
+              </AlertDescription>
+            </Alert>
+          )
         )}
 
         {/* Creem Products Section */}
@@ -545,6 +551,23 @@ export function RechargeFormCard({
               />
             </div>
           )}
+
+        {externalTopup && (
+          <a
+            href={externalTopup.href}
+            target='_blank'
+            rel='noopener noreferrer'
+            className='focus-ring inline-flex max-w-full items-center gap-1.5 self-start rounded-sm text-sm underline-offset-4 hover:underline'
+          >
+            <span className='wrap-anywhere'>
+              {t('Top-Up Link')} · {externalTopup.host}
+            </span>
+            <ArrowSquareOutIcon
+              className='size-4 shrink-0'
+              aria-hidden='true'
+            />
+          </a>
+        )}
 
         {/* Redemption Code Section */}
         <div className='flex flex-col gap-2.5 border-t pt-5'>
@@ -576,20 +599,6 @@ export function RechargeFormCard({
               {t('Redeem')}
             </Button>
           </form>
-          {topupLink && (
-            <p className='text-muted-foreground text-xs'>
-              {t('Need a redemption code?')}{' '}
-              <a
-                href={topupLink}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='inline-flex items-center gap-1 underline-offset-4 hover:underline'
-              >
-                {t('Get one here')}
-                <ArrowSquareOutIcon className='size-3' />
-              </a>
-            </p>
-          )}
         </div>
       </CardContent>
     </Card>

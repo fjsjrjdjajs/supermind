@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import type { TFunction } from 'i18next'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { TimestampCell } from '@/components/activity-time-cell'
@@ -48,7 +50,20 @@ const REDEMPTION_ACTIONS_WIDTH = 88
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
   const { t, i18n } = useTranslation()
   const mobile = useIsMobile()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const language = i18n.resolvedLanguage || i18n.language
+  // Keep the cell components mounted when the cleanup poll refreshes the list.
+  return useMemo(
+    () => buildRedemptionColumns(t, language, mobile),
+    [t, language, mobile]
+  )
+}
+
+function buildRedemptionColumns(
+  t: TFunction,
+  language: string,
+  mobile: boolean
+): ColumnDef<Redemption>[] {
+  const locale = toIntlLocale(language)
   return [
     {
       id: 'select',
@@ -130,9 +145,8 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       accessorKey: 'key',
       header: t('Redemption Code'),
       meta: { mobileFullWidth: true },
-      cell: function CodeCell({ row }) {
-        const redemption = row.original
-        const key = redemption.key
+      cell: ({ row }) => {
+        const key = row.original.key
         // Same short mask as API keys; the full code stays one click away.
         const maskedKey = `${key.slice(0, 8)}${mobile ? '******' : '…'}${key.slice(-8)}`
 

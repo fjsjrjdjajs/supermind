@@ -142,7 +142,7 @@ test.each([
         quota.focus()
         await user.keyboard(' ')
       }
-      await user.click(screen.getByRole('button', { name: 'Done' }))
+      await user.click(screen.getByRole('button', { name: 'Download' }))
       const download = downloads[format === 'txt' ? 0 : 1]
       expect(download.filename).toMatch(
         new RegExp(`^redemption-codes-\\d+\\.${format}$`)
@@ -171,7 +171,7 @@ test('keeps names containing table delimiters and markup inside one Markdown cel
   )
   await user.click(screen.getByRole('checkbox', { name: 'Save as a file' }))
   await user.click(screen.getByRole('radio', { name: 'Save as Markdown' }))
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByRole('button', { name: 'Download' }))
   expect(await readDownload(downloads[0])).toBe(
     '| Name | Code | Amount |\n| --- | --- | --- |\n| A \\| \\[B\\] \\<x\\> | codeA | $10 |\n'
   )
@@ -204,9 +204,7 @@ test('successful batch creation opens export with returned codes and the configu
   fireEvent.change(within(createDialog).getByLabelText('Amount (¥)'), {
     target: { value: '2000' },
   })
-  await user.click(
-    within(createDialog).getByRole('button', { name: 'Create Redemption Code' })
-  )
+  await user.click(within(createDialog).getByRole('button', { name: 'Create' }))
   const exportDialog = await screen.findByRole('dialog', {
     name: 'Redemption codes created',
   })
@@ -225,7 +223,9 @@ test('successful batch creation opens export with returned codes and the configu
     within(exportDialog).getByRole('radio', { name: 'Save as TXT' })
   )
   expect(downloads).toHaveLength(0)
-  await user.click(within(exportDialog).getByRole('button', { name: 'Done' }))
+  await user.click(
+    within(exportDialog).getByRole('button', { name: 'Download' })
+  )
   await waitFor(() =>
     expect(
       screen.queryByRole('dialog', { name: 'Redemption codes created' })
@@ -245,13 +245,9 @@ test('failed creation does not open a success export dialog', async () => {
   fireEvent.change(screen.getByLabelText('Name'), {
     target: { value: 'batch' },
   })
-  await user.click(
-    screen.getByRole('button', { name: 'Create Redemption Code' })
-  )
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
-    expect(
-      screen.getByRole('button', { name: 'Create Redemption Code' })
-    ).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
   )
   expect(
     screen.queryByRole('dialog', { name: 'Redemption codes created' })
@@ -281,7 +277,7 @@ test('completion defaults to no file and closes without downloading', async () =
   expect(
     screen.queryByRole('checkbox', { name: 'Include amount' })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByText('Close', { ignore: '.sr-only' }))
   expect(downloads).toEqual([])
   expect(onClose).toHaveBeenCalledOnce()
 })
@@ -301,7 +297,11 @@ test('unchecking save as a file hides export settings and completes without down
   await user.keyboard(' ')
   expect(screen.getByRole('radio', { name: 'Save as TXT' })).toBeChecked()
   await user.click(screen.getByRole('radio', { name: 'Save as Markdown' }))
+  expect(screen.getByRole('button', { name: 'Download' })).toBeVisible()
   await user.click(saveFile)
+  expect(
+    screen.queryByRole('button', { name: 'Download' })
+  ).not.toBeInTheDocument()
   expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
   expect(
     screen.queryByRole('checkbox', { name: 'Include name' })
@@ -309,7 +309,7 @@ test('unchecking save as a file hides export settings and completes without down
   expect(
     screen.queryByRole('checkbox', { name: 'Include amount' })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Done' }))
+  await user.click(screen.getByText('Close', { ignore: '.sr-only' }))
   expect(downloads).toEqual([])
   expect(onClose).toHaveBeenCalledOnce()
 })
