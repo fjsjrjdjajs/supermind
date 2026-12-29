@@ -248,7 +248,8 @@ export function RuleEditorDialog(props: Props) {
       ...props.rule,
       session_mode: values.session_mode || 'inherit',
       id: props.rule?.id,
-      name: values.name.trim(),
+      // A saved rule's exact name identifies its cached session bindings.
+      name: values.name === props.rule?.name ? values.name : values.name.trim(),
       model_regex: modelRegex,
       path_regex: normalizeStringList(values.path_regex_text),
       user_agent_include: normalizeStringList(values.user_agent_include_text),

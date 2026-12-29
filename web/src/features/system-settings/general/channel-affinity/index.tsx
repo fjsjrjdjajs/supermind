@@ -333,9 +333,11 @@ export function ChannelAffinitySection(props: Props) {
               {cacheStats ? (
                 <span className='flex flex-wrap items-baseline gap-1 font-medium tabular-nums'>
                   {formatNumber(cacheStats.total, locale)}
-                  <span className='text-muted-foreground font-normal'>
-                    / {formatNumber(cacheStats.cache_capacity, locale)}
-                  </span>
+                  {cacheStats.cache_capacity > 0 && (
+                    <span className='text-muted-foreground font-normal'>
+                      / {formatNumber(cacheStats.cache_capacity, locale)}
+                    </span>
+                  )}
                 </span>
               ) : (
                 <span className='text-muted-foreground'>
