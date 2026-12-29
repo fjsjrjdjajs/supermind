@@ -407,6 +407,19 @@ it('saves Platega separately without copying a stored secret into the form', asy
   await user.click(screen.getByRole('tab', { name: 'Platega' }))
   const key = await screen.findByLabelText('Platega API key')
   expect(key).toHaveValue('')
+  const hint = 'Leave blank to keep the current key'
+  expect(key).toHaveAccessibleDescription(hint)
+  expect(screen.getByText(hint)).toBeVisible()
+  const merchant = screen.getByLabelText('Merchant ID')
+  fireEvent.change(merchant, {
+    target: { value: `\uFEFF${settings.merchant_id}` },
+  })
+  expect(key).not.toHaveAccessibleDescription()
+  fireEvent.change(merchant, {
+    target: { value: `\u0085${settings.merchant_id}` },
+  })
+  expect(key).toHaveAccessibleDescription(hint)
+  fireEvent.change(merchant, { target: { value: settings.merchant_id } })
   expect(screen.getByLabelText('Callback URL')).toHaveValue(
     `${window.location.origin}/api/platega/webhook`
   )
@@ -452,6 +465,10 @@ it('keeps unsaved Platega credentials scoped to their tab and guards the page un
   expect(get.mock.calls.some(([url]) => url.includes('/platega'))).toBe(false)
   await user.click(screen.getByRole('tab', { name: 'Platega' }))
   await user.type(await screen.findByLabelText('Merchant ID'), '2')
+  expect(screen.queryByText('Key saved')).not.toBeInTheDocument()
+  expect(
+    screen.getByLabelText('Platega API key')
+  ).not.toHaveAccessibleDescription()
   await user.type(screen.getByLabelText('Platega API key'), 'example')
   await user.click(screen.getByRole('button', { name: 'Show password' }))
   await user.click(screen.getByRole('tab', { name: 'Stripe' }))
@@ -516,6 +533,60 @@ it('refreshes reverted Platega fields without losing unrelated local changes', a
     expect(post).toHaveBeenCalledExactlyOnceWith(
       '/api/option/platega',
       expect.objectContaining({ merchant_id: 'other-store', minimum: 57 })
+    )
+  )
+})
+
+it('saves a rate draft with the latest Platega minimum after a refresh acknowledged the edited minimum', async () => {
+  const user = await openEpayTab()
+  let settings = {
+    enabled: false,
+    auto_rate: false,
+    configured: false,
+    merchant_id: 'store',
+    rate: '100',
+    minimum: 50,
+  }
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data: url.endsWith('?view=rates') ? { rates: [] } : settings,
+    },
+  }))
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => ({
+    data: { success: true, data: { ...settings, rate: '98.50' } },
+  }))
+  const platega = screen.getByRole('tab', { name: 'Platega' })
+  const stripe = screen.getByRole('tab', { name: 'Stripe' })
+  const rate = () => screen.getByLabelText('RUB per USD of wallet balance')
+
+  await user.click(platega)
+  fireEvent.change(await screen.findByLabelText('Minimum payment in RUB'), {
+    target: { value: '57' },
+  })
+  expect(
+    screen.getByLabelText('Platega API key')
+  ).not.toHaveAccessibleDescription()
+  fireEvent.change(rate(), { target: { value: '98.' } })
+
+  for (const minimum of [57, 60]) {
+    await user.click(stripe)
+    settings = { ...settings, minimum, merchant_id: `store-${minimum}` }
+    await user.click(platega)
+    await waitFor(() =>
+      expect(screen.getByLabelText('Merchant ID')).toHaveValue(
+        settings.merchant_id
+      )
+    )
+    expect(rate()).toHaveValue('98.')
+    expect(screen.getByLabelText('Minimum payment in RUB')).toHaveValue(minimum)
+  }
+  fireEvent.change(rate(), { target: { value: '98.50' } })
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      '/api/option/platega',
+      expect.objectContaining({ minimum: 60, rate: '98.50' })
     )
   )
 })
@@ -995,6 +1066,61 @@ it('retains a method added while the previous list is saving and refetched', asy
   expect(put).toHaveBeenLastCalledWith('/api/option/', write([first, second]))
   rerender(view(JSON.stringify([first, second])))
   await waitFor(() => expect(save).toBeDisabled())
+})
+
+it('keeps new Waffo methods received while only a Stripe option is saving', async () => {
+  const client = new QueryClient()
+  const view = (names: string[]) => (
+    <QueryClientProvider client={client}>
+      <PaymentFixture
+        values={defaults}
+        methods={JSON.stringify(
+          names.map((name) => ({
+            name,
+            icon: '',
+            payMethodType: '',
+            payMethodName: '',
+          }))
+        )}
+      />
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view([]))
+  const user = userEvent.setup()
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => (release = resolve))
+  const put = vi.spyOn(api, 'put').mockImplementation(async () => {
+    await pending
+    return { data: { success: true } }
+  })
+
+  await user.click(screen.getByRole('tab', { name: 'Waffo' }))
+  await user.click(screen.getByRole('button', { name: 'Add payment method' }))
+  fireEvent.change(screen.getByRole('textbox', { name: /^Display name/ }), {
+    target: { value: 'Local method' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Add' }))
+  rerender(view(['Local method']))
+  const save = screen.getByRole('button', { name: 'Save' })
+  await waitFor(() => expect(save).toBeDisabled())
+
+  await user.click(screen.getByRole('tab', { name: 'Stripe' }))
+  const field = screen.getByLabelText('Price ID')
+  fireEvent.change(field, { target: { value: 'price_1' } })
+  await user.click(save)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  rerender(view(['Local method', 'External method']))
+  await act(async () => release())
+  await waitFor(() => expect(save).toBeDisabled())
+  fireEvent.change(field, { target: { value: 'price_2' } })
+  await user.click(save)
+  await waitFor(() => expect(save).toBeDisabled())
+  expect(put.mock.calls.map(([, body]) => body)).toEqual([
+    { key: 'StripePriceId', value: 'price_1' },
+    { key: 'StripePriceId', value: 'price_2' },
+  ])
+  await user.click(screen.getByRole('tab', { name: 'Waffo' }))
+  expect(screen.getByRole('cell', { name: 'External method' })).toBeVisible()
 })
 
 it('uses the refetched Waffo methods for the next edit when another administrator replaces the list', async () => {

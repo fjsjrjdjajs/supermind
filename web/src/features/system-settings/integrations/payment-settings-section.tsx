@@ -249,16 +249,16 @@ function parseWaffoPayMethods(value: string): PayMethod[] {
 }
 
 function usePaymentDraft<T extends PayMethod[] | WaffoPancakeBinding>(
-  source: T,
-  saving: React.RefObject<boolean>
+  source: T
 ) {
+  const pendingWrite = React.useRef(false)
   const [state, setState] = React.useState<{ saved: T; draft: T | null }>({
     saved: source,
     draft: null,
   })
 
   React.useEffect(() => {
-    const pending = saving.current
+    const pending = pendingWrite.current
     setState((current) => {
       if (current.saved === source) return current
       // Returning to the old saved value during a write is also a new edit.
@@ -267,7 +267,7 @@ function usePaymentDraft<T extends PayMethod[] | WaffoPancakeBinding>(
         JSON.stringify(current.draft) !== JSON.stringify(current.saved)
       return { saved: source, draft: keepDraft ? current.draft : null }
     })
-  }, [source, saving])
+  }, [source])
 
   const setValue = React.useCallback((next: React.SetStateAction<T>) => {
     setState((current) => {
@@ -279,6 +279,7 @@ function usePaymentDraft<T extends PayMethod[] | WaffoPancakeBinding>(
   }, [])
 
   const acknowledge = (submitted: T, saved: T) => {
+    pendingWrite.current = false
     setState((current) => ({
       saved,
       draft:
@@ -288,6 +289,7 @@ function usePaymentDraft<T extends PayMethod[] | WaffoPancakeBinding>(
     }))
   }
   return {
+    pendingWrite,
     value: state.draft ?? state.saved,
     saved: state.saved,
     setValue,
@@ -400,8 +402,8 @@ export function PaymentSettingsSection({
     }),
     [waffoPancakeProvisionedStoreID, waffoPancakeProvisionedProductID]
   )
-  const methods = usePaymentDraft(storedMethods, saving)
-  const binding = usePaymentDraft(storedBinding, saving)
+  const methods = usePaymentDraft(storedMethods)
+  const binding = usePaymentDraft(storedBinding)
   const waffoPayMethods = methods.value
   const waffoPancakeSelection = binding.value
   const waffoPancakeSavedBinding = binding.saved
@@ -764,7 +766,9 @@ export function PaymentSettingsSection({
     }
 
     const previousOptions = lastIncoming.current
+    binding.pendingWrite.current = hasWaffoPancakeChanges
     for (const { key } of updates) {
+      if (key === 'WaffoPayMethods') methods.pendingWrite.current = true
       const field = readableOptionFields.get(key)
       if (field) pendingFields.current.add(field)
     }
@@ -870,6 +874,8 @@ export function PaymentSettingsSection({
     try {
       await savePaymentSettings(values)
     } finally {
+      methods.pendingWrite.current = false
+      binding.pendingWrite.current = false
       pendingFields.current.clear()
       saving.current = false
     }

@@ -31,7 +31,7 @@ import { PasswordInput } from '@/components/password-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { FieldError } from '@/components/ui/field'
+import { FieldDescription, FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -41,6 +41,7 @@ import { api } from '@/lib/api'
 import { formatNumber, formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { trimUnicodeSpace } from '@/lib/text-length'
 
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import {
@@ -62,6 +63,8 @@ type Settings = {
 
 const path = '/api/option/platega'
 const queryKey = ['platega-settings']
+const storeFieldClassName =
+  'grid min-w-0 gap-2 @xl/settings:row-span-2 @xl/settings:grid-rows-subgrid'
 
 export function PlategaSettings(props: {
   active: boolean
@@ -93,7 +96,21 @@ export function PlategaSettings(props: {
           .data
       ).data,
   })
-  const values = { ...query.data, ...draft }
+  const saved = query.data
+  useEffect(() => {
+    if (!saved) return
+    // Once a refresh confirms a field, later server edits should reach it.
+    setDraft((current) => {
+      const entries = Object.entries(current)
+      const pending = entries.filter(
+        ([key, value]) => value !== saved[key as keyof Settings]
+      )
+      return pending.length === entries.length
+        ? current
+        : Object.fromEntries(pending)
+    })
+  }, [saved])
+  const values = { ...saved, ...draft }
   // A field changed back to its saved value must follow later server updates,
   // even when a different field in this tab is still being edited.
   function edit<K extends keyof Settings>(key: K, value: Settings[K]) {
@@ -151,6 +168,10 @@ export function PlategaSettings(props: {
       </p>
     )
   }
+  const hasSavedKey =
+    values.configured &&
+    trimUnicodeSpace(values.merchant_id ?? '').toLowerCase() ===
+      query.data.merchant_id
   const reference =
     history.data?.rates?.at(-1)?.rate ||
     (values.cbr_valid ? values.cbr?.rate : undefined)
@@ -246,8 +267,8 @@ export function PlategaSettings(props: {
               onCheckedChange={(enabled) => edit('enabled', enabled)}
             />
           </div>
-          <div className='grid gap-4 @xl/settings:grid-cols-2'>
-            <div className='flex flex-col gap-2'>
+          <div className='grid gap-4 @xl/settings:grid-cols-2 @xl/settings:gap-y-2'>
+            <div className={storeFieldClassName}>
               <Label htmlFor='platega-merchant'>{t('Merchant ID')}</Label>
               <Input
                 id='platega-merchant'
@@ -257,27 +278,33 @@ export function PlategaSettings(props: {
                 onChange={(e) => edit('merchant_id', e.target.value)}
               />
             </div>
-            <div className='flex flex-col gap-2'>
+            <div className={storeFieldClassName}>
               <div className='flex flex-wrap items-center justify-between gap-1'>
                 <Label htmlFor='platega-key'>{t('Platega API key')}</Label>
-                {values.configured && (
+                {hasSavedKey && (
                   <span className='text-success flex items-center gap-1 text-xs'>
-                    <CheckCircleIcon />
+                    <CheckCircleIcon className='size-4 shrink-0' />
                     {t('Key saved')}
                   </span>
                 )}
               </div>
-              <PasswordInput
-                id='platega-key'
-                autoComplete='new-password'
-                placeholder={
-                  values.configured
-                    ? t('Leave blank to keep the current key')
-                    : 'X-Secret'
-                }
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-              />
+              <div className='flex min-w-0 flex-col gap-2'>
+                <PasswordInput
+                  id='platega-key'
+                  autoComplete='new-password'
+                  placeholder='X-Secret'
+                  aria-describedby={
+                    hasSavedKey ? 'platega-key-hint' : undefined
+                  }
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                />
+                {hasSavedKey && (
+                  <FieldDescription id='platega-key-hint'>
+                    {t('Leave blank to keep the current key')}
+                  </FieldDescription>
+                )}
+              </div>
             </div>
           </div>
           <div className='flex flex-col gap-2'>
