@@ -219,8 +219,10 @@ it('labels chat requests and copies their exact name for the log filter', async 
   expect(
     await screen.findByRole('dialog', { name: 'Source' })
   ).toHaveTextContent('Built-in chat')
-  expect(screen.queryByText(/playground-default/)).toBeNull()
-  await user.click(screen.getByRole('button', { name: 'Copy for filtering' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Source' }))
+  expect(dialog.getByText('Exact API key name')).toBeVisible()
+  expect(dialog.getByText('playground-default')).toBeVisible()
+  await user.click(dialog.getByRole('button', { name: 'Copy filter value' }))
   expect(copy).toHaveBeenCalledWith('playground-default')
 })
 
@@ -305,9 +307,11 @@ it.each([false, true])(
 
 it('hides sensitive names and disables full-text inspection when privacy is enabled', async () => {
   const user = userEvent.setup()
-  renderLogs()
+  renderLogs({ logs: [{ ...log, quota: 5000 }] })
+  expect(screen.getByText('$0.01')).toBeVisible()
   expect(screen.getByTitle('Click to view full details')).toBeEnabled()
   await user.click(screen.getByRole('button', { name: 'Hide sensitive data' }))
+  expect(screen.queryByText('$0.01')).not.toBeInTheDocument()
   expect(screen.queryByText('production-admin')).not.toBeInTheDocument()
   expect(screen.queryByTitle('Click to view full details')).toBeNull()
   expect(screen.queryByText('backend-production-token')).toBeNull()
@@ -339,11 +343,54 @@ it('keeps input, output and cache quantities readable without empty metric cells
   renderLogs()
   // The desktop cost cell also carries a compact token line; the card hides it
   // with CSS and shows this labelled row instead, so scope the checks to it.
-  const tokens = screen.getByText('Input').parentElement as HTMLElement
+  const tokens = screen.getByText('Input').closest('dl') as HTMLElement
   expect(within(tokens).getByText('Input')).toBeVisible()
   expect(within(tokens).getByText('Output')).toBeVisible()
-  expect(within(tokens).getByText(/300/)).toBeVisible()
-  expect(within(tokens).getByText('Cache ↑ 200')).toBeVisible()
+  expect(
+    within(tokens).getByLabelText('Cache Read').parentElement
+  ).toHaveTextContent('Cache ↓300')
+  expect(
+    within(tokens).getByLabelText('Cache Write').parentElement
+  ).toHaveTextContent('Cache ↑200')
+})
+
+it('keeps a write-only cache count separate from the input and avoids double-counting cache totals', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({
+          cache_creation_tokens: 511,
+          cache_creation_tokens_5m: 202,
+          cache_creation_tokens_1h: 309,
+        }),
+      },
+    ],
+  })
+  expect(screen.queryByLabelText('Cache Read')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Cache Write').parentElement).toHaveTextContent(
+    'Cache Write511'
+  )
+})
+
+it('names the only cache operation and keeps every digit of the token counts', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        prompt_tokens: 1234567890,
+        completion_tokens: 987654321,
+        other: JSON.stringify({ cache_tokens: 765432109 }),
+      },
+    ],
+  })
+  const tokens = screen.getByText('Input').closest('dl') as HTMLElement
+  expect(within(tokens).getByText('1,234,567,890')).toBeVisible()
+  expect(within(tokens).getByText('987,654,321')).toBeVisible()
+  expect(
+    within(tokens).getByText('Cache Read').parentElement
+  ).toHaveTextContent('Cache Read765,432,109')
+  expect(within(tokens).queryByLabelText('Cache Write')).toBeNull()
 })
 
 it('shows the established empty state when no logs exist', () => {
@@ -352,7 +399,7 @@ it('shows the established empty state when no logs exist', () => {
 })
 
 it.each([false, true])(
-  'keeps timing in the right column for streaming=%s',
+  'groups the timestamp with the request type and shows the right timing values for streaming=%s',
   (streaming) => {
     renderLogs({
       logs: [
@@ -367,30 +414,53 @@ it.each([false, true])(
     const row = screen
       .getByRole('button', { name: /^Time:/ })
       .closest('[data-slot="log-time-and-timing"]')
-    expect(row).toHaveClass(
-      'grid',
-      'grid-cols-2',
-      '@max-xs/record:grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)]'
-    )
+    const metrics = within(row as HTMLElement)
+    const time = metrics.getByRole('button', { name: /^Time:/ })
     expect(
-      screen.getByRole('button', { name: /^Time:/ }).parentElement
-    ).toHaveClass('flex-col', 'justify-between')
-    expect(
-      within(row as HTMLElement)
-        .getByText('Duration')
-        .closest('.col-start-2')
-    ).not.toBeNull()
+      time.parentElement?.querySelector('[data-slot="status-badge"]')
+    ).toBeVisible()
+    expect(metrics.getByText('Duration')).toBeVisible()
+    expect(metrics.getByText(streaming ? 'Stream' : 'Non-stream')).toBeVisible()
     if (streaming) {
-      expect(within(row as HTMLElement).getByText('First token')).toBeVisible()
+      expect(metrics.getByText('First token')).toBeVisible()
+      expect(metrics.getByText('tokens/s').parentElement).toHaveTextContent(
+        '14 tokens/s'
+      )
+    } else {
+      expect(metrics.queryByText('First token')).not.toBeInTheDocument()
+      expect(metrics.queryByText('tokens/s')).not.toBeInTheDocument()
     }
   }
 )
 
 it('retains the user avatar and model badge in the mobile summary', () => {
   renderLogs()
-  expect(screen.getByText('P')).toBeVisible()
+  const user = screen.getByRole('button', { name: 'User: production-admin' })
+  expect(within(user).getByText('P')).toBeVisible()
+  expect(within(user).getByText('production-admin')).toBeVisible()
   const modelButton = screen.getByRole('button', { name: `Model: ${longName}` })
   expect(modelButton.querySelector('[data-slot="status-badge"]')).not.toBeNull()
+})
+
+it('skips the channel action if the request has no assigned channel', () => {
+  renderLogs({
+    logs: [{ ...log, type: 5, channel: 0, channel_name: '', model_name: '' }],
+  })
+  expect(screen.getByTitle('Click to view full details')).toBeVisible()
+  expect(screen.queryByText('#0')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /^Channel:/ })
+  ).not.toBeInTheDocument()
+})
+
+it('offers the full model identifier in details without changing tap to copy', async () => {
+  renderLogs({ logs: [{ ...log, other: '{}' }] })
+  const details = screen.getByTitle('Click to view full details')
+  expect(details).toHaveTextContent('Details')
+  await userEvent.click(details)
+  expect(
+    within(await screen.findByRole('dialog')).getByText(longName)
+  ).toBeVisible()
 })
 
 it('omits unused token and throughput placeholders for async jobs', () => {

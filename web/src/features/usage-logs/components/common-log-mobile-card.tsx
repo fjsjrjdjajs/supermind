@@ -29,11 +29,7 @@ import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
-import {
-  formatLogQuota,
-  formatNumber,
-  formatTimestampToDate,
-} from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 
@@ -45,18 +41,12 @@ import {
   isDisplayableLogType,
   isTimingLogType,
 } from '../lib/utils'
+import { LogTokensSummary } from './log-summary-cells'
 import { ModelBadge, ResponseModelDetails } from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
 
-type FieldName =
-  | 'model'
-  | 'cost'
-  | 'user'
-  | 'channel'
-  | 'token'
-  | 'group'
-  | 'time'
+type FieldName = 'model' | 'user' | 'channel' | 'token' | 'group' | 'time'
 type LogField = {
   label: string
   value: string
@@ -94,11 +84,6 @@ export function CommonLogMobileCard<TData>(props: {
       value: model.name,
       visible: displayable && props.cells.has('model_name') && !!model.name,
     },
-    cost: {
-      label: t('Cost'),
-      value: formatLogQuota(log.quota),
-      visible: displayable && props.cells.has('quota'),
-    },
     time: {
       label: t('Time'),
       value: formatTimestampToDate(log.created_at),
@@ -113,7 +98,7 @@ export function CommonLogMobileCard<TData>(props: {
     channel: {
       label: t('Channel'),
       value: [log.channel_name, `#${log.channel}`].filter(Boolean).join(' '),
-      visible: displayable && props.cells.has('channel'),
+      visible: displayable && log.channel > 0 && props.cells.has('channel'),
       sensitive: true,
     },
     token: {
@@ -142,72 +127,70 @@ export function CommonLogMobileCard<TData>(props: {
       : undefined
   const metadata: FieldName[] = ['user', 'channel', 'token', 'group']
   const visibleMetadata = metadata.filter((id) => fields[id].visible)
-  const costCell = props.cells.get('quota')
+  const costCell = displayable ? props.cells.get('quota') : undefined
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
-  const cacheRead = other?.cache_tokens || 0
-  const cacheWrite =
-    (other?.cache_creation_tokens_5m || 0) +
-      (other?.cache_creation_tokens_1h || 0) ||
-    other?.cache_creation_tokens ||
-    0
-  const showTokens =
-    displayable &&
-    props.cells.has('quota') &&
-    (log.prompt_tokens > 0 ||
-      log.completion_tokens > 0 ||
-      cacheRead > 0 ||
-      cacheWrite > 0)
-
   return (
-    <div className='text-ui @container/record flex min-w-0 flex-col gap-2'>
-      <div className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2'>
-        {fields.model.visible && (
-          <div className='min-w-0 flex-[1_1_10rem]'>
-            <ModelBadge
-              modelName={model.name}
-              actualModel={model.actualModel}
-              responseModel={model.responseModel}
-              wrapText
-              onInspect={() => setSelectedField('model')}
-            />
-          </div>
-        )}
-        {fields.cost.visible && costCell && (
-          <div className='ml-auto max-w-full min-w-0 self-center [overflow-wrap:anywhere] [&_.inline-flex]:h-auto [&_.inline-flex]:min-h-6 [&_.inline-flex]:max-w-full [&_.inline-flex]:flex-wrap [&_[data-slot=log-tokens]]:hidden'>
-            {flexRender(costCell.column.columnDef.cell, costCell.getContext())}
-          </div>
-        )}
-      </div>
+    <div className='text-ui @container/record flex min-w-0 flex-col gap-1.5'>
+      {(fields.model.visible || costCell) && (
+        <div className='flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2'>
+          {fields.model.visible && (
+            <div className='min-w-0 flex-[1_1_10rem]'>
+              <ModelBadge
+                modelName={model.name}
+                actualModel={model.actualModel}
+                responseModel={model.responseModel}
+                wrapText
+                onInspect={() => setSelectedField('model')}
+              />
+            </div>
+          )}
+          {costCell && (
+            <div className='ml-auto max-w-full min-w-0 self-center [overflow-wrap:anywhere] [&_.inline-flex]:h-auto [&_.inline-flex]:min-h-6 [&_.inline-flex]:max-w-full [&_.inline-flex]:flex-wrap [&_[data-slot=log-tokens]]:hidden'>
+              {flexRender(
+                costCell.column.columnDef.cell,
+                costCell.getContext()
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div
-        className='grid min-w-0 grid-cols-2 items-stretch gap-x-3 @max-xs/record:grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)]'
+        className='flex min-w-0 flex-col gap-1 empty:hidden'
         data-slot='log-time-and-timing'
       >
         {fields.time.visible && (
-          <div className='flex min-w-0 flex-col items-start justify-between gap-1'>
+          <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1'>
             <StatusBadge
               label={t(config.label)}
               variant={config.color as StatusVariant}
               copyable={false}
               showDot
-              className='h-5 px-0 text-xs'
+              className='h-auto min-h-6 gap-1.5 px-2 py-0.5 text-xs'
             />
             <Button
               variant='ghost'
               aria-label={`${t('Time')}: ${fields.time.value}`}
               aria-haspopup='dialog'
               onClick={() => setSelectedField('time')}
-              className='text-muted-foreground h-auto min-h-6 max-w-full px-0 py-0 font-mono text-xs font-normal whitespace-normal tabular-nums'
+              className='text-muted-foreground ms-auto h-auto min-h-7 max-w-full border-0 px-0 py-0 font-mono text-xs font-normal whitespace-normal tabular-nums'
             >
               {dayjs.unix(log.created_at).format('MM-DD HH:mm:ss')}
             </Button>
           </div>
         )}
         {timing && props.cells.has('use_time') && (
-          <div className='col-start-2 flex min-w-0 flex-col items-end gap-1 [overflow-wrap:anywhere]'>
+          <div
+            className={cn(
+              'flex min-w-0 wrap-anywhere',
+              log.is_stream
+                ? 'flex-col gap-1'
+                : 'flex-wrap items-center justify-between gap-2'
+            )}
+          >
             <StreamTpsCell
               compact
-              className='min-h-5 max-w-full min-w-0 justify-end'
+              className='min-h-5 min-w-0 justify-between'
               isStream={log.is_stream}
               isTask={other?.is_task === true}
               isSyncTask={other?.task_sync === true}
@@ -224,14 +207,23 @@ export function CommonLogMobileCard<TData>(props: {
               frtMs={other?.frt}
               isStream={log.is_stream}
               indicator='dot'
-              compact
-              className='min-h-6 max-w-full min-w-0 items-center justify-end [&>div]:justify-end'
+              alignValues
+              className={log.is_stream ? undefined : 'ms-auto'}
             />
           </div>
         )}
       </div>
       {visibleMetadata.length > 0 && (
-        <div className='grid min-w-0 grid-cols-2 gap-x-3 gap-y-0.5 border-t pt-1.5'>
+        <div
+          className={cn(
+            'grid min-w-0 gap-x-2 gap-y-1.5 border-t pt-2',
+            visibleMetadata.length === 2 && 'grid-cols-2',
+            visibleMetadata.length === 3 &&
+              'grid-cols-[minmax(5.125rem,0.8fr)_minmax(0,1.15fr)_minmax(0,1fr)] gap-x-1',
+            visibleMetadata.length === 4 &&
+              'grid-cols-2 @min-[34rem]/record:grid-cols-4'
+          )}
+        >
           {visibleMetadata.map((id) => {
             const field = fields[id]
             let fieldContent = (
@@ -244,7 +236,7 @@ export function CommonLogMobileCard<TData>(props: {
                 <GroupBadge
                   group={group}
                   type='text'
-                  className='text-ui max-w-full'
+                  className='h-auto min-h-5 max-w-full text-xs [&>span]:line-clamp-2 [&>span]:wrap-anywhere [&>span]:whitespace-normal'
                 />
               )
             } else if (id === 'token') {
@@ -254,8 +246,10 @@ export function CommonLogMobileCard<TData>(props: {
                   copyable={false}
                   icon={SOURCE_ICONS[source.kind]}
                   className={cn(
-                    'text-foreground h-auto min-h-5 max-w-full px-1 text-xs',
-                    source.kind === 'key' && 'font-mono'
+                    'text-foreground h-auto min-h-6 max-w-full px-1.5 py-0.5 text-xs',
+                    source.kind === 'key' && 'font-mono',
+                    visibleMetadata.length === 3 &&
+                      '@max-[20.5rem]/record:[&>svg]:hidden'
                   )}
                 >
                   <span className='line-clamp-2 min-w-0 wrap-anywhere whitespace-normal'>
@@ -267,27 +261,14 @@ export function CommonLogMobileCard<TData>(props: {
             return (
               <div
                 key={id}
-                className='flex min-w-0 items-center gap-1.5 @max-sm/record:flex-col @max-sm/record:items-stretch @max-sm/record:gap-0'
+                className={cn(
+                  'flex min-w-0 items-center gap-x-2',
+                  visibleMetadata.length === 1 && 'justify-between',
+                  visibleMetadata.length > 1 && 'flex-col'
+                )}
               >
-                <span className='text-muted-foreground max-w-[40%] shrink-0 text-xs [overflow-wrap:anywhere] @max-sm/record:max-w-full'>
-                  {id === 'user' ? (
-                    <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
-                      <AvatarFallback
-                        className='text-2xs font-semibold'
-                        style={
-                          context.sensitiveVisible
-                            ? getUserAvatarStyle(log.username)
-                            : undefined
-                        }
-                      >
-                        {context.sensitiveVisible
-                          ? getUserAvatarFallback(log.username)
-                          : '•'}
-                      </AvatarFallback>
-                    </Avatar>
-                  ) : (
-                    field.label
-                  )}
+                <span className='text-muted-foreground shrink-0 text-xs wrap-anywhere'>
+                  {field.label}
                 </span>
                 {context.sensitiveVisible ? (
                   <Button
@@ -295,54 +276,55 @@ export function CommonLogMobileCard<TData>(props: {
                     aria-label={`${field.label}: ${field.value}`}
                     aria-haspopup='dialog'
                     onClick={() => setSelectedField(id)}
-                    className='text-foreground h-auto min-h-8 min-w-0 flex-1 shrink justify-start px-0 py-1 text-left font-normal'
+                    className={cn(
+                      'text-foreground h-auto min-h-7 max-w-full min-w-0 flex-1 shrink gap-1.5 border-0 px-0 py-0.5 text-center text-xs font-medium',
+                      visibleMetadata.length === 1 && 'justify-end text-end'
+                    )}
                   >
+                    {id === 'user' && (
+                      <Avatar className='ring-border/60 size-5 shrink-0 ring-1'>
+                        <AvatarFallback
+                          className='text-2xs font-semibold'
+                          style={getUserAvatarStyle(log.username)}
+                        >
+                          {getUserAvatarFallback(log.username)}
+                        </AvatarFallback>
+                      </Avatar>
+                    )}
                     {fieldContent}
                   </Button>
                 ) : (
-                  <span className='min-w-0 py-1.5'>••••</span>
+                  <span className='flex min-h-7 min-w-0 items-center'>
+                    ••••
+                  </span>
                 )}
               </div>
             )
           })}
-          {groupRatio != null &&
+          {context.sensitiveVisible &&
+            groupRatio != null &&
             groupRatio !== 1 &&
             Number.isFinite(groupRatio) &&
             hasKeyColumn && (
-              <div className='text-muted-foreground col-span-2 [overflow-wrap:anywhere]'>
-                {t('Group Ratio')}: {groupRatio}×
+              <div className='col-span-full flex min-h-7 items-center justify-between gap-2 text-xs wrap-anywhere'>
+                <span className='text-muted-foreground'>
+                  {t('Group Ratio')}
+                </span>
+                <span className='tabular-nums'>{groupRatio}×</span>
               </div>
             )}
         </div>
       )}
-      {showTokens && (
-        <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs [overflow-wrap:anywhere]'>
-          <span>
-            {t('Input')}{' '}
-            <span className='text-foreground font-mono tabular-nums'>
-              {formatNumber(log.prompt_tokens, locale)}
-            </span>
-          </span>
-          <span>
-            {t('Output')}{' '}
-            <span className='text-foreground font-mono tabular-nums'>
-              {formatNumber(log.completion_tokens, locale)}
-            </span>
-          </span>
-          {cacheRead > 0 && (
-            <span>
-              {t('Cache')} ↓ {formatNumber(cacheRead, locale)}
-            </span>
-          )}
-          {cacheWrite > 0 && (
-            <span>
-              {t('Cache')} ↑ {formatNumber(cacheWrite, locale)}
-            </span>
-          )}
-        </div>
+      {costCell && (
+        <LogTokensSummary
+          log={log}
+          other={other}
+          locale={locale}
+          layout='card'
+        />
       )}
       {contentCell && context.sensitiveVisible && (
-        <div className='[&_button]:text-ui relative flex min-w-0 items-center border-t pt-1.5 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:pr-5 [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
+        <div className='[&_button]:text-ui relative flex min-w-0 items-center border-t pt-1 [&_button]:min-h-8 [&_button]:w-full [&_button]:max-w-full [&_button]:justify-start [&_button]:pr-5 [&_button]:text-start [&_button>span]:line-clamp-2 [&_button>span]:[overflow-wrap:anywhere] [&_button>span]:whitespace-normal'>
           {flexRender(
             contentCell.column.columnDef.cell,
             contentCell.getContext()
@@ -364,12 +346,12 @@ export function CommonLogMobileCard<TData>(props: {
           activeField && (
             <CopyButton
               value={activeField.copyValue ?? activeField.value}
-              aria-label={copyForFilter ? t('Copy for filtering') : undefined}
+              aria-label={copyForFilter ? t('Copy filter value') : undefined}
               variant='default'
               size='default'
               className='min-h-11 w-full'
             >
-              {copyForFilter ? t('Copy for filtering') : t('Copy')}
+              {copyForFilter ? t('Copy filter value') : t('Copy')}
             </CopyButton>
           )
         }
@@ -379,6 +361,16 @@ export function CommonLogMobileCard<TData>(props: {
             <p className='bg-muted rounded-lg p-4 text-base [overflow-wrap:anywhere] whitespace-pre-wrap'>
               {activeField.value}
             </p>
+            {copyForFilter && (
+              <div className='space-y-1'>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Exact API key name')}
+                </p>
+                <code className='text-sm wrap-anywhere'>
+                  {activeField.copyValue}
+                </code>
+              </div>
+            )}
             {selectedField === 'model' && model.responseModel && (
               <ResponseModelDetails observation={model.responseModel} />
             )}

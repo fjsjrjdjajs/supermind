@@ -68,6 +68,8 @@ interface TimingMetricsCellProps {
    */
   indicator?: 'bar' | 'dot'
   compact?: boolean
+  /** Stack label/value pairs across the width of a mobile log card. */
+  alignValues?: boolean
 }
 
 export function TimingMetricsCell(props: TimingMetricsCellProps) {
@@ -91,16 +93,27 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
       : formatUseTime(firstTokenSeconds, locale)
   const totalTimeLabel = formatUseTime(props.useTimeSec, locale)
 
+  const rowClass = props.alignValues
+    ? 'flex min-h-5 items-center gap-1.5'
+    : 'flex flex-wrap items-baseline gap-x-1.5'
+  const labelClass = cn(
+    'text-muted-foreground shrink-0',
+    props.alignValues && 'order-first me-auto'
+  )
   const labels = (
     <div
       className={cn(
         'flex min-h-8 min-w-0 flex-col justify-center gap-0.5 text-xs leading-tight',
         props.compact &&
-          'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1'
+          'min-h-0 flex-row flex-wrap items-center gap-x-2.5 gap-y-1',
+        props.alignValues && 'min-h-0 w-full gap-0.5',
+        props.alignValues &&
+          props.isStream &&
+          '@min-[19rem]/record:grid @min-[19rem]/record:grid-cols-2 @min-[19rem]/record:gap-x-5'
       )}
     >
       {showFirstToken && (
-        <div className='flex flex-wrap items-baseline gap-x-1.5'>
+        <div className={rowClass}>
           {indicator === 'dot' && (
             <span
               aria-hidden
@@ -110,15 +123,13 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
               )}
             />
           )}
-          <span className='text-muted-foreground shrink-0'>
-            {t('First token')}
-          </span>
+          <span className={labelClass}>{t('First token')}</span>
           <span className={cn('tabular-nums', textColorMap[firstTokenVariant])}>
             {firstTokenLabel}
           </span>
         </div>
       )}
-      <div className='flex flex-wrap items-baseline gap-x-1.5'>
+      <div className={rowClass}>
         {indicator === 'dot' && (
           <span
             aria-hidden
@@ -128,7 +139,7 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
             )}
           />
         )}
-        <span className='text-muted-foreground shrink-0'>{t('Duration')}</span>
+        <span className={labelClass}>{t('Duration')}</span>
         <span className={cn('tabular-nums', textColorMap[totalTimeVariant])}>
           {totalTimeLabel}
         </span>
@@ -247,8 +258,11 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
       </span>
       {(!props.compact ||
         (props.isStream && props.tokensPerSecond != null)) && (
-        <span className='text-subtle-foreground px-0.5'>
-          {tpsValue} <span className='whitespace-nowrap'>{tpsUnit}</span>
+        <span className='text-subtle-foreground tabular-nums'>
+          <span className={tpsUnit ? 'text-foreground' : undefined}>
+            {tpsValue}
+          </span>{' '}
+          <span className='whitespace-nowrap'>{tpsUnit}</span>
         </span>
       )}
     </div>

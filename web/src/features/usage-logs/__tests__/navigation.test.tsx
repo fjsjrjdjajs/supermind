@@ -29,6 +29,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { parseConsoleSearch } from '@/lib/search-params'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { Route as LogsRoute } from '@/routes/_authenticated/usage-logs/$section'
 import { useAuthStore } from '@/stores/auth-store'
@@ -49,6 +50,12 @@ async function renderLogs(
   useAuthStore.getState().auth.setUser({ id: 2, username: 'test', role })
   const requests: string[] = []
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (
+      url === '/api/group/' ||
+      url.startsWith('/api/subscription/admin/plans')
+    ) {
+      return { data: { success: true, data: [] } }
+    }
     if (url.startsWith('/api/mj') || url.startsWith('/api/task')) {
       requests.push(url)
     }
@@ -73,6 +80,7 @@ async function renderLogs(
     component: () => <div>Dashboard</div>,
   })
   const router = createRouter({
+    parseSearch: parseConsoleSearch,
     routeTree: root.addChildren([auth.addChildren([logs, dashboard])]),
     context: { queryClient: client },
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -92,6 +100,77 @@ afterEach(() => {
   vi.restoreAllMocks()
   useAuthStore.getState().auth.setUser(null)
 })
+
+test('keeps large numeric task identifiers exactly as pasted', async () => {
+  const { requests } = await renderLogs(
+    '/usage-logs/task?filter=9007199254740993',
+    {}
+  )
+  expect(await screen.findByRole('textbox', { name: 'Task ID' })).toHaveValue(
+    '9007199254740993'
+  )
+  await waitFor(() => expect(requests[0]).toContain('task_id=9007199254740993'))
+})
+
+test.each(['[9007199254740993]', '{"id": 9007199254740993}'])(
+  'an upstream ID that looks like JSON stays verbatim in a pasted link (%s)',
+  async (id) => {
+    await renderLogs(
+      `/usage-logs/common?upstreamRequestId=${encodeURIComponent(id)}`,
+      {},
+      ROLE.ADMIN
+    )
+    await userEvent.click(await screen.findByRole('button', { name: /Expand/ }))
+    expect(screen.getByPlaceholderText('Upstream Request ID')).toHaveValue(id)
+    await waitFor(() => {
+      const request = vi
+        .mocked(api.get)
+        .mock.calls.find(([url]) => url.startsWith('/api/log?'))
+      const url = new URL(request?.[0] ?? '', 'http://localhost')
+      expect(url.searchParams.get('upstream_request_id')).toBe(id)
+    })
+  }
+)
+
+test('links to channels and users keep multiple group selections', () => {
+  const group = ['default', '012', 'true']
+  const query = new URLSearchParams({ group: JSON.stringify(group) })
+  expect(parseConsoleSearch(query.toString()).group).toEqual(group)
+})
+
+test.each(['12', '%2212%22'])(
+  'a direct channel link (%s) scopes the list and statistics',
+  async (channel) => {
+    await renderLogs(`/usage-logs/common?channel=${channel}`, {}, ROLE.ADMIN)
+    await userEvent.click(await screen.findByRole('button', { name: /Expand/ }))
+    expect(screen.getByPlaceholderText('Channel ID')).toHaveValue('12')
+    await waitFor(() => {
+      const calls = vi
+        .mocked(api.get)
+        .mock.calls.map(([url]) => new URL(url, 'http://localhost'))
+        .filter(({ pathname }) => pathname.startsWith('/api/log'))
+      expect(new Set(calls.map(({ pathname }) => pathname))).toEqual(
+        new Set(['/api/log', '/api/log/stat'])
+      )
+      for (const { searchParams } of calls) {
+        expect(searchParams.get('channel')).toBe('12')
+      }
+    })
+  }
+)
+
+test.each(['1.5', '12x', '[]', '1e2', '1&channel=2'])(
+  'an invalid channel link (%s) cannot silently show all records',
+  async (channel) => {
+    await renderLogs(`/usage-logs/common?channel=${channel}`, {}, ROLE.ADMIN)
+    expect(await screen.findByText('Invalid channel ID')).toBeVisible()
+    await userEvent.click(await screen.findByRole('button', { name: /Expand/ }))
+    expect(screen.getByPlaceholderText('Channel ID')).toBeInvalid()
+    expect(
+      vi.mocked(api.get).mock.calls.some(([url]) => url.startsWith('/api/log'))
+    ).toBe(false)
+  }
+)
 
 test.each([
   {

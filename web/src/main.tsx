@@ -25,6 +25,7 @@ import { applyDocumentTitle, applyFaviconToDom } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { createAppQueryClient } from '@/lib/query-client'
+import { parseConsoleSearch } from '@/lib/search-params'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
 
 import { ThemeProvider } from './context/theme-provider'
@@ -61,6 +62,7 @@ const queryClient = createAppQueryClient(() => {
 
 // Create a new router instance
 const router = createRouter({
+  parseSearch: parseConsoleSearch,
   routeTree,
   context: { queryClient },
   defaultPreload: 'intent',

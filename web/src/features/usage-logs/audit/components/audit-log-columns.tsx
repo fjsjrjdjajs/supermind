@@ -21,7 +21,6 @@ import { useTranslation } from 'react-i18next'
 
 import { TruncatedCell } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
-import { useIsMobile } from '@/hooks/use-mobile'
 import dayjs from '@/lib/dayjs'
 
 import type { AuditLog } from '../api'
@@ -32,11 +31,8 @@ export function useAuditLogColumns(
   accessOnly?: boolean
 ): ColumnDef<AuditLog>[] {
   const { t } = useTranslation()
-  const mobile = useIsMobile()
   return useMemo(() => {
-    const eventPreview = mobile
-      ? 'line-clamp-2 wrap-anywhere whitespace-normal'
-      : undefined
+    const eventPreview = 'line-clamp-2 wrap-anywhere whitespace-normal'
     const columns: ColumnDef<AuditLog>[] = [
       {
         accessorKey: 'created_at',
@@ -84,7 +80,7 @@ export function useAuditLogColumns(
               return (
                 <TruncatedCell
                   contentClassName={eventPreview}
-                  className='max-w-64 @max-[75rem]/table:max-w-44 @max-[56rem]/table:max-w-36 @max-[36rem]/table:max-w-28'
+                  className='max-w-64 @max-[56rem]/table:max-w-36 @max-[36rem]/table:max-w-28'
                 >
                   {getValue<string>()}
                 </TruncatedCell>
@@ -205,5 +201,5 @@ export function useAuditLogColumns(
       }
     )
     return columns
-  }, [accessOnly, mobile, t])
+  }, [accessOnly, t])
 }

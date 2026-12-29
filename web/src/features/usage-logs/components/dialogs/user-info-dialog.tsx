@@ -15,18 +15,19 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CircleNotchIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { Label } from '@/components/ui/label'
 import { formatQuota, formatCompactNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
-import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserInfo } from '../../api'
-import type { UserInfo } from '../../types'
 
 interface UserInfoDialogProps {
   userId: number | null
@@ -36,7 +37,7 @@ interface UserInfoDialogProps {
 
 function InfoItem({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className='space-y-1.5'>
+    <div className='min-w-0 space-y-1.5 wrap-anywhere'>
       <Label className='text-muted-foreground text-xs'>{label}</Label>
       <div className='text-sm font-semibold'>{value}</div>
     </div>
@@ -49,33 +50,24 @@ export function UserInfoDialog({
   onOpenChange,
 }: UserInfoDialogProps) {
   const { t } = useTranslation()
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-
-  const fetchUserInfo = useCallback(
-    async (id: number) => {
-      setIsLoading(true)
-      try {
-        const result = await getUserInfo(id)
-        if (result.success) {
-          setUserInfo(result.data || null)
-        } else {
-          handleServerError(result, t('Failed to fetch user information'))
-        }
-      } catch (error) {
-        handleServerError(error, t('Failed to fetch user information'))
-      } finally {
-        setIsLoading(false)
-      }
+  const viewerId = useAuthStore((state) => state.auth.user?.id)
+  const activeId = open ? userId : null
+  const {
+    data: userInfo,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ['usage-log-user', viewerId, activeId],
+    enabled: activeId !== null,
+    gcTime: 0,
+    retry: false,
+    meta: { redirectOn500: false },
+    queryFn: async () => {
+      if (activeId === null) return null
+      return requireServerSuccess(await getUserInfo(activeId)).data ?? null
     },
-    [t]
-  )
-
-  useEffect(() => {
-    if (open && userId) {
-      fetchUserInfo(userId)
-    }
-  }, [open, userId, fetchUserInfo])
+  })
 
   return (
     <Dialog
@@ -89,13 +81,15 @@ export function UserInfoDialog({
       contentHeight='auto'
       bodyClassName='space-y-4'
     >
-      {isLoading && (
-        <div className='flex items-center justify-center py-8'>
-          <CircleNotchIcon className='text-muted-foreground size-6 animate-spin' />
-        </div>
+      {isLoading && <LoadingState inline message={t('Loading...')} />}
+      {isError && (
+        <ErrorState
+          title={t('Failed to fetch user information')}
+          onRetry={() => void refetch()}
+        />
       )}
-      {!isLoading && userInfo && (
-        <div className='space-y-4 py-4'>
+      {!isError && userInfo && (
+        <div className='space-y-4'>
           {/* Basic Info */}
           <div className='grid grid-cols-2 gap-4'>
             <InfoItem label={t('Username')} value={userInfo.username} />
@@ -175,7 +169,7 @@ export function UserInfoDialog({
           )}
         </div>
       )}
-      {!isLoading && !userInfo && (
+      {!isLoading && !isError && !userInfo && open && (
         <div className='text-muted-foreground py-8 text-center text-sm'>
           {t('No user information available')}
         </div>

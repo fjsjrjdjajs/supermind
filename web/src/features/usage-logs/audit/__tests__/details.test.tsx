@@ -108,6 +108,9 @@ it('uses the returned authentication method for personal access records', async 
     ...entry,
     auth_method: 'access_token',
   })
+  expect(
+    within(dialog).getByRole('heading', { name: 'Log Details' })
+  ).toHaveFocus()
   expect(within(dialog).getByText('Access Token')).toBeVisible()
   expect(within(dialog).queryByText('Session')).not.toBeInTheDocument()
 })

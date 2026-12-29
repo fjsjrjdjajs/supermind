@@ -126,6 +126,19 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			seedExportLogs(t, mainDB, model.LOG_DB, now)
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
 
+			// A malformed ID must not widen a channel-specific read to all channels.
+			for _, handler := range []gin.HandlerFunc{GetAllLogs, GetLogsStat, GetLogsSelfStat, ExportAllLogs} {
+				for _, invalid := range []string{"12x", "1.5", "-1", "9223372036854775808"} {
+					rejected := callLogHandler(t, handler, 3, common.RoleAdminUser, query+"&channel="+invalid)
+					require.Len(t, rejected, 1)
+					assert.Equal(t, false, rejected[0]["success"])
+					assert.Equal(t, "Invalid channel ID", rejected[0]["message"])
+				}
+			}
+			restricted := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&channel=9")
+			require.Len(t, restricted, 3)
+			assert.Equal(t, []any{"b-1", "a-1"}, exportedRequestIds(restricted))
+
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])

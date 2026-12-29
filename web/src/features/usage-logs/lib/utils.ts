@@ -159,6 +159,15 @@ export function buildBaseParams(config: {
   }
 }
 
+// Empty means all channels. Do not coerce invalid input to that same filter.
+export function isValidLogChannelId(value: unknown): boolean {
+  const text = String(value ?? '').trim()
+  if (!text) return true
+  return (
+    /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0
+  )
+}
+
 /**
  * Build API params from search params and column filters (for common logs)
  */
@@ -187,7 +196,8 @@ export function buildApiParams(config: {
     return undefined
   }
 
-  // Build base params from search params
+  // Include deep links and column filters, which can bypass the toolbar.
+  let channel = isAdmin ? searchParams.channel : undefined
   const params: GetLogsParams = {
     p: page,
     page_size: pageSize,
@@ -195,9 +205,6 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
-    ...(isAdmin && searchParams.channel
-      ? { channel: Number(searchParams.channel) || 0 }
-      : {}),
     ...(isAdmin && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
@@ -229,7 +236,7 @@ export function buildApiParams(config: {
           params.group = String(value)
           break
         case 'channel':
-          if (isAdmin) params.channel = Number(value) || 0
+          if (isAdmin) channel = value
           break
         case 'username':
           if (isAdmin) params.username = String(value)
@@ -238,6 +245,8 @@ export function buildApiParams(config: {
     })
   }
 
+  if (!isValidLogChannelId(channel)) throw new Error('Invalid channel ID')
+  if (String(channel ?? '').trim()) params.channel = Number(channel)
   return params
 }
 

@@ -92,12 +92,13 @@ export function AuditLogs() {
       <SectionPageLayout.Actions>
         {canReadAll && !accessRevoked && (
           <Tabs
+            className='max-sm:w-full'
             value={scope}
             onValueChange={(value) =>
               setScope(value === 'all' ? 'all' : 'self')
             }
           >
-            <TabsList aria-label={t('View scope')}>
+            <TabsList aria-label={t('View scope')} className='max-sm:w-full'>
               <TabsTrigger value='all'>{t('All')}</TabsTrigger>
               <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
             </TabsList>

@@ -19,11 +19,12 @@ import { EyeIcon, EyeSlashIcon } from '@phosphor-icons/react'
 import { useQueryClient, useIsFetching, useQuery } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { ComboboxInput } from '@/components/ui/combobox-input'
+import { FieldError } from '@/components/ui/field'
 import {
   Select,
   SelectContent,
@@ -49,6 +50,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams, useLogFilterTimeRange } from '../lib/filter'
+import { isValidLogChannelId } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -203,6 +205,11 @@ export function CommonLogsFilterBar<TData>(
     draft.sourceKey === searchState.sourceKey ? draft : searchState
   const filters = activeDraft.filters
   const logType = activeDraft.logType
+  const channelErrorId = useId()
+  const invalidChannel = isAdmin && !isValidLogChannelId(filters.channel)
+  const channelPending =
+    isAdmin &&
+    (filters.channel?.trim() || '') !== (searchParams.channel?.trim() || '')
 
   const handleChange = useCallback(
     (field: keyof CommonLogFilters, value: Date | string | undefined) => {
@@ -221,6 +228,7 @@ export function CommonLogsFilterBar<TData>(
 
   const handleApply = useCallback(
     (nextFilters: CommonLogFilters = filters) => {
+      if (isAdmin && !isValidLogChannelId(nextFilters.channel)) return
       const filterParams = buildSearchParams(nextFilters, 'common')
       navigate({
         to: '/usage-logs/$section',
@@ -234,7 +242,7 @@ export function CommonLogsFilterBar<TData>(
       queryClient.invalidateQueries({ queryKey: ['logs'] })
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
     },
-    [filters, logType, navigate, queryClient]
+    [filters, isAdmin, logType, navigate, queryClient]
   )
 
   const handleReset = useCallback(() => {
@@ -354,9 +362,9 @@ export function CommonLogsFilterBar<TData>(
         options={groupOptions}
         allowCustomValue
         clearOnReselect
-        aria-label={t('Group')}
+        aria-label={t('Request group')}
         emptyText={t('No group found.')}
-        placeholder={t('Group')}
+        placeholder={t('Request group')}
         className='h-8 min-w-0 text-sm leading-5'
         popupClassName={sensitiveInputClass}
         value={filters.group || ''}
@@ -436,11 +444,20 @@ export function CommonLogsFilterBar<TData>(
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput
+            inputMode='numeric'
+            aria-label={t('Channel ID')}
+            aria-invalid={invalidChannel}
+            aria-describedby={invalidChannel ? channelErrorId : undefined}
             placeholder={t('Channel ID')}
             value={filters.channel || ''}
             onChange={(e) => handleChange('channel', e.target.value)}
             onKeyDown={handleKeyDown}
           />
+          {invalidChannel && (
+            <FieldError id={channelErrorId} className='mt-1 text-xs'>
+              {t('Enter a positive integer')}
+            </FieldError>
+          )}
         </LogsFilterField>
       )}
       <LogsFilterField>
@@ -468,7 +485,11 @@ export function CommonLogsFilterBar<TData>(
       compactMobile
       stats={statsBar}
       actionStart={sensitiveToggle}
-      actionEnd={<ExportLogsDialog disabled={!props.hasLogs} />}
+      actionEnd={
+        <ExportLogsDialog
+          disabled={!props.hasLogs || invalidChannel || channelPending}
+        />
+      }
       primaryFilters={
         <>
           {dateRangeFilter}
@@ -495,6 +516,7 @@ export function CommonLogsFilterBar<TData>(
       advancedFilterCount={expandedFilterCount}
       hasActiveFilters={hasAdditionalFilters}
       onSearch={() => handleApply()}
+      searchDisabled={invalidChannel}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}
     />

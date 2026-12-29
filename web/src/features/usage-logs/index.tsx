@@ -57,7 +57,8 @@ function UsageLogsContent() {
     affinityDialogOpen,
     setAffinityDialogOpen,
   } = useUsageLogsContext()
-  const { canManageScope, viewScope, setViewScope } = useLogsViewScope()
+  const { canManageScope, isAdminView, viewScope, setViewScope } =
+    useLogsViewScope()
   const logs = useTaskLogNavigation()
 
   const handleSectionChange = useCallback(
@@ -93,8 +94,12 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>{title}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           {canManageScope && (
-            <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList>
+            <Tabs
+              value={viewScope}
+              onValueChange={handleViewScopeChange}
+              className='max-sm:w-full'
+            >
+              <TabsList aria-label={t('View scope')} className='max-sm:w-full'>
                 <TabsTrigger value='all'>{t('All')}</TabsTrigger>
                 <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
               </TabsList>
@@ -107,7 +112,7 @@ function UsageLogsContent() {
               <Tabs value={activeCategory} onValueChange={handleSectionChange}>
                 <TabsList
                   aria-label={title}
-                  className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+                  className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto max-sm:w-full'
                 >
                   {logs.tabs.map(({ section, titleKey }) => (
                     <TabsTrigger key={section} value={section}>
@@ -126,7 +131,7 @@ function UsageLogsContent() {
 
       <UserInfoDialog
         userId={selectedUserId}
-        open={userInfoDialogOpen}
+        open={isAdminView && userInfoDialogOpen}
         onOpenChange={setUserInfoDialogOpen}
       />
 

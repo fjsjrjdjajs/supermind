@@ -38,18 +38,25 @@ const logTypeSearchSchema = z
   )
   .catch([])
 
+// Router parses unquoted query values as JSON. Keep typed and pasted links
+// equivalent, including invalid values that must not clear an active filter.
+const textFilter = z.preprocess(
+  (value) => (typeof value === 'string' ? value : JSON.stringify(value)),
+  z.string().optional()
+)
+
 const usageLogsSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(undefined),
   type: logTypeSearchSchema.optional(),
-  filter: z.string().optional().catch(''),
-  model: z.string().optional().catch(''),
-  token: z.string().optional().catch(''),
-  channel: z.string().optional().catch(''),
-  group: z.string().optional().catch(''),
-  username: z.string().optional().catch(''),
-  requestId: z.string().optional().catch(''),
-  upstreamRequestId: z.string().optional().catch(''),
+  filter: textFilter,
+  model: textFilter,
+  token: textFilter,
+  channel: textFilter,
+  group: textFilter,
+  username: textFilter,
+  requestId: textFilter,
+  upstreamRequestId: textFilter,
   startTime: z.number().optional(),
   endTime: z.number().optional(),
 })

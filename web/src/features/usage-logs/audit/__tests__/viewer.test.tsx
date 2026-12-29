@@ -437,7 +437,7 @@ it('filters own access history by result, generation and time and resets paginat
   fireEvent.change(screen.getByLabelText('Start Time'), {
     target: { value: '2026-09-01T12:00' },
   })
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
       params: expect.objectContaining({

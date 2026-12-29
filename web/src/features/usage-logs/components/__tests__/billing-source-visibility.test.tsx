@@ -55,6 +55,8 @@ async function renderLogs(props: {
   role: number
   enabledPlans: boolean[]
   activeSubscription: boolean
+  waitForPersonalStats?: Promise<void>
+  failFirstStats?: boolean
 }) {
   useAuthStore
     .getState()
@@ -70,9 +72,19 @@ async function renderLogs(props: {
       other: JSON.stringify({ billing_source: source }),
     })
   )
+  let firstStats = true
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     let data: unknown = { quota: 0, rpm: 0, tpm: 0 }
-    if (url === '/api/subscription/admin/plans') {
+    if (url.startsWith('/api/log/stat?')) {
+      if (firstStats && props.failFirstStats) {
+        firstStats = false
+        return { data: { success: false } }
+      }
+      data = { quota: 0, rpm: 713, tpm: 914 }
+    } else if (url.startsWith('/api/log/self/stat?')) {
+      await props.waitForPersonalStats
+      data = { quota: 0, rpm: 7, tpm: 9 }
+    } else if (url === '/api/subscription/admin/plans') {
       data = props.enabledPlans.map((enabled) => ({ plan: { enabled } }))
     } else if (url === '/api/subscription/self') {
       data = {
@@ -125,6 +137,42 @@ afterEach(() => {
   useAuthStore.setState(useAuthStore.getInitialState(), true)
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
   localStorage.clear()
+})
+
+test('a statistics failure offers a retry without showing a zero spend', async () => {
+  await renderLogs({
+    role: ROLE.ADMIN,
+    enabledPlans: [],
+    activeSubscription: false,
+    failFirstStats: true,
+  })
+  expect(screen.getByText('Statistics unavailable')).toBeVisible()
+  expect(screen.queryByText('RPM')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('713')).toBeVisible()
+})
+
+test('switching to personal logs never carries over global usage totals', async () => {
+  let release!: () => void
+  const waitForPersonalStats = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await renderLogs({
+    role: ROLE.ADMIN,
+    enabledPlans: [],
+    activeSubscription: false,
+    waitForPersonalStats,
+  })
+  expect(screen.getByText('713')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Switch scope' }))
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/log\/self\/stat\?/)
+    )
+  )
+  expect(screen.queryByText('713')).toBeNull()
+  release()
+  expect(await screen.findByText('7')).toBeVisible()
 })
 
 test.each([{ enabledPlans: [] }, { enabledPlans: [false] }])(

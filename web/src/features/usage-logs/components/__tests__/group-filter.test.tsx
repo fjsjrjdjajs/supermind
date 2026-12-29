@@ -107,7 +107,7 @@ async function renderFilter(
       await screen.findByRole('button', { name: /^Filter/ })
     )
   }
-  await screen.findByRole('combobox', { name: 'Group' })
+  await screen.findByRole('combobox', { name: 'Request group' })
   return router
 }
 
@@ -129,7 +129,7 @@ afterEach(async () => {
 
 it('loads personal groups and filters choices without submitting until Search', async () => {
   const router = await renderFilter()
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   expect(
     await screen.findByRole('option', { name: 'Main group' })
@@ -158,7 +158,7 @@ it.each(['pointer', 'keyboard'])(
     const router = await renderFilter('/usage-logs/common?group=default', {
       default: { desc: '', ratio: 1 },
     })
-    const input = screen.getByRole('combobox', { name: 'Group' })
+    const input = screen.getByRole('combobox', { name: 'Request group' })
     await userEvent.click(input)
     const option = await screen.findByRole('option', { name: 'Main group' })
     expect(option).toHaveAttribute('aria-selected', 'true')
@@ -178,7 +178,7 @@ it.each(['pointer', 'keyboard'])(
 
 it('confirms an exact typed group when its matching option is clicked', async () => {
   const router = await renderFilter()
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.type(input, 'premium')
   await userEvent.click(await screen.findByRole('option', { name: 'premium' }))
   expect(input).toHaveValue('premium')
@@ -188,10 +188,44 @@ it('confirms an exact typed group when its matching option is clicked', async ()
   )
 })
 
+it('enables export on a channel link with harmless outer whitespace', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
+  await renderFilter('/usage-logs/common?channel=%2212%20%22')
+  const download = screen.getByRole('button', { name: 'Export' })
+  expect(download).toBeEnabled()
+})
+
+it('blocks invalid channel IDs before search, enter and export and accepts a corrected ID', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
+  const router = await renderFilter()
+  await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
+  const input = screen.getByPlaceholderText('Channel ID')
+  const search = screen.getByRole('button', { name: 'Search' })
+  const download = screen.getByRole('button', { name: 'Export' })
+  for (const value of ['12x', '1.5', '-1', '1e2', '0', '9007199254740993']) {
+    fireEvent.change(input, { target: { value } })
+    expect(input).toHaveAccessibleDescription('Enter a positive integer')
+    expect(input).toBeInvalid()
+    expect(search).toBeDisabled()
+    expect(download).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+  expect(router.state.location.search).not.toHaveProperty('channel')
+  fireEvent.change(input, { target: { value: ' 12 ' } })
+  expect(search).toBeEnabled()
+  expect(input).toBeValid()
+  expect(download).toBeDisabled()
+  await userEvent.click(search)
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({ channel: '12' })
+  )
+  expect(download).toBeEnabled()
+})
+
 it('loads all groups in the administrator view', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 10 })
   await renderFilter()
-  await userEvent.click(screen.getByRole('combobox', { name: 'Group' }))
+  await userEvent.click(screen.getByRole('combobox', { name: 'Request group' }))
   expect(await screen.findByRole('option', { name: 'premium' })).toBeVisible()
   expect(screen.getByRole('option', { name: 'Main group' })).toBeVisible()
   expect(api.get).toHaveBeenCalledWith('/api/group/')
@@ -200,7 +234,7 @@ it('loads all groups in the administrator view', async () => {
 
 it('confirms a keyboard choice before Enter submits the selected group', async () => {
   const router = await renderFilter()
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   await screen.findByRole('option', { name: 'Main group' })
   await userEvent.keyboard('{ArrowDown}{Enter}')
@@ -226,7 +260,7 @@ it('updates the unedited label with the language and keeps a colliding custom gr
     default: { desc: '', ratio: 1 },
     'Основная группа': { desc: '', ratio: 2 },
   })
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   await screen.findByRole('option', { name: 'Main group' })
   i18next.addResourceBundle('ru', 'translation', ru.translation)
@@ -251,7 +285,7 @@ it('updates the unedited label with the language and keeps a colliding custom gr
 
 it('leaves the group editor open while the input method confirms text', async () => {
   const router = await renderFilter()
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   fireEvent.compositionStart(input)
   fireEvent.change(input, { target: { value: '研究' } })
@@ -272,7 +306,7 @@ it.each([{}, null])(
       '/usage-logs/common?group=retired',
       groups
     )
-    const input = screen.getByRole('combobox', { name: 'Group' })
+    const input = screen.getByRole('combobox', { name: 'Request group' })
     expect(input).toHaveValue('retired')
     await userEvent.clear(input)
     await userEvent.type(input, 'historical')
@@ -292,7 +326,7 @@ it.each([{}, null])(
 
 it('displays a historical main group without granting an extra group option', async () => {
   const router = await renderFilter('/usage-logs/common?group=default', {})
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   expect(input).toHaveValue('Main group')
   await userEvent.click(input)
   expect(input).toHaveValue('Main group')
@@ -311,7 +345,7 @@ it('displays a historical main group without granting an extra group option', as
 
 it('resets the selected group and restores a group from URL navigation', async () => {
   const router = await renderFilter('/usage-logs/common?group=premium')
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   expect(input).toHaveValue('premium')
   await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
   await waitFor(() => expect(input).toHaveValue(''))
@@ -322,7 +356,7 @@ it('resets the selected group and restores a group from URL navigation', async (
 
 it('keeps a selected group visible on focus and can clear it without choosing another option', async () => {
   const router = await renderFilter('/usage-logs/common?group=premium')
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   expect(input).toHaveValue('premium')
   expect(
@@ -337,7 +371,7 @@ it('keeps a selected group visible on focus and can clear it without choosing an
 
 it('keeps the compact input and masks the dropdown together with other sensitive filters', async () => {
   await renderFilter()
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   expect(input).toHaveClass('h-8', 'text-sm', 'leading-5')
   await userEvent.click(screen.getByRole('button', { name: /^Hide$/ }))
   await userEvent.click(input)
@@ -366,7 +400,7 @@ it('lets mobile users select a long group name inside the filter drawer and subm
     [longGroup]: { desc: '', ratio: 1 },
   })
   const dialog = screen.getByRole('dialog')
-  const input = within(dialog).getByRole('combobox', { name: 'Group' })
+  const input = within(dialog).getByRole('combobox', { name: 'Request group' })
   await userEvent.click(input)
   const option = await within(dialog).findByRole('option', { name: longGroup })
   expect(option).toBeVisible()
@@ -399,7 +433,7 @@ it.each([1, 10])(
       auto: { desc: '', ratio: 1 },
       'auto-team': { desc: '', ratio: 1 },
     })
-    const input = screen.getByRole('combobox', { name: 'Group' })
+    const input = screen.getByRole('combobox', { name: 'Request group' })
     await userEvent.click(input)
     const option = await screen.findByRole('option', { name: 'auto-team' })
     expect(
@@ -420,7 +454,7 @@ it('keeps historical auto values editable when auto is the only available group'
   const router = await renderFilter('/usage-logs/common?group=auto', {
     auto: { desc: '', ratio: 1 },
   })
-  const input = screen.getByRole('combobox', { name: 'Group' })
+  const input = screen.getByRole('combobox', { name: 'Request group' })
   expect(input).toHaveValue('auto')
   await userEvent.click(input)
   expect(screen.queryByRole('option', { name: 'auto' })).not.toBeInTheDocument()
