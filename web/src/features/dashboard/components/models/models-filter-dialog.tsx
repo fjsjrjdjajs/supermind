@@ -225,14 +225,9 @@ export function ModelsFilter(props: ModelsFilterProps) {
             <ArrowCounterClockwiseIcon className='size-4' />
             {t('Reset')}
           </Button>
-          <Button
-            onClick={handleApply}
-            disabled={reversedRange}
-            type='submit'
-            aria-label={t('Apply Filters')}
-          >
+          <Button onClick={handleApply} disabled={reversedRange} type='submit'>
             <MagnifyingGlassIcon className='size-4' />
-            {mobile ? t('Apply') : t('Apply Filters')}
+            {t('Apply')}
           </Button>
         </>
       }
@@ -311,7 +306,7 @@ export function ModelsFilter(props: ModelsFilterProps) {
               handleChange('time_granularity', value as TimeGranularity)
             }
           >
-            <SelectTrigger>
+            <SelectTrigger id='time_granularity' className='w-full'>
               <SelectValue placeholder={t('Select time granularity')} />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>

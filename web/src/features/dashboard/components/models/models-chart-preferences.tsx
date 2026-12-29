@@ -89,7 +89,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
       footer={
         <Button onClick={handleSave} type='button'>
           <FloppyDiskIcon className='mr-2 size-4' />
-          {t('Save Preferences')}
+          {t('Save')}
         </Button>
       }
     >
@@ -108,7 +108,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
             }))
           }
         >
-          <SelectTrigger id='default-time-range'>
+          <SelectTrigger id='default-time-range' className='w-full'>
             <SelectValue placeholder={t('Select default range')} />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -139,7 +139,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
             }))
           }
         >
-          <SelectTrigger id='default-time-granularity'>
+          <SelectTrigger id='default-time-granularity' className='w-full'>
             <SelectValue placeholder={t('Select time granularity')} />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -171,7 +171,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
             }))
           }
         >
-          <SelectTrigger id='consumption-distribution-chart'>
+          <SelectTrigger id='consumption-distribution-chart' className='w-full'>
             <SelectValue placeholder={t('Select default chart')} />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>
@@ -202,7 +202,7 @@ export function ModelsChartPreferences(props: ModelsChartPreferencesProps) {
             }))
           }
         >
-          <SelectTrigger id='model-analytics-chart'>
+          <SelectTrigger id='model-analytics-chart' className='w-full'>
             <SelectValue placeholder={t('Select default chart')} />
           </SelectTrigger>
           <SelectContent alignItemWithTrigger={false}>

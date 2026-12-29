@@ -122,7 +122,7 @@ export function ConsumptionDistributionChart(
           </IconBadge>
           <div>
             <div className='flex items-center gap-1'>
-              <h3 className='text-ui font-semibold'>{t('Spend by model')}</h3>
+              <h2 className='text-ui font-semibold'>{t('Spend by model')}</h2>
               <ChartHelp>{help}</ChartHelp>
             </div>
             {!props.loading && !props.error && (

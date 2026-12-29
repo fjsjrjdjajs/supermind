@@ -13,7 +13,6 @@ import (
 const (
 	rankingCacheTTL         = 5 * time.Minute
 	rankingLeaderboardLimit = 20
-	rankingHistoryLimit     = 10
 	rankingVendorLimit      = 5
 	rankingMoverLimit       = 6
 	rankingOthersLabel      = "Others"
@@ -363,10 +362,10 @@ func ensureVendorAggregate(aggregates map[string]*vendorAggregate, meta rankingM
 
 func buildModelHistory(buckets []model.RankingQuotaBucket, totals []model.RankingQuotaTotal, meta map[string]rankingModelMeta, config rankingPeriodConfig, bucketStarts []int64) ModelHistorySeries {
 	topModels := make(map[string]struct{})
-	models := make([]ModelHistoryModel, 0, minInt(len(totals), rankingHistoryLimit)+1)
+	models := make([]ModelHistoryModel, 0, min(len(totals), rankingLeaderboardLimit)+1)
 	otherTotal := int64(0)
 	for idx, item := range totals {
-		if idx < rankingHistoryLimit {
+		if idx < rankingLeaderboardLimit {
 			topModels[item.ModelName] = struct{}{}
 			modelMeta := modelMeta(item.ModelName, meta)
 			models = append(models, ModelHistoryModel{Name: item.ModelName, Vendor: modelMeta.vendor, Total: item.TotalTokens})

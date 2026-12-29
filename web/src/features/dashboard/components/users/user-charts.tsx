@@ -287,9 +287,9 @@ export function UserCharts(props: UserChartsProps) {
                 </IconBadge>
                 <div>
                   <div className='flex items-center gap-1'>
-                    <h3 className='text-ui font-semibold'>
+                    <h2 className='text-ui font-semibold'>
                       {t(chart.labelKey)}
-                    </h3>
+                    </h2>
                     <ChartHelp>
                       {chart.value === 'rank'
                         ? t(

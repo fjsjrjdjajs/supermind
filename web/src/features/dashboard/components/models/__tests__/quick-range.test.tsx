@@ -91,7 +91,7 @@ it('counts the 30-day quick range by week and keeps it selected on reopen', asyn
 
   await user.click(screen.getByRole('button', { name: 'Filter' }))
   await user.click(screen.getByRole('button', { name: '30 days' }))
-  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
 
   const applied = onFilterChange.mock.lastCall?.[0] as DashboardFilters
   expect(applied.time_granularity).toBe('week')
@@ -122,7 +122,7 @@ it('keeps the active username private while applying a new time range', async ()
   await user.click(screen.getByRole('button', { name: 'Filter' }))
   expect(screen.queryByDisplayValue('test-user')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '30 days' }))
-  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(apply).toHaveBeenCalledWith(
     expect.objectContaining({ username: 'test-user' })
   )
@@ -145,7 +145,7 @@ it('keeps a reversed range open until the user corrects it', async () => {
   await user.click(screen.getByRole('button', { name: 'Filter' }))
   const endTime = screen.getAllByLabelText('Time')[1]
   fireEvent.change(endTime, { target: { value: '09:00:00' } })
-  const applyButton = screen.getByRole('button', { name: 'Apply Filters' })
+  const applyButton = screen.getByRole('button', { name: 'Apply' })
   expect(applyButton).toBeDisabled()
   await user.click(applyButton)
   await user.click(endTime)
@@ -164,7 +164,7 @@ it('keeps a reversed range open until the user corrects it', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(endField).not.toHaveAttribute('aria-invalid', 'true')
   expect(endField).not.toHaveAccessibleDescription()
-  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(apply).toHaveBeenCalledExactlyOnceWith({
     start_timestamp: new Date('2026-12-19T10:00:00'),
     end_timestamp: new Date('2026-12-19T10:00:00'),
@@ -188,8 +188,11 @@ it('blocks a future start beyond the implicit end after clearing the end date', 
     />
   )
   await user.click(screen.getByRole('button', { name: 'Filter' }))
+  expect(
+    screen.getByRole('combobox', { name: 'Time Granularity' })
+  ).toBeVisible()
   await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
-  const submit = screen.getByRole('button', { name: 'Apply Filters' })
+  const submit = screen.getByRole('button', { name: 'Apply' })
   expect(submit).toBeDisabled()
   await user.click(submit)
   expect(apply).not.toHaveBeenCalled()

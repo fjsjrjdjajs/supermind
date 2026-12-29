@@ -62,6 +62,10 @@ export function getSortLabels(
   }
 }
 
+// The search stays in the fixed page header; its controls scroll with the catalog.
+export const CATALOG_CONTROLS_WIDTH =
+  'w-[31rem] max-w-full xl:w-[33rem] md:@max-[42rem]/content:w-screen'
+
 /** Filter values */
 export const FILTER_ALL = 'all'
 

@@ -86,7 +86,7 @@ export function ModelsSection(props: ModelsSectionProps) {
           loading={!themeReady && Boolean(spec)}
           empty={!spec}
           emptyMessage={t('No history data available')}
-          className='h-72 sm:h-80'
+          className='h-auto sm:h-auto'
         >
           {themeReady && spec && (
             <SeriesChart

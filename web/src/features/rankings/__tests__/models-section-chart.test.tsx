@@ -106,6 +106,43 @@ afterEach(async () => {
 
 const point = { ts: '2026-12-08T00:00:00Z', label: 'Dec 8', tokens: 10 }
 
+test('all twenty ranked models can be selected without a spurious Other group', async () => {
+  const user = userEvent.setup()
+  const models = Array.from({ length: 20 }, (_, i) => ({
+    name: `model-${i + 1}`,
+    vendor: 'A',
+    total: 20 - i,
+  }))
+  const points = models.map(({ name, vendor, total }) => ({
+    ...point,
+    model: name,
+    vendor,
+    tokens: total,
+  }))
+  render(
+    <ModelsSection
+      period='week'
+      rows={[]}
+      history={{ buckets: 1, models, points }}
+    />
+  )
+
+  expect(screen.queryByRole('button', { name: 'Other models' })).toBeNull()
+  expect(screen.getAllByRole('button', { name: /^model-/ })).toHaveLength(20)
+  expect(screen.getByText('210')).toBeVisible()
+  for (const [name, tokens] of [
+    ['model-11', 10],
+    ['model-20', 1],
+  ] as const) {
+    await user.click(screen.getByRole('button', { name }))
+    expect(drawn.specs.at(-1)?.data[0].values).toMatchObject([
+      { model: name, tokens },
+    ])
+  }
+  await user.click(screen.getByRole('button', { name: 'All models' }))
+  expect(drawn.specs.at(-1)?.data[0].values).toHaveLength(20)
+})
+
 test('phone rankings show the list first and open the chart without dropping the list', async (ctx) => {
   const match = window.matchMedia
   const spy = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
@@ -286,6 +323,7 @@ test('names the server’s vendor placeholders in the reader’s language in the
 test.each(['model', 'vendor'] as const)(
   'moves focus between %s segments within one period and restores the ordinary rows',
   async (field) => {
+    const remainder = field === 'model' ? 'Other models' : 'Other'
     const points = [
       { ...point, model: 'A', vendor: 'A', share: 0.9, tokens: 90 },
       { ...point, model: 'Others', vendor: 'Others', share: 0.1, tokens: 10 },
@@ -346,7 +384,7 @@ test.each(['model', 'vendor'] as const)(
     expect(move(data[1])).toMatchObject([
       { key: 'Total:', value: '100' },
       {
-        key: 'Other',
+        key: remainder,
         value: field === 'model' ? '10' : '10% · 10',
         keyStyle: emphasis,
         valueStyle: emphasis,
@@ -357,11 +395,11 @@ test.each(['model', 'vendor'] as const)(
     expect(move()).toMatchObject([
       { key: 'Total:' },
       { key: 'A', keyStyle: { fontWeight: 'inherit' } },
-      { key: 'Other', keyStyle: { fontWeight: 'inherit' } },
+      { key: remainder, keyStyle: { fontWeight: 'inherit' } },
     ])
     expect(tooltip.dimension.updateContent([rows[1]])).toMatchObject([
       { key: 'Total:', value: '10' },
-      { key: 'Other' },
+      { key: remainder },
     ])
   }
 )

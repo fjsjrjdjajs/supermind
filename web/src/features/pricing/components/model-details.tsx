@@ -27,7 +27,6 @@ import {
   SparkleIcon,
   TimerIcon,
 } from '@phosphor-icons/react'
-import { useQuery } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
 import { useMemo, type ReactNode } from 'react'
@@ -49,7 +48,6 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { getPerfMetrics } from '@/features/performance-metrics/api'
 import {
   formatLatency,
   formatThroughput,
@@ -60,12 +58,12 @@ import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { toIntlLocale } from '@/i18n/languages'
 import { getGroupLabel } from '@/lib/group-options'
 import { getLobeIcon } from '@/lib/lobe-icon'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT, getEndpointTypeLabel } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+import { useModelPerformance } from '../hooks/use-model-performance'
 import { usePricingData } from '../hooks/use-pricing-data'
 import type { ParsedTaskTier, ParsedTier } from '../lib/billing-expr'
 import { formatBillingCondition } from '../lib/billing-expression/condition-display'
@@ -115,17 +113,14 @@ import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
+import { ModelMetricsWarning } from './model-perf-badge'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
 // ----------------------------------------------------------------------------
 
 function SectionTitle(props: { children: React.ReactNode }) {
-  return (
-    <h2 className='text-muted-foreground mb-3 text-xs font-semibold tracking-wider uppercase'>
-      {props.children}
-    </h2>
-  )
+  return <h2 className='text-ui mb-2.5 font-medium'>{props.children}</h2>
 }
 
 function priceEntryLabel(
@@ -273,37 +268,37 @@ function OverviewMetric(props: {
 function OverviewSummaryGrid(props: { model: PricingModel }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-  })
+  const metricsQuery = useModelPerformance(props.model.model_name)
 
-  const summary = metricsQuery.data?.data.summary
+  const summary = metricsQuery.data?.data?.summary
+  const warning = <ModelMetricsWarning query={metricsQuery} />
+  if (metricsQuery.isError && !summary) return warning
   const successRate = summary?.success_rate ?? Number.NaN
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
 
   return (
-    <div className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'>
-      <OverviewMetric
-        icon={TimerIcon}
-        label='TPS'
-        value={formatThroughput(avgTps, locale)}
-      />
-      <OverviewMetric
-        icon={TimerIcon}
-        label={t('Average latency')}
-        value={formatLatency(avgLatency, locale)}
-      />
-      <OverviewMetric
-        icon={HeartbeatIcon}
-        label={t('Success rate')}
-        value={formatUptimePct(successRate)}
-        valueClassName={getSuccessRateTextClass(successRate)}
-      />
-    </div>
+    <>
+      {warning}
+      <div className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'>
+        <OverviewMetric
+          icon={TimerIcon}
+          label='TPS'
+          value={formatThroughput(avgTps, locale)}
+        />
+        <OverviewMetric
+          icon={TimerIcon}
+          label={t('Average latency')}
+          value={formatLatency(avgLatency, locale)}
+        />
+        <OverviewMetric
+          icon={HeartbeatIcon}
+          label={t('Success rate')}
+          value={formatUptimePct(successRate, locale)}
+          valueClassName={getSuccessRateTextClass(successRate)}
+        />
+      </div>
+    </>
   )
 }
 
@@ -1018,9 +1013,7 @@ function ProviderGroupPricingSection(
         )}
         <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
         <p className='text-muted-foreground text-sm'>
-          {t(
-            'This model is not available in any group, or no group pricing information is configured.'
-          )}
+          {t('No group prices are available for this model.')}
         </p>
       </section>
     )
@@ -1345,7 +1338,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
       <Tabs defaultValue='overview' className='gap-4'>
         <TabsList
           aria-label={t('Model details')}
-          className='bg-muted/60 grid w-full grid-cols-[1fr_2fr_1fr] gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto @lg/details:grid-cols-3'
+          className='bg-muted/60 grid w-full grid-cols-[1fr_minmax(max-content,1fr)_1fr] gap-1 rounded-lg p-1 group-data-horizontal/tabs:h-auto'
         >
           {TAB_VALUES.map((value) => {
             const Icon = TAB_META[value].icon
@@ -1366,7 +1359,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
           <OverviewSummaryGrid model={props.model} />
 
           <section className='bg-card flex flex-col gap-5 rounded-lg border p-4'>
-            <SectionTitle>{t('Pricing')}</SectionTitle>
+            <h2 className='text-title font-semibold'>{t('Pricing')}</h2>
             {showBasePrices && (
               <PriceSection
                 model={baseModel}

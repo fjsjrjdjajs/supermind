@@ -70,6 +70,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const [previewName, setPreviewName] = useState<string | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const chart = useRef<IVChart | null>(null)
+  const seriesPanel = useRef<HTMLDivElement>(null)
   const legend = useRef<HTMLDivElement>(null)
   const selectedRow = useRef<HTMLButtonElement>(null)
   const centerSearchResult = useRef(false)
@@ -122,6 +123,10 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   }, [data, field, spec, spend, locale])
 
   const hasMultipleModels = field === 'Model' && series.length > 1
+  const rankingGrid = field === 'model' && series.length > 6
+  const remainder = rankingGrid
+    ? data.values.find((point) => point.remainder)?.model
+    : undefined
   const leader = series[0]
   const canExclude =
     hasMultipleModels && leader.total > series[1].total && series[1].total > 0
@@ -334,7 +339,12 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const showFullName = field === 'Model' && selected !== null
 
   const filters = (
-    <div className='flex shrink-0 items-center gap-1'>
+    <div
+      className={cn(
+        'flex shrink-0 items-center gap-1',
+        rankingGrid && '@3xl/series:flex-col @3xl/series:items-start'
+      )}
+    >
       <Button
         type='button'
         size='sm'
@@ -353,6 +363,22 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
           </span>
         )}
       </Button>
+      {typeof remainder === 'string' && (
+        <Button
+          type='button'
+          size='sm'
+          variant='ghost'
+          aria-pressed={selected === remainder}
+          className='text-muted-foreground aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+          onMouseEnter={() => preview(remainder)}
+          onMouseLeave={() => preview(null)}
+          onFocus={() => preview(remainder)}
+          onBlur={() => preview(null)}
+          onClick={() => select(selected === remainder ? null : remainder)}
+        >
+          {remainder}
+        </Button>
+      )}
       {canExclude && (
         <Button
           type='button'
@@ -369,7 +395,10 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   )
 
   return (
-    <div className='@container/series flex h-full min-w-0 flex-col gap-2'>
+    <div
+      ref={seriesPanel}
+      className='@container/series flex h-full min-w-0 scroll-mt-8 flex-col gap-2'
+    >
       {field !== 'model' && (summary || series.length > 6) && (
         <div className='flex min-h-10 min-w-0 items-center gap-2 text-xs @md/series:min-h-7'>
           {summary && (
@@ -481,7 +510,14 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
           <span className='truncate'>{selected}</span>
         </div>
       )}
-      <div className='min-h-0 flex-1'>
+      {/* Rankings let the legend wrap below a fixed plot. Reserve the same
+          total height when the selected name takes a line above it. */}
+      <div
+        className={cn(
+          'min-h-0 flex-1',
+          field === 'model' && (selected === null ? 'basis-56' : 'basis-50')
+        )}
+      >
         <VChart
           // VChart caches the last hovered column by date even after its
           // dataset changes. A filtered ranking needs a fresh tooltip cache.
@@ -513,7 +549,8 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
           <div
             className={cn(
               'flex min-w-0 items-start gap-2 border-t pt-2',
-              hasMultipleModels && 'flex-col gap-1'
+              hasMultipleModels && 'flex-col gap-1',
+              rankingGrid && 'flex-col @3xl/series:flex-row'
             )}
           >
             <div
@@ -540,15 +577,29 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
               onValueChange={(names) => {
                 if (!names.length) clearSelection()
                 else select(names[0] ?? null)
+                // The last rows of the phone ranking can be a screen below the plot.
+                const panel = seriesPanel.current
+                if (
+                  mobile &&
+                  rankingGrid &&
+                  panel &&
+                  panel.getBoundingClientRect().top < 0
+                ) {
+                  panel.scrollIntoView({ block: 'start', inline: 'nearest' })
+                }
               }}
               className={cn(
                 'visible-scrollbar min-w-0 snap-y snap-mandatory scroll-py-0.5 overflow-y-auto overscroll-contain p-0.5 [overflow-anchor:none]',
                 hasMultipleModels
                   ? 'grid max-h-51 w-full grid-cols-[auto_minmax(0,1fr)_auto] gap-x-2 gap-y-0 @sm/series:max-h-41 @sm/series:grid-cols-[auto_minmax(0,1fr)_minmax(5rem,0.85fr)_auto]'
-                  : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1'
+                  : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1',
+                field === 'model' && 'max-h-none',
+                rankingGrid &&
+                  'grid w-full flex-none grid-cols-2 items-stretch px-0 @xl/series:grid-cols-3 @3xl/series:flex-1 @3xl/series:grid-cols-4 @6xl/series:grid-cols-5'
               )}
             >
               {visibleSeries.map(({ name, color, total, display, texture }) => {
+                if (name === remainder) return null
                 // Keep variant IDs readable when several models share a long prefix.
                 const suffix =
                   field === 'Model' && name.length > 16
@@ -574,7 +625,9 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                       'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal max-w-full snap-start aria-pressed:font-semibold',
                       hasMultipleModels
                         ? 'col-span-full grid h-10 min-w-0 grid-cols-subgrid content-center gap-x-2 gap-y-1 text-start @sm/series:h-8'
-                        : 'text-muted-foreground gap-1.5'
+                        : 'text-muted-foreground gap-1.5',
+                      rankingGrid &&
+                        'h-auto min-h-7 min-w-0 justify-start px-1.5 py-1 text-start whitespace-normal'
                     )}
                   >
                     {selected === name ? (
@@ -592,7 +645,13 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                         style={{ backgroundColor: dot }}
                       />
                     )}
-                    <span className={cn('min-w-0 truncate', suffix && 'flex')}>
+                    <span
+                      className={cn(
+                        'min-w-0',
+                        rankingGrid ? 'line-clamp-2 wrap-anywhere' : 'truncate',
+                        suffix && 'flex'
+                      )}
+                    >
                       {suffix ? (
                         <>
                           <span className='truncate'>

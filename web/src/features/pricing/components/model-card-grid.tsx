@@ -28,7 +28,10 @@ import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
-import type { ModelPerfBadgeData } from './model-perf-badge'
+import {
+  ModelMetricsWarning,
+  type ModelPerfBadgeData,
+} from './model-perf-badge'
 
 // Fill complete rows in all three grid layouts without repaginating on resize.
 const CARDS_PER_PAGE = 24
@@ -68,6 +71,9 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     enabled: recentModels.length > 0,
     staleTime: 60 * 1000,
     retry: false,
+    meta: { redirectOn500: false, errorToast: false },
+    // The map below uses model names, so only matching cards can reuse a previous result.
+    placeholderData: (previous) => previous,
   })
 
   const perfMap = useMemo(() => {
@@ -102,6 +108,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       ref={list}
       className='@container/model-cards flex scroll-mt-4 flex-col gap-4 sm:gap-5'
     >
+      <ModelMetricsWarning query={perfQuery} />
       {/* Columns follow the width left beside the filters, not the window:
           a card keeps at least 17rem, so a name and its prices fit, and
           35rem and 53rem are two and three such cards with their gaps. */}
@@ -116,6 +123,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             showRechargePrice={props.showRechargePrice}
             selectedGroup={props.selectedGroup}
             perf={perfMap.get(model.model_name || '')}
+            perfLoading={perfQuery.isPending || perfQuery.isPlaceholderData}
             onClick={props.onModelClick}
           />
         ))}

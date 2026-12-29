@@ -169,9 +169,9 @@ export function ModelCharts(props: ModelChartsProps) {
           </IconBadge>
           <div>
             <div className='flex items-center gap-1'>
-              <h3 className='text-ui font-semibold'>
+              <h2 className='text-ui font-semibold'>
                 {t('Model Call Analytics')}
-              </h3>
+              </h2>
               <ChartHelp>{help}</ChartHelp>
             </div>
             {!props.loading && !props.error && (

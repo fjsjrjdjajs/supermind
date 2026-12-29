@@ -881,47 +881,54 @@ export function FlowCharts(props: FlowChartsProps) {
           </TabsList>
         </Tabs>
       </div>
-      <FlowNodeFilterControl
-        key={maskSensitive ? 'masked' : 'visible'}
-        maskSensitive={maskSensitive}
-        stages={nodeFilterStages}
-        stageLabels={FLOW_STAGE_LABEL_KEYS}
-        metricLabel={metricLabel}
-        options={nodeFilterOptions}
-        selectedNodes={selectedNodes.filter((node) =>
-          visibleStages.includes(node.kind)
-        )}
-        onToggleNode={toggleFlowNodeFilter}
-        onRemoveNode={removeFlowNodeFilter}
-        onClearNodes={clearFlowNodeFilters}
-      />
     </>
   )
-  const users = (
-    <div className='flex min-w-0 items-center gap-2 xl:justify-end'>
+  const nodes = (
+    <FlowNodeFilterControl
+      key={maskSensitive ? 'masked' : 'visible'}
+      maskSensitive={maskSensitive}
+      stages={nodeFilterStages}
+      stageLabels={FLOW_STAGE_LABEL_KEYS}
+      metricLabel={metricLabel}
+      options={nodeFilterOptions}
+      selectedNodes={selectedNodes.filter((node) =>
+        visibleStages.includes(node.kind)
+      )}
+      onToggleNode={toggleFlowNodeFilter}
+      onRemoveNode={removeFlowNodeFilter}
+      onClearNodes={clearFlowNodeFilters}
+    />
+  )
+  const users = (isAdmin || isLoading) && (
+    <div
+      className={cn(
+        'flex min-w-0 items-center gap-2',
+        !compact && isAdmin && 'w-64 max-w-96 grow'
+      )}
+    >
       {isAdmin && (
-        <div className='flex min-w-0 flex-1 flex-col gap-2 sm:flex-row xl:w-[min(24rem,34vw)]'>
-          <MultiSelect
-            key={maskSensitive ? 'masked' : 'visible'}
-            disabled={maskSensitive}
-            options={userFilterOptions}
-            selected={selectedUsers}
-            onChange={setSelectedUsers}
-            placeholder={t('All users')}
-            emptyText={t('No users')}
-            maxVisibleChips={2}
-            renderSelectedSummary={(values) =>
-              values.length
-                ? t('Selected users: {{number}}', {
-                    number: formatNumber(values.length, locale),
-                  })
-                : t('All users')
-            }
-          />
-        </div>
+        <MultiSelect
+          key={maskSensitive ? 'masked' : 'visible'}
+          className='[&_[data-slot=combobox-chip-input][aria-expanded=false]]:min-w-4'
+          disabled={maskSensitive}
+          options={userFilterOptions}
+          searchByLabel
+          selected={selectedUsers}
+          onChange={setSelectedUsers}
+          placeholder={t('All users')}
+          emptyText={t('No users')}
+          maxVisibleChips={2}
+          renderSelectedSummary={(values) =>
+            values.length
+              ? t('Selected users: {{number}}', {
+                  number: formatNumber(values.length, locale),
+                })
+              : t('All users')
+          }
+        />
       )}
       {isLoading && (
-        <CircleNotchIcon className='text-muted-foreground size-4 animate-spin' />
+        <CircleNotchIcon className='text-muted-foreground size-4 shrink-0 animate-spin' />
       )}
     </div>
   )
@@ -1023,6 +1030,7 @@ export function FlowCharts(props: FlowChartsProps) {
             </div>
             <CollapsibleContent className='bg-card mt-2 grid gap-3 rounded-lg border p-3 sm:col-span-full sm:mt-0 sm:grid-cols-2 [&_[data-slot=tabs-list]]:w-full'>
               {options}
+              {nodes}
               {users}
               <div className='space-y-1.5'>
                 <div className='text-muted-foreground text-xs font-medium'>
@@ -1034,12 +1042,13 @@ export function FlowCharts(props: FlowChartsProps) {
           </Collapsible>
         </div>
       ) : (
-        <div className='flex flex-col gap-2 xl:flex-row xl:items-end xl:justify-between'>
-          <div className='flex min-w-0 flex-wrap items-end gap-2'>
-            {metrics}
-            {options}
+        <div className='flex min-w-0 flex-wrap items-end gap-2'>
+          {metrics}
+          {options}
+          <div className='flex max-w-full min-w-0 flex-auto flex-wrap items-end gap-2'>
+            {nodes}
+            {users}
           </div>
-          {users}
         </div>
       )}
       <div className='bg-card overflow-hidden rounded-lg border'>
@@ -1048,9 +1057,9 @@ export function FlowCharts(props: FlowChartsProps) {
             <IconBadge tone='neutral' size='sm'>
               <GitBranchIcon />
             </IconBadge>
-            <h3 className='text-ui font-semibold'>
+            <h2 className='text-ui font-semibold'>
               {compact ? metricLabel : chartTitle}
-            </h3>
+            </h2>
             {compact ? (
               <ChartHelp label={t('Flow')}>
                 {t(

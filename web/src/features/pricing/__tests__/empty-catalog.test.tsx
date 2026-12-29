@@ -42,6 +42,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Pricing } from '..'
 import { ModelDetails } from '../components'
+import { ModelDetailsContent } from '../components/model-details'
 
 // The page's details sheet draws charts; the catalog states draw none.
 vi.mock('@/lib/vchart', () => ({
@@ -182,6 +183,145 @@ test.each(['/pricing/', '/pricing/chat-model/'])(
     expect(pane).toContainElement(screen.getByRole('table'))
   }
 )
+
+test('model details keep the last metrics and allow a retry on each tab when a refresh fails', async () => {
+  const user = userEvent.setup()
+  const redirect = vi.fn()
+  const client = createAppQueryClient(redirect)
+  const model = { id: 1, model_name: 'atlas', enable_groups: ['default'] }
+  const response = (rate: number) => {
+    const summary = { success_rate: rate, avg_tps: 60, avg_latency_ms: 99 }
+    return {
+      success: true,
+      data: {
+        model_name: model.model_name,
+        summary,
+        groups: [{ ...summary, group: 'default', avg_ttft_ms: 33, series: [] }],
+      },
+    }
+  }
+  client.setQueryData(['perf-metrics', model.model_name], response(55.25), {
+    updatedAt: 1,
+  })
+  const request = vi
+    .spyOn(api, 'get')
+    .mockRejectedValue(
+      Object.assign(new Error('Unavailable'), { response: { status: 500 } })
+    )
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={model}
+        groupRatio={{ default: 1 }}
+        usableGroup={{ default: { desc: '', ratio: 1 } }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible()
+  expect(screen.getByText('55.25%')).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Performance' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  await waitFor(() => expect(retry).toBeEnabled())
+  expect(screen.getAllByText('55.25%').length).toBeGreaterThan(0)
+  expect(redirect).not.toHaveBeenCalled()
+  request.mockResolvedValue({ data: response(99.75) })
+  await user.click(retry)
+  await waitFor(() =>
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  )
+  expect(screen.getAllByText('99.75%').length).toBeGreaterThan(0)
+  expect(screen.queryByText('55.25%')).toBeNull()
+  client.clear()
+})
+
+test('the search and display controls use the same edges beside an expanded sidebar', async () => {
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: { data: [{ id: 1, model_name: 'atlas' }], vendors: [] },
+  })
+  const search = await screen.findByRole('textbox', { name: 'Search models' })
+  const display = screen.getByLabelText('Price display mode')
+  for (const control of [search, display]) {
+    expect(control.parentElement).toHaveClass(
+      'max-w-full',
+      'md:@max-[42rem]/content:w-screen'
+    )
+  }
+})
+
+test('a new catalog search starts with the first match, even from the third card page', async () => {
+  const user = userEvent.setup()
+  const data = Array.from({ length: 57 }, (_, index) => ({
+    id: index + 1,
+    model_name:
+      (index < 33 ? 'atlas-' : 'other-') + String(index + 1).padStart(2, '0'),
+  }))
+  renderCatalog({ role: ROLE.USER, pricing: { data, vendors: [] } })
+  const next = await screen.findByRole('button', { name: 'Next page' })
+  const results = next.closest<HTMLElement>('[data-slot=section-page-content]')
+  if (!results) throw new Error('Missing catalog scroll area')
+  await user.click(next)
+  await user.click(next)
+  expect(screen.getByText('Page 3 of 3')).toBeVisible()
+  results.scrollTop = 1800
+  const input = screen.getByRole('textbox', { name: 'Search models' })
+  await user.type(input, 'atlas')
+  expect(await screen.findByText('Page 1 of 2')).toBeVisible()
+  expect(screen.getByText('atlas-01')).toBeVisible()
+  expect(input).toHaveFocus()
+  expect(results.scrollTop).toBe(0)
+})
+
+test('Back restores the selected vendor ID and table view without changing other catalog visits', async () => {
+  const user = userEvent.setup()
+  const router = renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        { id: 1, model_name: 'ember-1', vendor_id: 4 },
+        { id: 2, model_name: 'ember-2', vendor_id: 8 },
+        { id: 3, model_name: 'ember-3', vendor_id: 8 },
+      ],
+      vendors: [
+        { id: 4, name: 'Common' },
+        { id: 8, name: 'Common' },
+      ],
+    },
+  })
+  await user.click(
+    await screen.findByRole('button', { name: /^Common #8\s*2$/ })
+  )
+  await user.click(screen.getByRole('button', { name: 'Table view' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Search models' }),
+    'ember'
+  )
+  expect(screen.queryByText('ember-1')).toBeNull()
+  await act(() => router.navigate({ to: '/channels' }))
+  await act(async () => router.history.back())
+  expect(
+    await screen.findByRole('textbox', { name: 'Search models' })
+  ).toHaveValue('ember')
+  expect(screen.getByRole('button', { name: 'Table view' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  expect(
+    screen.getByRole('button', { name: /^Common #8\s*2$/ })
+  ).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByText('ember-1')).toBeNull()
+  await act(() => router.navigate({ to: '/channels' }))
+  await act(() => router.navigate({ to: '/pricing' }))
+  expect(
+    await screen.findByRole('button', { name: 'Card view' })
+  ).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByText('ember-1')).toBeVisible()
+})
 
 test('a table search replaces history, trims comparisons, and Back returns focus to the model', async () => {
   const user = userEvent.setup()
@@ -459,7 +599,7 @@ test('a long ID wraps inside the model column and still opens the exact model', 
   expect(router.state.location.search).toMatchObject({ detail: name })
 })
 
-test('advancing the catalog table scrolls only on explicit page requests', async () => {
+test('changing page or search resets only the catalog content, leaving search in view', async () => {
   const user = userEvent.setup()
   renderCatalog({
     role: ROLE.USER,
@@ -475,22 +615,20 @@ test('advancing the catalog table scrolls only on explicit page requests', async
     },
   })
   const pager = await screen.findByRole('navigation', { name: 'Page' })
-  const scroll = vi.fn()
-  if (!pager.parentElement) throw new Error('Missing pricing list')
-  Object.defineProperty(pager.parentElement, 'scrollIntoView', {
-    value: scroll,
-  })
+  const results = pager.closest<HTMLElement>('[data-slot=section-page-content]')
+  if (!results) throw new Error('Missing catalog scroll area')
+  results.scrollTop = 800
   await user.click(
     within(pager).getByRole('button', { name: 'Go to next page' })
   )
   expect(await screen.findByRole('button', { name: 'item-21' })).toBeVisible()
-  expect(scroll).toHaveBeenCalledOnce()
-  expect(scroll).toHaveBeenCalledWith({ block: 'start', inline: 'nearest' })
+  expect(results.scrollTop).toBe(0)
+  results.scrollTop = 200
   const input = screen.getByRole('textbox', { name: 'Search models' })
   await user.type(input, 'item-01')
   expect(await screen.findByRole('button', { name: 'item-01' })).toBeVisible()
   expect(input).toHaveFocus()
-  expect(scroll).toHaveBeenCalledOnce()
+  expect(results.scrollTop).toBe(0)
 })
 
 test('closing a shared drawer link keeps the catalog open', async () => {
