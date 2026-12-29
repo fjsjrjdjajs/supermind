@@ -6906,6 +6906,7 @@
     "This removes {{count}} failed models from this channel. This action cannot be undone.": "This removes {{count}} failed models from this channel. This action cannot be undone.",
     "This reply would be stopped": "This reply would be stopped",
     "This request reached its checking limit": "This request reached its checking limit",
+    "This request will use model “{{model}}” in group “{{group}}”.": "This request will use model “{{model}}” in group “{{group}}”.",
     "This request would be refused": "This request would be refused",
     "This route discovers upstream OpenAI models and cannot be split or matched by client model rules.": "This route discovers upstream OpenAI models and cannot be split or matched by client model rules.",
     "This route is used only by channel management to discover upstream models.": "This route is used only by channel management to discover upstream models.",

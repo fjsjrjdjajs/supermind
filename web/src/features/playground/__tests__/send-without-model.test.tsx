@@ -80,6 +80,7 @@ async function renderChat(options: {
   models: string[]
   unavailableModels?: string[]
   savedChat?: boolean
+  savedRejection?: { requestedModel: string; requestedGroup?: string }
   laterExchange?: boolean
   savedImage?: boolean
   savedAnswer?: () => string
@@ -204,7 +205,9 @@ async function renderChat(options: {
                   content: options.savedAnswer?.() ?? 'Earlier answer',
                 },
               ],
-              status: 'complete',
+              status: options.savedRejection ? 'error' : 'complete',
+              errorCode: options.savedRejection ? 'model_not_found' : undefined,
+              ...options.savedRejection,
               requestId: options.charge ? 'req-8' : undefined,
             },
             ...(options.laterExchange
@@ -2035,6 +2038,166 @@ test.each(['navigate', 'switch account'])(
   }
 )
 
+test('a saved rejection without a group requires a choice even for the same model ID', async () => {
+  const user = userEvent.setup()
+  await renderChat({
+    role: ROLE.USER,
+    models: ['shared'],
+    savedChat: true,
+    savedRejection: { requestedModel: 'shared' },
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  await user.click(await history.findByRole('button', { name: /^Earlier/ }))
+  await screen.findByText('Choose another model or try again later.')
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  await user.click(screen.getAllByRole('combobox', { name: 'Select model' })[0])
+  await user.click(await screen.findByRole('option', { name: 'shared' }))
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload)).toMatchObject({
+    model: 'shared',
+    group: 'default',
+  })
+})
+
+test.each(['Retry', 'Save & Submit'])(
+  '%s discloses the destination of an earlier rejected question before opening a new chat',
+  async (action) => {
+    const user = userEvent.setup()
+    const { post } = await renderChat({
+      role: ROLE.USER,
+      models: ['original'],
+      otherGroups: { premium: ['premium-model'] },
+      savedChat: true,
+      laterExchange: true,
+      savedRejection: { requestedModel: 'original', requestedGroup: 'default' },
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const picker = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('original'))
+    await user.click(picker())
+    await user.click(await screen.findByRole('button', { name: 'premium' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'premium-model' })
+    )
+    await user.click(await history.findByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Later answer')
+    const log = within(screen.getByRole('log'))
+    if (action === 'Save & Submit') {
+      await user.click(log.getAllByRole('button', { name: 'Edit' })[0])
+      const editor = log.getByRole('textbox', { name: 'Edit' })
+      await user.click(within(editor).getByRole('textbox'))
+      await user.keyboard('{Control>}a{/Control}')
+      await user.paste('Changed question')
+    }
+    await user.click(log.getByRole('button', { name: action }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('premium-model')
+    expect(dialog).toHaveTextContent('group “premium”')
+    await user.click(within(dialog).getByRole('button', { name: 'Stay' }))
+    expect(post).not.toHaveBeenCalled()
+    expect(SSE).not.toHaveBeenCalled()
+    await user.click(log.getByRole('button', { name: action }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: action === 'Retry' ? 'Regenerate' : 'Send',
+      })
+    )
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+    const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject({
+      model: 'premium-model',
+      group: 'premium',
+      messages: [
+        {
+          role: 'user',
+          content: action === 'Retry' ? 'Earlier question' : 'Changed question',
+        },
+      ],
+    })
+  }
+)
+
+test('losing a model while confirming a fork leaves the decision with the user', async () => {
+  const { user, log, post, client } = await openTwoExchanges()
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    client.setQueryData(chatModelsKey(1, 'default'), {
+      models: [{ label: 'gpt-new', value: 'gpt-new' }],
+      unavailableModels: [],
+    })
+  })
+  await dialog.findByText('Choose another model or try again later.')
+  expect(dialog.getByRole('button', { name: 'Regenerate' })).toBeDisabled()
+  await user.click(dialog.getByRole('button', { name: 'Stay' }))
+  await vi.waitFor(() =>
+    expect(
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    ).toHaveTextContent('gpt-new')
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('revoking a group blocks a fork even when its model catalog is still cached', async () => {
+  const { user, log, post, client } = await openTwoExchanges()
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    client.setQueryData(
+      ['playground-groups', 1],
+      [{ label: 'other', value: 'other' }]
+    )
+  })
+  await vi.waitFor(() =>
+    expect(dialog.getByRole('button', { name: 'Regenerate' })).toBeDisabled()
+  )
+  await user.click(dialog.getByRole('button', { name: 'Stay' }))
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('a catalog refresh while reserving a new chat cannot change the confirmed model', async () => {
+  const { user, log, post, stored, client } = await openTwoExchanges()
+  let release!: () => void
+  post.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { data: { success: true, data: stored } }
+  })
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Regenerate',
+    })
+  )
+  await screen.findByText('Loading conversation...')
+  const picker = screen.getAllByRole('combobox', { name: 'Select model' })[0]
+  expect(picker).toHaveTextContent('gpt-a')
+  await act(async () => {
+    client.setQueryData(chatModelsKey(1, 'default'), {
+      models: [{ label: 'gpt-new', value: 'gpt-new' }],
+      unavailableModels: [],
+    })
+  })
+  await vi.waitFor(() => expect(picker).not.toHaveTextContent('gpt-a'))
+  expect(SSE).not.toHaveBeenCalled()
+  await act(async () => release())
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload).model).toBe('gpt-a')
+})
+
 test.each(['success', '429', 'stop', 'save failure'])(
   'regenerating an older answer preserves the original history on %s',
   async (outcome) => {
@@ -2126,7 +2289,7 @@ test.each(['success', '429', 'stop', 'save failure'])(
 
 test('retries a saved image question only after explicit consent to omit the image', async () => {
   const user = userEvent.setup()
-  await renderChat({
+  const { client } = await renderChat({
     role: ROLE.USER,
     models: ['gpt-a'],
     savedChat: true,
@@ -2143,15 +2306,33 @@ test('retries a saved image question only after explicit consent to omit the ima
     await log.findByText('Attached images are unavailable in saved chats.')
   ).toBeVisible()
   expect(log.queryByRole('img')).not.toBeInTheDocument()
-  const retries = log.getAllByRole('button', { name: 'Regenerate' })
-  const retry = retries.at(-1)
-  if (!retry) throw new Error('Missing retry action')
-  await user.click(retry)
+  const retry = async () => {
+    const button = log.getAllByRole('button', { name: 'Regenerate' }).at(-1)
+    if (!button) throw new Error('Missing retry action')
+    await user.click(button)
+  }
+  await retry()
   const firstDecision = within(await screen.findByRole('alertdialog'))
+  const modelKey = chatModelsKey(1, 'default')
+  const original = client.getQueryData(modelKey)
+  const send = firstDecision.getByRole('button', {
+    name: 'Send without images',
+  })
+  await act(async () => {
+    client.setQueryData(modelKey, { models: [], unavailableModels: ['gpt-a'] })
+  })
+  await vi.waitFor(() => expect(send).toBeDisabled())
+  expect(
+    firstDecision.getByText('Choose another model or try again later.')
+  ).toBeVisible()
+  await act(async () => {
+    client.setQueryData(modelKey, original)
+  })
+  await vi.waitFor(() => expect(send).toBeEnabled())
   expect(SSE).not.toHaveBeenCalled()
   await user.click(firstDecision.getByRole('button', { name: 'Stay' }))
   expect(log.getByText('Earlier answer')).toBeVisible()
-  await user.click(retry)
+  await retry()
   const decision = within(await screen.findByRole('alertdialog'))
   await user.click(
     decision.getByRole('button', { name: 'Send without images' })

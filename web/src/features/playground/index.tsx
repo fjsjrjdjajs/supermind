@@ -27,6 +27,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { getGroupLabel } from '@/lib/group-options'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -189,6 +190,9 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   })
   const awaitingDecision =
     pendingAction !== null || blocker.status === 'blocked'
+  const submittingEdit = pendingAction?.kind === 'submit-edit'
+  const confirmingAnswer =
+    submittingEdit || pendingAction?.kind === 'regenerate'
   const {
     config,
     parameterEnabled,
@@ -220,7 +224,10 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     currentGroup: config.group,
     currentModel: config.model,
     keepRejectedModel: config.keepRejectedModel,
-    selectionInUse: runtime.selectionInUse,
+    // Keep the destination stable through confirmation and the asynchronous
+    // reservation of a new conversation, before its request is in flight.
+    selectionInUse:
+      runtime.selectionInUse || confirmingAnswer || isLoadingMessages,
     setGroups,
     updateConfig,
   })
@@ -235,8 +242,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const needsReplacement =
     latest?.errorCode === 'model_not_found' &&
     (latest.requestedModel !== pickerModel ||
-      (latest.requestedGroup !== undefined &&
-        latest.requestedGroup !== pickerGroup)) &&
+      latest.requestedGroup !== pickerGroup) &&
     (replacement?.answer !== latest ||
       replacement.group !== pickerGroup ||
       replacement.model !== pickerModel)
@@ -285,10 +291,11 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
       setPendingAction({ kind: 'submit-edit', content, fork, missingImages })
     )
 
-  const submittingEdit = pendingAction?.kind === 'submit-edit'
-  const confirmingAnswer =
-    submittingEdit || pendingAction?.kind === 'regenerate'
   const confirmingFork = confirmingAnswer && pendingAction.fork
+  // The group list can refresh before its previously cached models do.
+  const destinationUnavailable =
+    confirmingAnswer &&
+    (!canSend || !groups.some((group) => group.value === pickerGroup))
   const missingImages = confirmingAnswer && pendingAction.missingImages
   const discardsDraft = hasDraft || (!submittingEdit && Boolean(dirtyEditor))
   const canRetry =
@@ -514,6 +521,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
         disabled={
           pendingAction !== null &&
           (isLoadingMessages ||
+            destinationUnavailable ||
             (pendingAction.kind === 'switch'
               ? !canSwitch(pendingAction.conversationId)
               : isGenerating))
@@ -527,8 +535,24 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
         }}
         title={title}
         desc={
-          confirmingFork || missingImages ? (
+          confirmingFork || missingImages || destinationUnavailable ? (
             <>
+              {(confirmingFork || destinationUnavailable) && (
+                <p
+                  aria-live='polite'
+                  className='text-foreground font-medium wrap-anywhere'
+                >
+                  {destinationUnavailable
+                    ? t('Choose another model or try again later.')
+                    : t(
+                        'This request will use model “{{model}}” in group “{{group}}”.',
+                        {
+                          model: selectedModel,
+                          group: getGroupLabel(pickerGroup, t),
+                        }
+                      )}
+                </p>
+              )}
               {missingImages && (
                 <p>
                   {t(
