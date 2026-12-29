@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -39,6 +43,7 @@ import { api } from '@/lib/api'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
+import { useSystemOptions } from '../../hooks/use-system-options'
 import { PaymentSettingsSection } from '../payment-settings-section'
 
 type PaymentProps = ComponentProps<typeof PaymentSettingsSection>
@@ -990,6 +995,85 @@ it('retains a method added while the previous list is saving and refetched', asy
   expect(put).toHaveBeenLastCalledWith('/api/option/', write([first, second]))
   rerender(view(JSON.stringify([first, second])))
   await waitFor(() => expect(save).toBeDisabled())
+})
+
+it('uses the refetched Waffo methods for the next edit when another administrator replaces the list', async () => {
+  const client = new QueryClient()
+  const key = 'WaffoPayMethods'
+  const method = (name: string) => ({
+    name,
+    icon: '',
+    payMethodType: '',
+    payMethodName: '',
+  })
+  const updated = [method('Replacement method')]
+  client.setQueryData(['system-options'], {
+    success: true,
+    data: [{ key, value: '[]' }],
+  })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: [{ key, value: JSON.stringify(updated) }] },
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  let finishRefresh!: () => void
+  const walletRefresh = new Promise<boolean>((resolve) => {
+    finishRefresh = () => resolve(true)
+  })
+
+  function PaymentWithOptions() {
+    const { data } = useSystemOptions()
+    const methods = data?.data.find((option) => option.key === key)?.value
+    useQuery({
+      queryKey: ['wallet-topup-info'],
+      initialData: true,
+      staleTime: Infinity,
+      queryFn: () => walletRefresh,
+    })
+    return (
+      <>
+        <output aria-label='Received options'>{methods}</output>
+        <PaymentFixture values={defaults} methods={methods} />
+      </>
+    )
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <PaymentWithOptions />
+    </QueryClientProvider>
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'Waffo' }))
+  const save = screen.getByRole('button', { name: 'Save' })
+  for (const name of ['First method', 'Next method']) {
+    await user.click(screen.getByRole('button', { name: 'Add payment method' }))
+    fireEvent.change(screen.getByRole('textbox', { name: /^Display name/ }), {
+      target: { value: name },
+    })
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(save)
+    if (name === 'First method') {
+      await waitFor(() =>
+        expect(screen.getByLabelText('Received options')).toHaveTextContent(
+          'Replacement method'
+        )
+      )
+      expect(put).toHaveBeenCalledWith('/api/option/', {
+        key,
+        value: JSON.stringify([method(name)]),
+      })
+      await act(async () => finishRefresh())
+      await waitFor(() => expect(save).toBeDisabled())
+      expect(
+        screen.getByRole('cell', { name: 'Replacement method' })
+      ).toBeVisible()
+    }
+  }
+  expect(put).toHaveBeenLastCalledWith('/api/option/', {
+    key,
+    value: JSON.stringify([...updated, method('Next method')]),
+  })
 })
 
 it.each([

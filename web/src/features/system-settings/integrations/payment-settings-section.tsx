@@ -65,6 +65,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import type { SystemOptionsResponse } from '../types'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { validateWalletSetting } from '../utils/wallet-setting'
 import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
@@ -791,7 +792,15 @@ export function PaymentSettingsSection({
     for (const update of updates) {
       await updateOption.mutateAsync(update)
       if (update.key === 'WaffoPayMethods') {
-        methods.acknowledge(waffoPayMethods, waffoPayMethods)
+        // The PUT patches this option before awaiting the settings refetch.
+        // Another administrator's replacement may already be in the cache.
+        const refreshed = queryClient
+          .getQueryData<SystemOptionsResponse>(['system-options'])
+          ?.data.find((option) => option.key === update.key)
+        methods.acknowledge(
+          waffoPayMethods,
+          refreshed ? parseWaffoPayMethods(refreshed.value) : waffoPayMethods
+        )
       }
       const readable = readableOptionFields.get(update.key)
       if (readable) acknowledgeField(readable)
