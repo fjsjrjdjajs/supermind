@@ -480,7 +480,7 @@ it('localizes a single date range and exposes exact times in the title and acces
   expect(trigger).toHaveAttribute('title', exact)
   expect(trigger).toHaveTextContent(/^Sep 7\s*–\s*8, 2026$/)
   await act(() => i18next.changeLanguage('ru'))
-  expect(trigger).toHaveAccessibleName(/^7–8 сент\. 2026 г\.$/)
+  expect(trigger).toHaveAccessibleName(/^7–8 сент\. 2026\sг\.$/)
   await act(() => i18next.changeLanguage('zhCN'))
   const fallback = new Intl.DateTimeFormat(undefined, {
     day: 'numeric',
