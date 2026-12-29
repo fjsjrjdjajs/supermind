@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CopyIcon, PlusIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, CopyIcon, PlusIcon } from '@phosphor-icons/react'
 import type {
   ColumnFiltersState,
   OnChangeFn,
@@ -32,11 +32,13 @@ import {
   useEffect,
   forwardRef,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableBulkActions,
   DataTableToolbar,
@@ -138,8 +140,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
   // opens in a sheet over a full-width table. Keep in step with `xl:` below.
   const mobile = useIsMobile()
   const editsInSheet = useMediaQuery('(max-width: 1279px)')
-  const [sheetOpen, setSheetOpen] = useState(false)
-  const [editorOpen, setEditorOpen] = useState(false)
+  // Keep the active editor mounted across rotations, including unfinished
+  // decimal inputs that cannot yet be serialized to a price expression.
+  const [editorMode, setEditorMode] = useState<'sheet' | 'inline' | null>(null)
+  const editorOpen = editorMode !== null
+  const opener = useRef<HTMLElement | null>(null)
+  const editButtons = useRef(new Map<string, HTMLButtonElement>())
+  const addButton = useRef<HTMLButtonElement>(null)
+  const backToList = useRef(false)
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null)
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
   const [panelDirty, setPanelDirty] = useState(false)
   const pricingConfig = useModelPricing(
@@ -157,10 +166,32 @@ const ModelRatioVisualEditorComponent = forwardRef<
   // Read through a ref so the table column definitions (and therefore every
   // rendered cell) do not need to be rebuilt each time a row is opened for
   // editing; rebuilding them remounts cells and drops the user's text selection.
-  const editingModelNameRef = useRef<string | null>(null)
-  useEffect(() => {
-    editingModelNameRef.current = editData?.name ?? null
-  }, [editData])
+  const editorState = useRef({
+    name: editData?.name,
+    open: editorOpen,
+    dirty: panelDirty,
+  })
+  useLayoutEffect(() => {
+    editorState.current = {
+      name: editData?.name,
+      open: editorOpen,
+      dirty: panelDirty,
+    }
+  }, [editData?.name, editorOpen, panelDirty])
+  // A rotation can replace every mobile action with its desktop equivalent.
+  const returnFocus = useCallback(() => {
+    if (opener.current?.isConnected && opener.current !== document.body) {
+      return opener.current
+    }
+    const name = editorState.current.name
+    return (name ? editButtons.current.get(name) : null) ?? addButton.current
+  }, [])
+  useLayoutEffect(() => {
+    if (editorOpen || !backToList.current) return
+    backToList.current = false
+    returnFocus()?.focus()
+  }, [editorOpen, returnFocus])
+
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 20,
@@ -297,54 +328,86 @@ const ModelRatioVisualEditorComponent = forwardRef<
       filter.value.includes(PRICE_ATTENTION_FILTER)
   )
 
-  const handleEdit = useCallback(
-    (model: ModelRow) => {
-      // A pending deletion has no draft to edit; it offers undo instead.
-      if (model.isDraftDeleted) return
-      const editableModel = model.draft ?? model.saved ?? model
-      setEditData({
-        name: editableModel.name,
-        billingExpr: editableModel.billingExpr,
-        pluginBillingExpr: editableModel.pluginBillingExpr,
-        requestRuleExpr: editableModel.requestRuleExpr,
-      })
-      setEditorOpen(true)
-      if (editsInSheet) setSheetOpen(true)
+  const closeEditor = useCallback(() => {
+    setEditData(null)
+    setEditorMode(null)
+    setPanelDirty(false)
+    setPendingAction(null)
+  }, [])
+
+  useEffect(() => {
+    onEditorDirtyChange?.(editorOpen && panelDirty)
+  }, [editorOpen, panelDirty, onEditorDirtyChange])
+
+  const requestChange = useCallback(
+    (action: () => void) => {
+      if (isSaving) return
+      if (editorState.current.open && editorState.current.dirty) {
+        setPendingAction(() => action)
+      } else action()
+    },
+    [isSaving]
+  )
+
+  const openEditor = useCallback(
+    (model: ModelRow | null) => {
+      const source = model?.draft ?? model?.saved ?? model
+      setEditData(
+        source
+          ? {
+              name: source.name,
+              billingExpr: source.billingExpr,
+              pluginBillingExpr: source.pluginBillingExpr,
+              requestRuleExpr: source.requestRuleExpr,
+            }
+          : null
+      )
+      setPanelDirty(false)
+      setEditorMode(editsInSheet ? 'sheet' : 'inline')
     },
     [editsInSheet]
   )
 
-  const closeEditor = useCallback(() => {
-    setEditData(null)
-    setEditorOpen(false)
-    setSheetOpen(false)
-  }, [])
-
-  // The panel does not report when it closes, so only an open one counts.
-  const editorShown = editsInSheet ? sheetOpen : editorOpen
-  useEffect(() => {
-    onEditorDirtyChange?.(editorShown && panelDirty)
-  }, [editorShown, panelDirty, onEditorDirtyChange])
+  const handleEdit = useCallback(
+    (model: ModelRow) => {
+      if (
+        model.isDraftDeleted ||
+        (editorState.current.open && editorState.current.name === model.name)
+      ) {
+        return
+      }
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null
+      requestChange(() => openEditor(model))
+    },
+    [openEditor, requestChange]
+  )
 
   const handleAdd = useCallback(() => {
-    setEditData(null)
-    setEditorOpen(true)
-    if (editsInSheet) setSheetOpen(true)
-  }, [editsInSheet])
+    if (editorState.current.open && !editorState.current.name) return
+    opener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    requestChange(() => openEditor(null))
+  }, [openEditor, requestChange])
+
+  const hideEditor = () =>
+    requestChange(() => {
+      backToList.current = editorMode === 'inline'
+      // Keep the selected source available for batch copy after closing.
+      setEditorMode(null)
+      setPanelDirty(false)
+    })
 
   const handleGlobalFilterChange = useCallback<OnChangeFn<string>>(
     (updater) => {
-      setGlobalFilter((previous) => {
-        const next = typeof updater === 'function' ? updater(previous) : updater
-        if (next !== previous) {
-          setEditData(null)
-          setEditorOpen(false)
-          setSheetOpen(false)
-        }
-        return next
-      })
+      setGlobalFilter(updater)
+      if (!panelDirty) closeEditor()
     },
-    []
+    [panelDirty, closeEditor]
   )
 
   const handleDelete = useCallback(
@@ -381,7 +444,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         JSON.stringify(billingExprMap, null, 2)
       )
 
-      if (editingModelNameRef.current === name) closeEditor()
+      if (editorState.current.name === name) closeEditor()
     },
     [closeEditor, billingMode, billingExpr, pluginBillingExpr, onChange]
   )
@@ -413,21 +476,29 @@ const ModelRatioVisualEditorComponent = forwardRef<
         }
         onChange(key, JSON.stringify(draft, null, 2))
       }
-      if (editingModelNameRef.current !== name) return
+      if (editorState.current.name !== name) return
       const saved = pricingRows(savedOptions).find((row) => row.name === name)
-      if (saved) handleEdit(buildModelRow(name, saved, saved))
+      if (saved) openEditor(buildModelRow(name, saved, saved))
       else closeEditor()
     },
-    [draftOptions, savedOptions, onChange, handleEdit, closeEditor]
+    [draftOptions, savedOptions, onChange, openEditor, closeEditor]
   )
 
   const columns = useMemo(
     () =>
       buildModelRatioColumns({
         mobileList: mobile,
-        onDelete: handleDelete,
+        onDelete: (name) => {
+          if (editorState.current.name === name) {
+            requestChange(() => handleDelete(name))
+          } else handleDelete(name)
+        },
         onRestore: handleRestore,
         onEdit: handleEdit,
+        onEditButton: (name, button) => {
+          if (button) editButtons.current.set(name, button)
+          else editButtons.current.delete(name)
+        },
         deleteDisabled: filterMode === 'unset',
         taskModelNames,
         pricingIssues,
@@ -435,6 +506,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       }),
     [
       handleEdit,
+      requestChange,
       handleDelete,
       handleRestore,
       filterMode,
@@ -552,6 +624,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
       : t('No models with unset prices')
   }
 
+  const inlineActive = editorMode === 'inline'
+  const singleColumnEditor = inlineActive && editsInSheet
+  const entry = pricingConfig.data?.entries.find(
+    (model) => model.model_name === editData?.name
+  )
   const editIssues = editData ? pricingIssues.get(editData.name) : undefined
   const editRow = editData
     ? models.find((model) => model.name === editData.name)
@@ -574,7 +651,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
     <div
       className={cn(
         'flex min-h-0 flex-1 flex-col gap-4',
-        mobile && 'overflow-y-auto overscroll-contain'
+        mobile && !singleColumnEditor && 'overflow-y-auto overscroll-contain',
+        inlineActive && !singleColumnEditor && 'min-h-80'
       )}
     >
       {filterMode === 'all' && (
@@ -604,12 +682,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
         role='region'
         aria-label={t('Model prices')}
         className={
-          mobile
+          mobile || singleColumnEditor
             ? 'grid shrink-0 gap-4'
             : 'grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,min(34rem,50%))_minmax(0,1fr)]'
         }
       >
-        <div className='@container/model-list flex min-h-0 min-w-0 flex-col gap-3'>
+        <div
+          className={cn(
+            '@container/model-list flex min-h-0 min-w-0 flex-col gap-3',
+            inlineActive && editsInSheet && 'hidden'
+          )}
+        >
           <DataTableToolbar
             key={toolbarVersion}
             table={table}
@@ -641,7 +724,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
             ]}
             preActions={
               filterMode === 'unset' ? undefined : (
-                <Button onClick={handleAdd}>
+                <Button
+                  ref={addButton}
+                  onClick={handleAdd}
+                  className='@max-md/toolbar:flex-1'
+                >
                   <PlusIcon data-icon='inline-start' />
                   {t('Add model')}
                 </Button>
@@ -713,26 +800,29 @@ const ModelRatioVisualEditorComponent = forwardRef<
           {hasRows && <DataTablePagination table={table} />}
         </div>
 
-        <div className='hidden min-h-0 min-w-0 xl:block'>
-          {editorOpen ? (
+        <div
+          className={cn(
+            'min-h-0 min-w-0',
+            inlineActive ? 'flex flex-col gap-2' : 'hidden xl:block'
+          )}
+        >
+          {inlineActive && editsInSheet && (
+            <Button type='button' variant='outline' onClick={hideEditor}>
+              <ArrowLeftIcon />
+              {t('Back to models')}
+            </Button>
+          )}
+          {inlineActive ? (
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
               scrollHeader={scrollHeader}
               onDirtyChange={setPanelDirty}
-              pluginVariants={
-                pricingConfig.data?.entries.find(
-                  (entry) => entry.model_name === editData?.name
-                )?.plugin_variants
-              }
-              usageSchema={
-                pricingConfig.data?.entries.find(
-                  (entry) => entry.model_name === editData?.name
-                )?.usage_schema
-              }
+              pluginVariants={entry?.plugin_variants}
+              usageSchema={entry?.usage_schema}
               onSave={onSave}
               isSaving={isSaving}
-              className='h-full min-h-0'
+              className={singleColumnEditor ? 'flex-none' : 'h-full min-h-0'}
             />
           ) : (
             <div className='bg-card text-muted-foreground flex h-full min-h-0 flex-col items-center justify-center gap-3 rounded-lg border border-dashed p-6 text-center'>
@@ -764,24 +854,34 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </Button>
       </DataTableBulkActions>
 
-      {editsInSheet && (
+      <ConfirmDialog
+        open={pendingAction !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingAction(null)
+        }}
+        title={t('Discard unsaved changes?')}
+        desc={t('Your changes have not been saved.')}
+        cancelBtnText={t('Stay')}
+        confirmText={t('Discard changes')}
+        destructive
+        handleConfirm={() => {
+          setPendingAction(null)
+          pendingAction?.()
+        }}
+      />
+      {editorMode === 'sheet' && (
         <ModelPricingSheet
           ref={editorPanelRef}
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
+          returnFocus={returnFocus}
+          open
+          onOpenChange={(open) => {
+            if (!open) hideEditor()
+          }}
           editData={editData}
           scrollHeader={scrollHeader}
           onDirtyChange={setPanelDirty}
-          pluginVariants={
-            pricingConfig.data?.entries.find(
-              (entry) => entry.model_name === editData?.name
-            )?.plugin_variants
-          }
-          usageSchema={
-            pricingConfig.data?.entries.find(
-              (entry) => entry.model_name === editData?.name
-            )?.usage_schema
-          }
+          pluginVariants={entry?.plugin_variants}
+          usageSchema={entry?.usage_schema}
           onSave={onSave}
           isSaving={isSaving}
         />

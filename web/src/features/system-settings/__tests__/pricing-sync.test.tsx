@@ -497,9 +497,10 @@ describe('pricing synchronization', () => {
         mutations: { retry: false },
       },
     })
+    const draftChange = vi.fn()
     render(
       <QueryClientProvider client={client}>
-        <UpstreamRatioSync />
+        <UpstreamRatioSync onDraftChange={draftChange} />
       </QueryClientProvider>
     )
     const user = userEvent.setup()
@@ -516,7 +517,9 @@ describe('pricing synchronization', () => {
       })
     )
     expect(screen.getByText('1 selected models')).toBeVisible()
+    expect(draftChange).toHaveBeenLastCalledWith(true)
     await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(draftChange).toHaveBeenLastCalledWith(false)
     expect(screen.getByRole('button', { name: 'Apply Sync' })).toBeDisabled()
     await user.click(
       screen.getByRole('checkbox', {

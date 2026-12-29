@@ -27,6 +27,10 @@ import {
 import { Reorder } from 'motion/react'
 import {
   useState,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type Ref,
   useMemo,
   useEffect,
   useCallback,
@@ -38,7 +42,7 @@ import { useTranslation } from 'react-i18next'
 import { AutoGroupOrderItem } from '@/components/auto-group-order-item'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import {
   sideDrawerContentClassName,
   sideDrawerFormClassName,
@@ -62,6 +66,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
+import { DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   InputGroup,
@@ -122,6 +127,9 @@ type RegistryEntry = {
 
 const sectionCardClassName = 'min-w-0'
 const sectionHeaderClassName = 'gap-2 border-b'
+// Share the label row so a wrapped ratio label cannot move just one input.
+const pricingFieldClassName =
+  'stacked-records:grid! stacked-records:row-span-2 stacked-records:grid-cols-1 stacked-records:grid-rows-subgrid stacked-records:self-stretch stacked-records:gap-y-1 stacked-records:before:mb-0! @max-[15rem]/records:col-span-full! tablet-record:col-span-2!'
 
 let groupPricingIdCounter = 0
 function createGroupPricingId() {
@@ -250,6 +258,10 @@ function UnknownGroupBadge() {
 }
 
 type GroupNameSelectProps = {
+  ref?: Ref<HTMLInputElement>
+  id?: string
+  'aria-invalid'?: boolean
+  'aria-describedby'?: string
   options: string[]
   value: string | null
   placeholder: string
@@ -274,7 +286,11 @@ function GroupNameSelect(props: GroupNameSelectProps) {
       }}
       className={props.className ?? 'w-48'}
       placeholder={props.placeholder}
-      aria-label={props.placeholder}
+      id={props.id}
+      ref={props.ref}
+      aria-label={props.id ? undefined : props.placeholder}
+      aria-invalid={props['aria-invalid']}
+      aria-describedby={props['aria-describedby']}
     />
   )
 }
@@ -333,8 +349,20 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
     [autoGroupsList, onChange]
   )
 
+  const handles = useRef<(HTMLButtonElement | null)[]>([])
+  const addGroup = useRef<HTMLInputElement>(null)
+  const removedIndex = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (removedIndex.current === null) return
+    const index = Math.min(removedIndex.current, autoGroupsList.length - 1)
+    removedIndex.current = null
+    if (index >= 0) handles.current[index]?.focus()
+    else addGroup.current?.focus()
+  }, [autoGroupsList])
+
   const handleAutoGroupDelete = useCallback(
     (index: number) => {
+      removedIndex.current = index
       const list = autoGroupsList.filter((_, i) => i !== index)
       onChange('AutoGroups', JSON.stringify(list, null, 2))
     },
@@ -413,6 +441,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
           <CardContent className='grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,0.7fr)]'>
             <div className='flex min-w-0 flex-col gap-3'>
               <GroupNameSelect
+                ref={addGroup}
                 options={autoGroupCandidates}
                 value={null}
                 className='w-full'
@@ -444,6 +473,9 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
                       group={group}
                       index={index}
                       count={autoGroupsList.length}
+                      handleRef={(element) => {
+                        handles.current[index] = element
+                      }}
                       onMove={handleAutoGroupMove}
                       onRemove={() => handleAutoGroupDelete(index)}
                       leading={
@@ -636,7 +668,7 @@ function GroupPricingTable({
             )}
           </InputGroup>
           <StaticDataTable
-            tableClassName='min-w-[760px]'
+            className='@container/records'
             scrollLabel={t('Pricing groups')}
             data={visibleRows}
             getRowKey={(row) => row._id}
@@ -650,6 +682,7 @@ function GroupPricingTable({
                 id: 'group',
                 header: t('Group name'),
                 className: 'min-w-40',
+                cellClassName: pricingFieldClassName,
                 cell: (row) => (
                   <Input
                     value={row.name}
@@ -666,6 +699,7 @@ function GroupPricingTable({
                 mobileHalf: true,
                 header: t('Ratio'),
                 className: 'w-28',
+                cellClassName: pricingFieldClassName,
                 cell: (row) => (
                   <Input
                     type='number'
@@ -684,6 +718,7 @@ function GroupPricingTable({
                 mobileHalf: true,
                 header: t('Top-up ratio'),
                 className: 'w-28',
+                cellClassName: pricingFieldClassName,
                 cell: (row) => (
                   <Input
                     type='number'
@@ -691,7 +726,7 @@ function GroupPricingTable({
                     step={0.0001}
                     value={row.topupRatio}
                     aria-label={t('Top-up ratio')}
-                    placeholder={t('Not set')}
+                    placeholder={t('None')}
                     onChange={(event) =>
                       updateRow(row._id, 'topupRatio', event.target.value)
                     }
@@ -702,6 +737,8 @@ function GroupPricingTable({
                 id: 'selectable',
                 header: t('User selectable'),
                 className: 'w-28 text-center',
+                cellClassName:
+                  'stacked-records:flex! stacked-records:items-center stacked-records:justify-between stacked-records:gap-2 stacked-records:before:mb-0! tablet-record:col-span-2! tablet-record:min-h-8 tablet-record:self-end',
                 cell: (row) => (
                   <div className='flex justify-center'>
                     <Checkbox
@@ -718,6 +755,7 @@ function GroupPricingTable({
                 id: 'description',
                 header: t('Description'),
                 className: 'min-w-56',
+                cellClassName: 'tablet-record:col-span-3!',
                 cell: (row) =>
                   row.selectable ? (
                     <Input
@@ -738,7 +776,8 @@ function GroupPricingTable({
                 id: 'actions',
                 header: t('Actions'),
                 className: 'text-right',
-                cellClassName: 'text-right',
+                cellClassName:
+                  'text-right tablet-record:col-span-1! tablet-record:min-h-8',
                 cell: (row) => (
                   <div className='flex justify-end gap-1'>
                     <Button
@@ -794,6 +833,7 @@ function GroupOverrideRules({
   onChange,
 }: GroupOverrideRulesProps) {
   const { t } = useTranslation()
+  const userGroupInputId = useId()
   const [userGroupDialogOpen, setUserGroupDialogOpen] = useState(false)
   const [userGroupInput, setUserGroupInput] = useState<string | null>(null)
   const [overrideDialogOpen, setOverrideDialogOpen] = useState(false)
@@ -1082,7 +1122,8 @@ function GroupOverrideRules({
       </CardContent>
 
       {/* Add user group dialog */}
-      <Dialog
+      <DraftDialog
+        dirty={userGroupInput !== null}
         open={userGroupDialogOpen}
         onOpenChange={setUserGroupDialogOpen}
         title={t('Add user group')}
@@ -1093,13 +1134,14 @@ function GroupOverrideRules({
         bodyClassName='space-y-4'
         footer={
           <>
-            <Button
-              variant='outline'
-              onClick={() => setUserGroupDialogOpen(false)}
-            >
+            <DialogClose render={<Button type='button' variant='outline' />}>
               {t('Cancel')}
-            </Button>
-            <Button onClick={handleUserGroupSave} disabled={!userGroupInput}>
+            </DialogClose>
+            <Button
+              type='button'
+              onClick={handleUserGroupSave}
+              disabled={!userGroupInput}
+            >
               {t('Add')}
             </Button>
           </>
@@ -1107,9 +1149,10 @@ function GroupOverrideRules({
       >
         <div className='space-y-4 py-4'>
           <div className='space-y-2'>
-            <Label>{t('User group name')}</Label>
+            <Label htmlFor={userGroupInputId}>{t('User group name')}</Label>
             <GroupNameSelect
               className='w-full'
+              id={userGroupInputId}
               options={registryNames}
               value={userGroupInput}
               placeholder={t('Select a group')}
@@ -1117,7 +1160,7 @@ function GroupOverrideRules({
             />
           </div>
         </div>
-      </Dialog>
+      </DraftDialog>
 
       <GroupOverrideDialog
         open={overrideDialogOpen}
@@ -1125,6 +1168,11 @@ function GroupOverrideRules({
         onSave={handleOverrideSave}
         editData={overrideEditData}
         userGroup={overrideUserGroup}
+        existingOverrides={
+          groupGroupRatioList.find(
+            (entry) => entry.userGroup === overrideUserGroup
+          )?.overrides
+        }
         groupOptions={registryNames}
         baseRatioByName={baseRatioByName}
       />
@@ -1136,6 +1184,7 @@ type GroupOverrideDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   onSave: (targetGroup: string, ratio: number, oldTargetGroup?: string) => void
+  existingOverrides?: GroupOverride[]
   editData: GroupOverride | null
   userGroup: string | null
   groupOptions: string[]
@@ -1147,39 +1196,43 @@ function GroupOverrideDialog({
   onOpenChange,
   onSave,
   editData,
+  existingOverrides,
   userGroup,
   groupOptions,
   baseRatioByName,
 }: GroupOverrideDialogProps) {
   const { t } = useTranslation()
+  const groupId = useId()
+  const ratioId = useId()
   const [targetGroup, setTargetGroup] = useState<string | null>(null)
   const [ratio, setRatio] = useState('')
 
+  const initialTarget = editData?.targetGroup ?? null
+  const initialRatio = editData ? String(editData.ratio) : ''
   useEffect(() => {
-    if (!open) {
-      setTargetGroup(null)
-      setRatio('')
-      return
-    }
-
-    setTargetGroup(editData?.targetGroup ?? null)
-    setRatio(editData ? String(editData.ratio) : '')
-  }, [editData, open])
+    if (!open) return
+    setTargetGroup(initialTarget)
+    setRatio(initialRatio)
+  }, [initialTarget, initialRatio, open])
 
   const baseRatio = targetGroup ? baseRatioByName.get(targetGroup) : undefined
 
-  const handleSave = () => {
-    if (!targetGroup || !ratio.trim()) return
-    const parsedRatio = Number.parseFloat(ratio)
-    if (Number.isNaN(parsedRatio)) return
-
-    onSave(targetGroup, parsedRatio, editData?.targetGroup)
-    setTargetGroup(null)
-    setRatio('')
-  }
+  const duplicate =
+    targetGroup !== editData?.targetGroup &&
+    existingOverrides?.some((entry) => entry.targetGroup === targetGroup)
+  const normalized = ratio.trim().replace(',', '.')
+  const decimal = /^(\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.exec(normalized)
+  const parsedRatio = Number(normalized)
+  // A nonzero mantissa can underflow to zero, which would make usage free.
+  const validRatio =
+    decimal !== null &&
+    Number.isFinite(parsedRatio) &&
+    (parsedRatio !== 0 || !/[1-9]/.test(decimal[1]))
+  const invalidRatio = ratio !== '' && !validRatio
 
   return (
-    <Dialog
+    <DraftDialog
+      dirty={targetGroup !== initialTarget || ratio !== initialRatio}
       open={open}
       onOpenChange={onOpenChange}
       title={editData ? t('Edit ratio override') : t('Add ratio override')}
@@ -1197,55 +1250,74 @@ function GroupOverrideDialog({
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button variant='outline' onClick={() => onOpenChange(false)}>
+          <DialogClose render={<Button type='button' variant='outline' />}>
             {t('Cancel')}
-          </Button>
-          <Button onClick={handleSave}>
-            {editData ? t('Update') : t('Add')}
+          </DialogClose>
+          <Button
+            type='button'
+            disabled={!targetGroup || duplicate || !validRatio}
+            onClick={() => {
+              if (targetGroup && !duplicate && validRatio) {
+                onSave(targetGroup, parsedRatio, editData?.targetGroup)
+              }
+            }}
+          >
+            {editData ? t('Apply') : t('Add')}
           </Button>
         </>
       }
     >
       <div className='space-y-4 py-4'>
         <div className='space-y-2'>
-          <Label>{t('Billing group')}</Label>
+          <Label htmlFor={groupId}>{t('Billing group')}</Label>
           <GroupNameSelect
             className='w-full'
+            id={groupId}
+            aria-invalid={duplicate}
+            aria-describedby={duplicate ? `${groupId}-error` : undefined}
             options={groupOptions}
             value={targetGroup}
             placeholder={t('Select a group')}
             onValueChange={setTargetGroup}
           />
-          <p className='text-muted-foreground text-xs'>
-            {t('The token group that will have a custom ratio')}
-          </p>
+          {duplicate && (
+            <p id={`${groupId}-error`} className='text-destructive text-xs'>
+              {t('An override already exists for this billing group.')}
+            </p>
+          )}
         </div>
         <div className='space-y-2'>
-          <Label>{t('Ratio')}</Label>
+          <Label htmlFor={ratioId}>{t('Ratio')}</Label>
           <Input
+            id={ratioId}
+            inputMode='decimal'
             value={ratio}
-            onChange={(e) => {
-              const val = e.target.value
-              if (val === '' || !Number.isNaN(Number.parseFloat(val))) {
-                setRatio(val)
-              }
-            }}
+            onChange={(event) => setRatio(event.target.value)}
+            aria-invalid={invalidRatio}
+            aria-describedby={
+              invalidRatio || baseRatio !== undefined
+                ? `${ratioId}-hint`
+                : undefined
+            }
             placeholder={baseRatio === undefined ? '0.9' : String(baseRatio)}
           />
-          <p className='text-muted-foreground text-xs'>
-            {baseRatio !== undefined
-              ? t('(instead of {{ratio}})', { ratio: baseRatio })
-              : t(
-                  'Multiplier applied when {{userGroup}} uses {{targetGroup}}',
-                  {
-                    userGroup: userGroup || t('this user group'),
-                    targetGroup: targetGroup || t('this token group'),
-                  }
-                )}
-          </p>
+          {invalidRatio ? (
+            <p id={`${ratioId}-hint`} className='text-destructive text-xs'>
+              {t('Enter a finite, non-negative ratio.')}
+            </p>
+          ) : (
+            baseRatio !== undefined && (
+              <p
+                id={`${ratioId}-hint`}
+                className='text-muted-foreground text-xs'
+              >
+                {t('(instead of {{ratio}})', { ratio: baseRatio })}
+              </p>
+            )
+          )}
         </div>
       </div>
-    </Dialog>
+    </DraftDialog>
   )
 }
 

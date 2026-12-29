@@ -135,27 +135,48 @@ function parseInitialPrices(
 
 type ToolPriceSettingsProps = {
   defaultValue: string
+  onDraftChange?: (dirty: boolean) => void
 }
 
 export const ToolPriceSettings = memo(function ToolPriceSettings({
   defaultValue,
+  onDraftChange,
 }: ToolPriceSettingsProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
-  const [rows, setRows] = useState<ToolPriceRow[]>([])
-  const [jsonText, setJsonText] = useState('')
+  const initialPrices = useMemo(
+    () => parseInitialPrices(defaultValue),
+    [defaultValue]
+  )
+  const initialRows = useMemo(
+    () => objectToRows(initialPrices),
+    [initialPrices]
+  )
+  const [rows, setRows] = useState(initialRows)
+  const [jsonText, setJsonText] = useState(() =>
+    JSON.stringify(initialPrices, null, 2)
+  )
   const [jsonError, setJsonError] = useState('')
-  const [nextRowId, setNextRowId] = useState(1)
+  const [nextRowId, setNextRowId] = useState(initialRows.length + 1)
 
   useEffect(() => {
-    const prices = parseInitialPrices(defaultValue)
-    const initialRows = objectToRows(prices)
     setRows(initialRows)
-    setJsonText(JSON.stringify(prices, null, 2))
+    setJsonText(JSON.stringify(initialPrices, null, 2))
     setJsonError('')
     setNextRowId(initialRows.length + 1)
-  }, [defaultValue])
+  }, [initialRows, initialPrices])
+
+  const dirty =
+    Boolean(jsonError) ||
+    rows.length !== initialRows.length ||
+    rows.some(
+      (row, i) =>
+        row.key !== initialRows[i].key || row.price !== initialRows[i].price
+    )
+  useEffect(() => {
+    onDraftChange?.(dirty)
+  }, [dirty, onDraftChange])
 
   const currentPrices = useMemo(() => rowsToObject(rows), [rows])
   const invalidRowIds = useMemo(
@@ -413,7 +434,7 @@ export const ToolPriceSettings = memo(function ToolPriceSettings({
             (editMode === 'json' && !!jsonError)
           }
         >
-          {t('Save tool prices')}
+          {updateOption.isPending ? t('Saving...') : t('Save')}
         </Button>
       </div>
     </div>

@@ -145,6 +145,12 @@ test.each(sections)(
         />
       </QueryClientProvider>
     )
+    const actions = screen.getByRole('group', { name: 'Actions' })
+    expect(within(actions).getByRole('button', { name: add })).toBeEnabled()
+    expect(within(actions).getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(
+      within(actions).getByRole('switch', { name: 'Enabled' })
+    ).toBeChecked()
     const beta = screen.getByRole('row', { name: /Beta/ })
     await userEvent.click(within(beta).getByRole('checkbox'))
     await deleteFromRow('Beta')
@@ -291,4 +297,60 @@ test('the API editor accepts a query after the host and rejects unsupported addr
   })
   await user.click(modal.getByRole('button', { name: 'Add' }))
   expect(await screen.findByText('EU')).toBeVisible()
+})
+
+test('checks route and description length while editing, before the entry can reach the draft', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiInfoSection enabled data='[]' />
+    </QueryClientProvider>
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Add API' }))
+  const modal = within(await screen.findByRole('dialog'))
+  fireEvent.change(modal.getByLabelText('API URL'), {
+    target: { value: 'https://example.com' },
+  })
+  for (const [label, limit] of [
+    ['Route Description', 100],
+    ['Description', 200],
+  ] as const) {
+    const field = modal.getByLabelText(label)
+    fireEvent.change(field, { target: { value: '🚀'.repeat(limit + 1) } })
+    expect(field).toBeInvalid()
+    expect(field).toHaveAccessibleDescription(
+      new RegExp(`Maximum ${limit} characters`)
+    )
+  }
+  await userEvent.click(modal.getByRole('button', { name: 'Add' }))
+  expect(screen.getByRole('dialog')).toBeVisible()
+})
+
+test('editing an API shortcut preserves its saved custom color until a named color is chosen', async () => {
+  const user = userEvent.setup()
+  const shortcut = {
+    id: 1,
+    route: 'EU',
+    url: 'https://eu.example.com',
+    description: 'Region',
+    color: 'ocean',
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ApiInfoSection enabled data={JSON.stringify([shortcut])} />
+    </QueryClientProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  const firstEdit = within(await screen.findByRole('dialog'))
+  await user.type(firstEdit.getByLabelText('Description'), ' 2')
+  await user.click(firstEdit.getByRole('button', { name: 'Apply' }))
+  expect(await screen.findByText('Region 2')).toBeVisible()
+  expect(screen.getByText('ocean')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Edit' }))
+  const nextEdit = within(await screen.findByRole('dialog'))
+  await user.click(nextEdit.getByRole('combobox', { name: 'Badge Color' }))
+  await user.click(await screen.findByRole('option', { name: 'Violet' }))
+  await user.click(nextEdit.getByRole('button', { name: 'Apply' }))
+  expect(await screen.findByText('Violet')).toBeVisible()
 })

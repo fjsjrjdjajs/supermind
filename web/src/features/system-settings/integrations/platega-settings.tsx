@@ -22,7 +22,7 @@ import {
   CheckCircleIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -63,13 +63,17 @@ type Settings = {
 const path = '/api/option/platega'
 const queryKey = ['platega-settings']
 
-export function PlategaSettings() {
+export function PlategaSettings(props: {
+  active: boolean
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const [draft, setDraft] = useState<Partial<Settings>>({})
   const [secret, setSecret] = useState('')
   const query = useQuery<Settings>({
     queryKey,
+    enabled: props.active,
     refetchInterval: (query) => (query.state.data?.auto_rate ? 60000 : false),
     queryFn: async ({ signal }) =>
       requireServerSuccess(
@@ -78,6 +82,7 @@ export function PlategaSettings() {
   })
   const history = useQuery<RateHistory>({
     queryKey: ['platega-rate-history'],
+    enabled: props.active,
     staleTime: 60000,
     refetchInterval: (q) =>
       q.state.data?.rates?.length && !q.state.data.cached ? 300000 : 60000,
@@ -89,6 +94,16 @@ export function PlategaSettings() {
       ).data,
   })
   const values = { ...query.data, ...draft }
+  // A field changed back to its saved value must follow later server updates,
+  // even when a different field in this tab is still being edited.
+  function edit<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setDraft((previous) => {
+      const next = { ...previous }
+      if (value === query.data?.[key]) delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
   const save = useMutation({
     mutationFn: async () =>
       requireServerSuccess(
@@ -103,7 +118,10 @@ export function PlategaSettings() {
           })
         ).data
       ).data,
-    onSuccess: (settings) => {
+    onSuccess: async (settings) => {
+      // Reopening this tab can start a refresh while a save is in flight.
+      // Its older response must not overwrite the confirmed settings.
+      await client.cancelQueries({ queryKey, exact: true })
       client.setQueryData(queryKey, settings)
       setSecret('')
       setDraft({})
@@ -113,6 +131,19 @@ export function PlategaSettings() {
     onError: (err) =>
       handleServerError(err, t('Failed to save Platega settings')),
   })
+  const dirty =
+    secret !== '' ||
+    (Object.keys(draft) as (keyof Settings)[]).some(
+      (key) => draft[key] !== query.data?.[key]
+    )
+  const { onDirtyChange } = props
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+
+  // Keep the draft in this tab only. Unmount its fields and Save action while
+  // another gateway is visible so the key is masked again on return.
+  if (!props.active) return null
   if (!query.data) {
     return (
       <p role='status'>
@@ -166,7 +197,6 @@ export function PlategaSettings() {
         onSave={() => save.mutate()}
         isSaveDisabled={invalidMinimum}
         isSaving={save.isPending}
-        saveLabel='Save Platega settings'
       />
       <div className='grid min-w-0 gap-4 @4xl/settings:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
         <PlategaRates
@@ -188,10 +218,10 @@ export function PlategaSettings() {
         />
         <Card className='min-w-0 gap-4 px-5 py-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h3 className='text-title flex items-center gap-2 font-semibold'>
+            <h2 className='text-title flex items-center gap-2 font-semibold'>
               <PlugsConnectedIcon className='text-signal size-5' />
               {t('Store connection')}
-            </h3>
+            </h2>
             {values.enabled !== query.data.enabled && (
               <Badge tone='warning'>{t('Unsaved changes')}</Badge>
             )}
@@ -213,7 +243,7 @@ export function PlategaSettings() {
             <Switch
               id='platega-enable'
               checked={values.enabled}
-              onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+              onCheckedChange={(enabled) => edit('enabled', enabled)}
             />
           </div>
           <div className='grid gap-4 @xl/settings:grid-cols-2'>
@@ -224,9 +254,7 @@ export function PlategaSettings() {
                 autoComplete='off'
                 placeholder='UUID'
                 value={values.merchant_id}
-                onChange={(e) =>
-                  setDraft({ ...draft, merchant_id: e.target.value })
-                }
+                onChange={(e) => edit('merchant_id', e.target.value)}
               />
             </div>
             <div className='flex flex-col gap-2'>
@@ -286,10 +314,10 @@ export function PlategaSettings() {
         </Card>
         <Card className='min-w-0 gap-4 px-5 py-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h3 className='text-title flex items-center gap-2 font-semibold'>
+            <h2 className='text-title flex items-center gap-2 font-semibold'>
               <SlidersHorizontalIcon className='text-signal size-5' />
               {t('Pricing and limits')}
-            </h3>
+            </h2>
             <Badge tone={values.auto_rate ? 'brand' : 'neutral'}>
               {values.auto_rate ? t('Automatic rate') : t('Manual rate')}
             </Badge>
@@ -301,7 +329,7 @@ export function PlategaSettings() {
             <Switch
               id='platega-auto'
               checked={values.auto_rate ?? false}
-              onCheckedChange={(auto_rate) => setDraft({ ...draft, auto_rate })}
+              onCheckedChange={(enabled) => edit('auto_rate', enabled)}
             />
           </div>
           <div className='flex flex-col gap-4'>
@@ -329,15 +357,15 @@ export function PlategaSettings() {
                     value={values.rate}
                     placeholder={reference || '0.00'}
                     aria-invalid={Boolean(manual && !validRate)}
-                    onChange={(e) =>
-                      setDraft({ ...draft, rate: e.target.value })
-                    }
+                    onChange={(e) => edit('rate', e.target.value)}
                   />
                   <Button
                     variant='outline'
                     disabled={!reference}
                     type='button'
-                    onClick={() => setDraft({ ...draft, rate: reference })}
+                    onClick={() => {
+                      if (reference) edit('rate', reference)
+                    }}
                   >
                     {t('Use current rate')}
                   </Button>
@@ -357,9 +385,7 @@ export function PlategaSettings() {
                 }
                 step={1}
                 value={values.minimum || ''}
-                onChange={(e) =>
-                  setDraft({ ...draft, minimum: Number(e.target.value) })
-                }
+                onChange={(e) => edit('minimum', Number(e.target.value))}
               />
               {invalidMinimum && (
                 <FieldError id='platega-min-error'>

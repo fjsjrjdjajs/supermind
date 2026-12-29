@@ -80,7 +80,7 @@ describe('email delivery settings', () => {
     await user.click(
       screen.getByRole('switch', { name: 'Low balance reminder' })
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith('/api/option/', {
         key: 'QuotaRemindEnabled',
@@ -96,7 +96,7 @@ describe('email delivery settings', () => {
       .mockResolvedValue({ data: { success: true } })
     const user = renderEmail({ ResendKeyConfigured: false })
     await user.click(screen.getByRole('radio', { name: 'Resend API' }))
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(
       await screen.findByText(
         'Configure a Resend API key before enabling Resend'
@@ -149,7 +149,7 @@ describe('email delivery settings', () => {
       'SuperMind'
     )
     await user.type(screen.getByLabelText('Resend API key'), 'test-key')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(3))
     expect(request.mock.calls.map((call) => call[1])).toEqual([
       { key: 'ResendFrom', value: '"SuperMind" <mail@example.com>' },
@@ -169,7 +169,7 @@ describe('email delivery settings', () => {
     const from = screen.getByRole('textbox', { name: 'Sender email address' })
     await user.clear(from)
     await user.type(from, 'changed@example.com')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledWith('/api/option/', {
       key: 'ResendFrom',
@@ -205,7 +205,7 @@ describe('email delivery settings', () => {
       .mockResolvedValue({ data: { success: true } })
     const user = renderEmail({ EmailProvider: 'resend' })
     await user.click(screen.getByRole('radio', { name: 'SMTP' }))
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledWith('/api/option/', {
       key: 'EmailProvider',
@@ -220,10 +220,10 @@ describe('email delivery settings', () => {
     const user = renderEmail()
     await user.click(screen.getByRole('radio', { name: 'Resend API' }))
     await user.type(screen.getByLabelText('Resend API key'), 'test-key')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     )
     expect(request.mock.calls.map((call) => call[1])).toEqual([
       { key: 'ResendApiKey', value: 'test-key' },
@@ -237,12 +237,12 @@ describe('email delivery settings', () => {
     const user = renderEmail()
     const token = screen.getByLabelText('Password / Access Token')
     await user.type(token, ' test-token ')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(token).toHaveValue(''))
     await user.click(
       screen.getByRole('switch', { name: 'Low balance reminder' })
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
     expect(request.mock.calls.map(([, body]) => body)).toEqual([
       { key: 'SMTPToken', value: 'test-token' },
@@ -255,7 +255,7 @@ describe('email delivery settings', () => {
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
     const user = renderEmail({ EmailProvider: 'resend', ResendFrom: '' })
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(
       await screen.findByText('Enter a valid sender email address')
     ).toBeVisible()
@@ -286,7 +286,7 @@ describe('email delivery settings', () => {
     expect(screen.getByRole('textbox', { name: 'Sender name' })).toHaveValue(
       'SuperMind'
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -302,7 +302,7 @@ describe('email delivery settings', () => {
     expect(name).toHaveValue('SuperMind, "Mail"')
     await user.clear(name)
     await user.type(name, 'SuperMind, "Support"')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(request).toHaveBeenLastCalledWith('/api/option/', {
         key: 'ResendFrom',
@@ -310,7 +310,7 @@ describe('email delivery settings', () => {
       })
     )
     await user.clear(name)
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(request).toHaveBeenLastCalledWith('/api/option/', {
         key: 'ResendFrom',
@@ -329,7 +329,7 @@ describe('email delivery settings', () => {
       const from = screen.getByRole('textbox', { name: 'Sender email address' })
       await user.clear(from)
       await user.type(from, address)
-      await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
       expect(
         await screen.findByText('Enter a valid sender email address')
       ).toBeVisible()

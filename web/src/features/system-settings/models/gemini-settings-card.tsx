@@ -16,10 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { InlineCodeText } from '@/components/inline-code-text'
@@ -44,11 +42,11 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
   formatJsonForTextarea,
-  normalizeJsonString,
+  providerModelOptionValue,
   modelJsonField,
 } from './utils'
 
@@ -97,16 +95,6 @@ const createSchema = (initial: {
 type GeminiSettingsFormValues = z.output<ReturnType<typeof createSchema>>
 type GeminiSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
-type FlatGeminiSettings = {
-  'gemini.safety_settings': string
-  'gemini.version_settings': string
-  'gemini.supported_imagine_models': string
-  'gemini.thinking_adapter_enabled': boolean
-  'gemini.thinking_adapter_budget_tokens_percentage': number
-  'gemini.function_call_thought_signature_enabled': boolean
-  'gemini.remove_function_response_id_enabled': boolean
-}
-
 type GeminiSettingsCardProps = {
   defaultValues: GeminiSettingsFormInput
 }
@@ -114,27 +102,6 @@ type GeminiSettingsCardProps = {
 export function GeminiSettingsCard({ defaultValues }: GeminiSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const normalizedDefaultsRef = useRef<FlatGeminiSettings>({
-    'gemini.safety_settings': normalizeJsonString(
-      defaultValues.gemini.safety_settings
-    ),
-    'gemini.version_settings': normalizeJsonString(
-      defaultValues.gemini.version_settings
-    ),
-    'gemini.supported_imagine_models': normalizeJsonString(
-      defaultValues.gemini.supported_imagine_models
-    ),
-    'gemini.thinking_adapter_enabled':
-      defaultValues.gemini.thinking_adapter_enabled,
-    'gemini.thinking_adapter_budget_tokens_percentage': Number(
-      defaultValues.gemini.thinking_adapter_budget_tokens_percentage
-    ),
-    'gemini.function_call_thought_signature_enabled':
-      defaultValues.gemini.function_call_thought_signature_enabled ?? true,
-    'gemini.remove_function_response_id_enabled':
-      defaultValues.gemini.remove_function_response_id_enabled ?? true,
-  })
-
   const buildFormDefaults = (
     values: GeminiSettingsFormInput
   ): GeminiSettingsFormInput => ({
@@ -154,76 +121,26 @@ export function GeminiSettingsCard({ defaultValues }: GeminiSettingsCardProps) {
     },
   })
 
-  const form = useForm<
+  const { form, handleSubmit, isSubmitting } = useSettingsForm<
     GeminiSettingsFormInput,
-    unknown,
     GeminiSettingsFormValues
   >({
     resolver: zodResolver(createSchema(defaultValues.gemini)),
     defaultValues: buildFormDefaults(defaultValues),
+    compareValues: (left, right, key) =>
+      providerModelOptionValue(key, left) ===
+      providerModelOptionValue(key, right),
+    onSubmit: (_data, changed, onSaved) =>
+      updateOption.saveOptions(
+        Object.entries(changed).map(([key, value]) => ({
+          key,
+          value: providerModelOptionValue(key, value),
+        })),
+        onSaved
+      ),
   })
 
-  useEffect(() => {
-    normalizedDefaultsRef.current = {
-      'gemini.safety_settings': normalizeJsonString(
-        defaultValues.gemini.safety_settings
-      ),
-      'gemini.version_settings': normalizeJsonString(
-        defaultValues.gemini.version_settings
-      ),
-      'gemini.supported_imagine_models': normalizeJsonString(
-        defaultValues.gemini.supported_imagine_models
-      ),
-      'gemini.thinking_adapter_enabled':
-        defaultValues.gemini.thinking_adapter_enabled,
-      'gemini.thinking_adapter_budget_tokens_percentage': Number(
-        defaultValues.gemini.thinking_adapter_budget_tokens_percentage
-      ),
-      'gemini.function_call_thought_signature_enabled':
-        defaultValues.gemini.function_call_thought_signature_enabled ?? true,
-      'gemini.remove_function_response_id_enabled':
-        defaultValues.gemini.remove_function_response_id_enabled ?? true,
-    }
-  }, [defaultValues])
-
-  useResetForm(form, buildFormDefaults(defaultValues))
-
   const isAdapterEnabled = form.watch('gemini.thinking_adapter_enabled')
-
-  const onSubmit = async (values: GeminiSettingsFormValues) => {
-    const normalized: FlatGeminiSettings = {
-      'gemini.safety_settings': normalizeJsonString(
-        values.gemini.safety_settings
-      ),
-      'gemini.version_settings': normalizeJsonString(
-        values.gemini.version_settings
-      ),
-      'gemini.supported_imagine_models': normalizeJsonString(
-        values.gemini.supported_imagine_models
-      ),
-      'gemini.thinking_adapter_enabled': values.gemini.thinking_adapter_enabled,
-      'gemini.thinking_adapter_budget_tokens_percentage':
-        values.gemini.thinking_adapter_budget_tokens_percentage,
-      'gemini.function_call_thought_signature_enabled':
-        values.gemini.function_call_thought_signature_enabled,
-      'gemini.remove_function_response_id_enabled':
-        values.gemini.remove_function_response_id_enabled,
-    }
-
-    const updates = (
-      Object.keys(normalized) as Array<keyof FlatGeminiSettings>
-    ).filter((key) => normalized[key] !== normalizedDefaultsRef.current[key])
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    await updateOption.saveOptions(
-      updates.map((key) => ({ key, value: normalized[key] }))
-    )
-  }
-
   const imaginePlaceholder = useMemo(
     () => JSON.stringify(['gemini-2.0-flash-exp-image-generation'], null, 2),
     []
@@ -232,10 +149,10 @@ export function GeminiSettingsCard({ defaultValues }: GeminiSettingsCardProps) {
   return (
     <SettingsSection title={t('Gemini')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}

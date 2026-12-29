@@ -18,6 +18,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+  RouterContextProvider,
+} from '@tanstack/react-router'
+import {
   act,
   fireEvent,
   render,
@@ -34,6 +42,8 @@ import { z } from 'zod'
 
 import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { positiveIntegerSchema } from '../../utils/numeric-field'
@@ -84,20 +94,21 @@ function Fixture(props: {
   )
 }
 
-describe('group settings workspace', () => {
-  it('shows one confirmation when adding a group saves both its ratio and visibility', async () => {
-    const put = vi
-      .spyOn(api, 'put')
-      .mockResolvedValue({ data: { success: true } })
-    const success = vi.spyOn(toast, 'success')
-    const actions = document.createElement('div')
-    const user = userEvent.setup()
-    render(
-      <QueryClientProvider client={new QueryClient()}>
+async function renderGroupSettings() {
+  const actions = document.createElement('div')
+  let refreshDefaults!: (values: typeof defaults) => void
+  const root = createRootRoute()
+  const groups = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: function GroupsPage() {
+      const [groupDefaults, setGroupDefaults] = useState(defaults)
+      refreshDefaults = setGroupDefaults
+      return (
         <SettingsPageProvider actionsContainer={actions}>
           <RatioSettingsCard
             visibleTabs={['groups']}
-            groupDefaults={defaults}
+            groupDefaults={groupDefaults}
             toolPricesDefault='{}'
             modelDefaults={{
               BillingMode: '{}',
@@ -106,14 +117,109 @@ describe('group settings workspace', () => {
             }}
           />
         </SettingsPageProvider>
-      </QueryClientProvider>
-    )
+      )
+    },
+  })
+  const other = createRoute({
+    getParentRoute: () => root,
+    path: '/other',
+    component: () => <p>Other page</p>,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([groups, other]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  return { actions, refreshDefaults, router }
+}
+
+describe('group settings workspace', () => {
+  it('protects duplicate names and edits made during a multi-option save until all changes are saved', async () => {
+    let finishWrite!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finishWrite = resolve
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+      .mockReturnValueOnce(pending.then(() => ({ data: { success: true } })))
+    const success = vi.spyOn(toast, 'success')
+    const user = userEvent.setup()
+    const { actions, refreshDefaults, router } = await renderGroupSettings()
+    const name = screen.getByDisplayValue('vip')
+    fireEvent.change(name, { target: { value: 'default' } })
+    act(() => router.history.push('/other'))
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(name).toHaveValue('default')
+    expect(name).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.change(name, { target: { value: 'vip' } })
     await user.click(screen.getByRole('button', { name: 'Add group' }))
-    await user.click(
-      within(actions).getByRole('button', { name: 'Save group settings' })
+    await user.click(within(actions).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByDisplayValue('Standard access'), {
+      target: { value: 'Typed while saving' },
+    })
+    act(() =>
+      refreshDefaults({
+        ...defaults,
+        GroupRatio: '{"group_1":1,"default":1,"vip":0.8}',
+      })
     )
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
-    expect(success).toHaveBeenCalledTimes(1)
+    expect(screen.getByDisplayValue('Typed while saving')).toBeVisible()
+    await act(async () => finishWrite())
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1))
+    expect(put).toHaveBeenCalledTimes(2)
+    act(() => router.history.push('/other'))
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(screen.getByDisplayValue('Typed while saving')).toBeVisible()
+    await user.click(within(actions).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(2))
+    expect(put).toHaveBeenCalledTimes(3)
+    act(() => router.history.push('/other'))
+    expect(await screen.findByText('Other page')).toBeVisible()
+  })
+
+  it('retains a reverted limit when a later group option fails and retries both fields', async () => {
+    let finishWrite!: () => void
+    const put = vi
+      .spyOn(api, 'put')
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishWrite = resolve))
+        return { data: { success: true } }
+      })
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Save failed' },
+      })
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    const { actions, refreshDefaults } = await renderGroupSettings()
+    await user.click(screen.getByRole('tab', { name: 'Auto group order' }))
+    const limit = screen.getByLabelText('Maximum custom groups per token')
+    fireEvent.change(limit, { target: { value: '7' } })
+    await user.click(
+      screen.getByRole('switch', { name: 'Default to auto groups' })
+    )
+    const save = within(actions).getByRole('button', {
+      name: 'Save',
+    })
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+    fireEvent.change(limit, { target: { value: '5' } })
+    act(() => refreshDefaults({ ...defaults, MaxTokenAutoGroups: 7 }))
+    await act(async () => finishWrite())
+    await waitFor(() => expect(save).toBeEnabled())
+    expect(limit).toHaveValue(5)
+    await user.click(save)
+    await waitFor(() => expect(put).toHaveBeenCalledTimes(4))
+    expect(put.mock.calls.slice(2).map(([, request]) => request)).toEqual([
+      { key: 'MaxTokenAutoGroups', value: 5 },
+      { key: 'DefaultUseAutoGroup', value: true },
+    ])
   })
 
   it('filters by description and clears search without discarding edits', async () => {
@@ -169,9 +275,7 @@ describe('group settings workspace', () => {
         .map((input) => input.value)
     ).toEqual(['group_2', 'group_1', 'default', 'vip'])
 
-    await user.click(
-      screen.getByRole('button', { name: 'Save group settings' })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     const saved = onSave.mock.calls[0][0]
     expect(JSON.parse(saved.GroupRatio)).toEqual({
@@ -199,9 +303,7 @@ describe('group settings workspace', () => {
     await user.click(add)
     await user.clear(screen.getByDisplayValue('group_2'))
     await user.clear(screen.getByDisplayValue('group_1'))
-    await user.click(
-      screen.getByRole('button', { name: 'Save group settings' })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
     const [saved] = onSave.mock.calls[0]
     expect(JSON.parse(saved.GroupRatio)).toEqual(
@@ -224,7 +326,7 @@ describe('group settings workspace', () => {
     expect(name).toHaveAttribute('aria-invalid', 'true')
 
     await user.click(screen.getByRole('tab', { name: 'Auto group order' }))
-    const save = screen.getByRole('button', { name: 'Save group settings' })
+    const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)
     expect(onSave).not.toHaveBeenCalled()
     expect(screen.getByRole('tab', { name: 'Pricing groups' })).toHaveAttribute(
@@ -285,6 +387,85 @@ describe('group settings workspace', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
   })
 
+  it('keeps both overrides when an edit selects an occupied group and saves the corrected ratio', async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn(async (_values: typeof defaults) => {})
+    render(
+      <Fixture
+        onSave={onSave}
+        initial={{ GroupGroupRatio: '{"qa":{"default":1e-8,"vip":0}}' }}
+      />
+    )
+    await user.click(screen.getByRole('tab', { name: 'Special ratio rules' }))
+    await user.click(screen.getByRole('button', { name: 'Rules for qa' }))
+    const row = screen.getByRole('row', { name: /default/ })
+    await user.click(within(row).getByRole('button', { name: 'Edit' }))
+    const editor = within(
+      screen.getByRole('dialog', { name: 'Edit ratio override' })
+    )
+    const ratio = editor.getByRole('textbox', { name: 'Ratio' })
+    const target = editor.getByRole('combobox', { name: 'Billing group' })
+    const update = editor.getByRole('button', { name: 'Apply' })
+    expect(ratio).toHaveValue('1e-8')
+    expect(update).toBeEnabled()
+    await user.click(target)
+    await user.click(screen.getByRole('option', { name: 'vip' }))
+    expect(target).toHaveAccessibleDescription(
+      'An override already exists for this billing group.'
+    )
+    expect(update).toBeDisabled()
+    await user.click(target)
+    await user.click(screen.getByRole('option', { name: 'default' }))
+    for (const value of [
+      '1abc',
+      '-1',
+      'Infinity',
+      '1e999',
+      '1e-999',
+      '0,',
+      '1,2.3',
+    ]) {
+      fireEvent.change(ratio, { target: { value } })
+      expect(ratio).toHaveAttribute('aria-invalid', 'true')
+      expect(update).toBeDisabled()
+    }
+    fireEvent.change(ratio, { target: { value: '0' } })
+    expect(update).toBeEnabled()
+    fireEvent.change(ratio, { target: { value: '0,75' } })
+    await user.click(ratio)
+    await user.keyboard('{Escape}')
+    const warning = within(screen.getByRole('alertdialog'))
+    await user.click(warning.getByRole('button', { name: 'Cancel' }))
+    expect(ratio).toHaveValue('0,75')
+    await user.click(update)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(onSave.mock.calls[0][0].GroupGroupRatio)).toEqual({
+      qa: { default: 0.75, vip: 0 },
+    })
+  })
+
+  it('confirms discarding a selected user group and reopens the empty picker', async () => {
+    const user = userEvent.setup()
+    render(<Fixture />)
+    await user.click(screen.getByRole('tab', { name: 'Special ratio rules' }))
+    const add = screen.getByRole('button', { name: 'Add user group' })
+    await user.click(add)
+    const group = screen.getByRole('combobox', { name: 'User group name' })
+    await user.click(group)
+    await user.click(screen.getByRole('option', { name: 'vip' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(
+      within(screen.getByRole('alertdialog')).getByRole('button', {
+        name: 'Discard changes',
+      })
+    )
+    await user.click(add)
+    expect(
+      screen.getByRole('combobox', { name: 'User group name' })
+    ).toHaveValue('')
+  })
+
   it('reorders and removes auto groups with named controls and saves across sections', async () => {
     const user = userEvent.setup()
     const onSave = vi.fn(async (_values: typeof defaults) => {})
@@ -300,13 +481,15 @@ describe('group settings workspace', () => {
     await user.click(
       screen.getByRole('switch', { name: 'Default to auto groups' })
     )
-    await user.click(screen.getByRole('button', { name: 'Remove default' }))
+    screen.getByRole('button', { name: 'Remove default' }).focus()
+    await user.keyboard('{Enter}')
+    expect(
+      screen.getByRole('button', { name: 'Drag vip to reorder' })
+    ).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Move vip up' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move vip down' })).toBeDisabled()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(
-      screen.getByRole('button', { name: 'Save group settings' })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(onSave.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({
@@ -349,9 +532,7 @@ describe('group settings workspace', () => {
     )
     expect(screen.getByText('Not in pricing table')).toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(
-      screen.getByRole('button', { name: 'Save group settings' })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalled())
     expect(JSON.parse(onSave.mock.calls[0][0].AutoGroups)).toEqual([
       'vip',
@@ -379,6 +560,9 @@ describe('group settings workspace', () => {
     expect(
       screen.getByRole('button', { name: 'Move default down' })
     ).toBeDisabled()
+    screen.getByRole('button', { name: 'Remove default' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('combobox', { name: 'Add group' })).toHaveFocus()
   })
 
   it('opens the auto section and focuses its invalid limit when saving from another section', async () => {
@@ -393,9 +577,7 @@ describe('group settings workspace', () => {
       { target: { value: '0' } }
     )
     await user.click(screen.getByRole('tab', { name: 'Pricing groups' }))
-    await user.click(
-      screen.getByRole('button', { name: 'Save group settings' })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(
         screen.getByRole('tab', { name: 'Auto group order' })
@@ -453,6 +635,49 @@ describe('group settings workspace', () => {
   })
 })
 
+it('keeps the active tab and draft when the available panel width changes', () => {
+  let resize = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) {
+        if (target.matches('[role=tablist]')) resize = this.callback
+      }
+      disconnect() {}
+      unobserve() {}
+    }
+  )
+  try {
+    render(<Fixture onSave={vi.fn(async () => {})} />)
+    const active = screen.getByRole('tab', { name: 'Pricing groups' })
+    const strip = screen.getByRole('tablist', { name: 'Group settings' })
+    const ratio = screen.getAllByRole('spinbutton', { name: 'Ratio' })[1]
+    fireEvent.change(ratio, { target: { value: '0.67' } })
+    let width = 670
+    Object.defineProperties(strip.parentElement, {
+      clientWidth: { get: () => width },
+      scrollWidth: { get: () => Math.max(width, 720) },
+    })
+    act(() => active.focus())
+    act(() => resize())
+    const picker = screen.getByRole('combobox', { name: 'Group settings' })
+    expect(picker).toHaveFocus()
+    expect(picker).toHaveTextContent('Pricing groups')
+    expect(screen.queryByRole('tablist', { name: 'Group settings' })).toBeNull()
+    width = 840
+    act(() => resize())
+    expect(active).toHaveFocus()
+    expect(ratio).toHaveValue(0.67)
+    act(() => ratio.focus())
+    width = 670
+    act(() => resize())
+    expect(ratio).toHaveFocus()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('switches group settings on a phone and keeps the unsaved ratio', async () => {
   const media = window.matchMedia
   let narrow = true
@@ -477,6 +702,11 @@ it('switches group settings on a phone and keeps the unsaved ratio', async () =>
   await user.click(screen.getByRole('option', { name: 'Auto group order' }))
   expect(screen.getByRole('list', { name: 'Auto group order' })).toBeVisible()
   expect(picker).toHaveTextContent('Auto group order')
+  await waitFor(() => expect(picker).toHaveFocus())
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('option', { name: 'Pricing groups' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(picker).toHaveFocus())
   await user.click(picker)
   await user.click(screen.getByRole('option', { name: 'Pricing groups' }))
   expect(screen.getAllByRole('spinbutton', { name: 'Ratio' })[1]).toHaveValue(
@@ -504,11 +734,13 @@ it('switches group settings on a phone and keeps the unsaved ratio', async () =>
     changes.dispatchEvent(new Event('change'))
   })
   expect(screen.getByRole('combobox', { name: 'Group settings' })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('option', { name: 'Auto group order' })).toBeVisible()
   act(() => {
     narrow = false
     changes.dispatchEvent(new Event('change'))
   })
-  expect(activeTab).toHaveFocus()
+  await waitFor(() => expect(activeTab).toHaveFocus())
   expect(ratio).toHaveValue(0.67)
 })
 
@@ -520,8 +752,78 @@ it('offers only the configured model pricing sections on a phone', async () => {
   }))
   const user = userEvent.setup()
   vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data: {} } })
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  })
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <RouterContextProvider router={router}>
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsPageProvider actionsContainer={null}>
+          <RatioSettingsCard
+            titleKey='Model Pricing'
+            visibleTabs={['models', 'tool-prices']}
+            groupDefaults={defaults}
+            toolPricesDefault='{}'
+            modelDefaults={{
+              BillingMode: '{}',
+              BillingExpr: '{}',
+              PluginBillingExpr: '{}',
+            }}
+          />
+        </SettingsPageProvider>
+      </QueryClientProvider>
+    </RouterContextProvider>
+  )
+  const picker = screen.getByRole('combobox', { name: 'Model Pricing' })
+  expect(picker).toHaveTextContent('Model prices')
+  await user.click(picker)
+  expect(
+    screen.getAllByRole('option').map((option) => option.textContent)
+  ).toEqual(['Model prices', 'Tool prices'])
+  await user.click(screen.getByRole('option', { name: 'Tool prices' }))
+  expect(picker).toHaveTextContent('Tool prices')
+  expect(screen.getByRole('tabpanel', { name: 'Tool prices' })).toBeVisible()
+})
+
+it('protects the open price draft when leaving via another tab or the sidebar', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  let savedExpression = 'tier("base", p * 0.27 + c * 1.08 + cr * 0.027)'
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/option/model_pricing') {
+      return {
+        data: {
+          success: true,
+          data: {
+            entries: [],
+            empty_version: '',
+            options: {
+              'billing_setting.billing_mode': '{"test-model":"tiered_expr"}',
+              'billing_setting.billing_expr': JSON.stringify({
+                'test-model': savedExpression,
+              }),
+              'billing_setting.plugin_billing_expr': '{}',
+            },
+          },
+        },
+      }
+    }
+    return { data: { success: true, data: [], vendors: [] } }
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: { effective: {} } } })
+  const root = createRootRoute()
+  const prices = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    component: () => (
       <SettingsPageProvider actionsContainer={null}>
         <RatioSettingsCard
           titleKey='Model Pricing'
@@ -535,15 +837,89 @@ it('offers only the configured model pricing sections on a phone', async () => {
           }}
         />
       </SettingsPageProvider>
-    </QueryClientProvider>
-  )
-  const picker = screen.getByRole('combobox', { name: 'Model Pricing' })
-  expect(picker).toHaveTextContent('Model prices')
-  await user.click(picker)
-  expect(
-    screen.getAllByRole('option').map((option) => option.textContent)
-  ).toEqual(['Model prices', 'Tool prices'])
-  await user.click(screen.getByRole('option', { name: 'Tool prices' }))
-  expect(picker).toHaveTextContent('Tool prices')
-  expect(screen.getByRole('tabpanel', { name: 'Tool prices' })).toBeVisible()
+    ),
+  })
+  const next = createRoute({
+    getParentRoute: () => root,
+    path: '/other',
+    component: () => <p>Other page</p>,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([prices, next]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  try {
+    await router.load()
+    render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    )
+    await screen.findByText('test-model')
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    await user.click(
+      within(screen.getByRole('row', { name: /test-model/ })).getByRole(
+        'button',
+        { name: 'Edit' }
+      )
+    )
+    const input = await screen.findByRole('textbox', { name: 'Input price' })
+    fireEvent.change(input, { target: { value: '9.75' } })
+    await user.tab()
+    const tools = screen.getByRole('tab', { name: 'Tool prices' })
+    await user.click(tools)
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(input).toHaveValue('9.75')
+    expect(input).toBeVisible()
+    act(() => {
+      router.history.push('/other')
+    })
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(input).toBeVisible()
+    expect(input).toHaveValue('9.75')
+    await user.click(tools)
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+    expect(
+      await screen.findByRole('tabpanel', { name: 'Tool prices' })
+    ).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Model prices' }))
+    await user.click(await screen.findByText('test-model'))
+    expect(
+      await screen.findByRole('textbox', { name: 'Input price' })
+    ).not.toHaveValue('9.75')
+
+    let finish!: () => void
+    const saved = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const patch = vi
+      .spyOn(api, 'patch')
+      .mockImplementationOnce(async (_url, body) => {
+        await saved
+        const { changes } = body as {
+          changes: { pricing: Record<string, string> }[]
+        }
+        savedExpression = changes[0].pricing['billing_setting.billing_expr']
+        return { data: { success: true } }
+      })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Input price' }), {
+      target: { value: '4.25' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Confirm and save' })
+    )
+    await waitFor(() => expect(patch).toHaveBeenCalledOnce())
+    act(() => router.history.push('/other'))
+    await screen.findByRole('alertdialog', { name: 'Unsaved changes' })
+    await act(async () => finish())
+    expect(await screen.findByText('Other page')).toBeVisible()
+  } finally {
+    get.mockRestore()
+    post.mockRestore()
+    client.clear()
+    useAuthStore.getState().auth.reset()
+  }
 })

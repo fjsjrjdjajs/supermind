@@ -16,29 +16,43 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import { render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { RateLimitDialog } from '../rate-limit-dialog'
 import { RateLimitSection } from '../rate-limit-section'
 
-it('labels each model request limit field for screen readers', () => {
+it('labels each model request limit field and uses columns only in a wide settings pane', () => {
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  })
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <RateLimitSection
-        defaultValues={{
-          ModelRequestRateLimitEnabled: false,
-          ModelRequestRateLimitDurationMinutes: 1,
-          ModelRequestRateLimitCount: 0,
-          ModelRequestRateLimitSuccessCount: 1000,
-          ModelRequestRateLimitGroup: '{}',
-        }}
-      />
-    </QueryClientProvider>
+    <RouterContextProvider router={router}>
+      <QueryClientProvider client={new QueryClient()}>
+        <RateLimitSection
+          defaultValues={{
+            ModelRequestRateLimitEnabled: false,
+            ModelRequestRateLimitDurationMinutes: 1,
+            ModelRequestRateLimitCount: 0,
+            ModelRequestRateLimitSuccessCount: 1000,
+            ModelRequestRateLimitGroup: '{}',
+          }}
+        />
+      </QueryClientProvider>
+    </RouterContextProvider>
   )
 
-  expect(screen.getByRole('spinbutton', { name: 'Limit period' })).toHaveValue(
-    1
+  const period = screen.getByRole('spinbutton', { name: 'Limit period' })
+  expect(period).toHaveValue(1)
+  expect(period.closest('[data-slot="form-item"]')?.parentElement).toHaveClass(
+    '@min-[42rem]/settings:grid-cols-3'
   )
   expect(
     screen.getByRole('spinbutton', { name: 'Max requests per period' })

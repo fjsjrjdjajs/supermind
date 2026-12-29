@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  createMemoryHistory,
+  createBrowserHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -28,6 +28,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -35,6 +36,7 @@ import { useState, type ReactNode } from 'react'
 import { Toaster, toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
 import { parseSidebarModulesAdmin } from '@/lib/sidebar-modules'
 
@@ -59,6 +61,7 @@ const ssrfDefaults = {
 }
 
 let put: ReturnType<typeof vi.spyOn>
+let history: ReturnType<typeof createBrowserHistory>
 
 function Page(props: { children: ReactNode }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -91,7 +94,7 @@ async function renderSection(section: ReactNode) {
   })
   const router = createRouter({
     routeTree: root.addChildren([current, sidebar]),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history,
   })
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -103,21 +106,20 @@ async function renderSection(section: ReactNode) {
 }
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+  history = createBrowserHistory()
   put = vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
 })
 
 afterEach(() => {
   cleanup()
+  history.destroy()
   toast.dismiss()
   vi.restoreAllMocks()
 })
 
 test.each([
-  [
-    'notice',
-    <NoticeSection key='notice' defaultValue='Hello' />,
-    'Save notice',
-  ],
+  ['notice', <NoticeSection key='notice' defaultValue='Hello' />],
   [
     'worker without a URL',
     <WorkerSettingsSection
@@ -128,7 +130,6 @@ test.each([
         WorkerAllowHttpImageRequestEnabled: false,
       }}
     />,
-    'Save Worker settings',
   ],
   [
     'token limit',
@@ -136,19 +137,17 @@ test.each([
       key='tokens'
       defaultValues={{ 'token_setting.max_user_tokens': 1000 }}
     />,
-    'Save token limits',
   ],
   [
     'SSRF with port ranges',
     <SSRFSection key='ssrf' defaultValues={ssrfDefaults} />,
-    'Save SSRF settings',
   ],
 ])(
   'saving unchanged %s settings writes nothing and says so',
-  async (_name, section, save) => {
+  async (_name, section) => {
     await renderSection(section)
 
-    await userEvent.click(await screen.findByRole('button', { name: save }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Save' }))
 
     expect(await screen.findByText('No changes to save')).toBeVisible()
     expect(put).not.toHaveBeenCalled()
@@ -167,7 +166,7 @@ test.each([false, true])(
       put.mockResolvedValueOnce({
         data: { success: false, message: 'Save refused' },
       })
-      await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
       expect(await screen.findByText('Save refused')).toBeVisible()
     }
     router.history.push('/system-settings/site/sidebar-modules')
@@ -182,9 +181,10 @@ test.each([false, true])(
       )
     }
     expect(screen.queryByRole('alertdialog')).toBeNull()
-    expect(
-      window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
-    ).toBe(false)
+    const unload = new Event('beforeunload', { cancelable: true })
+    const preventUnload = vi.spyOn(unload, 'preventDefault')
+    expect(window.dispatchEvent(unload)).toBe(false)
+    expect(preventUnload).toHaveBeenCalledOnce()
     expect(input).toHaveValue('Draft')
     expect(router.state.location.pathname).toBe('/')
     router.history.push('/system-settings/site/sidebar-modules')
@@ -207,6 +207,129 @@ const monitoring = (
   />
 )
 
+const sidebarPath = '/system-settings/site/sidebar-modules'
+const entryB = `${sidebarPath}?entry=b`
+const entryC = '/?entry=c'
+const entryD = `${sidebarPath}?entry=d`
+
+// A popstate confirms that the browser actually moved before we check for a rollback.
+async function traverse(direction: 'back' | 'forward') {
+  const moved = new Promise<void>((resolve) =>
+    window.addEventListener('popstate', () => resolve(), { once: true })
+  )
+  window.history[direction]()
+  await moved
+}
+
+async function expectBrowserEntry(href: string, index: number) {
+  await waitFor(() => {
+    expect(window.location.href).toBe(
+      new URL(href, window.location.origin).href
+    )
+    expect(window.history.state.__TSR_index).toBe(index)
+  })
+}
+
+async function renderNoticeHistory(extraSection?: ReactNode) {
+  for (const href of [entryB, entryC, entryD]) {
+    history.push(href)
+    history.flush()
+  }
+  await traverse('back')
+  const router = await renderSection(
+    <>
+      <NoticeSection defaultValue='Hello' />
+      {extraSection}
+    </>
+  )
+  const input = await screen.findByRole('textbox', {
+    name: 'Announcement content',
+  })
+  fireEvent.change(input, { target: { value: 'Draft' } })
+  return { router, input }
+}
+
+test.each(['Stay', 'Leave'] as const)(
+  'two Back actions on a dirty form preserve the intended history entry after %s',
+  async (decision) => {
+    const { router, input } = await renderNoticeHistory()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await traverse('back')
+      expect(
+        await screen.findByRole('alertdialog', { name: 'Unsaved changes' })
+      ).toBeVisible()
+      await expectBrowserEntry(entryC, 2)
+    }
+    await userEvent.click(screen.getByRole('button', { name: decision }))
+    if (decision === 'Stay') {
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      await expectBrowserEntry(entryC, 2)
+      expect(router.state.location.href).toBe(entryC)
+      expect(input).toHaveValue('Draft')
+      await traverse('forward')
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Leave' })
+      )
+      expect(
+        await screen.findByRole('switch', { name: 'Rankings' })
+      ).toBeVisible()
+      await expectBrowserEntry(entryD, 3)
+      expect(router.state.location.href).toBe(entryD)
+    } else {
+      expect(
+        await screen.findByRole('switch', { name: 'Rankings' })
+      ).toBeVisible()
+      await expectBrowserEntry(entryB, 1)
+      expect(router.state.location.href).toBe(entryB)
+      await traverse('forward')
+      expect(
+        await screen.findByRole('textbox', { name: 'Announcement content' })
+      ).toHaveValue('Hello')
+      await expectBrowserEntry(entryC, 2)
+      expect(router.state.location.href).toBe(entryC)
+    }
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+test('another blocker can refuse a confirmed Back and the form stays protected', async () => {
+  const { router, input } = await renderNoticeHistory()
+  const refused = vi.fn(() => true)
+  const unblock = history.block({ blockerFn: refused })
+  await traverse('back')
+  await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+  await waitFor(() => expect(refused).toHaveBeenCalled())
+  await expectBrowserEntry(entryC, 2)
+  expect(router.state.location.href).toBe(entryC)
+  expect(input).toHaveValue('Draft')
+  unblock()
+  await traverse('back')
+  await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+  expect(await screen.findByRole('switch', { name: 'Rankings' })).toBeVisible()
+  await expectBrowserEntry(entryB, 1)
+})
+
+test('a confirmed Back still needs consent from the other dirty form', async () => {
+  const { router, input } = await renderNoticeHistory(monitoring)
+  const retention = screen.getByRole('spinbutton', { name: 'Retention days' })
+  fireEvent.change(retention, { target: { value: '7' } })
+  await traverse('back')
+  await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await expectBrowserEntry(entryC, 2)
+  expect(router.state.location.href).toBe(entryC)
+  expect(input).toHaveValue('Draft')
+  expect(retention).toHaveValue(7)
+
+  await traverse('back')
+  await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Leave' }))
+  expect(await screen.findByRole('switch', { name: 'Rankings' })).toBeVisible()
+  await expectBrowserEntry(entryB, 1)
+  expect(put).not.toHaveBeenCalled()
+})
+
 test.each([
   ['Retention days', ''],
   ['Retention days', '1.5'],
@@ -219,7 +342,7 @@ test.each([
     await renderSection(monitoring)
     const field = await screen.findByRole('spinbutton', { name })
     fireEvent.change(field, { target: { value } })
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(field).toBeInvalid()
     expect(put).not.toHaveBeenCalled()
   }
@@ -234,7 +357,7 @@ test('leaving metrics protects the draft until an explicit zero was saved', asyn
   router.history.push('/system-settings/site/sidebar-modules')
   await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
   expect(field).toHaveValue(0)
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Setting updated successfully')).toBeVisible()
   expect(put).toHaveBeenCalledTimes(1)
   expect(put.mock.calls[0][1]).toEqual({
@@ -269,7 +392,7 @@ test('a second notice edit can clear the text submitted by the first save', asyn
     name: 'Announcement content',
   })
   fireEvent.change(input, { target: { value: 'posted' } })
-  await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(put).toHaveBeenCalledOnce()
   fireEvent.change(input, { target: { value: '' } })
   router.history.push('/system-settings/site/sidebar-modules')
@@ -280,13 +403,13 @@ test('a second notice edit can clear the text submitted by the first save', asyn
   expect(input).toHaveValue('')
   router.history.push('/system-settings/site/sidebar-modules')
   await userEvent.click(await screen.findByRole('button', { name: 'Stay' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save notice' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(put).toHaveBeenCalledTimes(2)
   expect(put).toHaveBeenLastCalledWith('/api/option/', {
     key: 'Notice',
     value: '',
   })
-  await screen.findByRole('button', { name: 'Save notice' })
+  await screen.findByRole('button', { name: 'Save' })
   expect(
     window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
   ).toBe(true)
@@ -307,9 +430,7 @@ test.each([
     expect(toggle).not.toBeChecked()
     await userEvent.click(toggle)
     expect(toggle).toBeChecked()
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Save sidebar modules' })
-    )
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByText('Setting updated successfully')
     expect(JSON.parse(put.mock.calls[0][1].value).chat).toEqual({
       enabled: true,
@@ -317,6 +438,38 @@ test.each([
     })
   }
 )
+
+test('the sidebar editor keeps one short Save label and shares a narrow action row with reset', async () => {
+  await renderSection(
+    <SidebarModulesSection config={parseSidebarModulesAdmin({})} />
+  )
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save).toHaveTextContent(/^Save$/)
+  expect(save.parentElement).toHaveClass(
+    'sm:@max-[36rem]/content:[&>button]:flex-1'
+  )
+  expect(screen.getByRole('button', { name: 'Reset to default' })).toBeVisible()
+})
+
+test('the phone sidebar has compact reset and save actions, with no write before Save', async () => {
+  const matchMedia = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...matchMedia(query),
+    matches: query === PHONE_LAYOUT_QUERY,
+  }))
+  const config = parseSidebarModulesAdmin({
+    chat: { enabled: false, playground: false },
+  })
+  await renderSection(<SidebarModulesSection config={config} />)
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Reset to default' })
+  )
+  expect(screen.getByRole('switch', { name: 'Chat' })).toBeChecked()
+  expect(put).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Setting updated successfully')
+  expect(put).toHaveBeenCalledOnce()
+})
 
 test('sidebar reset applies to supported modules and retains unknown settings without presenting dead switches', async () => {
   const initial = parseSidebarModulesAdmin({
@@ -347,9 +500,7 @@ test('sidebar reset applies to supported modules and retains unknown settings wi
     screen.getByRole('button', { name: 'Reset to default' })
   )
   expect(task).toBeChecked()
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Save sidebar modules' })
-  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('Setting updated successfully')
   const saved = JSON.parse(put.mock.calls[0][1].value)
   expect(saved).toEqual({
@@ -386,9 +537,7 @@ test.each([true, false])(
       return { data: { success: true } }
     })
     const save = () =>
-      userEvent.click(
-        screen.getByRole('button', { name: 'Save sidebar modules' })
-      )
+      userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await save()
     expect(put).toHaveBeenCalledOnce()
     const submitted = structuredClone(initial)
@@ -417,14 +566,48 @@ test.each([true, false])(
   }
 )
 
+test('domain and IP filters keep their own mode and list when a mode changes', async () => {
+  const user = userEvent.setup()
+  await renderSection(
+    <SSRFSection
+      defaultValues={{
+        ...ssrfDefaults,
+        'fetch_setting.domain_list': ['example.test'],
+        'fetch_setting.ip_list': ['192.0.2.0/24'],
+      }}
+    />
+  )
+  const domains = within(await screen.findByRole('group', { name: 'Domains' }))
+  const ips = within(screen.getByRole('group', { name: 'IP addresses' }))
+  const domainList = domains.getByRole('textbox', { name: 'Blocked domains' })
+  expect(domainList).toHaveValue('example.test')
+  expect(
+    ips.getByRole('textbox', { name: 'Blocked IP addresses' })
+  ).toHaveValue('192.0.2.0/24')
+  await user.click(
+    domains.getByRole('combobox', { name: 'Domain Filter Mode' })
+  )
+  await user.click(await screen.findByRole('option', { name: /Whitelist/ }))
+  expect(domains.getByRole('textbox', { name: 'Allowed domains' })).toHaveValue(
+    'example.test'
+  )
+  expect(
+    ips.getByRole('combobox', { name: 'IP Filter Mode' })
+  ).toHaveTextContent('Blacklist')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Setting updated successfully')
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+    key: 'fetch_setting.domain_filter_mode',
+    value: true,
+  })
+})
+
 test('allowed ports keep ranges and are sent as the strings the server stores', async () => {
   await renderSection(<SSRFSection defaultValues={ssrfDefaults} />)
   const ports = await screen.findByRole('textbox', { name: 'Allowed Ports' })
 
   fireEvent.change(ports, { target: { value: '80, 8000-9000' } })
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Save SSRF settings' })
-  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
   expect(await screen.findByText('Setting updated successfully')).toBeVisible()
   expect(put).toHaveBeenCalledWith('/api/option/', {
@@ -438,9 +621,7 @@ test('an invalid port is shown under the field and not saved', async () => {
   const ports = await screen.findByRole('textbox', { name: 'Allowed Ports' })
 
   fireEvent.change(ports, { target: { value: '80, 9000-8000' } })
-  await userEvent.click(
-    screen.getByRole('button', { name: 'Save SSRF settings' })
-  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
   expect(
     await screen.findByText(

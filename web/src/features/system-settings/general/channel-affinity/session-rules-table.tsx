@@ -54,12 +54,12 @@ import type { AffinityRule, CacheStats, SessionMode } from './types'
 interface SessionRulesTableProps {
   rules: AffinityRule[]
   cacheStats: CacheStats | null
-  cacheBusy: boolean
+  clearCacheDisabled: boolean
   enabled?: boolean
   globalSessionMode?: SessionMode | ''
   onEdit: (rule: AffinityRule) => void
   onDelete: (rule: AffinityRule) => void
-  onClearCache: (name: string) => void
+  onClearCache: (name: string, trigger: HTMLButtonElement) => void
   onFillTemplates: () => void
 }
 
@@ -86,9 +86,9 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
 
   return (
     <StaticDataTable
-      className='rounded-none border-0'
+      className='@container/records rounded-none border-0'
       scrollLabel={t('Session rules table')}
-      tableClassName='min-w-[1120px] table-fixed [&_th]:px-4 [&_th]:text-muted-foreground [&_td]:px-4 [&_td]:py-4 [&_code]:font-mono!'
+      tableClassName='table-fixed [&_th]:px-2 [&_th]:text-muted-foreground [&_td]:px-2 [&_td]:py-3 [&_code]:font-mono!'
       headerRowClassName='bg-muted/35 hover:bg-muted/35'
       data={props.rules}
       getRowKey={(rule) => rule.id ?? rule.name}
@@ -96,10 +96,17 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'name',
           header: t('Name'),
-          className: 'w-[20%]',
+          className: 'w-[14%]',
+          cellClassName:
+            'tablet-record:col-span-4! tablet-record:self-center tablet-record:before:hidden!',
           cell: (rule) => (
-            <div className='flex min-w-0 flex-col gap-1.5'>
-              <TruncatedCell tabIndex={0}>{rule.name || '—'}</TruncatedCell>
+            <div className='flex min-w-0 flex-col gap-1.5 @max-[60rem]/records:flex-row @max-[60rem]/records:flex-wrap @max-[60rem]/records:items-baseline @max-[60rem]/records:gap-x-2'>
+              <TruncatedCell
+                tabIndex={0}
+                contentClassName='@max-[60rem]/records:font-semibold!'
+              >
+                {rule.name || '—'}
+              </TruncatedCell>
               <div
                 className='text-muted-foreground min-w-0'
                 data-table-text='secondary'
@@ -122,7 +129,8 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'key-sources',
           header: t('Key Sources'),
-          className: 'w-[22%]',
+          className: 'w-[21%]',
+          cellClassName: 'tablet-record:col-span-3!',
           cell: (rule) => (
             <div className='flex min-w-0 flex-col gap-1.5'>
               {(rule.key_sources || []).map((source) => (
@@ -152,6 +160,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'session',
           header: t('Session behavior'),
+          cellClassName: 'tablet-record:col-span-3!',
           cell: (rule) => {
             let mode =
               rule.session_mode ||
@@ -176,7 +185,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
                   variant='neutral'
                   type='text'
                   copyable={false}
-                  className='h-auto whitespace-normal [&>span]:overflow-visible [&>span]:whitespace-normal'
+                  className='text-foreground h-auto whitespace-normal [&>span]:overflow-visible [&>span]:text-balance [&>span]:whitespace-normal'
                 />
                 <span
                   data-table-text='secondary'
@@ -192,10 +201,11 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
           id: 'ttl',
           mobileHalf: true,
           header: t('TTL'),
-          className: 'w-24',
-          cellClassName: 'text-muted-foreground',
+          className: 'w-28',
+          cellClassName:
+            'text-muted-foreground tablet-record:col-[4/-1]! tablet-record:row-start-2',
           cell: (rule) => (
-            <span className='inline-block max-w-full wrap-anywhere whitespace-normal'>
+            <span className='inline-block max-w-full whitespace-normal'>
               {rule.ttl_seconds > 0
                 ? formatUnitCount(rule.ttl_seconds, 'second', locale)
                 : t('Default')}
@@ -206,7 +216,8 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
           id: 'scope',
           mobileHalf: true,
           header: t('Scope'),
-          className: 'w-32',
+          className: 'w-24',
+          cellClassName: 'tablet-record:col-span-3!',
           cell: (rule) => {
             const items = [
               rule.include_using_group && t('Group'),
@@ -228,8 +239,9 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'cache',
           header: t('Cache Entries'),
-          className: 'w-44 text-right',
-          cellClassName: 'text-right tabular-nums',
+          className: 'w-44',
+          cellClassName:
+            'tabular-nums @max-[36rem]/records:col-span-4! tablet-record:flex! tablet-record:items-center tablet-record:gap-3 tablet-record:border-t tablet-record:pt-2! tablet-record:before:mb-0!',
           cell: (rule) => {
             const ruleName = rule.name.trim()
             const count = props.cacheStats?.by_rule_name?.[ruleName]
@@ -244,6 +256,8 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
               )
             } else if (count === undefined) {
               unavailableReason = t('Save this rule before clearing its cache.')
+            } else if (count === 0) {
+              unavailableReason = t('No records')
             }
             let countLabel = '—'
             if (!rule.include_rule_name) countLabel = t('N/A')
@@ -268,8 +282,12 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
                       aria-label={t('Clear cache for {{name}}', {
                         name: rule.name,
                       })}
-                      disabled={Boolean(unavailableReason) || props.cacheBusy}
-                      onClick={() => props.onClearCache(ruleName)}
+                      disabled={
+                        Boolean(unavailableReason) || props.clearCacheDisabled
+                      }
+                      onClick={(event) =>
+                        props.onClearCache(ruleName, event.currentTarget)
+                      }
                     >
                       <EraserIcon aria-hidden='true' />
                       {t('Clear cache')}
@@ -286,7 +304,9 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'actions',
           header: t('Actions'),
-          className: 'w-24 text-right',
+          className: 'w-22',
+          cellClassName:
+            '@max-[36rem]/records:col-span-2! tablet-record:col-[5/-1]! tablet-record:row-start-1',
           cell: (rule) => (
             <div
               role='group'

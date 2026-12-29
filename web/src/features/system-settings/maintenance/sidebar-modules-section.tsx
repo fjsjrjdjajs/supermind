@@ -210,7 +210,6 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
             onReset={resetToDefault}
             isSaving={updateOption.isPending || isSubmitting}
             resetLabel='Reset to default'
-            saveLabel='Save sidebar modules'
           />
           {Object.entries(sectionMeta).map(([sectionKey, sectionInfo]) => {
             const modules = Object.entries(moduleMeta[sectionKey])
@@ -218,7 +217,10 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
             const enabled = form.watch(`${sectionKey}.enabled`)
 
             return (
-              <SettingsControlGroup key={sectionKey}>
+              <SettingsControlGroup
+                key={sectionKey}
+                className='rounded-none border-0 bg-transparent p-0 not-first:border-t not-first:pt-4'
+              >
                 <FormField
                   control={form.control}
                   name={`${sectionKey}.enabled`}
@@ -250,15 +252,15 @@ export function SidebarModulesSection({ config }: SidebarModulesSectionProps) {
                 />
 
                 {modules.length > 0 && (
-                  <SettingsControlChildren className='grid gap-3 md:grid-cols-2'>
+                  <SettingsControlChildren className='grid gap-x-8 gap-y-3 @min-[38rem]/settings:grid-cols-2'>
                     {modules.map(([moduleKey, moduleInfo]) => (
                       <FormField
                         key={`${sectionKey}.${moduleKey}`}
                         control={form.control}
                         name={`${sectionKey}.${moduleKey}`}
                         render={({ field }) => (
-                          <SettingsSwitchItem className='py-2'>
-                            <SettingsSwitchContent>
+                          <SettingsSwitchItem>
+                            <SettingsSwitchContent className='self-start'>
                               <FormLabel>{moduleInfo.title}</FormLabel>
                               <FormDescription>
                                 {moduleInfo.description}

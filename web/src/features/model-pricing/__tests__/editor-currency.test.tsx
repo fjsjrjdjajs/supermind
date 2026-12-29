@@ -514,6 +514,12 @@ it('preserves time billing on direct save and blocks incomplete local conditions
     billingExpr: expression,
     requestRuleExpr,
   })
+  expect(screen.getByRole('textbox', { name: 'Header Name' })).toHaveValue(
+    'x-plan'
+  )
+  expect(screen.getByRole('textbox', { name: 'Header value' })).toHaveValue(
+    'fast'
+  )
   fireEvent.change(screen.getByRole('textbox', { name: 'Condition value' }), {
     target: { value: '' },
   })

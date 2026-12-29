@@ -96,7 +96,7 @@ describe('Telegram OAuth settings saves', () => {
       screen.getByRole('textbox', { name: 'Client ID' }),
       'telegram-client'
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/api/option/', {
@@ -117,7 +117,7 @@ describe('Telegram OAuth settings saves', () => {
     await user.click(
       screen.getByRole('switch', { name: 'Enable Telegram OAuth' })
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/api/option/', {
@@ -136,18 +136,16 @@ describe('Telegram OAuth settings saves', () => {
     await renderSettings()
     const secret = screen.getByLabelText('Client Secret')
     await user.type(secret, 'test-secret')
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(secret).toHaveValue('test-secret')
-    await user.click(
-      await screen.findByRole('button', { name: 'Save Changes' })
-    )
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
     await waitFor(() => expect(secret).toHaveValue(''))
     expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
     await user.type(
       screen.getByRole('textbox', { name: 'Client ID' }),
       'client'
     )
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(3))
     expect(put.mock.calls.map(([, body]) => body)).toEqual([
       { key: 'telegram.client_secret', value: 'test-secret' },
@@ -160,7 +158,7 @@ describe('Telegram OAuth settings saves', () => {
     const infoToast = vi.spyOn(toast, 'info')
     const user = userEvent.setup()
     await renderSettings()
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(infoToast).toHaveBeenCalledWith('No changes to save')
     expect(api.put).not.toHaveBeenCalled()

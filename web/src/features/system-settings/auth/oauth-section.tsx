@@ -192,7 +192,7 @@ export function OAuthSection(props: OAuthSectionProps) {
                 control={form.control}
                 name='TelegramOAuthEnabled'
                 render={({ field }) => (
-                  <SettingsSwitchItem>
+                  <SettingsSwitchItem className='col-span-full'>
                     <SettingsSwitchContent>
                       <FormLabel>{t('Enable Telegram OAuth')}</FormLabel>
                       <FormDescription>
@@ -211,15 +211,14 @@ export function OAuthSection(props: OAuthSectionProps) {
 
               <FormField
                 control={form.control}
-                name='telegram.client_secret'
+                name='telegram.client_id'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Client Secret')}</FormLabel>
+                    <FormLabel>{t('Client ID')}</FormLabel>
                     <FormControl>
                       <Input
-                        type='password'
                         placeholder={t('Paste from BotFather')}
-                        autoComplete='new-password'
+                        autoComplete='off'
                         value={field.value ?? ''}
                         onChange={(event) => field.onChange(event.target.value)}
                         name={field.name}
@@ -234,14 +233,15 @@ export function OAuthSection(props: OAuthSectionProps) {
 
               <FormField
                 control={form.control}
-                name='telegram.client_id'
+                name='telegram.client_secret'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Client ID')}</FormLabel>
+                    <FormLabel>{t('Client Secret')}</FormLabel>
                     <FormControl>
                       <Input
+                        type='password'
                         placeholder={t('Paste from BotFather')}
-                        autoComplete='off'
+                        autoComplete='new-password'
                         value={field.value ?? ''}
                         onChange={(event) => field.onChange(event.target.value)}
                         name={field.name}

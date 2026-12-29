@@ -53,7 +53,7 @@ export function PricingCurrencySelector(props: {
   }
 
   return (
-    <Field className='mb-4 gap-2'>
+    <Field className='gap-2'>
       <div className='flex items-center gap-1'>
         <FieldLabel htmlFor={id}>{t('Pricing currency')}</FieldLabel>
         <Dialog
@@ -96,7 +96,7 @@ export function PricingCurrencySelector(props: {
       >
         <SelectTrigger
           id={id}
-          className='w-full sm:w-64'
+          className='w-full'
           aria-describedby={
             props.siteCurrency && !available ? `${id}-error` : undefined
           }

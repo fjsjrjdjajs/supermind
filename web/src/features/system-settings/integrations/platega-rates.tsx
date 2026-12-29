@@ -92,10 +92,10 @@ export function PlategaRates(props: {
   return (
     <Card className='min-w-0 gap-3 px-5 py-5'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h3 className='text-title flex items-center gap-2 font-semibold'>
+        <h2 className='text-title flex items-center gap-2 font-semibold'>
           <ChartLineUpIcon className='text-signal size-5' />
           {t('Bank of Russia · USD / RUB')}
-        </h3>
+        </h2>
         <ToggleGroup
           size='sm'
           variant='outline'
@@ -256,10 +256,10 @@ export function PlategaCalculator(props: {
   return (
     <Card className='min-w-0 gap-4 px-5 py-5'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h3 className='text-title flex items-center gap-2 font-semibold'>
+        <h2 className='text-title flex items-center gap-2 font-semibold'>
           <CalculatorIcon className='text-signal size-5' />
           {t('Top-up calculator')}
-        </h3>
+        </h2>
         <Badge tone={props.previewOnly ? 'neutral' : 'brand'}>{source}</Badge>
       </div>
       <div className='flex flex-col gap-2'>

@@ -25,13 +25,16 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { LogSettingsSection } from '../log-settings-section'
 import { PerformanceSection } from '../performance-section'
+import { ServerLogFiles } from '../server-log-files'
 
 function Fixture({ retention = 30 }: { retention?: number }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
@@ -66,13 +69,34 @@ async function renderSettings() {
   })
 }
 
+function renderPerformance() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingsPageProvider actionsContainer={null}>
+        <PerformanceSection
+          defaultValues={{
+            'performance_setting.disk_cache_enabled': false,
+            'performance_setting.disk_cache_threshold_mb': 1,
+            'performance_setting.disk_cache_max_size_mb': 100,
+            'performance_setting.disk_cache_path': '',
+            'performance_setting.monitor_enabled': false,
+            'performance_setting.monitor_cpu_threshold': 90,
+            'performance_setting.monitor_memory_threshold': 90,
+            'performance_setting.monitor_disk_threshold': 90,
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+}
+
 beforeEach(() => {
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
     data: {
       success: true,
       data:
         url === '/api/performance/logs'
-          ? { enabled: true, log_dir: '/var/log/supermind', file_count: 3 }
+          ? { enabled: true, log_dir: '/var/log/supermind', file_count: 12 }
           : null,
     },
   }))
@@ -83,7 +107,7 @@ test('the page shows the log modules in order, each with its own controls', asyn
   await renderSettings()
 
   expect(
-    screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)
+    screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
   ).toEqual([
     'Log recording',
     'Log search and export',
@@ -100,11 +124,14 @@ test('the page shows the log modules in order, each with its own controls', asyn
   expect(
     within(search).getByRole('switch', { name: 'Allow users to export logs' })
   ).toBeVisible()
-  expect(
-    within(search).getByRole('spinbutton', {
-      name: 'Longest log time range (days)',
-    })
-  ).toBeVisible()
+  const range = within(search).getByRole('spinbutton', {
+    name: 'Longest log time range (days)',
+  })
+  expect(range).toBeVisible()
+  expect(range.closest('[data-slot=form-item]')).toHaveAttribute(
+    'data-settings-form-span',
+    'full'
+  )
   const tasks = screen.getByRole('group', { name: 'System task records' })
   expect(
     within(tasks).getByRole('spinbutton', {
@@ -192,6 +219,45 @@ test('confirming a history cleanup starts the task and shows its progress in tha
   ).toBeDisabled()
 })
 
+test('identifies an already running cleanup for a different date without claiming another deletion started', async () => {
+  const cutoff = 1_700_000_000
+  const user = userEvent.setup()
+  const success = vi.spyOn(toast, 'success')
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        task_id: 'cleanup-earlier',
+        status: 'running',
+        payload: { target_timestamp: cutoff, batch_size: 100 },
+        state: { total: 16, processed: 4, progress: 25, remaining: 12 },
+      },
+    },
+  })
+  await renderSettings()
+  const cleanup = screen.getByRole('group', { name: 'Clean history logs' })
+  await user.click(within(cleanup).getByRole('button', { name: 'Clean logs' }))
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Delete logs',
+    })
+  )
+  expect(
+    await within(cleanup).findByText('4 of 16 log entries processed.')
+  ).toBeVisible()
+  expect(within(cleanup).getByRole('alert')).toHaveTextContent(
+    'No new cleanup was started.'
+  )
+  expect(
+    within(cleanup).getByText(new RegExp(formatTimestampToDate(cutoff)))
+  ).toBeVisible()
+  expect(success).not.toHaveBeenCalledWith('Log cleanup task started.')
+  expect(
+    within(cleanup).getByRole('button', { name: 'Cleaning...' })
+  ).toBeDisabled()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
 test('saving sends only the log export settings that changed', async () => {
   const user = userEvent.setup()
   const days = await renderSettings()
@@ -201,7 +267,7 @@ test('saving sends only the log export settings that changed', async () => {
     screen.getByRole('switch', { name: 'Allow users to export logs' })
   )
   fireEvent.change(days, { target: { value: '90' } })
-  await user.click(screen.getByRole('button', { name: 'Save log settings' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
 
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
   expect(api.put).toHaveBeenCalledWith('/api/option/', {
@@ -219,7 +285,7 @@ test('a time range under one day shows a field error and is not saved', async ()
   const days = await renderSettings()
 
   fireEvent.change(days, { target: { value: '0' } })
-  await user.click(screen.getByRole('button', { name: 'Save log settings' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
 
   await waitFor(() => expect(days).toHaveAttribute('aria-invalid', 'true'))
   expect(api.put).not.toHaveBeenCalled()
@@ -243,14 +309,14 @@ test('a retention edit back to the original day count survives a delayed save', 
     name: 'Keep finished tasks for (days)',
   })
   const save = () =>
-    userEvent.click(screen.getByRole('button', { name: 'Save log settings' }))
+    userEvent.click(screen.getByRole('button', { name: 'Save' }))
   fireEvent.change(input, { target: { value: '49' } })
   await save()
   await waitFor(() => expect(api.put).toHaveBeenCalledOnce())
   fireEvent.change(input, { target: { value: '30' } })
   rerender(view(49))
   release()
-  await screen.findByRole('button', { name: 'Save log settings' })
+  await screen.findByRole('button', { name: 'Save' })
   expect(input).toHaveValue(30)
   await save()
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
@@ -266,7 +332,7 @@ test('the task retention saves whole days and rejects less than one day', async 
   const retention = screen.getByRole('spinbutton', {
     name: 'Keep finished tasks for (days)',
   })
-  const save = screen.getByRole('button', { name: 'Save log settings' })
+  const save = screen.getByRole('button', { name: 'Save' })
 
   fireEvent.change(retention, { target: { value: '0' } })
   await user.click(save)
@@ -311,27 +377,22 @@ test.each([
     if (openLabel === 'Clean Up Log Files') {
       await renderSettings()
     } else {
-      render(
-        <QueryClientProvider client={new QueryClient()}>
-          <SettingsPageProvider actionsContainer={null}>
-            <PerformanceSection
-              defaultValues={{
-                'performance_setting.disk_cache_enabled': false,
-                'performance_setting.disk_cache_threshold_mb': 1,
-                'performance_setting.disk_cache_max_size_mb': 100,
-                'performance_setting.disk_cache_path': '',
-                'performance_setting.monitor_enabled': false,
-                'performance_setting.monitor_cpu_threshold': 90,
-                'performance_setting.monitor_memory_threshold': 90,
-                'performance_setting.monitor_disk_threshold': 90,
-              }}
-            />
-          </SettingsPageProvider>
-        </QueryClientProvider>
-      )
+      renderPerformance()
     }
     const trigger = await screen.findByRole('button', { name: openLabel })
+    const refresh = screen.getByRole('button', {
+      name: openLabel === 'Clean Up Log Files' ? 'Refresh' : 'Refresh Stats',
+    })
+    await waitFor(() => expect(trigger).toBeEnabled())
     await user.click(trigger)
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: 'Cancel',
+      })
+    )
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(request).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
     const modal = within(await screen.findByRole('alertdialog'))
     const confirm = () => modal.getByRole('button', { name: confirmLabel })
     await user.click(confirm())
@@ -341,8 +402,162 @@ test.each([
     expect(confirm()).toBeDisabled()
     await user.keyboard('{Enter}')
     expect(request).toHaveBeenCalledTimes(2)
+    let releaseRead!: () => void
+    const readPending = new Promise<void>((resolve) => {
+      releaseRead = resolve
+    })
+    vi.mocked(api.get).mockImplementationOnce(async () => {
+      await readPending
+      if (openLabel === 'Clean Up Log Files') {
+        return {
+          data: { success: true, data: { enabled: true, file_count: 12 } },
+        }
+      }
+      throw new Error('Statistics unavailable')
+    })
     finish()
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    await waitFor(() => expect(trigger).toHaveFocus())
+    await waitFor(() => expect(refresh).toHaveFocus())
+    expect(trigger).toBeDisabled()
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(2)
+    releaseRead()
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await user.tab()
+    expect(
+      openLabel === 'Clean Up Log Files'
+        ? screen.getByRole('combobox', { name: 'Cleanup Mode' })
+        : trigger
+    ).toHaveFocus()
   }
 )
+
+test('server log cleanup follows the refreshed file count and selected retention', async () => {
+  const user = userEvent.setup()
+  let fileCount = 0
+  vi.mocked(api.get).mockImplementation(async () => ({
+    data: { success: true, data: { enabled: true, file_count: fileCount } },
+  }))
+  const del = vi.spyOn(api, 'delete').mockImplementation(async () => {
+    fileCount = 0
+    return {
+      data: { success: true, data: { deleted_count: 5, freed_bytes: 0 } },
+    }
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ServerLogFiles />
+    </QueryClientProvider>
+  )
+  const clean = await screen.findByRole('button', {
+    name: 'Clean Up Log Files',
+  })
+  const refresh = screen.getByRole('button', { name: 'Refresh' })
+  expect(clean).toBeDisabled()
+  await user.click(clean)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('Statistics unavailable'))
+  await user.click(refresh)
+  await waitFor(() => expect(clean).toBeEnabled())
+  fileCount = 10
+  await user.click(refresh)
+  await waitFor(() => expect(clean).toBeDisabled())
+
+  await user.click(screen.getByRole('combobox', { name: 'Cleanup Mode' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Retain last N days' })
+  )
+  expect(clean).toBeEnabled()
+  await user.click(clean)
+  expect(del).not.toHaveBeenCalled()
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Confirm Cleanup',
+    })
+  )
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(del).toHaveBeenCalledWith(
+    '/api/performance/logs?mode=by_days&value=10'
+  )
+  await waitFor(() => expect(clean).toBeDisabled())
+  await waitFor(() => expect(refresh).toHaveFocus())
+})
+
+test('performance maintenance uses directory entries and both resettable hit counters', async () => {
+  const user = userEvent.setup()
+  let exists = true
+  let files = 0
+  let memoryHits = 0
+  let diskHits = 0
+  vi.mocked(api.get).mockImplementation(async () => ({
+    data: {
+      success: true,
+      data: {
+        disk_cache_info: {
+          path: '/cache',
+          exists,
+          file_count: files,
+          total_size: 0,
+        },
+        cache_stats: {
+          active_disk_files: 0,
+          current_disk_usage_bytes: 0,
+          disk_cache_hits: diskHits,
+          memory_cache_hits: memoryHits,
+        },
+      },
+    },
+  }))
+  const del = vi.spyOn(api, 'delete').mockImplementation(async () => {
+    files = 0
+    return { data: { success: true } }
+  })
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    diskHits = 0
+    return { data: { success: true } }
+  })
+  renderPerformance()
+  const clean = screen.getByRole('button', { name: 'Clean up inactive cache' })
+  const reset = screen.getByRole('button', { name: 'Reset Stats' })
+  const refresh = screen.getByRole('button', { name: 'Refresh Stats' })
+  await waitFor(() => expect(clean).toBeDisabled())
+  expect(reset).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Run GC' })).toBeEnabled()
+  await user.click(clean)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('Statistics unavailable'))
+  await user.click(refresh)
+  await waitFor(() => expect(clean).toBeEnabled())
+  expect(reset).toBeEnabled()
+
+  exists = false
+  memoryHits = 1
+  await user.click(refresh)
+  await waitFor(() => expect(screen.getByText('1')).toBeInTheDocument())
+  expect(clean).toBeEnabled()
+  expect(reset).toBeEnabled()
+
+  exists = true
+  files = 1
+  memoryHits = 0
+  diskHits = 1
+  await user.click(refresh)
+  reset.focus()
+  await user.keyboard('{Enter}')
+  expect(post).toHaveBeenCalledWith('/api/performance/reset_stats')
+  await waitFor(() => expect(refresh).toHaveFocus())
+  await waitFor(() => expect(reset).toBeDisabled())
+  await user.click(clean)
+  expect(del).not.toHaveBeenCalled()
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Confirm',
+    })
+  )
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(del).toHaveBeenCalledWith('/api/performance/disk_cache')
+  await waitFor(() => expect(clean).toBeDisabled())
+  await waitFor(() => expect(refresh).toHaveFocus())
+})

@@ -63,7 +63,7 @@ export function ContentEditorDialog(props: ContentEditorDialogProps) {
               {t('Cancel')}
             </Button>
             <Button type='submit' form={props.formId}>
-              {props.editing ? t('Update') : t('Add')}
+              {props.editing ? t('Apply') : t('Add')}
             </Button>
           </>
         }

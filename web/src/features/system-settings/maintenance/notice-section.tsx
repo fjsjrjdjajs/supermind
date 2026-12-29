@@ -67,7 +67,6 @@ export function NoticeSection({ defaultValue }: NoticeSectionProps) {
           <SettingsPageFormActions
             onSave={handleSubmit}
             isSaving={isSubmitting || updateOption.isPending}
-            saveLabel='Save notice'
           />
           <FormField
             control={form.control}

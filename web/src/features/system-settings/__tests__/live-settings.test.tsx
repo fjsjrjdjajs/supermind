@@ -23,6 +23,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { CanceledError } from 'axios'
 import type { ReactNode } from 'react'
@@ -33,7 +34,9 @@ import { expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { SettingsPageProvider } from '../components/settings-page-context'
 import { DashboardSection } from '../content/dashboard-section'
+import { DrawingSettingsSection } from '../content/drawing-settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
@@ -201,6 +204,26 @@ test('a server refresh updates clean fields without losing another unsaved edit'
   })
 })
 
+test('a refresh acknowledging an edited nested array lets later server changes through', () => {
+  const { result, rerender } = renderHook(
+    (defaults: { filters: { groups: string[] }; label: string }) =>
+      useSettingsForm({ defaultValues: defaults, onSubmit: vi.fn() }),
+    { initialProps: { filters: { groups: ['default'] }, label: 'old' } }
+  )
+  act(() => {
+    result.current.form.setValue('filters.groups', ['vip'], {
+      shouldDirty: true,
+    })
+    result.current.form.setValue('label', 'draft', { shouldDirty: true })
+  })
+  rerender({ filters: { groups: ['vip'] }, label: 'old' })
+  rerender({ filters: { groups: ['paid'] }, label: 'remote' })
+  expect(result.current.form.getValues()).toEqual({
+    filters: { groups: ['paid'] },
+    label: 'draft',
+  })
+})
+
 test('edits made while saving remain in the form after the save completes', async () => {
   let resolveSave!: () => void
   const save = vi
@@ -277,6 +300,40 @@ test('reset restores the submitted value after another edit to the same field', 
   act(() => result.current.handleReset())
   expect(result.current.form.getValues('name')).toBe('submitted')
   expect(result.current.isDirty).toBe(false)
+})
+
+test('an unrelated refresh keeps a confirmed field as the baseline for its pending edit', async () => {
+  let finish!: () => void
+  const save = vi
+    .fn()
+    .mockResolvedValue(undefined)
+    .mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    )
+  const { result, rerender } = renderHook(
+    (defaults: { limit: number; enabled: boolean }) =>
+      useSettingsForm({ defaultValues: defaults, onSubmit: save }),
+    { initialProps: { limit: 750, enabled: false } }
+  )
+  act(() => result.current.form.setValue('limit', 900, { shouldDirty: true }))
+  const pending = result.current.handleSubmit()
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  act(() => result.current.form.setValue('limit', 750, { shouldDirty: true }))
+  await act(async () => {
+    finish()
+    await pending
+  })
+  rerender({ limit: 750, enabled: true })
+  expect(result.current.form.getValues()).toEqual({ limit: 750, enabled: true })
+  expect(result.current.isDirty).toBe(true)
+  rerender({ limit: 900, enabled: true })
+  expect(result.current.form.getValues('limit')).toBe(750)
+  await act(async () => result.current.handleSubmit())
+  expect(save).toHaveBeenLastCalledWith(
+    expect.anything(),
+    { limit: 750 },
+    expect.any(Function)
+  )
 })
 
 test.each(['before', 'after'])(
@@ -397,11 +454,71 @@ test('an accepted normalized server value becomes the new reset value', async ()
   expect(result.current.isDirty).toBe(false)
 })
 
-test('dashboard draft survives a parent render and an external update', async () => {
+test('drawing settings retry the reverted toggle and the failed option before refetch', async () => {
+  let rejectCallbacks!: () => void
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({ data: { success: true } })
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (rejectCallbacks = resolve))
+      return { data: { success: false, message: 'Callback setting failed' } }
+    })
+    .mockResolvedValue({ data: { success: true } })
+  const actions = document.createElement('div')
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <DrawingSettingsSection
+          defaultValues={{
+            DrawingEnabled: false,
+            MjNotifyEnabled: false,
+            MjAccountFilterEnabled: false,
+            MjForwardUrlEnabled: false,
+            MjModeClearEnabled: false,
+            MjActionCheckSuccessEnabled: false,
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const drawing = screen.getByRole('switch', {
+    name: 'Enable drawing features',
+  })
+  const callbacks = screen.getByRole('switch', {
+    name: 'Allow upstream callbacks',
+  })
+  const save = within(actions).getByRole('button', {
+    name: 'Save',
+  })
+  fireEvent.click(drawing)
+  fireEvent.click(callbacks)
+  fireEvent.click(save)
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+  fireEvent.click(drawing)
+  await act(async () => rejectCallbacks())
+  expect(drawing).not.toBeChecked()
+  expect(callbacks).toBeChecked()
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(put.mock.calls.map(([, body]) => body)).toEqual([
+      { key: 'DrawingEnabled', value: true },
+      { key: 'MjNotifyEnabled', value: true },
+      { key: 'DrawingEnabled', value: false },
+      { key: 'MjNotifyEnabled', value: true },
+    ])
+  )
+})
+
+test('dashboard keeps draft edits through external updates and a late save', async () => {
+  let finishWrite!: () => void
   const client = new QueryClient()
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finishWrite = resolve))
+      return { data: { success: true } }
+    })
   const view = (minutes: number) => (
     <QueryClientProvider client={client}>
       <DashboardSection
@@ -429,6 +546,21 @@ test('dashboard draft survives a parent render and an external update', async ()
       value: 12,
     })
   )
+
+  fireEvent.change(interval, { target: { value: '7' } })
+  rerender(view(12))
+  await act(async () => finishWrite())
+  expect(interval).toHaveValue(7)
+  fireEvent.submit(form)
+  await waitFor(() =>
+    expect(put).toHaveBeenLastCalledWith('/api/option/', {
+      key: 'DataExportInterval',
+      value: 7,
+    })
+  )
+  rerender(view(7))
+  rerender(view(14))
+  expect(interval).toHaveValue(14)
 })
 
 test('refresh keeps only unsaved fields dirty and accepts the saved value later', () => {

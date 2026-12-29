@@ -21,9 +21,10 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
 import {
   Form,
   FormControl,
@@ -117,7 +118,8 @@ export function RateLimitDialog({
   }
 
   return (
-    <Dialog
+    <DraftDialog
+      dirty={form.formState.isDirty}
       open={open}
       onOpenChange={onOpenChange}
       title={
@@ -131,15 +133,11 @@ export function RateLimitDialog({
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => onOpenChange(false)}
-          >
+          <DialogClose render={<Button type='button' variant='outline' />}>
             {t('Cancel')}
-          </Button>
+          </DialogClose>
           <Button type='submit' form={RATE_LIMIT_FORM_ID}>
-            {isEditMode ? t('Update') : t('Add')}
+            {isEditMode ? t('Apply') : t('Add')}
           </Button>
         </>
       }
@@ -233,6 +231,6 @@ export function RateLimitDialog({
           />
         </form>
       </Form>
-    </Dialog>
+    </DraftDialog>
   )
 }

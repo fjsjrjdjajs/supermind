@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { PlusIcon } from '@phosphor-icons/react'
 import * as React from 'react'
 import type { SetStateAction } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -28,6 +29,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
 
+import { PaymentUrlInput } from './payment-url-input'
 import { removeTrailingSlash } from './utils'
 import {
   type CatalogStore,
@@ -74,6 +76,7 @@ export function WaffoPancakeSettingsSection({
   onSelectedBindingChange,
 }: Props) {
   const { t } = useTranslation()
+  const id = React.useId()
 
   const [phase, setPhase] = React.useState<'idle' | 'verifying'>('idle')
   const [catalog, setCatalog] = React.useState<CatalogStore[]>([])
@@ -376,18 +379,18 @@ export function WaffoPancakeSettingsSection({
   }
 
   return (
-    <div className='space-y-4 pt-4'>
+    <div className='space-y-4'>
       <div>
-        <h3 className='text-title font-medium'>{t('Waffo Pancake MoR')}</h3>
+        <h2 className='text-title font-medium'>{t('Waffo Pancake MoR')}</h2>
         <p className='text-muted-foreground text-ui'>
           {t(
             'Start collecting payments globally without registering a company. Built for indie developers, OPC sole proprietorships, and startups. Waffo Pancake acts as your Merchant of Record, taking on the compliance burden of global payment collection — consumption tax, invoicing, subscription management, refunds, and chargebacks. Solo developers can launch fast and stay focused on product instead of compliance. Onboard in minutes — one prompt to a full integration.'
           )}
         </p>
       </div>
-      <div className='grid min-w-0 gap-x-5 gap-y-4 lg:grid-cols-2'>
+      <div className='grid min-w-0 grid-cols-1 items-start gap-x-5 gap-y-4 @3xl/settings:grid-cols-2'>
         {/* Blue box — webhook configuration only. */}
-        <div className='bg-info-subtle text-foreground rounded-md p-4 text-sm lg:col-span-2'>
+        <div className='bg-info-subtle text-foreground col-span-full rounded-md p-4 text-sm wrap-anywhere'>
           <p className='mb-2 font-medium'>{t('Webhook Configuration:')}</p>
           <ul className='list-inside list-disc space-y-1'>
             <li>
@@ -422,8 +425,9 @@ export function WaffoPancakeSettingsSection({
         </div>
 
         <div className='grid gap-1.5'>
-          <Label>{t('Merchant ID')}</Label>
+          <Label htmlFor={`${id}-merchant`}>{t('Merchant ID')}</Label>
           <Input
+            id={`${id}-merchant`}
             placeholder='MER_xxx'
             autoComplete='off'
             value={values.WaffoPancakeMerchantID}
@@ -434,8 +438,9 @@ export function WaffoPancakeSettingsSection({
         </div>
 
         <div className='grid gap-1.5'>
-          <Label>{t('API Private Key')}</Label>
+          <Label htmlFor={`${id}-private`}>{t('API Private Key')}</Label>
           <Textarea
+            id={`${id}-private`}
             rows={4}
             placeholder={t('Leave blank to keep the existing key')}
             autoComplete='new-password'
@@ -462,11 +467,11 @@ export function WaffoPancakeSettingsSection({
           The two paths are split by an "or" divider so the operator never has
           to wonder which field belongs to which intent.
         */}
-        <div className='space-y-4 pt-2 lg:col-span-2'>
+        <div className='col-span-full min-w-0 space-y-4 pt-2 wrap-anywhere'>
           <div>
-            <h4 className='text-ui font-semibold'>
+            <h3 className='text-ui font-semibold'>
               {t('Bind a Pancake store + product')}
-            </h4>
+            </h3>
             <p className='text-muted-foreground text-xs'>{bindStatusMessage}</p>
           </div>
 
@@ -501,29 +506,34 @@ export function WaffoPancakeSettingsSection({
 
           {/* Create section — first, since creating auto-fills the pick-existing dropdowns below. */}
           <div className='space-y-1.5'>
-            <Label>{t('Payment return URL')}</Label>
-            <div className='flex gap-2'>
-              <Input
+            <Label htmlFor={`${id}-return`}>{t('Payment return URL')}</Label>
+            <div className='grid min-w-0 grid-cols-1 items-start gap-2 @3xl/settings:grid-cols-[minmax(0,1fr)_auto]'>
+              <PaymentUrlInput
+                id={`${id}-return`}
                 placeholder='https://example.com/wallet'
                 value={returnURL}
-                onChange={(event) =>
-                  onValueChange('WaffoPancakeReturnURL', event.target.value)
+                onValueChange={(value) =>
+                  onValueChange('WaffoPancakeReturnURL', value)
                 }
-                className='flex-1'
               />
               <Button
                 type='button'
                 variant='outline'
                 onClick={handleCreatePair}
                 disabled={creatingPair || verifying || !credsReady}
-                className='shrink-0'
+                className='h-auto min-h-8 max-w-full py-1.5 whitespace-normal'
+                aria-describedby={`${id}-pair`}
               >
+                <PlusIcon />
                 {creatingPair
                   ? t('Creating...')
-                  : `+ ${t('Create')} ${DEFAULT_NEW_PAIR_NAME}`}
+                  : t('Create store and product')}
               </Button>
             </div>
             <p className='text-muted-foreground text-xs'>
+              <span className='block font-mono' id={`${id}-pair`}>
+                {DEFAULT_NEW_PAIR_NAME}
+              </span>
               {t(
                 "Used as SuccessURL on the new product. You'll be prompted to confirm if left blank."
               )}
@@ -540,10 +550,11 @@ export function WaffoPancakeSettingsSection({
                 <div className='flex-1 border-t' />
               </div>
 
-              <div className='grid grid-cols-2 gap-3'>
+              <div className='grid grid-cols-1 gap-3 @3xl/settings:grid-cols-2'>
                 <div className='grid gap-1.5'>
-                  <Label>{t('Store')}</Label>
+                  <Label htmlFor={`${id}-store`}>{t('Store')}</Label>
                   <Combobox
+                    id={`${id}-store`}
                     options={storeSelectItems}
                     value={chosenStoreID}
                     onValueChange={(value) => {
@@ -559,8 +570,9 @@ export function WaffoPancakeSettingsSection({
                 </div>
 
                 <div className='grid gap-1.5'>
-                  <Label>{t('Product')}</Label>
+                  <Label htmlFor={`${id}-product`}>{t('Product')}</Label>
                   <Combobox
+                    id={`${id}-product`}
                     options={productSelectItems}
                     value={chosenProductID}
                     onValueChange={(value) =>

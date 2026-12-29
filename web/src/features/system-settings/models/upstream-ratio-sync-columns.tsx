@@ -57,6 +57,7 @@ export function useUpstreamRatioSyncColumns(
       },
       {
         id: 'current',
+        meta: { mobileFullWidth: true },
         header: t('Current Price'),
         size: upstreamNames.length === 1 ? 420 : 320,
         minSize: 280,
@@ -68,6 +69,7 @@ export function useUpstreamRatioSyncColumns(
       },
       ...upstreamNames.map((source): ColumnDef<PricingSyncRow> => ({
         id: `upstream_${source}`,
+        meta: { mobileFullWidth: true },
         size: upstreamNames.length === 1 ? 420 : 320,
         minSize: 280,
         header: isMobile

@@ -25,17 +25,31 @@ import {
 } from 'react-hook-form'
 import { toast } from 'sonner'
 
-type SettingsFormOptions<T extends FieldValues> = UseFormProps<T> & {
+type SettingsFormOptions<
+  T extends FieldValues,
+  TOutput extends FieldValues,
+> = UseFormProps<T, unknown, TOutput> & {
   onSubmit: (
-    data: T,
+    data: TOutput,
     changedFields: Record<string, unknown>,
     onSaved: (key: string) => void
   ) => Promise<void>
-  compareValues?: (a: unknown, b: unknown) => boolean
+  compareValues?: (a: unknown, b: unknown, key: string) => boolean
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function sameFormValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  return (
+    a !== null &&
+    b !== null &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    JSON.stringify(a) === JSON.stringify(b)
+  )
 }
 
 function flattenValues<T extends FieldValues>(
@@ -182,74 +196,69 @@ function expandDotPaths<T extends FieldValues>(
  * })
  * ```
  */
-export function useSettingsForm<T extends FieldValues>({
+export function useSettingsForm<
+  T extends FieldValues,
+  TOutput extends FieldValues = T,
+>({
   onSubmit,
   compareValues,
   defaultValues,
   ...formOptions
-}: SettingsFormOptions<T>) {
+}: SettingsFormOptions<T, TOutput>) {
   const expandedDefaults = useMemo(
     () => expandDotPaths(defaultValues),
     [defaultValues]
   )
 
-  const form = useForm<T>({ ...formOptions, defaultValues: expandedDefaults })
+  const form = useForm<T, unknown, TOutput>({
+    ...formOptions,
+    defaultValues: expandedDefaults,
+  })
 
   const saving = useRef(false)
-  const defaultValuesRef = useRef<T>((expandedDefaults ?? ({} as T)) as T)
-  const baselineRef = useRef<Record<string, unknown>>(
-    flattenValues((expandedDefaults ?? ({} as T)) as T)
+  const defaultValuesRef = useRef((expandedDefaults ?? {}) as T)
+  const incoming = useMemo(
+    () => flattenValues((expandedDefaults ?? {}) as T),
+    [expandedDefaults]
   )
+  const baselineRef = useRef(incoming)
 
-  /* eslint-disable react-hooks/refs */
-  const serializedDefaultsRef = useRef<string>(
-    JSON.stringify(baselineRef.current)
-  )
-  /* eslint-enable react-hooks/refs */
+  // Incoming props may still contain the old value of a confirmed PUT while
+  // a different setting refreshes. Apply only fields that changed in props.
+  const lastIncoming = useRef(incoming)
 
   useEffect(() => {
-    if (!expandedDefaults) return
-
-    const flattened = flattenValues(expandedDefaults as T)
-    const serialized = JSON.stringify(flattened)
-
-    if (serialized === serializedDefaultsRef.current) {
+    if (!expandedDefaults || sameFormValue(incoming, lastIncoming.current)) {
       return
     }
 
-    baselineRef.current = flattened
-    defaultValuesRef.current = expandedDefaults as T
-    serializedDefaultsRef.current = serialized
+    const saved = { ...incoming }
+    for (const [key, value] of Object.entries(incoming)) {
+      if (
+        Object.hasOwn(lastIncoming.current, key) &&
+        sameFormValue(value, lastIncoming.current[key])
+      ) {
+        saved[key] = baselineRef.current[key]
+      }
+    }
+    lastIncoming.current = incoming
+    baselineRef.current = saved
+    defaultValuesRef.current = expandDotPaths(saved) as T
     if (!saving.current) {
-      form.reset(expandedDefaults as T, { keepDirtyValues: true })
+      form.reset(defaultValuesRef.current, { keepDirtyValues: true })
+      // A refetch can acknowledge a local edit. Recompute its dirty flag so a
+      // later change from another administrator is accepted as a clean field.
+      form.reset(form.getValues(), { keepDefaultValues: true })
     }
-  }, [expandedDefaults, form])
+  }, [expandedDefaults, form, incoming])
 
-  const defaultCompare = (a: unknown, b: unknown): boolean => {
-    if (a === b) return true
+  const compare = compareValues ?? sameFormValue
 
-    if (Array.isArray(a) && Array.isArray(b)) {
-      return JSON.stringify(a) === JSON.stringify(b)
-    }
-
-    if (typeof a !== typeof b) return false
-
-    // Handle arrays
-    // Handle objects (but not null)
-    if (a && b && typeof a === 'object' && typeof b === 'object') {
-      return JSON.stringify(a) === JSON.stringify(b)
-    }
-
-    return false
-  }
-
-  const compare = compareValues || defaultCompare
-
-  const handleSubmit = async (data: T) => {
+  const handleSubmit = async (data: TOutput) => {
     if (saving.current) return
     const dirtyValues = collectDirtyValues(form.formState.dirtyFields, data)
     const changedEntries = Object.entries(dirtyValues).filter(
-      ([key, value]) => !compare(value, baselineRef.current[key])
+      ([key, value]) => !compare(value, baselineRef.current[key], key)
     )
 
     if (changedEntries.length === 0) {
@@ -274,7 +283,7 @@ export function useSettingsForm<T extends FieldValues>({
       const saved = { ...baselineRef.current }
       for (const [key, value] of changedEntries) {
         if (!completed && !confirmed.has(key)) continue
-        if (compare(saved[key], before[key])) saved[key] = value
+        if (sameFormValue(saved[key], before[key])) saved[key] = value
       }
       const current = flattenValues(form.getValues())
       baselineRef.current = saved
@@ -282,10 +291,10 @@ export function useSettingsForm<T extends FieldValues>({
       form.reset(defaultValuesRef.current)
 
       for (const [key, value] of Object.entries(current)) {
-        const edited = !compare(value, submitted[key])
+        const edited = !sameFormValue(value, submitted[key])
         const retry =
           !completed && !confirmed.has(key) && Object.hasOwn(changedFields, key)
-        if ((!edited && !retry) || compare(value, saved[key])) continue
+        if ((!edited && !retry) || sameFormValue(value, saved[key])) continue
         form.setValue(key as never, value as never, { shouldDirty: true })
       }
     }
@@ -300,6 +309,7 @@ export function useSettingsForm<T extends FieldValues>({
     form,
     // eslint-disable-next-line react-hooks/refs
     handleSubmit: form.handleSubmit(handleSubmit),
+    submitValues: handleSubmit,
     handleReset,
     isDirty: form.formState.isDirty,
     isSubmitting: form.formState.isSubmitting,

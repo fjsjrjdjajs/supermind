@@ -62,6 +62,7 @@ type BuildModelRatioColumnsOptions = {
   /** Puts a pending deletion's saved price back into the draft. */
   onRestore: (name: string) => void
   onEdit: (model: ModelRow) => void
+  onEditButton?: (name: string, button: HTMLButtonElement | null) => void
   deleteDisabled?: boolean
   taskModelNames?: Set<string>
   /** Task model prices the gateway reports a plugin cannot charge, by model. */
@@ -73,6 +74,7 @@ export function buildModelRatioColumns({
   onDelete,
   onRestore,
   onEdit,
+  onEditButton,
   deleteDisabled,
   mobileList,
   taskModelNames,
@@ -246,6 +248,7 @@ export function buildModelRatioColumns({
         return (
           <StaticRowActions
             editLabel={t('Edit')}
+            editRef={(button) => onEditButton?.(row.original.name, button)}
             deleteLabel={t('Delete')}
             menuLabel={t('Open menu')}
             onEdit={() => onEdit(row.original)}

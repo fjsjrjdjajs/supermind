@@ -23,6 +23,7 @@ import { InputGroupInput } from '@/components/ui/input-group'
 import { formatPricingNumber } from '@/features/system-settings/models/pricing-format'
 
 import { USD_PRICING_CURRENCY, type PricingCurrency } from './currency'
+import { usePendingPriceInput } from './pricing-draft'
 
 type PricingAmountInputProps = Omit<
   ComponentProps<'input'>,
@@ -75,6 +76,9 @@ export function PricingAmountInput({
     amount < 0 ||
     !Number.isFinite(usd) ||
     !Number.isFinite(displayAmount)
+  usePendingPriceInput(
+    text !== displayed && (invalid || text === '' || text.endsWith('.'))
+  )
   const error = invalid
     ? t('The converted price must be a finite, non-negative number.')
     : ''

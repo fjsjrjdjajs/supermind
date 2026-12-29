@@ -94,7 +94,7 @@ describe('email domain restriction', () => {
       screen.getByRole('switch', { name: 'Email Domain Restriction' })
     )
     await userEvent.type(domains, 'Example.com')
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(saved).toEqual([
@@ -112,7 +112,7 @@ describe('email domain restriction', () => {
     await userEvent.click(
       screen.getByRole('switch', { name: 'Email Domain Restriction' })
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() =>
       expect(saved).toEqual([
@@ -127,7 +127,7 @@ describe('email domain restriction', () => {
     const domains = await renderSettings(true, 'example.com')
 
     await userEvent.clear(domains)
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     expect(
       await screen.findByText('Enter at least one allowed domain')

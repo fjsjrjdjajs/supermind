@@ -69,9 +69,9 @@ test('a background refresh preserves the local FAQ draft until it is saved', asy
   const refresh = await editFAQ()
   refresh('Remote question')
   expect(screen.getByText('Local question')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   )
   expect(put).toHaveBeenCalledWith(
     '/api/option/',
@@ -97,17 +97,17 @@ test('repeated clicks save the list once and failure keeps the draft for retry',
     })
     .mockResolvedValue({ data: { success: true } })
   await editFAQ()
-  const save = screen.getByRole('button', { name: 'Save Settings' })
+  const save = screen.getByRole('button', { name: 'Save' })
   fireEvent.click(save)
   fireEvent.click(save)
   await waitFor(() => expect(put).toHaveBeenCalled())
   expect(put).toHaveBeenCalledTimes(1)
   finish()
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save Settings' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
   )
   expect(screen.getByText('Local question')).toBeVisible()
-  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
   expect(put.mock.calls[1]).toEqual(put.mock.calls[0])
 })
@@ -138,7 +138,7 @@ test('editing a FAQ draft asks before discarding and preserves both fields on St
     })
   )
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
 })
 
 test('publishing a replacement retains old read markers while assigning a fresh ID', async () => {
@@ -167,7 +167,7 @@ test('publishing a replacement retains old read markers while assigning a fresh 
       target: { value: 'New announcement' },
     })
     await user.click(editor.getByRole('button', { name: 'Add' }))
-    const save = screen.getByRole('button', { name: 'Save Settings' })
+    const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)
     await waitFor(() => expect(save).toBeDisabled())
     const payload = put.mock.lastCall?.[1] as { value: string }
@@ -210,8 +210,16 @@ test('explains the inclusive announcement limits in Russian', async () => {
   const extra = editor.getByLabelText(language.t('Extra Notes (Optional)'))
   fireEvent.change(content, { target: { value: 'Я'.repeat(501) } })
   fireEvent.change(extra, { target: { value: 'А'.repeat(101) } })
-  expect(await editor.findByText('Не более 500 символов')).toBeVisible()
-  expect(await editor.findByText('Не более 100 символов')).toBeVisible()
+  expect(
+    await editor.findByText(
+      'Лимит символов — 500. Введено 501, сверх лимита — 1.'
+    )
+  ).toBeVisible()
+  expect(
+    await editor.findByText(
+      'Лимит символов — 100. Введено 101, сверх лимита — 1.'
+    )
+  ).toBeVisible()
   fireEvent.change(content, { target: { value: 'Я'.repeat(500) } })
   fireEvent.change(extra, { target: { value: 'А'.repeat(100) } })
   await user.click(submit)
@@ -244,8 +252,16 @@ test('validates required FAQ fields and inclusive limits in Russian', async () =
   const answer = editor.getByLabelText(language.t('Answer'))
   fireEvent.change(question, { target: { value: 'Я'.repeat(201) } })
   fireEvent.change(answer, { target: { value: 'Я'.repeat(1001) } })
-  expect(await editor.findByText('Не более 200 символов')).toBeVisible()
-  expect(await editor.findByText('Не более 1 000 символов')).toBeVisible()
+  expect(
+    await editor.findByText(
+      'Лимит символов — 200. Введено 201, сверх лимита — 1.'
+    )
+  ).toBeVisible()
+  expect(
+    await editor.findByText(
+      'Лимит символов — 1 000. Введено 1 001, сверх лимита — 1.'
+    )
+  ).toBeVisible()
   fireEvent.change(question, { target: { value: 'Я'.repeat(200) } })
   fireEvent.change(answer, { target: { value: 'Я'.repeat(1000) } })
   await userEvent.click(submit)
@@ -278,12 +294,12 @@ test('a refresh during editing cannot replace the original row snapshot or disca
   const answer = await screen.findByLabelText('Answer')
   fireEvent.change(answer, { target: { value: 'My draft' } })
   rerender(view(original.replace('Original', 'Newer answer')))
-  await user.click(screen.getByRole('button', { name: 'Update' }))
-  await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(
     await screen.findByRole('link', { name: 'Open latest version' })
   ).toHaveAttribute('target', '_blank')
-  expect(screen.getByRole('button', { name: 'Save Settings' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(put).toHaveBeenCalledWith(
     '/api/option/',
     expect.objectContaining({

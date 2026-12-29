@@ -15,8 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CaretDownIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { CaretDownIcon, PlusIcon } from '@phosphor-icons/react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table'
@@ -28,7 +28,16 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   formatPricingAmount,
   type PricingCurrency,
@@ -73,47 +82,63 @@ function PricingTierFields(
 ) {
   const { t } = useTranslation()
   const node = props.node
+  const nameId = useId()
+  const unitId = useId()
   const issues = props.issues.filter(
     (issue) => issue.id === node.id || issue.id.startsWith(`${node.id}:`)
   )
   return (
-    <div className='min-w-0 space-y-3'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <Badge>{t('Tier')}</Badge>
+    <div className='@container/tier min-w-0 space-y-4'>
+      <div className='grid min-w-0 grid-cols-1 items-end gap-3 @min-[23rem]/tier:grid-cols-2'>
+        <Field className='min-w-0 gap-1.5'>
+          <FieldLabel htmlFor={nameId}>{t('Tier name')}</FieldLabel>
           <Input
-            aria-label={t('Tier name')}
+            id={nameId}
             value={node.label}
             onChange={(event) =>
               props.onChange({ ...node, label: event.target.value })
             }
-            className='w-40 max-w-full'
           />
-        </div>
-        <Button
-          type='button'
-          variant='outline'
-          size='sm'
-          onClick={() =>
-            props.onChange({
-              id: visualNodeId(),
-              kind: 'branch',
-              condition: createEmptyVisualCondition(),
-              yes: {
-                ...node,
-                id: visualNodeId(),
-                origin: undefined,
-                prices: node.prices.map(({ variable, value }) => ({
-                  variable,
-                  value,
-                })),
+        </Field>
+        <Field className='min-w-0 gap-1.5'>
+          <FieldLabel htmlFor={unitId}>{t('Tier billing mode')}</FieldLabel>
+          <Select
+            items={[
+              { value: 'token', label: t('Per token') },
+              {
+                value: 'request',
+                label: props.imageCount ? t('Price per image') : t('Per-call'),
               },
-              no: node,
-            })
-          }
-        >
-          {t('Add pricing branch')}
-        </Button>
+            ]}
+            value={node.billingUnit ?? 'token'}
+            onValueChange={(billingUnit) => {
+              if (billingUnit !== 'token' && billingUnit !== 'request') return
+              props.onChange({
+                ...node,
+                billingUnit,
+                prices:
+                  billingUnit === 'token' && node.prices.length === 0
+                    ? [
+                        { variable: 'p', value: '0' },
+                        { variable: 'c', value: '0' },
+                      ]
+                    : node.prices,
+              })
+            }}
+          >
+            <SelectTrigger id={unitId} className='w-full'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                <SelectItem value='token'>{t('Per token')}</SelectItem>
+                <SelectItem value='request'>
+                  {props.imageCount ? t('Price per image') : t('Per-call')}
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
       </div>
       <TierPriceFields
         cacheMode={props.cacheMode}
@@ -122,19 +147,6 @@ function PricingTierFields(
         currency={props.currency}
         billingUnit={node.billingUnit}
         fixedPrice={node.fixedPrice}
-        onBillingUnitChange={(billingUnit) =>
-          props.onChange({
-            ...node,
-            billingUnit,
-            prices:
-              billingUnit === 'token' && node.prices.length === 0
-                ? [
-                    { variable: 'p', value: '0' },
-                    { variable: 'c', value: '0' },
-                  ]
-                : node.prices,
-          })
-        }
         onFixedPriceChange={(fixedPrice) =>
           props.onChange({ ...node, fixedPrice })
         }
@@ -170,6 +182,31 @@ function PricingTierFields(
           {t(issue.message)}
         </p>
       ))}
+      <Button
+        type='button'
+        variant='outline'
+        className='h-auto min-h-8 w-full border-dashed py-1.5 whitespace-normal'
+        onClick={() =>
+          props.onChange({
+            id: visualNodeId(),
+            kind: 'branch',
+            condition: createEmptyVisualCondition(),
+            yes: {
+              ...node,
+              id: visualNodeId(),
+              origin: undefined,
+              prices: node.prices.map(({ variable, value }) => ({
+                variable,
+                value,
+              })),
+            },
+            no: node,
+          })
+        }
+      >
+        <PlusIcon aria-hidden='true' />
+        {t('Add pricing branch')}
+      </Button>
     </div>
   )
 }
@@ -324,8 +361,11 @@ function PricingRuleCard(
         <div className='space-y-4'>
           {node.kind === 'branch' && (
             <div className='space-y-2'>
-              <p className='text-ui font-medium'>{t('Tier conditions')}</p>
+              {node.condition.kind !== 'comparison' && (
+                <p className='text-ui font-medium'>{t('Tier conditions')}</p>
+              )}
               <VisualConditionTree
+                standalone={node.condition.kind === 'comparison'}
                 node={node.condition}
                 path={props.number}
                 issues={props.issues}

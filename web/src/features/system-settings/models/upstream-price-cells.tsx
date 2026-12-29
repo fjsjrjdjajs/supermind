@@ -172,7 +172,7 @@ export function SyncSourcePriceCell(props: {
   return (
     <div
       className={cn(
-        'flex min-h-10 w-fit max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1 text-start',
+        'flex min-h-10 w-full max-w-full min-w-0 flex-wrap items-start gap-x-3 gap-y-2 md:w-fit rounded-md px-2 py-1 text-start',
         context.selectedSources[model] === props.source && 'bg-brand-subtle'
       )}
     >
@@ -184,7 +184,7 @@ export function SyncSourcePriceCell(props: {
           copyable={false}
         />
       ) : (
-        <div className='flex shrink-0 items-center gap-2'>
+        <div className='flex min-h-6 max-w-full flex-wrap items-center gap-2'>
           <Checkbox
             checked={context.selectedSources[model] === props.source}
             disabled={context.isDisabled}
@@ -208,7 +208,7 @@ export function SyncSourcePriceCell(props: {
           )}
         </div>
       )}
-      <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
+      <div className='flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-2'>
         <div className='min-w-0'>
           <SyncPriceCell
             values={result?.values ?? values}

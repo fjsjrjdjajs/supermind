@@ -187,15 +187,11 @@ afterEach(() => {
 })
 
 describe('request policy settings', () => {
-  it.each([
-    ['retry', 'Save Changes'],
-    ['health', 'Save Changes'],
-    ['affinity', 'Save Changes'],
-  ])(
+  it.each(['retry', 'health', 'affinity'])(
     'opening %s and saving unchanged values does not write options',
-    async (section, saveLabel) => {
+    async (section) => {
       await renderPolicies(`/system-settings/request-policies/${section}`)
-      const save = await screen.findByRole('button', { name: saveLabel })
+      const save = await screen.findByRole('button', { name: 'Save' })
       expect(api.put).not.toHaveBeenCalled()
       await userEvent.click(save)
       await waitFor(() => expect(save).toBeEnabled())
@@ -218,9 +214,7 @@ describe('request policy settings', () => {
       fireEvent.change(await screen.findByRole('spinbutton', { name: label }), {
         target: { value: input },
       })
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Save Changes' })
-      )
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
         expect(api.patch).toHaveBeenCalledExactlyOnceWith(
           '/api/option/request_policy',
@@ -229,6 +223,28 @@ describe('request policy settings', () => {
       )
     }
   )
+
+  it('wraps long retry lists on screen without adding line breaks to the saved codes', async () => {
+    await renderPolicies('/system-settings/request-policies/retry')
+    const codes = await screen.findByRole('textbox', {
+      name: 'Auto-retry status codes',
+    })
+    const value = '100-199,300-399,401-407,409-499,500-503,505-523,525-599'
+    expect(codes).toHaveAttribute('wrap', 'soft')
+    fireEvent.change(codes, { target: { value } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        '/api/option/request_policy',
+        {
+          options: {
+            AutomaticRetryStatusCodes:
+              '100-199,300-399,401-407,409-503,505-523,525-599',
+          },
+        }
+      )
+    )
+  })
 
   it('invalid retry status ranges show validation and do not write options', async () => {
     await renderPolicies('/system-settings/request-policies/retry')
@@ -240,7 +256,7 @@ describe('request policy settings', () => {
       screen.queryByRole('button', { name: 'Advanced settings' })
     ).not.toBeInTheDocument()
     fireEvent.change(codes, { target: { value: '599-500' } })
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(codes).toHaveAttribute('aria-invalid', 'true')
     expect(api.put).not.toHaveBeenCalled()
   })
@@ -254,12 +270,12 @@ describe('request policy settings', () => {
       name: 'Maximum retries',
     })
     fireEvent.change(retries, { target: { value: '4' } })
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
     )
     expect(retries).toHaveValue(4)
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2))
   })
 

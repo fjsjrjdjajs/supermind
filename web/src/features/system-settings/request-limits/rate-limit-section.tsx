@@ -18,7 +18,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { zodResolver } from '@hookform/resolvers/zod'
 import { CodeIcon, PaletteIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -36,6 +35,7 @@ import {
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 
+import { SettingsDraftGuard } from '../components/settings-draft-guard'
 import {
   SettingsForm,
   SettingsSwitchContent,
@@ -43,7 +43,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { RateLimitVisualEditor } from './rate-limit-visual-editor'
 
@@ -97,33 +97,27 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
 
   const rateLimitSchema = createRateLimitSchema(t)
 
-  const form = useForm<RateLimitFormValues>({
-    resolver: zodResolver(rateLimitSchema),
-    mode: 'onChange', // Enable real-time validation
-    defaultValues,
-  })
+  const { form, handleSubmit, isSubmitting } =
+    useSettingsForm<RateLimitFormValues>({
+      resolver: zodResolver(rateLimitSchema),
+      mode: 'onChange',
+      defaultValues,
+      onSubmit: (values, changedFields, onSaved) =>
+        updateOption.saveOptions(
+          Object.entries(values)
+            .filter(([key]) => Object.hasOwn(changedFields, key))
+            .map(([key, value]) => ({ key, value: value ?? '' })),
+          onSaved
+        ),
+    })
 
-  useResetForm(form, defaultValues)
-
-  const onSubmit = async (values: RateLimitFormValues) => {
-    const updates = Object.entries(values).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof RateLimitFormValues]
-    )
-
-    await updateOption.saveOptions(
-      updates.map(([key, value]) => ({ key, value: value ?? '' }))
-    )
-  }
-
-  return (
+  const content = (
     <SettingsSection title={t('Rate Limiting')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
-            saveLabel='Save rate limits'
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}
@@ -148,7 +142,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
             )}
           />
 
-          <div className='grid gap-4 md:grid-cols-3'>
+          <div className='grid gap-4 @min-[42rem]/settings:grid-cols-3'>
             <FormField
               control={form.control}
               name='ModelRequestRateLimitDurationMinutes'
@@ -165,7 +159,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         onValueChange={field.onChange}
                       />
                     </FormControl>
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground min-w-7 text-sm'>
                       {t('minutes')}
                     </span>
                   </div>
@@ -194,7 +188,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         onValueChange={field.onChange}
                       />
                     </FormControl>
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground min-w-7 text-sm'>
                       {t('times')}
                     </span>
                   </div>
@@ -223,7 +217,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         onValueChange={field.onChange}
                       />
                     </FormControl>
-                    <span className='text-muted-foreground text-sm'>
+                    <span className='text-muted-foreground min-w-7 text-sm'>
                       {t('times')}
                     </span>
                   </div>
@@ -319,5 +313,10 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
         </SettingsForm>
       </Form>
     </SettingsSection>
+  )
+  return (
+    <SettingsDraftGuard dirty={form.formState.isDirty}>
+      {content}
+    </SettingsDraftGuard>
   )
 }

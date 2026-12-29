@@ -90,7 +90,7 @@ beforeEach(() => {
 test('limits a starting balance in quota units and accepts the boundary', async () => {
   await renderSettings()
   const input = screen.getByLabelText('Starting Balance (quota units)')
-  const save = screen.getByRole('button', { name: 'Save Changes' })
+  const save = screen.getByRole('button', { name: 'Save' })
   fireEvent.change(input, { target: { value: '5000000001' } })
   fireEvent.click(save)
   await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
@@ -123,7 +123,7 @@ test('rejects excessive check-in rewards but allows disabling a legacy reward', 
   )
   const input = screen.getByLabelText('Maximum check-in reward (quota units)')
   const save = within(actions).getByRole('button', {
-    name: 'Save check-in settings',
+    name: 'Save',
   })
   fireEvent.change(input, { target: { value: '5000000001' } })
   fireEvent.click(save)
@@ -157,7 +157,7 @@ test('requires a complete ordered check-in range and sends only edited bounds', 
   const low = screen.getByLabelText('Minimum check-in reward (quota units)')
   const high = screen.getByLabelText('Maximum check-in reward (quota units)')
   const save = within(actions).getByRole('button', {
-    name: 'Save check-in settings',
+    name: 'Save',
   })
   for (const value of ['3001', '']) {
     fireEvent.change(low, { target: { value } })
@@ -175,7 +175,7 @@ test('requires a complete ordered check-in range and sends only edited bounds', 
     })
   )
   expect(api.put).toHaveBeenCalledTimes(1)
-  await waitFor(() => expect(save).toHaveTextContent('Save check-in settings'))
+  await waitFor(() => expect(save).toHaveTextContent('Save'))
   fireEvent.change(low, { target: { value: '1500' } })
   await waitFor(() => expect(save).toBeEnabled())
   fireEvent.click(save)
@@ -197,7 +197,7 @@ test('hiding wallet referrals saves only the display option', async () => {
   })
   expect(toggle).toBeChecked()
   await user.click(toggle)
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'general_setting.show_wallet_referrals',
@@ -223,7 +223,7 @@ test.each(['0.5', '1.5', '2.5', '0.0001'])(
     await user.tab()
     expect(input).toHaveValue(Number(value))
     expect(input).toBeValid()
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith('/api/option/', {
         key: 'quota_setting.pre_consume_multiplier',
@@ -238,7 +238,7 @@ test.each(['0', '-0.5', ''])(
   async (value) => {
     const input = await renderSettings()
     fireEvent.change(input, { target: { value } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
     expect(screen.getByText('Must be greater than 0')).toBeInTheDocument()
     expect(api.put).not.toHaveBeenCalled()
@@ -251,7 +251,7 @@ test('zero threshold disables bypass and saves as zero', async () => {
     name: 'Wallet pre-consume bypass threshold (USD)',
   })
   fireEvent.change(input, { target: { value: '0' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'quota_setting.trust_quota_usd',
@@ -268,7 +268,7 @@ test.each(['', '-1'])(
       name: 'Wallet pre-consume bypass threshold (USD)',
     })
     fireEvent.change(input, { target: { value } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
     expect(api.put).not.toHaveBeenCalled()
   }
@@ -281,7 +281,7 @@ test('reserved output tokens save as a whole number', async () => {
   })
   expect(input).toHaveValue(4096)
   fireEvent.change(input, { target: { value: '8192' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'quota_setting.pre_consume_completion_tokens',
@@ -298,7 +298,7 @@ test.each(['-1', '1.5', '1000001'])(
       name: 'Reserved output tokens',
     })
     fireEvent.change(input, { target: { value } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
     expect(api.put).not.toHaveBeenCalled()
   }

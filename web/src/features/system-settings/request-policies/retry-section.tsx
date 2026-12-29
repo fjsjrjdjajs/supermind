@@ -28,6 +28,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import type { RoutingPolicyFormValues } from './routing-form'
@@ -36,11 +37,13 @@ export function RetrySection() {
   const { t } = useTranslation()
   const form = useFormContext<RoutingPolicyFormValues>()
   return (
-    <Card>
+    <Card className='@container/retry'>
       <CardHeader>
-        <CardTitle>{t('Retry budget')}</CardTitle>
+        <CardTitle role='heading' aria-level={2}>
+          {t('Retry budget')}
+        </CardTitle>
       </CardHeader>
-      <CardContent className='flex flex-col gap-4'>
+      <CardContent className='grid min-w-0 items-start gap-4 @min-[40rem]/retry:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]'>
         <FormField
           control={form.control}
           name='RetryTimes'
@@ -70,8 +73,12 @@ export function RetrySection() {
             <FormItem>
               <FormLabel>{t('Auto-retry status codes')}</FormLabel>
               <FormControl>
-                <Input
+                <Textarea
                   {...field}
+                  rows={2}
+                  wrap='soft'
+                  spellCheck={false}
+                  className='min-h-8 py-1.25 leading-5 wrap-anywhere'
                   placeholder={t('e.g. 401, 403, 429, 500-599')}
                 />
               </FormControl>

@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -42,6 +43,7 @@ import { Switch } from '@/components/ui/switch'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { createServerError } from '@/lib/server-error-message'
 
 import {
   SettingsForm,
@@ -175,6 +177,7 @@ type PerformanceStats = {
     num_goroutine: number
   }
   disk_cache_info?: {
+    exists: boolean
     path: string
     file_count: number
     total_size: number
@@ -188,10 +191,11 @@ export function PerformanceSection(props: Props) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const updateOption = useUpdateOption()
-  const cleanupButton = useRef<HTMLButtonElement>(null)
+  const cleanupReturnFocus = useRef<HTMLButtonElement>(null)
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [cleaning, setCleaning] = useState(false)
-  const [stats, setStats] = useState<PerformanceStats | null>(null)
+  const [resetting, setResetting] = useState(false)
+  const refreshButton = useRef<HTMLButtonElement>(null)
 
   const formDefaults = useMemo(
     () => buildFormDefaults(props.defaultValues),
@@ -217,22 +221,33 @@ export function PerformanceSection(props: Props) {
 
   useResetForm(form, updateOption.isPending ? undefined : formDefaults)
 
-  const fetchStats = useCallback(async () => {
-    try {
-      const res = await api.get('/api/performance/stats')
-      if (res.data.success) {
-        setStats(res.data.data)
-      } else {
-        handleServerError(res.data)
-      }
-    } catch (error) {
-      handleServerError(error)
-    }
-  }, [])
+  const statsQuery = useQuery({
+    queryKey: ['performance', 'stats'],
+    queryFn: async ({ signal }): Promise<PerformanceStats | null> => {
+      const res = await api.get('/api/performance/stats', {
+        signal,
+        disableDuplicate: true,
+      })
+      if (res.data?.success !== true) throw createServerError(res.data)
+      return res.data.data ?? null
+    },
+    staleTime: 0,
+    retry: false,
+    meta: { redirectOn500: false },
+  })
+  const stats = statsQuery.data
+  const currentStats = statsQuery.isSuccess && statsQuery.isFetchedAfterMount
+  const emptyDirectory =
+    currentStats &&
+    stats?.disk_cache_info?.exists === true &&
+    stats.disk_cache_info.file_count === 0
+  const emptyCounters =
+    currentStats &&
+    stats?.cache_stats?.disk_cache_hits === 0 &&
+    stats.cache_stats.memory_cache_hits === 0
 
-  useEffect(() => {
-    fetchStats()
-  }, [fetchStats])
+  const cleanupDisabled = cleaning || statsQuery.isFetching || emptyDirectory
+  const resetDisabled = resetting || statsQuery.isFetching || emptyCounters
 
   const onSubmit = async (values: PerfFormValues) => {
     const normalized = normalizeFormValues(values)
@@ -252,18 +267,19 @@ export function PerformanceSection(props: Props) {
     baselineRef.current = normalized
     baselineSerializedRef.current = JSON.stringify(normalized)
     form.reset(buildFormDefaults(normalized))
-    fetchStats()
+    void statsQuery.refetch()
   }
 
   const clearDiskCache = async () => {
-    if (cleaning) return
+    if (cleanupDisabled) return
     setCleaning(true)
     try {
       const res = await api.delete('/api/performance/disk_cache')
       if (res.data.success) {
+        cleanupReturnFocus.current = refreshButton.current
         setCleanupOpen(false)
         toast.success(t('Disk cache cleared'))
-        fetchStats()
+        await statsQuery.refetch()
       } else {
         handleServerError(res.data)
       }
@@ -274,17 +290,22 @@ export function PerformanceSection(props: Props) {
     }
   }
 
-  const resetStats = async () => {
+  const resetStats = async (button: HTMLButtonElement) => {
+    if (resetDisabled) return
+    setResetting(true)
     try {
       const res = await api.post('/api/performance/reset_stats')
       if (res.data.success) {
+        if (document.activeElement === button) refreshButton.current?.focus()
         toast.success(t('Statistics reset'))
-        fetchStats()
+        await statsQuery.refetch()
       } else {
         handleServerError(res.data)
       }
     } catch (error) {
       handleServerError(error, t('Reset failed'))
+    } finally {
+      setResetting(false)
     }
   }
 
@@ -293,7 +314,7 @@ export function PerformanceSection(props: Props) {
       const res = await api.post('/api/performance/gc')
       if (res.data.success) {
         toast.success(t('GC executed'))
-        fetchStats()
+        void statsQuery.refetch()
       } else {
         handleServerError(res.data)
       }
@@ -342,9 +363,9 @@ export function PerformanceSection(props: Props) {
           />
           {/* Disk Cache Settings */}
           <div>
-            <h4 className='text-ui font-semibold'>
+            <h2 className='text-ui font-semibold'>
               {t('Disk Cache Settings')}
-            </h4>
+            </h2>
             <p className='text-muted-foreground mt-1 text-xs'>
               {t(
                 'When enabled, large request bodies are temporarily stored on disk instead of memory, significantly reducing memory usage. SSD recommended.'
@@ -352,12 +373,12 @@ export function PerformanceSection(props: Props) {
             </p>
           </div>
 
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-3'>
+          <div className='grid grid-cols-1 items-start gap-4 @3xl/settings:grid-cols-2'>
             <FormField
               control={form.control}
               name='performance_setting.disk_cache_enabled'
               render={({ field }) => (
-                <SettingsSwitchItem>
+                <SettingsSwitchItem className='col-span-full'>
                   <SettingsSwitchContent>
                     <FormLabel>{t('Enable Disk Cache')}</FormLabel>
                   </SettingsSwitchContent>
@@ -450,7 +471,7 @@ export function PerformanceSection(props: Props) {
               control={form.control}
               name='performance_setting.disk_cache_path'
               render={({ field }) => (
-                <FormItem className='max-w-md'>
+                <FormItem data-settings-form-span='full'>
                   <FormLabel>{t('Cache Directory')}</FormLabel>
                   <FormControl>
                     <Input
@@ -475,9 +496,9 @@ export function PerformanceSection(props: Props) {
 
           {/* System Performance Monitor */}
           <div>
-            <h4 className='text-ui font-semibold'>
+            <h2 className='text-ui font-semibold'>
               {t('System Performance Monitoring')}
-            </h4>
+            </h2>
             <p className='text-muted-foreground mt-1 text-xs'>
               {t(
                 'When performance monitoring is enabled and system resource usage exceeds the set threshold, new Relay requests will be rejected.'
@@ -485,12 +506,12 @@ export function PerformanceSection(props: Props) {
             </p>
           </div>
 
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-4'>
+          <div className='grid grid-cols-1 items-start gap-4 @4xl/settings:grid-cols-3'>
             <FormField
               control={form.control}
               name='performance_setting.monitor_enabled'
               render={({ field }) => (
-                <SettingsSwitchItem>
+                <SettingsSwitchItem className='col-span-full'>
                   <SettingsSwitchContent>
                     <FormLabel>{t('Enable Performance Monitoring')}</FormLabel>
                   </SettingsSwitchContent>
@@ -572,18 +593,28 @@ export function PerformanceSection(props: Props) {
       {/* Performance Stats Dashboard */}
       <div className='space-y-4'>
         <div className='grid grid-cols-1 items-center gap-2 @md/settings:grid-cols-2 @3xl/settings:flex @3xl/settings:flex-wrap'>
-          <h4 className='text-ui col-span-full font-semibold'>
+          <h2 className='text-ui col-span-full font-semibold'>
             {t('Performance Monitor')}
-          </h4>
-          <Button variant='outline' size='sm' onClick={fetchStats}>
+          </h2>
+          <Button
+            ref={refreshButton}
+            variant='outline'
+            size='sm'
+            disabled={statsQuery.isFetching}
+            focusableWhenDisabled
+            onClick={() => void statsQuery.refetch()}
+          >
             {t('Refresh Stats')}
           </Button>
           <Button
-            ref={cleanupButton}
             type='button'
             variant='outline'
             size='sm'
-            onClick={() => setCleanupOpen(true)}
+            disabled={cleanupDisabled}
+            onClick={(event) => {
+              cleanupReturnFocus.current = event.currentTarget
+              setCleanupOpen(true)
+            }}
           >
             {t('Clean up inactive cache')}
           </Button>
@@ -592,7 +623,12 @@ export function PerformanceSection(props: Props) {
             onOpenChange={(open) => {
               if (!cleaning) setCleanupOpen(open)
             }}
-            finalFocus={cleanupButton}
+            finalFocus={() =>
+              cleanupReturnFocus.current?.disabled
+                ? refreshButton.current
+                : cleanupReturnFocus.current
+            }
+            disabled={cleanupDisabled}
             title={t('Confirm cleanup of inactive disk cache?')}
             desc={t(
               'This will delete temporary cache files that have not been used for more than 10 minutes'
@@ -602,7 +638,13 @@ export function PerformanceSection(props: Props) {
             confirmText={t('Confirm')}
             handleConfirm={clearDiskCache}
           />
-          <Button variant='outline' size='sm' onClick={resetStats}>
+          <Button
+            variant='outline'
+            size='sm'
+            disabled={resetDisabled}
+            focusableWhenDisabled={resetting}
+            onClick={(event) => void resetStats(event.currentTarget)}
+          >
             {t('Reset Stats')}
           </Button>
           <Button variant='outline' size='sm' onClick={forceGC}>
@@ -618,7 +660,7 @@ export function PerformanceSection(props: Props) {
                   {t('Request Body Disk Cache')}
                 </p>
                 <Progress value={diskCachePercent} />
-                <div className='text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
+                <div className='flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums'>
                   <span>
                     {formatBinaryBytes(
                       stats.cache_stats?.current_disk_usage_bytes ?? 0,
@@ -631,34 +673,45 @@ export function PerformanceSection(props: Props) {
                     )}
                   </span>
                   <span>
-                    {t('Active Files')}:{' '}
+                    <span className='text-muted-foreground'>
+                      {t('Active Files')}:
+                    </span>{' '}
                     {stats.cache_stats?.active_disk_files ?? 0}
                   </span>
                 </div>
                 <StatusBadge variant='neutral' copyable={false}>
-                  {t('Disk Hits')}: {stats.cache_stats?.disk_cache_hits ?? 0}
+                  {t('Disk Hits')}:{' '}
+                  <span className='text-foreground font-medium tabular-nums'>
+                    {stats.cache_stats?.disk_cache_hits ?? 0}
+                  </span>
                 </StatusBadge>
               </div>
               <div className='space-y-2 rounded-lg border p-4'>
                 <p className='text-ui font-semibold'>
                   {t('Request Body Memory Cache')}
                 </p>
-                <div className='text-muted-foreground flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
+                <div className='flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums'>
                   <span>
-                    {t('Current Cache Size')}:{' '}
+                    <span className='text-muted-foreground'>
+                      {t('Current Cache Size')}:
+                    </span>{' '}
                     {formatBinaryBytes(
                       stats.cache_stats?.current_memory_usage_bytes ?? 0,
                       locale
                     )}
                   </span>
                   <span>
-                    {t('Active Cache Count')}:{' '}
+                    <span className='text-muted-foreground'>
+                      {t('Active Cache Count')}:
+                    </span>{' '}
                     {stats.cache_stats?.active_memory_buffers ?? 0}
                   </span>
                 </div>
                 <StatusBadge variant='neutral' copyable={false}>
                   {t('Memory Hits')}:{' '}
-                  {stats.cache_stats?.memory_cache_hits ?? 0}
+                  <span className='text-foreground font-medium tabular-nums'>
+                    {stats.cache_stats?.memory_cache_hits ?? 0}
+                  </span>
                 </StatusBadge>
               </div>
             </div>
@@ -671,17 +724,19 @@ export function PerformanceSection(props: Props) {
                 <Progress
                   value={Math.round(stats.disk_space_info.used_percent)}
                 />
-                <div className='text-muted-foreground mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs'>
+                <div className='mt-2 flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs tabular-nums'>
                   <span>
-                    {t('Used')}:{' '}
+                    <span className='text-muted-foreground'>{t('Used')}:</span>{' '}
                     {formatBinaryBytes(stats.disk_space_info.used, locale)}
                   </span>
                   <span>
-                    {t('Available')}:{' '}
+                    <span className='text-muted-foreground'>
+                      {t('Available')}:
+                    </span>{' '}
                     {formatBinaryBytes(stats.disk_space_info.free, locale)}
                   </span>
                   <span>
-                    {t('Total')}:{' '}
+                    <span className='text-muted-foreground'>{t('Total')}:</span>{' '}
                     {formatBinaryBytes(stats.disk_space_info.total, locale)}
                   </span>
                 </div>

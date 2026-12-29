@@ -15,13 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
+import { CaretRightIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,9 +29,9 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   Select,
   SelectContent,
@@ -112,6 +112,15 @@ interface Props {
 
 export function RuleEditorDialog(props: Props) {
   const { t } = useTranslation()
+  const sessionModes = (['inherit', 'off', 'prefer', 'strict'] as const).map(
+    (value) => ({
+      value,
+      label:
+        value === 'inherit'
+          ? t('Inherit global default')
+          : policyLabel(t, value),
+    })
+  )
   const isEdit = !!props.rule?.name
   const nextKeySourceRowId = useRef(0)
   const createKeySourceRow = (source?: Partial<KeySource>): KeySourceRow => ({
@@ -121,6 +130,7 @@ export function RuleEditorDialog(props: Props) {
   const [keySources, setKeySources] = useState<KeySourceRow[]>(() => [
     createKeySourceRow(),
   ])
+  const [initialKeySources, setInitialKeySources] = useState(keySources)
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   const form = useForm<RuleFormValues>({
@@ -162,11 +172,12 @@ export function RuleEditorDialog(props: Props) {
         : '',
     })
     const sources = (r.key_sources || []).map(normalizeKeySource)
-    setKeySources(
+    const rows =
       sources.length > 0
         ? sources.map(createKeySourceRow)
         : [createKeySourceRow()]
-    )
+    setInitialKeySources(rows)
+    setKeySources(rows)
     if (r.param_override_template) setAdvancedOpen(true)
   }
 
@@ -192,7 +203,9 @@ export function RuleEditorDialog(props: Props) {
         include_rule_name: true,
         param_override_template_json: '',
       })
-      setKeySources([createKeySourceRow()])
+      const rows = [createKeySourceRow()]
+      setInitialKeySources(rows)
+      setKeySources(rows)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.open, props.rule, props.templateKey])
@@ -253,25 +266,32 @@ export function RuleEditorDialog(props: Props) {
     props.onOpenChange(false)
   }
 
+  const sourcesChanged =
+    keySources.length !== initialKeySources.length ||
+    keySources.some((source, i) => {
+      const initial = initialKeySources[i]
+      return (
+        source.type !== initial.type ||
+        source.key !== initial.key ||
+        source.path !== initial.path
+      )
+    })
+
   return (
-    <Dialog
+    <DraftDialog
+      dirty={form.formState.isDirty || sourcesChanged}
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={isEdit ? t('Edit Rule') : t('Add Rule')}
       contentClassName='sm:max-w-5xl'
       contentHeight='auto'
-      bodyClassName='pr-2'
       footer={
         <>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => props.onOpenChange(false)}
-          >
+          <DialogClose render={<Button type='button' variant='outline' />}>
             {t('Cancel')}
-          </Button>
+          </DialogClose>
           <Button type='submit' form={RULE_FORM_ID}>
-            {t('Save')}
+            {t('Apply')}
           </Button>
         </>
       }
@@ -279,7 +299,7 @@ export function RuleEditorDialog(props: Props) {
       <form
         id={RULE_FORM_ID}
         onSubmit={form.handleSubmit(handleSave)}
-        className='min-w-0 space-y-4 overflow-x-clip'
+        className='min-w-0 space-y-4'
       >
         <div className='grid gap-1.5'>
           <Label required htmlFor='affinity-rule-name'>
@@ -294,16 +314,22 @@ export function RuleEditorDialog(props: Props) {
 
         <div className='grid gap-3 sm:grid-cols-2'>
           <div className='grid gap-1.5'>
-            <Label required>{t('Model Regex (one per line)')}</Label>
+            <Label htmlFor='affinity-rule-model' required>
+              {t('Model Regex (one per line)')}
+            </Label>
             <Textarea
+              id='affinity-rule-model'
               rows={4}
               placeholder={'^gpt-4o.*$\n^claude-3.*$'}
               {...form.register('model_regex_text', { required: true })}
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Path Regex (one per line)')}</Label>
+            <Label htmlFor='affinity-rule-path'>
+              {t('Path Regex (one per line)')}
+            </Label>
             <Textarea
+              id='affinity-rule-path'
               rows={4}
               placeholder='/v1/chat/completions'
               {...form.register('path_regex_text')}
@@ -313,25 +339,37 @@ export function RuleEditorDialog(props: Props) {
 
         <div className='space-y-1.5'>
           <Label htmlFor='rule-session-mode'>{t('Session behavior')}</Label>
-          <NativeSelect
-            id='rule-session-mode'
-            className='w-full'
-            aria-describedby='rule-session-mode-description'
-            {...form.register('session_mode')}
-          >
-            <NativeSelectOption value='inherit'>
-              {t('Inherit global default')}
-            </NativeSelectOption>
-            <NativeSelectOption value='off'>
-              {t('Do not keep sessions')}
-            </NativeSelectOption>
-            <NativeSelectOption value='prefer'>
-              {t('Prefer the original channel, allow switching')}
-            </NativeSelectOption>
-            <NativeSelectOption value='strict'>
-              {t('Require the original channel')}
-            </NativeSelectOption>
-          </NativeSelect>
+          <Controller
+            control={form.control}
+            name='session_mode'
+            render={({ field }) => (
+              <Select
+                items={sessionModes}
+                name={field.name}
+                value={field.value ?? 'inherit'}
+                onValueChange={field.onChange}
+              >
+                <SelectTrigger
+                  id='rule-session-mode'
+                  ref={field.ref}
+                  onBlur={field.onBlur}
+                  aria-describedby='rule-session-mode-description'
+                  className='min-h-8 w-full py-1 leading-snug whitespace-normal data-[size=default]:h-auto'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {sessionModes.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+          />
           <p
             id='rule-session-mode-description'
             className='text-muted-foreground text-xs'
@@ -350,6 +388,7 @@ export function RuleEditorDialog(props: Props) {
             <Label>{t('Key Sources')}</Label>
             <Button
               type='button'
+              id='affinity-source-add'
               variant='outline'
               size='sm'
               onClick={() =>
@@ -363,11 +402,11 @@ export function RuleEditorDialog(props: Props) {
           <p className='text-muted-foreground mb-2 text-xs'>
             {t('Common Keys')}: {CONTEXT_KEY_PRESETS.join(', ')}
           </p>
-          <div className='space-y-2'>
+          <div className='divide-y'>
             {keySources.map((src, idx) => (
               <div
                 key={src.rowId}
-                className='flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center'
+                className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[11rem_minmax(0,1fr)_auto] sm:py-2'
               >
                 <Select
                   items={KEY_SOURCE_TYPES.map((t) => ({ value: t, label: t }))}
@@ -385,7 +424,13 @@ export function RuleEditorDialog(props: Props) {
                     setKeySources(next)
                   }}
                 >
-                  <SelectTrigger className='w-full sm:w-[160px]'>
+                  <SelectTrigger
+                    id={`affinity-source-${src.rowId}`}
+                    className='w-full max-sm:data-[size=default]:h-9'
+                    aria-label={t('Key source {{index}} type', {
+                      index: idx + 1,
+                    })}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
@@ -399,7 +444,12 @@ export function RuleEditorDialog(props: Props) {
                   </SelectContent>
                 </Select>
                 <Input
-                  className='min-w-0 flex-1'
+                  className='max-sm:col-start-1 max-sm:h-9'
+                  aria-label={
+                    src.type === 'gjson'
+                      ? t('Key source {{index}} path', { index: idx + 1 })
+                      : t('Key source {{index}} key', { index: idx + 1 })
+                  }
                   placeholder={
                     src.type === 'gjson'
                       ? 'metadata.conversation_id'
@@ -420,9 +470,20 @@ export function RuleEditorDialog(props: Props) {
                   type='button'
                   variant='ghost'
                   size='icon'
-                  onClick={() =>
-                    setKeySources((prev) => prev.filter((_, i) => i !== idx))
-                  }
+                  className='max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:size-9'
+                  aria-label={t('Remove key source {{index}}', {
+                    index: idx + 1,
+                  })}
+                  onClick={() => {
+                    const neighbour = keySources[idx + 1] ?? keySources[idx - 1]
+                    const target = neighbour
+                      ? `affinity-source-${neighbour.rowId}`
+                      : 'affinity-source-add'
+                    document.querySelector<HTMLElement>(`#${target}`)?.focus()
+                    setKeySources((prev) =>
+                      prev.filter((row) => row.rowId !== src.rowId)
+                    )
+                  }}
                 >
                   <TrashIcon className='size-4' />
                 </Button>
@@ -444,12 +505,19 @@ export function RuleEditorDialog(props: Props) {
               />
             }
           >
-            {advancedOpen ? '▼' : '▶'} {t('Advanced Settings')}
+            <CaretRightIcon
+              aria-hidden='true'
+              className='size-4 in-aria-expanded:rotate-90 motion-safe:transition-transform'
+            />
+            {t('Advanced Settings')}
           </CollapsibleTrigger>
           <CollapsibleContent className='space-y-3 pt-2'>
             <div className='grid gap-1.5'>
-              <Label>{t('User-Agent include (one per line)')}</Label>
+              <Label htmlFor='affinity-rule-agent'>
+                {t('User-Agent include (one per line)')}
+              </Label>
               <Textarea
+                id='affinity-rule-agent'
                 rows={3}
                 placeholder='curl&#10;PostmanRuntime'
                 {...form.register('user_agent_include_text')}
@@ -458,15 +526,19 @@ export function RuleEditorDialog(props: Props) {
 
             <div className='grid gap-3 sm:grid-cols-2'>
               <div className='grid gap-1.5'>
-                <Label>{t('Value Regex')}</Label>
+                <Label htmlFor='affinity-rule-value'>{t('Value Regex')}</Label>
                 <Input
+                  id='affinity-rule-value'
                   placeholder='^[-0-9A-Za-z._:]{1,128}$'
                   {...form.register('value_regex')}
                 />
               </div>
               <div className='grid gap-1.5'>
-                <Label>{t('TTL (seconds, 0 = default)')}</Label>
+                <Label htmlFor='affinity-rule-ttl'>
+                  {t('TTL (seconds, 0 = default)')}
+                </Label>
                 <Input
+                  id='affinity-rule-ttl'
                   type='number'
                   min={0}
                   {...form.register('ttl_seconds')}
@@ -505,19 +577,25 @@ export function RuleEditorDialog(props: Props) {
             <div className='grid gap-3 sm:grid-cols-3'>
               <SettingsSwitchField
                 checked={form.watch('include_using_group')}
-                onCheckedChange={(v) => form.setValue('include_using_group', v)}
+                onCheckedChange={(v) =>
+                  form.setValue('include_using_group', v, { shouldDirty: true })
+                }
                 label={t('Include Group')}
                 className='py-0'
               />
               <SettingsSwitchField
                 checked={form.watch('include_model_name')}
-                onCheckedChange={(v) => form.setValue('include_model_name', v)}
+                onCheckedChange={(v) =>
+                  form.setValue('include_model_name', v, { shouldDirty: true })
+                }
                 label={t('Include Model')}
                 className='py-0'
               />
               <SettingsSwitchField
                 checked={form.watch('include_rule_name')}
-                onCheckedChange={(v) => form.setValue('include_rule_name', v)}
+                onCheckedChange={(v) =>
+                  form.setValue('include_rule_name', v, { shouldDirty: true })
+                }
                 label={t('Include Rule Name')}
                 className='py-0'
               />
@@ -525,6 +603,6 @@ export function RuleEditorDialog(props: Props) {
           </CollapsibleContent>
         </Collapsible>
       </form>
-    </Dialog>
+    </DraftDialog>
   )
 }

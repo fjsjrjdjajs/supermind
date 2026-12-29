@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { ignoreHandledServerError } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
 
 type SettingsPageContextValue = {
   actionsContainer: HTMLDivElement | null
@@ -85,6 +86,7 @@ export function SettingsPageTitleStatusPortal(
 
 type SettingsPageActionsPortalProps = {
   children: ReactNode
+  className?: string
 }
 
 export function SettingsPageActionsPortal(
@@ -95,7 +97,12 @@ export function SettingsPageActionsPortal(
   if (!actionsContainer) return null
 
   return createPortal(
-    <div className='flex flex-wrap items-center justify-end gap-2'>
+    <div
+      className={cn(
+        'flex max-w-full flex-wrap items-center justify-end gap-2 sm:@max-[36rem]/content:has-[>button+button]:w-screen sm:@max-[36rem]/content:[&>button]:flex-1',
+        props.className
+      )}
+    >
       {props.children}
     </div>,
     actionsContainer
@@ -108,8 +115,6 @@ type SettingsPageFormActionsProps = {
   isSaving?: boolean
   isSaveDisabled?: boolean
   isResetDisabled?: boolean
-  saveLabel?: string
-  savingLabel?: string
   resetLabel?: string
   resetVariant?: ComponentProps<typeof Button>['variant']
   saveButtonRef?: RefObject<HTMLButtonElement | null>
@@ -117,12 +122,13 @@ type SettingsPageFormActionsProps = {
 
 export function SettingsPageFormActions(props: SettingsPageFormActionsProps) {
   const { t } = useTranslation()
-  const saveLabel = props.isSaving
-    ? (props.savingLabel ?? 'Saving...')
-    : (props.saveLabel ?? 'Save Changes')
-
   return (
-    <SettingsPageActionsPortal>
+    <SettingsPageActionsPortal
+      className={cn(
+        'max-sm:grid max-sm:w-full max-sm:items-stretch max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-9 max-sm:[&>button]:whitespace-normal',
+        props.onReset ? 'max-sm:grid-cols-2' : 'max-sm:grid-cols-1'
+      )}
+    >
       {props.onReset && (
         <Button
           type='button'
@@ -132,19 +138,20 @@ export function SettingsPageFormActions(props: SettingsPageFormActionsProps) {
           disabled={props.isResetDisabled || props.isSaving}
         >
           <ArrowCounterClockwiseIcon data-icon='inline-start' />
-          <span>{t(props.resetLabel ?? 'Reset')}</span>
+          {t(props.resetLabel ?? 'Reset')}
         </Button>
       )}
       <Button
         ref={props.saveButtonRef}
         type='button'
         size='sm'
+        aria-busy={props.isSaving}
         // A failed save has already shown its error toast.
         onClick={() => ignoreHandledServerError(props.onSave())}
         disabled={props.isSaving || props.isSaveDisabled}
       >
         <FloppyDiskIcon data-icon='inline-start' />
-        <span>{t(saveLabel)}</span>
+        {props.isSaving ? t('Saving...') : t('Save')}
       </Button>
     </SettingsPageActionsPortal>
   )

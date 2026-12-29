@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { PlusIcon, TrashIcon, FloppyDiskIcon } from '@phosphor-icons/react'
 import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -37,7 +36,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Form,
@@ -65,13 +63,13 @@ import { formatTimestampRelative } from '@/lib/format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
-import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
   ContentEditorDialog,
   ContentListConflict,
 } from './content-editor-dialog'
+import { ContentListActions } from './content-list-actions'
 import { useContentList } from './use-content-list'
 import { useContentVisibility } from './use-content-visibility'
 
@@ -234,13 +232,13 @@ export function AnnouncementsSection({
       setAnnouncements(
         announcements.filter((item) => item.id !== editingAnnouncement.id)
       )
-      toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
+      toast.success(t('Announcement deleted. Click "Save" to apply.'))
     } else if (deleteTarget === 'batch') {
       setAnnouncements(
         announcements.filter((item) => !selectedIds.has(item.id))
       )
       toast.success(
-        t('{{count}} announcements deleted. Click "Save Settings" to apply.', {
+        t('{{count}} announcements deleted. Click "Save" to apply.', {
           count: selectedIds.size,
         })
       )
@@ -256,14 +254,14 @@ export function AnnouncementsSection({
           item.id === editingAnnouncement.id ? { ...item, ...values } : item
         )
       )
-      toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
+      toast.success(t('Announcement updated. Click "Save" to apply.'))
     } else {
       const newId = Array.from(
         crypto.getRandomValues(new Uint8Array(16)),
         (byte) => byte.toString(16).padStart(2, '0')
       ).join('')
       setAnnouncements([...announcements, { id: newId, ...values }])
-      toast.success(t('Announcement added. Click "Save Settings" to apply.'))
+      toast.success(t('Announcement added. Click "Save" to apply.'))
     }
     setShowDialog(false)
   }
@@ -282,38 +280,16 @@ export function AnnouncementsSection({
       <FormDirtyIndicator isDirty={hasChanges} />
       {conflict && <ContentListConflict />}
       <div className='space-y-4'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <div className='flex flex-wrap items-center gap-2'>
-            <Button onClick={handleAdd} size='sm'>
-              <PlusIcon className='mr-2 size-4' />
-              {t('Add Announcement')}
-            </Button>
-            <Button
-              onClick={handleBatchDelete}
-              size='sm'
-              variant='destructive'
-              disabled={selectedIds.size === 0}
-            >
-              <TrashIcon className='mr-2 size-4' />
-              {t('Delete (')}
-              {selectedIds.size})
-            </Button>
-            <Button
-              onClick={handleSaveAll}
-              size='sm'
-              variant='secondary'
-              disabled={!hasChanges || conflict || updateOption.isPending}
-            >
-              <FloppyDiskIcon className='mr-2 size-4' />
-              {updateOption.isPending ? t('Saving...') : t('Save Settings')}
-            </Button>
-          </div>
-          <SettingsSwitchField
-            {...visibility}
-            label={t('Enabled')}
-            className='py-0'
-          />
-        </div>
+        <ContentListActions
+          addLabel={t('Add Announcement')}
+          selectedCount={selectedIds.size}
+          canSave={hasChanges && !conflict}
+          saving={updateOption.isPending}
+          visibility={visibility}
+          onAdd={handleAdd}
+          onDelete={handleBatchDelete}
+          onSave={handleSaveAll}
+        />
 
         <StaticDataTable
           emptyTitle={t(
@@ -435,7 +411,7 @@ export function AnnouncementsSection({
               control={form.control}
               name='content'
               render={({ field }) => (
-                <FormItem>
+                <FormItem textLimit={{ value: field.value.trim(), max: 500 }}>
                   <FormLabel>{t('Content')}</FormLabel>
                   <FormControl>
                     <Textarea
@@ -499,7 +475,7 @@ export function AnnouncementsSection({
                     value={field.value}
                   >
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger className='w-full'>
                         <SelectValue
                           placeholder={t('Select announcement type')}
                         />
@@ -528,7 +504,7 @@ export function AnnouncementsSection({
               control={form.control}
               name='extra'
               render={({ field }) => (
-                <FormItem>
+                <FormItem textLimit={{ value: field.value, max: 100 }}>
                   <FormLabel>{t('Extra Notes (Optional)')}</FormLabel>
                   <FormControl>
                     <Input

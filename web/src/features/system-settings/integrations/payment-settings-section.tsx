@@ -56,6 +56,7 @@ import {
 } from '@/features/wallet/lib/payment'
 import { handleServerError } from '@/lib/handle-server-error'
 
+import { SettingsDraftGuard } from '../components/settings-draft-guard'
 import {
   SettingsForm,
   SettingsSwitchContent,
@@ -197,7 +198,37 @@ type PaymentBaseFormValues = Omit<
   keyof WaffoFormFieldValues | keyof WaffoPancakeSettingsValues
 >
 
-const paymentTabContentClassName = 'mt-6 min-w-0'
+// GET /api/option/ omits credentials, so a refetch cannot acknowledge them.
+const writeOnlyFields = new Map<string, keyof PaymentFormValues>([
+  ['EpayKey', 'EpayKey'],
+  ['payment_setting.epay_merchant_private_key', 'EpayMerchantPrivateKey'],
+  ['StripeApiSecret', 'StripeApiSecret'],
+  ['StripeWebhookSecret', 'StripeWebhookSecret'],
+  ['CreemApiKey', 'CreemApiKey'],
+  ['CreemWebhookSecret', 'CreemWebhookSecret'],
+  ['WaffoApiKey', 'WaffoApiKey'],
+  ['WaffoPrivateKey', 'WaffoPrivateKey'],
+  ['WaffoSandboxApiKey', 'WaffoSandboxApiKey'],
+  ['WaffoSandboxPrivateKey', 'WaffoSandboxPrivateKey'],
+])
+
+const paymentFields = Object.keys(
+  paymentSchema.shape
+) as (keyof PaymentFormValues)[]
+const readableOptionFields = new Map<string, keyof PaymentFormValues>(
+  paymentFields.map((field) => [field, field])
+)
+for (const field of writeOnlyFields.values()) readableOptionFields.delete(field)
+readableOptionFields.delete('WaffoPancakePrivateKey')
+readableOptionFields.set(
+  'payment_setting.epay_platform_public_key',
+  'EpayPlatformPublicKey'
+)
+readableOptionFields.set('payment_setting.epay_sign_type', 'EpaySignType')
+readableOptionFields.set('payment_setting.amount_options', 'AmountOptions')
+readableOptionFields.set('payment_setting.amount_discount', 'AmountDiscount')
+
+const paymentTabContentClassName = 'min-w-0'
 
 type PaymentSettingsSectionProps = {
   defaultValues: PaymentBaseFormValues
@@ -216,6 +247,99 @@ function parseWaffoPayMethods(value: string): PayMethod[] {
   }
 }
 
+function usePaymentDraft<T extends PayMethod[] | WaffoPancakeBinding>(
+  source: T,
+  saving: React.RefObject<boolean>
+) {
+  const [state, setState] = React.useState<{ saved: T; draft: T | null }>({
+    saved: source,
+    draft: null,
+  })
+
+  React.useEffect(() => {
+    const pending = saving.current
+    setState((current) => {
+      if (current.saved === source) return current
+      // Returning to the old saved value during a write is also a new edit.
+      const keepDraft =
+        pending ||
+        JSON.stringify(current.draft) !== JSON.stringify(current.saved)
+      return { saved: source, draft: keepDraft ? current.draft : null }
+    })
+  }, [source, saving])
+
+  const setValue = React.useCallback((next: React.SetStateAction<T>) => {
+    setState((current) => {
+      const value = current.draft ?? current.saved
+      const draft = typeof next === 'function' ? next(value) : next
+      if (JSON.stringify(value) === JSON.stringify(draft)) return current
+      return { ...current, draft }
+    })
+  }, [])
+
+  const acknowledge = (submitted: T, saved: T) => {
+    setState((current) => ({
+      saved,
+      draft:
+        JSON.stringify(current.draft) === JSON.stringify(submitted)
+          ? null
+          : current.draft,
+    }))
+  }
+  return {
+    value: state.draft ?? state.saved,
+    saved: state.saved,
+    setValue,
+    acknowledge,
+  }
+}
+
+function normalizePaymentSettings(values: PaymentFormValues) {
+  return {
+    PayAddress: removeTrailingSlash(values.PayAddress),
+    EpayId: values.EpayId.trim(),
+    EpayKey: values.EpayKey.trim(),
+    EpaySignType: values.EpaySignType,
+    EpayMerchantPrivateKey: values.EpayMerchantPrivateKey.trim(),
+    EpayPlatformPublicKey: values.EpayPlatformPublicKey.trim(),
+    Price: Number(values.Price),
+    MinTopUp: Number(values.MinTopUp),
+    CustomCallbackAddress: removeTrailingSlash(values.CustomCallbackAddress),
+    PayMethods: values.PayMethods.trim(),
+    AmountOptions: values.AmountOptions.trim(),
+    AmountDiscount: values.AmountDiscount.trim(),
+    StripeApiSecret: values.StripeApiSecret.trim(),
+    StripeWebhookSecret: values.StripeWebhookSecret.trim(),
+    StripePriceId: values.StripePriceId.trim(),
+    StripeUnitPrice: Number(values.StripeUnitPrice),
+    StripeMinTopUp: Number(values.StripeMinTopUp),
+    StripePromotionCodesEnabled: values.StripePromotionCodesEnabled,
+    CreemApiKey: values.CreemApiKey.trim(),
+    CreemWebhookSecret: values.CreemWebhookSecret.trim(),
+    CreemTestMode: values.CreemTestMode,
+    CreemProducts: values.CreemProducts.trim(),
+    WaffoEnabled: values.WaffoEnabled,
+    WaffoSandbox: values.WaffoSandbox,
+    WaffoMerchantId: values.WaffoMerchantId.trim(),
+    WaffoCurrency: values.WaffoCurrency.trim() || 'USD',
+    WaffoUnitPrice: Number(values.WaffoUnitPrice),
+    WaffoMinTopUp: Number(values.WaffoMinTopUp),
+    WaffoNotifyUrl: values.WaffoNotifyUrl.trim(),
+    WaffoReturnUrl: values.WaffoReturnUrl.trim(),
+    WaffoPublicCert: values.WaffoPublicCert.trim(),
+    WaffoSandboxPublicCert: values.WaffoSandboxPublicCert.trim(),
+    WaffoApiKey: values.WaffoApiKey.trim(),
+    WaffoPrivateKey: values.WaffoPrivateKey.trim(),
+    WaffoSandboxApiKey: values.WaffoSandboxApiKey.trim(),
+    WaffoSandboxPrivateKey: values.WaffoSandboxPrivateKey.trim(),
+    WaffoPancakeMerchantID: values.WaffoPancakeMerchantID.trim(),
+    WaffoPancakePrivateKey: values.WaffoPancakePrivateKey.trim(),
+    WaffoPancakeReturnURL: removeTrailingSlash(
+      values.WaffoPancakeReturnURL.trim()
+    ),
+  }
+}
+
 export function PaymentSettingsSection({
   defaultValues,
   waffoDefaultValues,
@@ -226,6 +350,7 @@ export function PaymentSettingsSection({
   const { t } = useTranslation()
   const [section, setSection] = React.useState('general')
   const plategaOpen = section === 'platega'
+  const [plategaDirty, setPlategaDirty] = React.useState(false)
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
   const initialFormValues = React.useMemo<PaymentFormValues>(
@@ -236,11 +361,24 @@ export function PaymentSettingsSection({
     }),
     [defaultValues, waffoDefaultValues, waffoPancakeDefaultValues]
   )
-  const initialRef = React.useRef(initialFormValues)
-  const defaultsSignature = React.useMemo(
-    () => JSON.stringify(initialFormValues),
+  const incoming = React.useMemo(
+    () => ({
+      ...initialFormValues,
+      PayMethods: formatJsonForEditor(initialFormValues.PayMethods),
+      AmountOptions: formatJsonForEditor(initialFormValues.AmountOptions),
+      AmountDiscount: formatJsonForEditor(initialFormValues.AmountDiscount),
+      CreemProducts: formatJsonForEditor(initialFormValues.CreemProducts),
+    }),
     [initialFormValues]
   )
+  const lastIncoming = React.useRef(incoming)
+  const [savedValues, setSavedValues] =
+    React.useState<PaymentFormValues>(incoming)
+  const initial = React.useMemo(
+    () => normalizePaymentSettings(savedValues),
+    [savedValues]
+  )
+  const pendingFields = React.useRef(new Set<keyof PaymentFormValues>())
 
   const [payMethodsVisualMode, setPayMethodsVisualMode] = React.useState(true)
   const [amountOptionsVisualMode, setAmountOptionsVisualMode] =
@@ -249,32 +387,23 @@ export function PaymentSettingsSection({
     React.useState(true)
   const [creemProductsVisualMode, setCreemProductsVisualMode] =
     React.useState(true)
-  const [waffoPayMethods, setWaffoPayMethods] = React.useState<PayMethod[]>(
-    () => parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods)
+  const saving = React.useRef(false)
+  const storedMethods = React.useMemo(
+    () => parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods),
+    [waffoDefaultValues.WaffoPayMethods]
   )
-  const [waffoPancakeSelection, setWaffoPancakeSelection] =
-    React.useState<WaffoPancakeBinding>({
+  const storedBinding = React.useMemo<WaffoPancakeBinding>(
+    () => ({
       storeID: waffoPancakeProvisionedStoreID ?? '',
       productID: waffoPancakeProvisionedProductID ?? '',
-    })
-  const [waffoPancakeSavedBinding, setWaffoPancakeSavedBinding] =
-    React.useState<WaffoPancakeBinding>({
-      storeID: waffoPancakeProvisionedStoreID ?? '',
-      productID: waffoPancakeProvisionedProductID ?? '',
-    })
-
-  React.useEffect(() => {
-    setWaffoPayMethods(parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods))
-  }, [waffoDefaultValues.WaffoPayMethods])
-
-  React.useEffect(() => {
-    const nextBinding = {
-      storeID: waffoPancakeProvisionedStoreID ?? '',
-      productID: waffoPancakeProvisionedProductID ?? '',
-    }
-    setWaffoPancakeSelection(nextBinding)
-    setWaffoPancakeSavedBinding(nextBinding)
-  }, [waffoPancakeProvisionedProductID, waffoPancakeProvisionedStoreID])
+    }),
+    [waffoPancakeProvisionedStoreID, waffoPancakeProvisionedProductID]
+  )
+  const methods = usePaymentDraft(storedMethods, saving)
+  const binding = usePaymentDraft(storedBinding, saving)
+  const waffoPayMethods = methods.value
+  const waffoPancakeSelection = binding.value
+  const waffoPancakeSavedBinding = binding.saved
 
   const schema = paymentSchema.superRefine((values, ctx) => {
     for (const key of [
@@ -298,13 +427,7 @@ export function PaymentSettingsSection({
   const form = useForm<PaymentFormValues>({
     resolver: zodResolver(schema) as Resolver<PaymentFormValues>,
     mode: 'onChange', // Enable real-time validation
-    defaultValues: {
-      ...initialFormValues,
-      PayMethods: formatJsonForEditor(initialFormValues.PayMethods),
-      AmountOptions: formatJsonForEditor(initialFormValues.AmountOptions),
-      AmountDiscount: formatJsonForEditor(initialFormValues.AmountDiscount),
-      CreemProducts: formatJsonForEditor(initialFormValues.CreemProducts),
-    },
+    defaultValues: incoming,
   })
 
   const { isSubmitting } = form.formState
@@ -353,116 +476,28 @@ export function PaymentSettingsSection({
   )
 
   React.useEffect(() => {
-    const parsedDefaults = JSON.parse(defaultsSignature) as PaymentFormValues
-    initialRef.current = parsedDefaults
-    form.reset(
-      {
-        ...parsedDefaults,
-        PayMethods: formatJsonForEditor(parsedDefaults.PayMethods),
-        AmountOptions: formatJsonForEditor(parsedDefaults.AmountOptions),
-        AmountDiscount: formatJsonForEditor(parsedDefaults.AmountDiscount),
-        CreemProducts: formatJsonForEditor(parsedDefaults.CreemProducts),
-      },
-      { keepDirtyValues: true }
+    const previous = lastIncoming.current
+    lastIncoming.current = incoming
+    const changes = paymentFields.filter(
+      (field) => previous[field] !== incoming[field]
     )
-  }, [defaultsSignature, form])
-
-  const onSubmit = async (values: PaymentFormValues) => {
-    const sanitized = {
-      PayAddress: removeTrailingSlash(values.PayAddress),
-      EpayId: values.EpayId.trim(),
-      EpayKey: values.EpayKey.trim(),
-      EpaySignType: values.EpaySignType,
-      EpayMerchantPrivateKey: values.EpayMerchantPrivateKey.trim(),
-      EpayPlatformPublicKey: values.EpayPlatformPublicKey.trim(),
-      Price: values.Price,
-      MinTopUp: values.MinTopUp,
-      CustomCallbackAddress: removeTrailingSlash(values.CustomCallbackAddress),
-      PayMethods: values.PayMethods.trim(),
-      AmountOptions: values.AmountOptions.trim(),
-      AmountDiscount: values.AmountDiscount.trim(),
-      StripeApiSecret: values.StripeApiSecret.trim(),
-      StripeWebhookSecret: values.StripeWebhookSecret.trim(),
-      StripePriceId: values.StripePriceId.trim(),
-      StripeUnitPrice: values.StripeUnitPrice,
-      StripeMinTopUp: values.StripeMinTopUp,
-      StripePromotionCodesEnabled: values.StripePromotionCodesEnabled,
-      CreemApiKey: values.CreemApiKey.trim(),
-      CreemWebhookSecret: values.CreemWebhookSecret.trim(),
-      CreemTestMode: values.CreemTestMode,
-      CreemProducts: values.CreemProducts.trim(),
-      WaffoEnabled: values.WaffoEnabled,
-      WaffoSandbox: values.WaffoSandbox,
-      WaffoMerchantId: values.WaffoMerchantId.trim(),
-      WaffoCurrency: values.WaffoCurrency.trim() || 'USD',
-      WaffoUnitPrice: values.WaffoUnitPrice,
-      WaffoMinTopUp: values.WaffoMinTopUp,
-      WaffoNotifyUrl: values.WaffoNotifyUrl.trim(),
-      WaffoReturnUrl: values.WaffoReturnUrl.trim(),
-      WaffoPublicCert: values.WaffoPublicCert.trim(),
-      WaffoSandboxPublicCert: values.WaffoSandboxPublicCert.trim(),
-      WaffoApiKey: values.WaffoApiKey.trim(),
-      WaffoPrivateKey: values.WaffoPrivateKey.trim(),
-      WaffoSandboxApiKey: values.WaffoSandboxApiKey.trim(),
-      WaffoSandboxPrivateKey: values.WaffoSandboxPrivateKey.trim(),
-      WaffoPayMethods: JSON.stringify(waffoPayMethods),
-      WaffoPancakeMerchantID: values.WaffoPancakeMerchantID.trim(),
-      WaffoPancakePrivateKey: values.WaffoPancakePrivateKey.trim(),
-      WaffoPancakeReturnURL: removeTrailingSlash(
-        values.WaffoPancakeReturnURL.trim()
-      ),
+    if (!changes.length) return
+    for (const field of changes) {
+      if (
+        !pendingFields.current.has(field) &&
+        form.getValues(field) === savedValues[field]
+      ) {
+        form.setValue(field, incoming[field], { shouldValidate: true })
+      }
     }
+    setSavedValues((saved) => ({
+      ...saved,
+      ...Object.fromEntries(changes.map((field) => [field, incoming[field]])),
+    }))
+  }, [incoming, savedValues, form])
 
-    const initial = {
-      PayAddress: removeTrailingSlash(initialRef.current.PayAddress),
-      EpayId: initialRef.current.EpayId.trim(),
-      EpayKey: initialRef.current.EpayKey.trim(),
-      EpaySignType: initialRef.current.EpaySignType,
-      EpayMerchantPrivateKey: initialRef.current.EpayMerchantPrivateKey.trim(),
-      EpayPlatformPublicKey: initialRef.current.EpayPlatformPublicKey.trim(),
-      Price: initialRef.current.Price,
-      MinTopUp: initialRef.current.MinTopUp,
-      CustomCallbackAddress: removeTrailingSlash(
-        initialRef.current.CustomCallbackAddress
-      ),
-      PayMethods: initialRef.current.PayMethods.trim(),
-      AmountOptions: initialRef.current.AmountOptions.trim(),
-      AmountDiscount: initialRef.current.AmountDiscount.trim(),
-      StripeApiSecret: initialRef.current.StripeApiSecret.trim(),
-      StripeWebhookSecret: initialRef.current.StripeWebhookSecret.trim(),
-      StripePriceId: initialRef.current.StripePriceId.trim(),
-      StripeUnitPrice: initialRef.current.StripeUnitPrice,
-      StripeMinTopUp: initialRef.current.StripeMinTopUp,
-      StripePromotionCodesEnabled:
-        initialRef.current.StripePromotionCodesEnabled,
-      CreemApiKey: initialRef.current.CreemApiKey.trim(),
-      CreemWebhookSecret: initialRef.current.CreemWebhookSecret.trim(),
-      CreemTestMode: initialRef.current.CreemTestMode,
-      CreemProducts: initialRef.current.CreemProducts.trim(),
-      WaffoEnabled: initialRef.current.WaffoEnabled,
-      WaffoSandbox: initialRef.current.WaffoSandbox,
-      WaffoMerchantId: initialRef.current.WaffoMerchantId.trim(),
-      WaffoCurrency: initialRef.current.WaffoCurrency.trim() || 'USD',
-      WaffoUnitPrice: initialRef.current.WaffoUnitPrice,
-      WaffoMinTopUp: initialRef.current.WaffoMinTopUp,
-      WaffoNotifyUrl: initialRef.current.WaffoNotifyUrl.trim(),
-      WaffoReturnUrl: initialRef.current.WaffoReturnUrl.trim(),
-      WaffoPublicCert: initialRef.current.WaffoPublicCert.trim(),
-      WaffoSandboxPublicCert: initialRef.current.WaffoSandboxPublicCert.trim(),
-      WaffoApiKey: initialRef.current.WaffoApiKey.trim(),
-      WaffoPrivateKey: initialRef.current.WaffoPrivateKey.trim(),
-      WaffoSandboxApiKey: initialRef.current.WaffoSandboxApiKey.trim(),
-      WaffoSandboxPrivateKey: initialRef.current.WaffoSandboxPrivateKey.trim(),
-      WaffoPayMethods: JSON.stringify(
-        parseWaffoPayMethods(waffoDefaultValues.WaffoPayMethods)
-      ),
-      WaffoPancakeMerchantID: initialRef.current.WaffoPancakeMerchantID.trim(),
-      WaffoPancakePrivateKey: initialRef.current.WaffoPancakePrivateKey.trim(),
-      WaffoPancakeReturnURL: removeTrailingSlash(
-        initialRef.current.WaffoPancakeReturnURL.trim()
-      ),
-    }
-
+  const getPaymentChanges = (values: PaymentFormValues) => {
+    const sanitized = normalizePaymentSettings(values)
     const updates: Array<{ key: string; value: string | number | boolean }> = []
 
     if (sanitized.PayAddress !== initial.PayAddress) {
@@ -691,14 +726,9 @@ export function PaymentSettingsSection({
       })
     }
 
-    if (
-      normalizeJsonForComparison(sanitized.WaffoPayMethods) !==
-      normalizeJsonForComparison(initial.WaffoPayMethods)
-    ) {
-      updates.push({
-        key: 'WaffoPayMethods',
-        value: sanitized.WaffoPayMethods,
-      })
+    const serializedMethods = JSON.stringify(waffoPayMethods)
+    if (serializedMethods !== JSON.stringify(methods.saved)) {
+      updates.push({ key: 'WaffoPayMethods', value: serializedMethods })
     }
 
     const hasWaffoPancakeChanges =
@@ -709,6 +739,12 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
+    return { sanitized, updates, hasWaffoPancakeChanges }
+  }
+
+  const savePaymentSettings = async (values: PaymentFormValues) => {
+    const { sanitized, updates, hasWaffoPancakeChanges } =
+      getPaymentChanges(values)
     if (
       hasWaffoPancakeChanges &&
       (!sanitized.WaffoPancakeMerchantID ||
@@ -723,12 +759,44 @@ export function PaymentSettingsSection({
       return
     }
     if (updates.length === 0 && !hasWaffoPancakeChanges) {
-      toast.info(t('No changes to save'))
       return
+    }
+
+    const previousOptions = lastIncoming.current
+    for (const { key } of updates) {
+      const field = readableOptionFields.get(key)
+      if (field) pendingFields.current.add(field)
+    }
+    if (hasWaffoPancakeChanges) {
+      pendingFields.current.add('WaffoPancakeMerchantID')
+      pendingFields.current.add('WaffoPancakeReturnURL')
+    }
+
+    // GET can refresh before or after a write resolves. Keep newer input,
+    // including an edit back to the old default, against the new baseline.
+    const acknowledgeField = (field: keyof PaymentFormValues) => {
+      pendingFields.current.delete(field)
+      const latest = lastIncoming.current[field]
+      const saved = latest === previousOptions[field] ? values[field] : latest
+      setSavedValues((previous) => ({ ...previous, [field]: saved }))
+      if (form.getValues(field) === values[field]) form.setValue(field, saved)
+    }
+
+    const clearSavedCredential = (field: keyof PaymentFormValues) => {
+      if (form.getValues(field) === values[field]) {
+        form.setValue(field, '', { shouldDirty: true })
+      }
     }
 
     for (const update of updates) {
       await updateOption.mutateAsync(update)
+      if (update.key === 'WaffoPayMethods') {
+        methods.acknowledge(waffoPayMethods, waffoPayMethods)
+      }
+      const readable = readableOptionFields.get(update.key)
+      if (readable) acknowledgeField(readable)
+      const field = writeOnlyFields.get(update.key)
+      if (field) clearSavedCredential(field)
     }
 
     if (!hasWaffoPancakeChanges) {
@@ -750,13 +818,17 @@ export function PaymentSettingsSection({
         typeof body.data === 'object' &&
         body.data
       ) {
+        acknowledgeField('WaffoPancakeMerchantID')
+        acknowledgeField('WaffoPancakeReturnURL')
+        if (sanitized.WaffoPancakePrivateKey) {
+          clearSavedCredential('WaffoPancakePrivateKey')
+        }
         const saved = body.data as { product_id: string; store_id: string }
         const savedBinding = {
           storeID: saved.store_id,
           productID: saved.product_id,
         }
-        setWaffoPancakeSavedBinding(savedBinding)
-        setWaffoPancakeSelection(savedBinding)
+        binding.acknowledge(waffoPancakeSelection, savedBinding)
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['system-options'] }),
           queryClient.invalidateQueries({ queryKey: ['wallet-topup-info'] }),
@@ -783,7 +855,21 @@ export function PaymentSettingsSection({
     }
   }
 
+  const onSubmit = async (values: PaymentFormValues) => {
+    if (saving.current) return
+    saving.current = true
+    try {
+      await savePaymentSettings(values)
+    } finally {
+      pendingFields.current.clear()
+      saving.current = false
+    }
+  }
+
   const currentFormValues = form.watch()
+  const { updates, hasWaffoPancakeChanges } =
+    getPaymentChanges(currentFormValues)
+  const hasChanges = updates.length > 0 || hasWaffoPancakeChanges
   const waffoValues: WaffoSettingsValues = {
     WaffoEnabled: currentFormValues.WaffoEnabled,
     WaffoApiKey: currentFormValues.WaffoApiKey,
@@ -807,7 +893,7 @@ export function PaymentSettingsSection({
     WaffoPancakeReturnURL: currentFormValues.WaffoPancakeReturnURL,
   }
 
-  return (
+  const content = (
     <SettingsSection title={t('Payment Gateway')}>
       <Form {...form}>
         <SettingsForm
@@ -823,10 +909,14 @@ export function PaymentSettingsSection({
             <SettingsPageFormActions
               onSave={form.handleSubmit(onSubmit)}
               isSaving={updateOption.isPending || isSubmitting}
-              saveLabel='Save all settings'
+              isSaveDisabled={!hasChanges}
             />
           )}
-          <Tabs onValueChange={setSection} value={section} className='min-w-0'>
+          <Tabs
+            onValueChange={setSection}
+            value={section}
+            className='min-w-0 gap-4 sm:gap-5'
+          >
             <ResponsiveTabsList
               label={t('Payment Gateway')}
               value={section}
@@ -846,9 +936,9 @@ export function PaymentSettingsSection({
             <TabsContent value='general' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
-                  <h3 className='text-title font-medium'>
+                  <h2 className='text-title font-medium'>
                     {t('General Settings')}
-                  </h3>
+                  </h2>
                   <p className='text-muted-foreground text-ui'>
                     {t('Shared configuration for all payment gateways')}
                   </p>
@@ -966,7 +1056,7 @@ export function PaymentSettingsSection({
                   )}
                 />
 
-                <div className='grid gap-6 md:grid-cols-2 md:items-start'>
+                <div className='grid grid-cols-1 items-start gap-6 @3xl/settings:grid-cols-2'>
                   <FormField
                     control={form.control}
                     name='AmountOptions'
@@ -1093,9 +1183,9 @@ export function PaymentSettingsSection({
             <TabsContent value='epay' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
-                  <h3 className='text-title font-medium'>
+                  <h2 className='text-title font-medium'>
                     {t('Epay Gateway')}
-                  </h3>
+                  </h2>
                   <p className='text-muted-foreground text-ui'>
                     {t('Configuration for Epay payment integration')}
                   </p>
@@ -1161,7 +1251,7 @@ export function PaymentSettingsSection({
                   />
                 </div>
 
-                <div className='grid gap-6 md:grid-cols-2 md:items-start'>
+                <div className='grid grid-cols-1 items-start gap-6 @3xl/settings:grid-cols-2'>
                   <FormField
                     control={form.control}
                     name='EpayId'
@@ -1221,7 +1311,7 @@ export function PaymentSettingsSection({
                 </div>
 
                 {currentFormValues.EpaySignType === 'RSA' ? (
-                  <div className='grid gap-6 md:grid-cols-2 md:items-start'>
+                  <div className='grid grid-cols-1 items-start gap-6 @3xl/settings:grid-cols-2'>
                     <FormField
                       control={form.control}
                       name='EpayMerchantPrivateKey'
@@ -1268,32 +1358,30 @@ export function PaymentSettingsSection({
                     />
                   </div>
                 ) : (
-                  <div className='grid gap-6 md:grid-cols-2'>
-                    <FormField
-                      control={form.control}
-                      name='EpayKey'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Epay secret key')}</FormLabel>
-                          <FormControl>
-                            <Input
-                              type='password'
-                              placeholder={t('Enter new key to update')}
-                              autoComplete='new-password'
-                              {...field}
-                              onChange={(event) =>
-                                field.onChange(event.target.value)
-                              }
-                            />
-                          </FormControl>
-                          <FormDescription>
-                            {t('Leave blank unless rotating the secret')}
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
+                  <FormField
+                    control={form.control}
+                    name='EpayKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Epay secret key')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='password'
+                            placeholder={t('Enter new key to update')}
+                            autoComplete='new-password'
+                            {...field}
+                            onChange={(event) =>
+                              field.onChange(event.target.value)
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t('Leave blank unless rotating the secret')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
                 )}
               </div>
             </TabsContent>
@@ -1301,9 +1389,9 @@ export function PaymentSettingsSection({
             <TabsContent value='stripe' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
-                  <h3 className='text-title font-medium'>
+                  <h2 className='text-title font-medium'>
                     {t('Stripe Gateway')}
-                  </h3>
+                  </h2>
                   <p className='text-muted-foreground text-ui'>
                     {t('Configuration for Stripe payment integration')}
                   </p>
@@ -1495,9 +1583,9 @@ export function PaymentSettingsSection({
             <TabsContent value='creem' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>
-                  <h3 className='text-title font-medium'>
+                  <h2 className='text-title font-medium'>
                     {t('Creem Gateway')}
-                  </h3>
+                  </h2>
                   <p className='text-muted-foreground text-ui'>
                     {t('Configuration for Creem payment integration')}
                   </p>
@@ -1663,7 +1751,7 @@ export function PaymentSettingsSection({
                 onValueChange={setWaffoPancakeValue}
                 selectedBinding={waffoPancakeSelection}
                 savedBinding={waffoPancakeSavedBinding}
-                onSelectedBindingChange={setWaffoPancakeSelection}
+                onSelectedBindingChange={binding.setValue}
               />
             </TabsContent>
 
@@ -1673,15 +1761,27 @@ export function PaymentSettingsSection({
                 minimumError={form.formState.errors.WaffoMinTopUp?.message}
                 onValueChange={setWaffoValue}
                 payMethods={waffoPayMethods}
-                onPayMethodsChange={setWaffoPayMethods}
+                onPayMethodsChange={methods.setValue}
               />
             </TabsContent>
-            <TabsContent value='platega' className={paymentTabContentClassName}>
-              {plategaOpen && <PlategaSettings />}
+            <TabsContent
+              value='platega'
+              keepMounted
+              className={paymentTabContentClassName}
+            >
+              <PlategaSettings
+                active={plategaOpen}
+                onDirtyChange={setPlategaDirty}
+              />
             </TabsContent>
           </Tabs>
         </SettingsForm>
       </Form>
     </SettingsSection>
+  )
+  return (
+    <SettingsDraftGuard dirty={hasChanges || plategaDirty}>
+      {content}
+    </SettingsDraftGuard>
   )
 }

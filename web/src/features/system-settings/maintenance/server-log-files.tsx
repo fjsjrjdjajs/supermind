@@ -15,7 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -35,7 +36,7 @@ import {
 import { api } from '@/lib/api'
 import dayjs from '@/lib/dayjs'
 import { handleServerError } from '@/lib/handle-server-error'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import { createServerError } from '@/lib/server-error-message'
 
 type ServerLogInfo = {
   enabled: boolean
@@ -66,12 +67,12 @@ function formatBytes(bytes: number, decimals = 2): string {
 export function ServerLogFiles() {
   const { t } = useTranslation()
   const titleId = useId()
-  const [serverLogInfo, setServerLogInfo] = useState<ServerLogInfo | null>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
   const [serverLogCleanupMode, setServerLogCleanupMode] = useState('by_count')
   const [serverLogCleanupValue, setServerLogCleanupValue] = useState<
     number | undefined
   >(10)
-  const cleanupButton = useRef<HTMLButtonElement>(null)
+  const cleanupReturnFocus = useRef<HTMLButtonElement>(null)
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [serverLogCleanupLoading, setServerLogCleanupLoading] = useState(false)
   const retentionLimit = serverLogCleanupMode === 'by_count' ? 1000 : 3650
@@ -81,22 +82,41 @@ export function ServerLogFiles() {
     serverLogCleanupValue >= 1 &&
     serverLogCleanupValue <= retentionLimit
 
-  const fetchServerLogInfo = useCallback(async () => {
-    try {
-      const res = await api.get('/api/performance/logs')
-      requireServerSuccess(res.data)
-      if (res.data.success) setServerLogInfo(res.data.data)
-    } catch (error) {
-      handleServerError(error)
-    }
-  }, [])
+  const logQuery = useQuery({
+    queryKey: ['performance', 'log-files'],
+    queryFn: async ({ signal }): Promise<ServerLogInfo | null> => {
+      const res = await api.get('/api/performance/logs', {
+        signal,
+        disableDuplicate: true,
+      })
+      if (res.data?.success !== true) throw createServerError(res.data)
+      return res.data.data ?? null
+    },
+    staleTime: 0,
+    retry: false,
+    meta: { redirectOn500: false },
+  })
+  const serverLogInfo = logQuery.data
+  const fileCount = serverLogInfo?.file_count
+  const nothingToClean =
+    logQuery.isSuccess &&
+    logQuery.isFetchedAfterMount &&
+    (fileCount === 0 ||
+      (serverLogCleanupMode === 'by_count' &&
+        typeof fileCount === 'number' &&
+        Number.isInteger(fileCount) &&
+        fileCount > 0 &&
+        serverLogCleanupValue !== undefined &&
+        fileCount <= serverLogCleanupValue))
 
-  useEffect(() => {
-    fetchServerLogInfo()
-  }, [fetchServerLogInfo])
+  const cleanupDisabled =
+    serverLogCleanupLoading ||
+    logQuery.isFetching ||
+    !validRetention ||
+    nothingToClean
 
   const cleanupServerLogFiles = async () => {
-    if (!validRetention || serverLogCleanupLoading) return
+    if (cleanupDisabled) return
 
     setServerLogCleanupLoading(true)
     try {
@@ -104,6 +124,7 @@ export function ServerLogFiles() {
         `/api/performance/logs?mode=${serverLogCleanupMode}&value=${serverLogCleanupValue}`
       )
       if (res.data.success) {
+        cleanupReturnFocus.current = refreshButton.current
         setCleanupOpen(false)
         const { deleted_count, freed_bytes } = res.data.data
         toast.success(
@@ -112,10 +133,11 @@ export function ServerLogFiles() {
             size: formatBytes(freed_bytes),
           })
         )
+        await logQuery.refetch()
       } else {
         handleServerError(res.data, t('Cleanup failed'))
+        void logQuery.refetch()
       }
-      fetchServerLogInfo()
     } catch (error) {
       handleServerError(error, t('Cleanup failed'))
     } finally {
@@ -130,9 +152,22 @@ export function ServerLogFiles() {
       className='flex min-w-0 flex-col gap-4'
     >
       <div>
-        <h4 id={titleId} className='text-ui font-semibold'>
-          {t('Server Log Management')}
-        </h4>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h2 id={titleId} className='text-ui font-semibold'>
+            {t('Server Log Management')}
+          </h2>
+          <Button
+            ref={refreshButton}
+            type='button'
+            size='sm'
+            variant='outline'
+            disabled={logQuery.isFetching}
+            focusableWhenDisabled
+            onClick={() => void logQuery.refetch()}
+          >
+            {t('Refresh')}
+          </Button>
+        </div>
         <p className='text-muted-foreground mt-1 text-xs'>
           {t(
             'Manage server log files. Log files accumulate over time; regular cleanup is recommended to free disk space.'
@@ -140,7 +175,7 @@ export function ServerLogFiles() {
         </p>
       </div>
 
-      {serverLogInfo !== null &&
+      {serverLogInfo &&
         (serverLogInfo.enabled ? (
           <div className='space-y-4'>
             <div className='rounded-lg border p-4'>
@@ -232,12 +267,14 @@ export function ServerLogFiles() {
                 />
               </div>
               <Button
-                ref={cleanupButton}
                 type='button'
                 variant='destructive'
                 className='w-full @md/settings:w-auto'
-                disabled={serverLogCleanupLoading || !validRetention}
-                onClick={() => setCleanupOpen(true)}
+                disabled={cleanupDisabled}
+                onClick={(event) => {
+                  cleanupReturnFocus.current = event.currentTarget
+                  setCleanupOpen(true)
+                }}
               >
                 {t('Clean Up Log Files')}
               </Button>
@@ -246,7 +283,11 @@ export function ServerLogFiles() {
                 onOpenChange={(open) => {
                   if (!serverLogCleanupLoading) setCleanupOpen(open)
                 }}
-                finalFocus={cleanupButton}
+                finalFocus={() =>
+                  cleanupReturnFocus.current?.disabled
+                    ? refreshButton.current
+                    : cleanupReturnFocus.current
+                }
                 title={t('Confirm log file cleanup?')}
                 desc={
                   serverLogCleanupMode === 'by_count'
@@ -261,7 +302,7 @@ export function ServerLogFiles() {
                 }
                 confirmText={t('Confirm Cleanup')}
                 destructive
-                disabled={!validRetention}
+                disabled={cleanupDisabled}
                 isLoading={serverLogCleanupLoading}
                 handleConfirm={cleanupServerLogFiles}
               />

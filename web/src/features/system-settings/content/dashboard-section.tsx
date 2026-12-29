@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -47,7 +46,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 
@@ -73,32 +72,28 @@ export function DashboardSection({ defaultValues }: DashboardSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
-  const form = useForm<DataDashboardFormValues>({
+  const { form, handleSubmit } = useSettingsForm<DataDashboardFormValues>({
     resolver: zodResolver(dataDashboardSchema),
     defaultValues,
+    onSubmit: async (values, changedFields, onSaved) => {
+      await updateOption.saveOptions(
+        Object.keys(changedFields).map((key) => ({
+          key,
+          value: values[key as keyof DataDashboardFormValues],
+        })),
+        onSaved
+      )
+    },
   })
-
-  useResetForm(form, defaultValues)
-
-  const onSubmit = async (values: DataDashboardFormValues) => {
-    const updates = Object.entries(values).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof DataDashboardFormValues]
-    )
-
-    await updateOption.saveOptions(
-      updates.map(([key, value]) => ({ key, value }))
-    )
-  }
 
   const isEnabled = form.watch('DataExportEnabled')
 
   return (
     <SettingsSection title={t('Data Dashboard')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={handleSubmit}
             isSaving={updateOption.isPending}
           />
           <FormField
@@ -119,7 +114,7 @@ export function DashboardSection({ defaultValues }: DashboardSectionProps) {
             )}
           />
 
-          <div className='grid gap-6 sm:grid-cols-2'>
+          <div className='grid gap-6 @min-[38rem]/settings:grid-cols-2'>
             <FormField
               control={form.control}
               name='DataExportInterval'
@@ -160,7 +155,7 @@ export function DashboardSection({ defaultValues }: DashboardSectionProps) {
                     disabled={!isEnabled}
                   >
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger className='w-full'>
                         <SelectValue placeholder={t('Select granularity')} />
                       </SelectTrigger>
                     </FormControl>

@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -37,7 +36,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const drawingSchema = z.object({
@@ -60,22 +59,18 @@ export function DrawingSettingsSection({
 }: DrawingSettingsSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const form = useForm<DrawingFormValues>({
-    resolver: zodResolver(drawingSchema),
-    defaultValues,
-  })
-
-  useResetForm(form, defaultValues)
-
-  const onSubmit = async (values: DrawingFormValues) => {
-    const updates = Object.entries(values).filter(
-      ([key, value]) => value !== defaultValues[key as keyof DrawingFormValues]
-    )
-
-    await updateOption.saveOptions(
-      updates.map(([key, value]) => ({ key, value }))
-    )
-  }
+  const { form, handleSubmit, isSubmitting } =
+    useSettingsForm<DrawingFormValues>({
+      resolver: zodResolver(drawingSchema),
+      defaultValues,
+      onSubmit: (values, changedFields, onSaved) =>
+        updateOption.saveOptions(
+          Object.entries(values)
+            .filter(([key]) => Object.hasOwn(changedFields, key))
+            .map(([key, value]) => ({ key, value })),
+          onSaved
+        ),
+    })
 
   const switches: Array<{
     name: keyof DrawingFormValues
@@ -129,11 +124,10 @@ export function DrawingSettingsSection({
   return (
     <SettingsSection title={t('Drawing')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
-            saveLabel='Save drawing settings'
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <div className='space-y-4'>
             {switches.map((item) => (

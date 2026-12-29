@@ -176,7 +176,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                 control={form.control}
                 name='SystemName'
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem textLimit={{ value: field.value.trim(), max: 64 }}>
                     <FormLabel>{t('System Name')}</FormLabel>
                     <FormControl>
                       <Input placeholder='SuperMind' {...field} />

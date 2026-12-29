@@ -16,12 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { FieldGroup } from '@/components/ui/field'
 import {
   Form,
   FormControl,
@@ -31,7 +30,6 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -45,12 +43,13 @@ import { Textarea } from '@/components/ui/textarea'
 
 import {
   SettingsForm,
+  SettingsFormGrid,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 // The server stores ports as strings so ranges such as "8000-9000" survive.
@@ -83,17 +82,6 @@ const ssrfSchema = z.object({
 
 type SSRFFormValues = z.output<typeof ssrfSchema>
 type SSRFFormInput = z.input<typeof ssrfSchema>
-
-type NormalizedSSRFValues = {
-  'fetch_setting.enable_ssrf_protection': boolean
-  'fetch_setting.allow_private_ip': boolean
-  'fetch_setting.domain_filter_mode': boolean
-  'fetch_setting.ip_filter_mode': boolean
-  'fetch_setting.domain_list': string[]
-  'fetch_setting.ip_list': string[]
-  'fetch_setting.allowed_ports': string[]
-  'fetch_setting.apply_ip_filter_for_domain': boolean
-}
 
 type SSRFSectionProps = {
   defaultValues: {
@@ -138,101 +126,84 @@ const buildFormDefaults = (
   },
 })
 
-const normalizeDefaults = (
-  defaults: SSRFSectionProps['defaultValues']
-): NormalizedSSRFValues => ({
-  'fetch_setting.enable_ssrf_protection':
-    defaults['fetch_setting.enable_ssrf_protection'],
-  'fetch_setting.allow_private_ip': defaults['fetch_setting.allow_private_ip'],
-  'fetch_setting.domain_filter_mode':
-    defaults['fetch_setting.domain_filter_mode'],
-  'fetch_setting.ip_filter_mode': defaults['fetch_setting.ip_filter_mode'],
-  'fetch_setting.domain_list': defaults['fetch_setting.domain_list'],
-  'fetch_setting.ip_list': defaults['fetch_setting.ip_list'],
-  'fetch_setting.allowed_ports':
-    defaults['fetch_setting.allowed_ports'].map(String),
-  'fetch_setting.apply_ip_filter_for_domain':
-    defaults['fetch_setting.apply_ip_filter_for_domain'],
-})
-
-const normalizeFormValues = (values: SSRFFormValues): NormalizedSSRFValues => ({
-  'fetch_setting.enable_ssrf_protection':
-    values.fetch_setting.enable_ssrf_protection,
-  'fetch_setting.allow_private_ip': values.fetch_setting.allow_private_ip,
-  'fetch_setting.domain_filter_mode': values.fetch_setting.domain_filter_mode,
-  'fetch_setting.ip_filter_mode': values.fetch_setting.ip_filter_mode,
-  'fetch_setting.domain_list': splitLines(values.fetch_setting.domain_list),
-  'fetch_setting.ip_list': splitLines(values.fetch_setting.ip_list),
-  'fetch_setting.allowed_ports': parsePorts(values.fetch_setting.allowed_ports),
-  'fetch_setting.apply_ip_filter_for_domain':
-    values.fetch_setting.apply_ip_filter_for_domain,
-})
-
-const isEqual = (a: unknown, b: unknown) => {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return JSON.stringify(a) === JSON.stringify(b)
+function ssrfOptionValue(key: string, value: unknown) {
+  switch (key) {
+    case 'fetch_setting.domain_list':
+    case 'fetch_setting.ip_list':
+      return JSON.stringify(splitLines(String(value)))
+    case 'fetch_setting.allowed_ports':
+      return JSON.stringify(parsePorts(String(value)))
+    default:
+      return Boolean(value)
   }
-  return a === b
 }
 
 export function SSRFSection({ defaultValues }: SSRFSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const baselineRef = useRef<NormalizedSSRFValues>(
-    normalizeDefaults(defaultValues)
-  )
-
   const formDefaults = useMemo(
     () => buildFormDefaults(defaultValues),
     [defaultValues]
   )
 
-  const form = useForm<SSRFFormInput, unknown, SSRFFormValues>({
+  const { form, handleSubmit, isSubmitting } = useSettingsForm<
+    SSRFFormInput,
+    SSRFFormValues
+  >({
     resolver: zodResolver(ssrfSchema),
     defaultValues: formDefaults,
+    compareValues: (left, right, key) =>
+      ssrfOptionValue(key, left) === ssrfOptionValue(key, right),
+    onSubmit: (_data, changed, onSaved) =>
+      updateOption.saveOptions(
+        Object.entries(changed).map(([key, value]) => ({
+          key,
+          value: ssrfOptionValue(key, value),
+        })),
+        onSaved
+      ),
   })
 
-  useEffect(() => {
-    baselineRef.current = normalizeDefaults(defaultValues)
-  }, [defaultValues])
-
-  useResetForm(form, formDefaults)
-
-  const onSubmit = async (data: SSRFFormValues) => {
-    const normalized = normalizeFormValues(data)
-    const updates = (
-      Object.keys(normalized) as Array<keyof NormalizedSSRFValues>
-    ).filter((key) => !isEqual(normalized[key], baselineRef.current[key]))
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    await updateOption.saveOptions(
-      updates.map((key) => {
-        const value = normalized[key]
-        return {
-          key,
-          value: Array.isArray(value) ? JSON.stringify(value) : value,
-        }
-      })
-    )
-
-    baselineRef.current = normalized
-  }
-
-  const domainFilterMode = form.watch('fetch_setting.domain_filter_mode')
-  const ipFilterMode = form.watch('fetch_setting.ip_filter_mode')
+  const filters = [
+    {
+      label: t('Domains'),
+      modeName: 'fetch_setting.domain_filter_mode',
+      modeLabel: t('Domain Filter Mode'),
+      listName: 'fetch_setting.domain_list',
+      listLabel: form.watch('fetch_setting.domain_filter_mode')
+        ? t('Allowed domains')
+        : t('Blocked domains'),
+      allowHint: t('Only domains on this list are allowed.'),
+      blockHint: t('Domains on this list are blocked.'),
+      placeholder: 'example.com\nexample.org',
+      description: t('One domain per line'),
+    },
+    {
+      label: t('IP addresses'),
+      modeName: 'fetch_setting.ip_filter_mode',
+      modeLabel: t('IP Filter Mode'),
+      listName: 'fetch_setting.ip_list',
+      listLabel: form.watch('fetch_setting.ip_filter_mode')
+        ? t('Allowed IP addresses')
+        : t('Blocked IP addresses'),
+      allowHint: t('Only IP addresses on this list are allowed.'),
+      blockHint: t('IP addresses on this list are blocked.'),
+      placeholder: '192.168.1.1\n10.0.0.0/8',
+      description: t('One IP or CIDR range per line'),
+    },
+  ] as const
+  const modes = [
+    { value: 'false', label: t('Blacklist') },
+    { value: 'true', label: t('Whitelist') },
+  ]
 
   return (
     <SettingsSection title={t('SSRF Protection')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
-            saveLabel='Save SSRF settings'
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}
@@ -278,140 +249,70 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
             )}
           />
 
-          <FormField
-            control={form.control}
-            name='fetch_setting.domain_filter_mode'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Domain Filter Mode')}</FormLabel>
-                <Select
-                  items={[
-                    {
-                      value: 'false',
-                      label: t('Blacklist'),
-                    },
-                    {
-                      value: 'true',
-                      label: t('Whitelist'),
-                    },
-                  ]}
-                  onValueChange={(value) => field.onChange(value === 'true')}
-                  value={field.value ? 'true' : 'false'}
-                >
-                  <FormControl>
-                    <SelectTrigger className='w-full'>
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      <SelectItem value='false'>
-                        {t('Blacklist (Block listed domains)')}
-                      </SelectItem>
-                      <SelectItem value='true'>
-                        {t('Whitelist (Only allow listed domains)')}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FormDescription>
-                  {field.value
-                    ? t('Whitelist (Only allow listed domains)')
-                    : t('Blacklist (Block listed domains)')}
-                </FormDescription>
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name='fetch_setting.domain_list'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>
-                  {t('Domain')}{' '}
-                  {domainFilterMode ? t('Whitelist') : t('Blacklist')}
-                </FormLabel>
-                <FormControl>
-                  <Textarea
-                    placeholder={'example.com\nblocked-site.com'}
-                    rows={4}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>{t('One domain per line')}</FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name='fetch_setting.ip_filter_mode'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('IP Filter Mode')}</FormLabel>
-                <Select
-                  items={[
-                    {
-                      value: 'false',
-                      label: t('Blacklist'),
-                    },
-                    {
-                      value: 'true',
-                      label: t('Whitelist'),
-                    },
-                  ]}
-                  onValueChange={(value) => field.onChange(value === 'true')}
-                  value={field.value ? 'true' : 'false'}
-                >
-                  <FormControl>
-                    <SelectTrigger className='w-full'>
-                      <SelectValue />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent alignItemWithTrigger={false}>
-                    <SelectGroup>
-                      <SelectItem value='false'>
-                        {t('Blacklist (Block listed IPs)')}
-                      </SelectItem>
-                      <SelectItem value='true'>
-                        {t('Whitelist (Only allow listed IPs)')}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-                <FormDescription>
-                  {field.value
-                    ? t('Whitelist (Only allow listed IPs)')
-                    : t('Blacklist (Block listed IPs)')}
-                </FormDescription>
-              </FormItem>
-            )}
-          />
-
-          <FormField
-            control={form.control}
-            name='fetch_setting.ip_list'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>
-                  {t('IP')} {ipFilterMode ? t('Whitelist') : t('Blacklist')}
-                </FormLabel>
-                <FormControl>
-                  <Textarea
-                    placeholder={'192.168.1.1\n10.0.0.0/8'}
-                    rows={4}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t('One IP or CIDR range per line')}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <SettingsFormGrid>
+            {filters.map((filter) => (
+              <FieldGroup
+                key={filter.modeName}
+                role='group'
+                aria-label={filter.label}
+                className='grid min-w-0 gap-4 @3xl/settings:row-span-2 @3xl/settings:grid-rows-subgrid'
+              >
+                <FormField
+                  control={form.control}
+                  name={filter.modeName}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{filter.modeLabel}</FormLabel>
+                      <Select
+                        items={modes}
+                        onValueChange={(value) =>
+                          field.onChange(value === 'true')
+                        }
+                        value={field.value ? 'true' : 'false'}
+                      >
+                        <FormControl>
+                          <SelectTrigger className='w-full'>
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectGroup>
+                            {modes.map((mode) => (
+                              <SelectItem key={mode.value} value={mode.value}>
+                                {mode.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {field.value ? filter.allowHint : filter.blockHint}
+                      </FormDescription>
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name={filter.listName}
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{filter.listLabel}</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          placeholder={filter.placeholder}
+                          spellCheck={false}
+                          rows={4}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>{filter.description}</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </FieldGroup>
+            ))}
+          </SettingsFormGrid>
 
           <FormField
             control={form.control}
@@ -420,7 +321,14 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
               <FormItem>
                 <FormLabel>{t('Allowed Ports')}</FormLabel>
                 <FormControl>
-                  <Input placeholder={t('80,443,8080')} {...field} />
+                  <Textarea
+                    placeholder={t('80,443,8080')}
+                    rows={1}
+                    wrap='soft'
+                    spellCheck={false}
+                    className='min-h-8 leading-5 wrap-anywhere'
+                    {...field}
+                  />
                 </FormControl>
                 <FormDescription>
                   {t(

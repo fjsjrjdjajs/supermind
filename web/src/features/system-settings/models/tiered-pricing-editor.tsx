@@ -54,6 +54,7 @@ import {
   USD_PRICING_CURRENCY,
   type PricingCurrency,
 } from '@/features/model-pricing/currency'
+import { usePendingPriceInput } from '@/features/model-pricing/pricing-draft'
 import { useBillingTime } from '@/features/pricing/hooks/use-billing-time'
 import {
   BILLING_EXTRA_VARS,
@@ -76,10 +77,8 @@ import {
   getRequestRuleMatchOptions,
   splitBillingExprAndRequestRules,
   tryParseRequestRuleExpr,
-  type ParamHeaderCondition,
   type RequestCondition,
   type RequestRuleGroup,
-  type TimeCondition,
   type TimeFunc,
 } from '@/features/pricing/lib/billing-expr'
 import { compileBillingExpression } from '@/features/pricing/lib/billing-expression/parser'
@@ -366,6 +365,10 @@ function RuleConditionRow({
   onRemove,
 }: RuleConditionRowProps) {
   const { t } = useTranslation()
+  const sourceId = useId()
+  const pathId = useId()
+  const modeId = useId()
+  const valueId = useId()
   const matchOptions = getRequestRuleMatchOptions(condition.source)
   const getMatchLabel = (mode: string) => {
     switch (mode) {
@@ -408,141 +411,149 @@ function RuleConditionRow({
     onChange({ ...condition, mode } as RequestCondition)
   }
 
-  const renderTimeCondition = (timeCond: TimeCondition) => (
-    <>
-      <BillingTimeProbeFields
-        probe={timeCond.timeFunc}
-        timezone={timeCond.timezone}
-        onChange={(timeFunc, timezone) =>
-          onChange({ ...timeCond, timeFunc: timeFunc as TimeFunc, timezone })
-        }
-      />
-      <Select
-        items={matchOptions.map((option) => ({
-          value: option.value,
-          label: getMatchLabel(option.value),
-        }))}
-        value={timeCond.mode}
-        onValueChange={(v) => v !== null && handleModeChange(v)}
-      >
-        <SelectTrigger className='w-32' size='sm'>
-          <SelectValue>{getMatchLabel(timeCond.mode)}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            {matchOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {getMatchLabel(option.value)}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-      {timeCond.mode === MATCH_RANGE ? (
-        <BillingTimeRangeFields
-          normalizeNumberDrafts
-          start={timeCond.rangeStart}
-          end={timeCond.rangeEnd}
-          onChange={(rangeStart, rangeEnd) =>
-            onChange({ ...timeCond, rangeStart, rangeEnd })
-          }
-        />
-      ) : (
-        <DraftNumberInput
-          value={timeCond.value}
-          onValueChange={(value) =>
-            onChange({ ...timeCond, value: String(value) })
-          }
-          placeholder={t('Value')}
-          className='w-24'
-        />
-      )}
-    </>
-  )
-
-  const renderParamHeaderCondition = (phCond: ParamHeaderCondition) => (
-    <>
-      <Input
-        value={phCond.path}
-        onChange={(event) => onChange({ ...phCond, path: event.target.value })}
-        placeholder={
-          phCond.source === SOURCE_HEADER ? 'X-Header-Name' : 'service_tier'
-        }
-        className='w-44'
-      />
-      <Select
-        items={matchOptions.map((option) => ({
-          value: option.value,
-          label: getMatchLabel(option.value),
-        }))}
-        value={phCond.mode}
-        onValueChange={(v) => v !== null && handleModeChange(v)}
-      >
-        <SelectTrigger className='w-32' size='sm'>
-          <SelectValue>{getMatchLabel(phCond.mode)}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            {matchOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {getMatchLabel(option.value)}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-      {phCond.mode !== MATCH_EXISTS && (
-        <Input
-          value={phCond.value}
-          onChange={(event) =>
-            onChange({ ...phCond, value: event.target.value })
-          }
-          placeholder={t('Value')}
-          className='w-44'
-        />
-      )}
-    </>
-  )
+  const isTime = condition.source === SOURCE_TIME
+  const isRange = isTime && condition.mode === MATCH_RANGE
+  const hasValue = !isRange && condition.mode !== MATCH_EXISTS
+  let valueLabel = t('Value')
+  if (condition.source === SOURCE_HEADER) valueLabel = t('Header value')
+  if (condition.source === SOURCE_PARAM) valueLabel = t('Parameter value')
 
   return (
-    <div className='flex flex-wrap items-center gap-2'>
-      <Select
-        items={[
-          { value: SOURCE_PARAM, label: t('Body param') },
-          { value: SOURCE_HEADER, label: t('Header') },
-          { value: SOURCE_TIME, label: t('Time') },
-        ]}
-        value={condition.source}
-        onValueChange={(v) => v !== null && handleSourceChange(v)}
-      >
-        <SelectTrigger className='w-28' size='sm'>
-          <SelectValue>{sourceLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            <SelectItem value={SOURCE_PARAM}>{t('Body param')}</SelectItem>
-            <SelectItem value={SOURCE_HEADER}>{t('Header')}</SelectItem>
-            <SelectItem value={SOURCE_TIME}>{t('Time')}</SelectItem>
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-      {condition.source === SOURCE_TIME
-        ? renderTimeCondition(condition as TimeCondition)
-        : renderParamHeaderCondition(condition as ParamHeaderCondition)}
-      <Button
-        variant='ghost'
-        size='icon'
-        onClick={onRemove}
-        aria-label={t('Remove condition')}
-        className='ml-auto'
-      >
-        <TrashIcon className='text-destructive size-4' />
-      </Button>
-      {condition.source === SOURCE_TIME && condition.mode === MATCH_RANGE && (
-        <p className='text-muted-foreground w-full text-xs'>
-          {t('Start ≤ end: within the day; start > end: across midnight')}
-        </p>
-      )}
+    <div className='@container/condition min-w-0'>
+      <div className='grid min-w-0 grid-cols-1 items-end gap-3 @min-[23rem]/condition:grid-cols-2'>
+        <Field className={cn('min-w-0 gap-1.5', isTime && 'col-span-full')}>
+          <FieldLabel htmlFor={sourceId}>{t('Source')}</FieldLabel>
+          <div className='flex min-w-0 items-center gap-2'>
+            <Select
+              items={[
+                { value: SOURCE_PARAM, label: t('Body param') },
+                { value: SOURCE_HEADER, label: t('Header') },
+                { value: SOURCE_TIME, label: t('Time') },
+              ]}
+              value={condition.source}
+              onValueChange={(v) => v !== null && handleSourceChange(v)}
+            >
+              <SelectTrigger id={sourceId} className='min-w-0 flex-1'>
+                <SelectValue>{sourceLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  <SelectItem value={SOURCE_PARAM}>
+                    {t('Body param')}
+                  </SelectItem>
+                  <SelectItem value={SOURCE_HEADER}>{t('Header')}</SelectItem>
+                  <SelectItem value={SOURCE_TIME}>{t('Time')}</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Button
+              type='button'
+              variant='ghost'
+              size='icon'
+              onClick={onRemove}
+              aria-label={t('Remove condition')}
+            >
+              <TrashIcon className='text-destructive size-4' />
+            </Button>
+          </div>
+        </Field>
+        {isTime ? (
+          <BillingTimeProbeFields
+            probe={condition.timeFunc}
+            timezone={condition.timezone}
+            onChange={(timeFunc, timezone) =>
+              onChange({
+                ...condition,
+                timeFunc: timeFunc as TimeFunc,
+                timezone,
+              })
+            }
+          />
+        ) : (
+          <Field className='min-w-0 gap-1.5'>
+            <FieldLabel htmlFor={pathId}>
+              {condition.source === SOURCE_HEADER
+                ? t('Header Name')
+                : t('Parameter')}
+            </FieldLabel>
+            <Input
+              id={pathId}
+              value={condition.path}
+              onChange={(event) =>
+                onChange({ ...condition, path: event.target.value })
+              }
+              placeholder={
+                condition.source === SOURCE_HEADER
+                  ? 'X-Header-Name'
+                  : 'service_tier'
+              }
+            />
+          </Field>
+        )}
+        <Field className={cn('min-w-0 gap-1.5', !hasValue && 'col-span-full')}>
+          <FieldLabel htmlFor={modeId}>{t('Comparison operator')}</FieldLabel>
+          <Select
+            items={matchOptions.map((option) => ({
+              value: option.value,
+              label: getMatchLabel(option.value),
+            }))}
+            value={condition.mode}
+            onValueChange={(v) => v !== null && handleModeChange(v)}
+          >
+            <SelectTrigger id={modeId} className='w-full'>
+              <SelectValue>{getMatchLabel(condition.mode)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {matchOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {getMatchLabel(option.value)}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        {hasValue && (
+          <Field className='min-w-0 gap-1.5'>
+            <FieldLabel htmlFor={valueId}>{valueLabel}</FieldLabel>
+            {isTime ? (
+              <DraftNumberInput
+                id={valueId}
+                value={condition.value}
+                onValueChange={(value) =>
+                  onChange({ ...condition, value: String(value) })
+                }
+                placeholder={t('Value')}
+              />
+            ) : (
+              <Input
+                id={valueId}
+                value={condition.value}
+                onChange={(event) =>
+                  onChange({ ...condition, value: event.target.value })
+                }
+                placeholder={t('Value')}
+              />
+            )}
+          </Field>
+        )}
+        {isRange && (
+          <>
+            <BillingTimeRangeFields
+              normalizeNumberDrafts
+              start={condition.rangeStart}
+              end={condition.rangeEnd}
+              onChange={(rangeStart, rangeEnd) =>
+                onChange({ ...condition, rangeStart, rangeEnd })
+              }
+            />
+            <p className='text-muted-foreground col-span-full text-xs'>
+              {t('Start ≤ end: within the day; start > end: across midnight')}
+            </p>
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -566,6 +577,7 @@ function RuleGroupCard({
 }: RuleGroupCardProps) {
   const { t } = useTranslation()
 
+  const multiplierId = useId()
   const handleConditionChange = (
     conditionIndex: number,
     next: RequestCondition
@@ -638,22 +650,23 @@ function RuleGroupCard({
         </div>
       </div>
 
-      <div className='flex items-center gap-2'>
-        <Label className='text-xs'>{t('Multiplier')}</Label>
+      <Field className='min-w-0 gap-1.5'>
+        <FieldLabel htmlFor={multiplierId}>{t('Multiplier')}</FieldLabel>
         <DraftNumberInput
+          id={multiplierId}
           min={0}
           step={0.000001}
           value={group.multiplier}
           onValueChange={(value) =>
             onChange({ ...group, multiplier: String(value) })
           }
-          className='w-32'
+          className='w-full'
           placeholder='1.0'
         />
         <span className='text-muted-foreground text-xs'>
           {t('Final cost = base × multiplier when conditions match')}
         </span>
-      </div>
+      </Field>
     </div>
   )
 }
@@ -1173,6 +1186,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     [visualDocument]
   )
   const invalidDraft = editorMode === 'visual' && serialized?.ok === false
+  usePendingPriceInput(invalidDraft)
   const canUseVisualRules =
     !ruleExpr || tryParseRequestRuleExpr(ruleExpr) !== null
   const effectiveExpr = baseExpr
@@ -1254,7 +1268,13 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
 
   return (
     <div className='space-y-5' data-billing-invalid={invalidDraft || undefined}>
-      <div className='grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'>
+      <div
+        className={cn(
+          'grid min-w-0 grid-cols-1 gap-3',
+          editorMode === 'raw' &&
+            '@min-[32rem]/pricing-editor:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/pricing-editor:items-end'
+        )}
+      >
         <Field className='gap-2'>
           <FieldLabel>{t('Editor mode')}</FieldLabel>
           <Select
@@ -1265,11 +1285,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
             value={editorMode}
             onValueChange={(value) => handleModeChange(value as EditorMode)}
           >
-            <SelectTrigger
-              aria-label={t('Editor mode')}
-              className='w-full sm:w-56'
-              size='sm'
-            >
+            <SelectTrigger aria-label={t('Editor mode')} className='w-full'>
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
