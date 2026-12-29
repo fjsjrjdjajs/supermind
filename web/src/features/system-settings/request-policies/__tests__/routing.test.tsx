@@ -811,8 +811,9 @@ it('refreshing cache statistics reads the counts without deleting cache or savin
 
 it('clearing a rule from its cache cell targets that rule and refreshes both row counts', async () => {
   const rule = JSON.parse(options['channel_affinity_setting.rules'])[0]
+  const name = 'Session rule:west '
   currentOptions['channel_affinity_setting.rules'] = JSON.stringify([
-    rule,
+    { ...rule, name },
     { ...rule, name: 'Other rule' },
   ])
   const get = vi.mocked(api.get).getMockImplementation()
@@ -832,7 +833,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
           enabled: true,
           total: cleared ? 3 : 5,
           unknown: 0,
-          by_rule_name: { 'Session rule': cleared ? 0 : 2, 'Other rule': 3 },
+          by_rule_name: { [name]: cleared ? 0 : 2, 'Other rule': 3 },
           cache_capacity: 100000,
           cache_algo: 'lru',
         },
@@ -845,7 +846,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
   })
   show()
   const clear = await screen.findByRole('button', {
-    name: 'Clear cache for Session rule',
+    name: 'Clear cache for Session rule:west',
   })
   await waitFor(() => expect(clear).toBeEnabled())
   const cacheCell = clear.closest('td')
@@ -888,7 +889,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
   ).toBeEnabled()
   expect(api.delete).toHaveBeenCalledExactlyOnceWith(
     '/api/option/channel_affinity_cache',
-    { params: { rule_name: 'Session rule' } }
+    { params: { rule_name: name } }
   )
   expect(
     screen

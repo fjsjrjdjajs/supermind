@@ -243,7 +243,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
           cellClassName:
             'tabular-nums @max-[36rem]/records:col-span-4! tablet-record:flex! tablet-record:items-center tablet-record:gap-3 tablet-record:border-t tablet-record:pt-2! tablet-record:before:mb-0!',
           cell: (rule) => {
-            const ruleName = rule.name.trim()
+            const ruleName = rule.name
             const count = props.cacheStats?.by_rule_name?.[ruleName]
             let unavailableReason = ''
             if (!rule.include_rule_name) {

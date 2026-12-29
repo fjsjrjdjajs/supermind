@@ -20,7 +20,7 @@ func GetChannelAffinityCacheStats(c *gin.Context) {
 
 func ClearChannelAffinityCache(c *gin.Context) {
 	all := strings.TrimSpace(c.Query("all"))
-	ruleName := strings.TrimSpace(c.Query("rule_name"))
+	ruleName := c.Query("rule_name")
 
 	if all == "true" {
 		deleted := service.ClearChannelAffinityCacheAll()
@@ -34,7 +34,7 @@ func ClearChannelAffinityCache(c *gin.Context) {
 		return
 	}
 
-	if ruleName == "" {
+	if strings.TrimSpace(ruleName) == "" {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Missing parameter rule_name, or use all=true to clear everything"))
 		return
 	}

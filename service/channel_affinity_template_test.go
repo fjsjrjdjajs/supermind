@@ -330,6 +330,67 @@ func TestChannelAffinityDuringOptionReload(t *testing.T) {
 	}
 }
 
+func TestChannelAffinityRuleScopeSurvivesColons(t *testing.T) {
+	useNodeSync(t)
+	useRequestPolicyOptions(t, map[string]string{
+		"channel_affinity_setting.enabled":      "true",
+		"channel_affinity_setting.session_mode": "prefer",
+		"channel_affinity_setting.rules": `[
+			{"name":"chat","model_regex":["^one$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true},
+			{"name":"chat:west","model_regex":["^two$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true},
+			{"name":"shared","model_regex":["^three$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":false},
+			{"name":"chat ","model_regex":["^four$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true}
+		]`,
+	})
+	// The first three combinations used to produce the same key chat:west:x.
+	// The fourth name comes from a rule entered directly as JSON.
+	cases := []struct {
+		model, session string
+		channel        int
+	}{
+		{"one", "west:x", 7},
+		{"two", "x", 8},
+		{"three", "chat:west:x", 9},
+		{"four", "west:x", 10},
+	}
+	request := func(session string) *gin.Context {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", session)
+		return ctx
+	}
+	for _, tc := range cases {
+		ctx := request(tc.session)
+		_, hit := GetPreferredChannelByAffinity(ctx, tc.model, "default")
+		assert.False(t, hit, "unexpected binding for %s", tc.model)
+		RecordChannelAffinity(ctx, tc.channel)
+		t.Cleanup(func() { ClearCurrentChannelAffinityCache(ctx) })
+	}
+	stats := GetChannelAffinityCacheStats()
+	assert.Equal(t, 1, stats.ByRuleName["chat"])
+	assert.Equal(t, 1, stats.ByRuleName["chat:west"])
+	assert.Equal(t, 1, stats.ByRuleName["chat "])
+	deleted, err := ClearChannelAffinityCacheByRuleName("chat")
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	for _, tc := range cases {
+		id, hit := GetPreferredChannelByAffinity(request(tc.session), tc.model, "default")
+		if tc.model == "one" {
+			assert.False(t, hit)
+			continue
+		}
+		assert.True(t, hit)
+		assert.Equal(t, tc.channel, id)
+	}
+	deleted, err = ClearChannelAffinityCacheByRuleName("chat:west")
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+	assert.Zero(t, GetChannelAffinityCacheStats().ByRuleName["chat:west"])
+	deleted, err = ClearChannelAffinityCacheByRuleName("chat ")
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+}
+
 func TestClearCurrentChannelAffinityCache(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
