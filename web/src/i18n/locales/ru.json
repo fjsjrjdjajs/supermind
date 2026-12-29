@@ -3233,7 +3233,7 @@
     "Highest spend": "Лидер по расходу",
     "Historical capitalization": "Исторический регистр",
     "Historical tokens": "Предыдущие токены",
-    "Hit criteria: If cached tokens exist in usage, it counts as a hit.": "Критерий попадания: если в usage есть кэшированные токены, это считается попаданием.",
+    "Hit criteria: If cached tokens exist in usage, it counts as a hit.": "Запрос считается попаданием, если провайдер сообщил о чтении токенов из кэша.",
     "Hit Rate": "Частота попаданий",
     "Hit tier": "Совпавший уровень",
     "Home": "Главная",
