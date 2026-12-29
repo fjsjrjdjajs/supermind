@@ -236,6 +236,25 @@ test('shows a readable source and copies its exact filter value only when visibl
   expect(await screen.findByRole('dialog')).toHaveTextContent('Built-in chat')
 })
 
+test.each([
+  { other: { cache_tokens: 147 }, summary: 'Cache Read 147' },
+  {
+    other: { cache_creation_tokens_5m: 202, cache_creation_tokens_1h: 309 },
+    summary: 'Cache Write 511',
+  },
+  {
+    other: { cache_tokens: 147, cache_creation_tokens: 511 },
+    summary: 'Cache ↓ 147 ↑ 511',
+  },
+])(
+  'labels the cache usage under the cost as $summary',
+  async ({ other, summary }) => {
+    await renderLogs(ROLE.ADMIN, { ...record, other: JSON.stringify(other) })
+    const cost = screen.getByText('$0.01').closest('td')
+    expect(cost).toHaveTextContent(summary)
+  }
+)
+
 test('keeps the merged details: tokens under the cost and the API key under the admin user', async () => {
   await renderLogs(ROLE.ADMIN)
 

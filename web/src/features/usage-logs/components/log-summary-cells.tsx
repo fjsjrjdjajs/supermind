@@ -76,15 +76,17 @@ export function LogTokensSummary(props: {
     return null
   }
 
+  const hasRead = cacheReadTokens > 0
+  const hasWrite = cacheWriteTokens > 0
+  const singleCache = hasRead !== hasWrite
+  const readLabel = singleCache ? t('Cache Read') : `${t('Cache')} ↓`
+
   if (props.layout === 'card') {
-    const hasRead = cacheReadTokens > 0
-    const hasWrite = cacheWriteTokens > 0
-    const singleCache = hasRead !== hasWrite
     const metrics = [
       { label: t('Input'), amount: promptTokens },
       { label: t('Output'), amount: completionTokens },
       {
-        label: singleCache ? t('Cache Read') : `${t('Cache')} ↓`,
+        label: readLabel,
         amount: cacheReadTokens,
         description: t('Cache Read'),
       },
@@ -143,16 +145,17 @@ export function LogTokensSummary(props: {
           / {formatNumber(completionTokens, locale)}
         </span>
       </span>
-      {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
-        <div className='text-2xs flex items-center gap-1'>
-          {cacheReadTokens > 0 && (
-            <span className='text-subtle-foreground'>
-              {t('Cache')}↓ {formatNumber(cacheReadTokens, locale)}
+      {(hasRead || hasWrite) && (
+        <div className='text-subtle-foreground text-2xs text-center tabular-nums'>
+          {hasRead && (
+            <span className='whitespace-nowrap'>
+              {readLabel} {formatNumber(cacheReadTokens, locale)}
             </span>
-          )}
-          {cacheWriteTokens > 0 && (
-            <span className='text-subtle-foreground'>
-              ↑ {formatNumber(cacheWriteTokens, locale)}
+          )}{' '}
+          {hasWrite && (
+            <span className='whitespace-nowrap'>
+              {singleCache ? t('Cache Write') : '↑'}{' '}
+              {formatNumber(cacheWriteTokens, locale)}
             </span>
           )}
         </div>
