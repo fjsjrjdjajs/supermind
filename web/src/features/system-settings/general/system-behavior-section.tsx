@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
@@ -36,7 +35,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const behaviorSchema = z.object({
@@ -55,30 +54,29 @@ export function SystemBehaviorSection({
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
-  const form = useForm({
-    resolver: zodResolver(behaviorSchema),
-    defaultValues,
-  })
-
-  useResetForm(form, defaultValues)
-
-  const onSubmit = async (data: BehaviorFormValues) => {
-    const updates = Object.entries(data).filter(
-      ([key, value]) => value !== defaultValues[key as keyof BehaviorFormValues]
-    )
-
-    await updateOption.saveOptions(
-      updates.map(([key, value]) => ({ key, value }))
-    )
-  }
+  const { form, handleSubmit, isSubmitting } =
+    useSettingsForm<BehaviorFormValues>({
+      resolver: zodResolver(behaviorSchema),
+      defaultValues,
+      onSubmit: (values, _changedFields, onSaved) =>
+        updateOption.saveOptions(
+          [
+            {
+              key: 'DefaultCollapseSidebar',
+              value: values.DefaultCollapseSidebar,
+            },
+          ],
+          onSaved
+        ),
+    })
 
   return (
     <SettingsSection title={t('System Behavior')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}

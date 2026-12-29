@@ -27,14 +27,13 @@ import {
   FormControl,
   FormDescription,
   FormField,
-  FormItem,
   FormLabel,
-  FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 
 import {
+  SettingsFieldRow,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -181,24 +180,20 @@ export function GrokSettingsCard(props: Props) {
             control={form.control}
             name='grok.violation_deduction_amount'
             render={({ field }) => (
-              <FormItem className='max-w-xs'>
-                <FormLabel>{t('Violation deduction amount')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='number'
-                    step={0.01}
-                    min={0}
-                    {...safeNumberFieldProps(field)}
-                    disabled={!enabled}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Base amount. Actual deduction = base amount × system group rate.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+              <SettingsFieldRow
+                label={t('Violation deduction amount')}
+                description={t(
+                  'Base amount. Actual deduction = base amount × system group rate.'
+                )}
+              >
+                <Input
+                  type='number'
+                  step={0.01}
+                  min={0}
+                  {...safeNumberFieldProps(field)}
+                  disabled={!enabled}
+                />
+              </SettingsFieldRow>
             )}
           />
         </SettingsForm>

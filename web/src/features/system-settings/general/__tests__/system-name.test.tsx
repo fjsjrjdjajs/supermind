@@ -82,7 +82,7 @@ test('saves and resets only the canonical server and task URLs', async () => {
     name: 'Async Task Public Address',
   })
   const save = () =>
-    userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    userEvent.click(screen.getByRole('button', { name: 'Save' }))
   fireEvent.change(server, { target: { value: 'https://server.example///' } })
   fireEvent.change(task, { target: { value: 'https://assets.example/tasks/' } })
   await save()
@@ -111,10 +111,15 @@ test('refuses a system name longer than the server limit without saving', async 
   const name = await screen.findByRole('textbox', { name: 'System Name' })
 
   fireEvent.change(name, { target: { value: 'Ж'.repeat(65) } })
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
-
-  expect(await screen.findByText('Enter at most 64 characters')).toBeVisible()
+  const message = 'Maximum 64 characters. Entered 65 (1 over).'
+  expect(name).toBeInvalid()
+  expect(screen.getByText(message)).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(screen.getByText(message)).toBeVisible()
   expect(put).not.toHaveBeenCalled()
+  fireEvent.change(name, { target: { value: '🪐'.repeat(64) } })
+  await waitFor(() => expect(name).toBeValid())
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
 })
 
 test('refuses a system name of spaces and a docs link that is not a web address', async () => {
@@ -127,7 +132,7 @@ test('refuses a system name of spaces and a docs link that is not a web address'
 
   fireEvent.change(name, { target: { value: '   ' } })
   fireEvent.change(docs, { target: { value: 'docs.example.com' } })
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
   expect(await screen.findByText('System name is required')).toBeVisible()
   expect(

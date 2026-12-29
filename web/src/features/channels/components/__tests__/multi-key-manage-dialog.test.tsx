@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { useEffect, useState } from 'react'
@@ -186,6 +186,10 @@ test('after a key is deleted, Escape closes Manage Keys and not the dialog that 
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   )
   expect(within(manage).queryByText('#2')).not.toBeInTheDocument()
+  const lastDelete = within(manage).getByRole('button', { name: 'Delete' })
+  expect(lastDelete).toBeDisabled()
+  expect(lastDelete).toHaveAccessibleDescription('Cannot delete the last key')
+  expect(within(manage).getByRole('button', { name: 'Disable' })).toBeEnabled()
   expect(post).toHaveBeenNthCalledWith(
     2,
     '/api/channel/multi_key/manage',
@@ -260,5 +264,217 @@ test('a plugin channel shows each key its own balance', async () => {
   const third = screen.getByRole('row', { name: /^#3\s/ })
   expect(within(third).getAllByRole('cell')[balanceColumn]).toHaveTextContent(
     /^-$/
+  )
+})
+
+test('a failed or late status lookup never exposes key actions from a different channel', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  let release!: () => void
+  const pause = new Promise<void>((done) => {
+    release = done
+  })
+  const status = (reason: string) =>
+    keyStatusResponse([{ index: 0, status: 3, reason }])
+  const request = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce(status('First channel'))
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Temporary failure' },
+    })
+    .mockImplementationOnce(async () => {
+      await pause
+      return status('Late second channel')
+    })
+    .mockResolvedValueOnce(status('Third channel'))
+  const view = (id: number) => (
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <OpenDialog
+          channel={channelSchema.parse({
+            ...multiKeyChannel,
+            id,
+            name: `Channel ${id}`,
+          })}
+        />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(1))
+  expect(await screen.findByText('First channel')).toBeVisible()
+  rerender(view(2))
+  expect(await screen.findByText('Failed to load key status')).toBeVisible()
+  expect(screen.queryByText('First channel')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Enable All' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(request).toHaveBeenCalledTimes(3)
+  rerender(view(3))
+  expect(await screen.findByText('Third channel')).toBeVisible()
+  await act(async () => release())
+  expect(screen.queryByText('Late second channel')).toBeNull()
+  expect(screen.getByText('Third channel')).toBeVisible()
+})
+
+test.each([true, false])(
+  'reopening a channel waits for its pending deletion before showing key indices (success: %s)',
+  async (success) => {
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+    const user = userEvent.setup()
+    const client = new QueryClient()
+    const view = (id: number) => (
+      <QueryClientProvider client={client}>
+        <ChannelsProvider key={id}>
+          <OpenDialog
+            channel={channelSchema.parse({ ...multiKeyChannel, id })}
+          />
+        </ChannelsProvider>
+      </QueryClientProvider>
+    )
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const original = [
+      { index: 0, status: 3, reason: 'First key' },
+      { index: 1, status: 3, reason: 'Second key' },
+      { index: 2, status: 1 },
+    ]
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce(keyStatusResponse(original))
+      .mockImplementationOnce(async () => {
+        await pending
+        return { data: { success } }
+      })
+      .mockResolvedValueOnce(
+        keyStatusResponse([
+          { index: 0, status: 3, reason: 'Other channel' },
+          { index: 1, status: 1 },
+        ])
+      )
+      .mockResolvedValueOnce(
+        keyStatusResponse(
+          success
+            ? [
+                { ...original[1], index: 0 },
+                { index: 1, status: 1 },
+              ]
+            : original
+        )
+      )
+    const { rerender } = render(view(7))
+    const row = await screen.findByRole('row', { name: /First key/ })
+    await user.click(within(row).getByRole('button', { name: 'Delete' }))
+    await user.click(await screen.findByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    rerender(view(8))
+    const other = await screen.findByRole('row', { name: /Other channel/ })
+    expect(within(other).getByRole('button', { name: 'Delete' })).toBeEnabled()
+    rerender(view(7))
+    expect(
+      await screen.findByRole('button', { name: 'Refresh' })
+    ).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+    expect(post).toHaveBeenCalledTimes(3)
+
+    await act(async () => finish())
+    const remaining = await screen.findByRole('row', { name: /Second key/ })
+    expect(remaining).toHaveTextContent(success ? '#1' : '#2')
+    expect(
+      within(remaining).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled()
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/channel/multi_key/manage',
+      expect.objectContaining({ action: 'get_key_status', channel_id: 7 }),
+      expect.anything()
+    )
+  }
+)
+
+test('finishing a key update refreshes the current filter and page after Escape', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 1, username: 'root', role: ROLE.SUPER_ADMIN })
+  const user = userEvent.setup()
+  let finishUpdate!: () => void
+  const updating = new Promise<void>((resolve) => {
+    finishUpdate = resolve
+  })
+  let finishRefresh!: () => void
+  const refreshing = new Promise<void>((resolve) => {
+    finishRefresh = resolve
+  })
+  const post = vi.spyOn(api, 'post')
+  const page = (index: number, reason: string, pageNumber: number) => {
+    const response = keyStatusResponse([{ index, status: 3, reason }])
+    Object.assign(response.data.data, {
+      page: pageNumber,
+      total_pages: 2,
+      total: 11,
+      auto_disabled_count: 11,
+    })
+    return response
+  }
+  post
+    .mockResolvedValueOnce(page(0, 'Initial', 1))
+    .mockImplementationOnce(async () => {
+      await updating
+      return { data: { success: true } }
+    })
+    .mockResolvedValueOnce(page(1, 'Filtered first page', 1))
+    .mockResolvedValueOnce(page(10, 'Filtered second page', 2))
+    .mockImplementationOnce(async () => {
+      await refreshing
+      return page(10, 'Refreshed second page', 2)
+    })
+    .mockResolvedValueOnce(page(1, 'Refreshed first page', 1))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channelSchema.parse(multiKeyChannel)} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const row = await screen.findByRole('row', { name: /Initial/ })
+  await user.click(within(row).getByRole('button', { name: 'Enable' }))
+  await user.click(await screen.findByRole('button', { name: 'Continue' }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('combobox', { name: 'Status' }))
+  await user.click(await screen.findByRole('option', { name: 'Auto-disabled' }))
+  await screen.findByText('Filtered first page')
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  const second = await screen.findByRole('row', {
+    name: /Filtered second page/,
+  })
+  expect(within(second).getByRole('button', { name: 'Enable' })).toBeDisabled()
+  await act(async () => finishUpdate())
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(5))
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/channel/multi_key/manage',
+    expect.objectContaining({ action: 'get_key_status', page: 2, status: 3 }),
+    expect.anything()
+  )
+  expect(screen.getByText('Filtered second page')).toBeVisible()
+  expect(within(second).getByRole('button', { name: 'Enable' })).toBeDisabled()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  await act(async () => finishRefresh())
+  expect(await screen.findByText('Refreshed second page')).toBeVisible()
+  // There is just one result on this page, but eleven keys in the channel.
+  expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Go to previous page' }))
+  expect(await screen.findByText('Refreshed first page')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/channel/multi_key/manage',
+    expect.objectContaining({ action: 'get_key_status', page: 1, status: 3 }),
+    expect.anything()
   )
 })

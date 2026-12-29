@@ -17,6 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useLayoutEffect, useRef } from 'react'
 
+export function scrollToCatalogStart(anchor: HTMLElement | null) {
+  const content = anchor?.closest<HTMLElement>(
+    '[data-slot=section-page-content]'
+  )
+  if (content) {
+    // scrollIntoView also scrolls the outer shell and hides the fixed search.
+    content.scrollTop = 0
+    return
+  }
+  anchor?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+}
+
 export function useCatalogPageAnchor(
   page: number,
   setPage?: (page: number) => void
@@ -29,9 +41,9 @@ export function useCatalogPageAnchor(
   }
 
   useLayoutEffect(() => {
-    // Filtering also resets the table page. Keep the search field in view.
+    // The catalog handles changes to filtering independently of pagination.
     if (requested.current === page) {
-      list.current?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
+      scrollToCatalogStart(list.current)
     }
     requested.current = null
   }, [page])

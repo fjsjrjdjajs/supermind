@@ -21,10 +21,11 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -48,7 +49,7 @@ type DraftRow = MarketplaceSource & { rowId: string }
 export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [draft, setDraft] = useState<DraftRow[]>([])
+  const [edited, setEdited] = useState<DraftRow[] | null>(null)
   const nextRowId = useRef(0)
   const makeRowId = () => {
     nextRowId.current += 1
@@ -60,15 +61,13 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
     enabled: props.open,
   })
 
-  // The dialog edits a local copy so a half-typed row is never pushed to the
-  // server; it is re-seeded whenever the dialog opens with fresh server data.
+  const sources = sourcesQuery.data ?? []
+  const draft =
+    edited ??
+    sources.map((source, index) => ({ ...source, rowId: `saved-${index}` }))
   useEffect(() => {
-    if (props.open && sourcesQuery.data) {
-      setDraft(
-        sourcesQuery.data.map((source) => ({ ...source, rowId: makeRowId() }))
-      )
-    }
-  }, [props.open, sourcesQuery.data])
+    if (!props.open) setEdited(null)
+  }, [props.open])
 
   const saveMutation = useMutation({
     mutationFn: updateMarketplaceSources,
@@ -82,8 +81,8 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
   })
 
   const updateRow = (index: number, patch: Partial<MarketplaceSource>) => {
-    setDraft((rows) =>
-      rows.map((row, position) =>
+    setEdited(
+      draft.map((row, position) =>
         position === index ? { ...row, ...patch } : row
       )
     )
@@ -94,7 +93,16 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
   )
 
   return (
-    <Dialog
+    <DraftDialog
+      saving={saveMutation.isPending}
+      hasChanges={() =>
+        draft.length !== sources.length ||
+        draft.some(
+          (row, index) =>
+            row.name !== sources[index].name ||
+            row.index_url !== sources[index].index_url
+        )
+      }
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('Marketplace sources')}
@@ -103,11 +111,17 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
       bodyClassName='space-y-3'
       footer={
         <>
-          <Button variant='outline' onClick={() => props.onOpenChange(false)}>
+          <DialogClose
+            render={
+              <Button variant='outline' disabled={saveMutation.isPending} />
+            }
+          >
             {t('Cancel')}
-          </Button>
+          </DialogClose>
           <Button
-            disabled={invalidRow || saveMutation.isPending}
+            disabled={
+              !sourcesQuery.data || invalidRow || saveMutation.isPending
+            }
             onClick={() =>
               saveMutation.mutate(
                 draft.map((row) => ({
@@ -147,9 +161,7 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
                   name: row.name || row.index_url,
                 })}
                 onClick={() =>
-                  setDraft((rows) =>
-                    rows.filter((_, position) => position !== index)
-                  )
+                  setEdited(draft.filter((_, position) => position !== index))
                 }
               >
                 <TrashIcon />
@@ -178,11 +190,9 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
       ))}
       <Button
         variant='outline'
+        disabled={!sourcesQuery.data}
         onClick={() =>
-          setDraft((rows) => [
-            ...rows,
-            { name: '', index_url: '', rowId: makeRowId() },
-          ])
+          setEdited([...draft, { name: '', index_url: '', rowId: makeRowId() }])
         }
       >
         <PlusIcon />
@@ -196,6 +206,6 @@ export function MarketplaceSourcesDialog(props: MarketplaceSourcesDialogProps) {
           )}
         </AlertDescription>
       </Alert>
-    </Dialog>
+    </DraftDialog>
   )
 }

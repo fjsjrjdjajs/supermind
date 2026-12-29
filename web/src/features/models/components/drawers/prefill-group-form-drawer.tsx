@@ -23,6 +23,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   SideDrawerSection,
   sideDrawerContentClassName,
@@ -63,12 +64,14 @@ import {
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 
 import { createPrefillGroup, updatePrefillGroup } from '../../api'
 import { ENDPOINT_TEMPLATES } from '../../constants'
 import { prefillGroupsQueryKeys } from '../../lib'
 import {
-  prefillGroupFormSchema,
+  getPrefillGroupFormSchema,
+  normalizePrefillGroupText,
   type PrefillGroup,
   type PrefillGroupFormValues,
 } from '../../types'
@@ -96,9 +99,11 @@ export function PrefillGroupFormDrawer({
   const queryClient = useQueryClient()
   const isEdit = Boolean(currentGroup?.id)
   const [isSaving, setIsSaving] = useState(false)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const [itemDraft, setItemDraft] = useState('')
 
   const form = useForm<PrefillGroupFormValues>({
-    resolver: zodResolver(prefillGroupFormSchema),
+    resolver: zodResolver(getPrefillGroupFormSchema(currentGroup)),
     defaultValues: DEFAULT_FORM_VALUES,
   })
 
@@ -106,6 +111,7 @@ export function PrefillGroupFormDrawer({
 
   useEffect(() => {
     if (open) {
+      setItemDraft('')
       if (isEdit && currentGroup) {
         form.reset({
           id: currentGroup.id,
@@ -135,10 +141,11 @@ export function PrefillGroupFormDrawer({
     }
   }, [selectedType, form])
 
+  const isDirty = form.formState.isDirty
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      onClose()
-    }
+    if (nextOpen || isSaving) return
+    if (isDirty || itemDraft) setConfirmClose(true)
+    else onClose()
   }
 
   const handleSubmit = async (values: PrefillGroupFormValues) => {
@@ -150,9 +157,9 @@ export function PrefillGroupFormDrawer({
       items = values.items
     }
     const payload = {
-      name: values.name.trim(),
+      name: values.name,
       type: values.type,
-      description: values.description?.trim() || '',
+      description: values.description ?? '',
       items,
     }
 
@@ -167,7 +174,7 @@ export function PrefillGroupFormDrawer({
 
       if (response.success) {
         toast.success(
-          isEdit ? 'Prefill group updated' : 'Prefill group created'
+          isEdit ? t('Prefill group updated') : t('Prefill group created')
         )
         queryClient.invalidateQueries({
           queryKey: prefillGroupsQueryKeys.lists(),
@@ -187,224 +194,267 @@ export function PrefillGroupFormDrawer({
     PREFILL_GROUP_TYPE_META[selectedType] || PREFILL_GROUP_TYPE_META.model
 
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange}>
-      <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
-        <SheetHeader className={sideDrawerHeaderClassName()}>
-          <SheetTitle>
-            {isEdit ? t('Edit Prefill Group') : t('Create Prefill Group')}
-          </SheetTitle>
-          <SheetDescription>
-            {isEdit
-              ? t('Update the reusable bundle below.')
-              : t('Capture a reusable bundle of models, tags, or endpoints.')}
-          </SheetDescription>
-        </SheetHeader>
+    <>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
+        <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
+          <SheetHeader className={sideDrawerHeaderClassName()}>
+            <SheetTitle>
+              {isEdit ? t('Edit Prefill Group') : t('Create Prefill Group')}
+            </SheetTitle>
+            <SheetDescription>
+              {isEdit
+                ? t('Update the reusable bundle below.')
+                : t('Capture a reusable bundle of models, tags, or endpoints.')}
+            </SheetDescription>
+          </SheetHeader>
 
-        <Form {...form}>
-          <form
-            id='prefill-group-form'
-            onSubmit={form.handleSubmit(handleSubmit)}
-            className={sideDrawerFormClassName()}
-          >
-            <SideDrawerSection>
-              <div className='flex flex-col gap-1'>
-                <h3 className='text-ui font-semibold'>{t('Group details')}</h3>
-                <p className='text-muted-foreground text-xs'>
-                  {t(
-                    'Give the group a recognizable name and optional description.'
-                  )}
-                </p>
-              </div>
-
-              <FormField
-                control={form.control}
-                name='name'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Group Name')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder={t('Premium chat models')}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('Give this group a recognizable name.')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name='description'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Description')}</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        placeholder={t(
-                          'Optional notes about when to use this group'
-                        )}
-                        rows={3}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Make it easier for teammates to pick the right group.'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </SideDrawerSection>
-
-            <SideDrawerSection>
-              <div className='flex flex-col gap-1'>
-                <h3 className='text-ui font-semibold'>{t('Configuration')}</h3>
-                <p className='text-muted-foreground text-xs'>
-                  {t('Choose the bundle type and define the items inside it.')}
-                </p>
-              </div>
-
-              <FormField
-                control={form.control}
-                name='type'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Group Type</FormLabel>
-                    <Select
-                      items={PREFILL_GROUP_TYPES.map((type) => ({
-                        value: type.value,
-                        label: (
-                          <div className='flex flex-col text-left'>
-                            <span className='font-medium'>{t(type.label)}</span>
-                            <span
-                              data-prefill-description
-                              className='text-muted-foreground text-xs'
-                            >
-                              {t(type.description)}
-                            </span>
-                          </div>
-                        ),
-                      }))}
-                      value={field.value}
-                      onValueChange={(value) =>
-                        value !== null &&
-                        field.onChange(value as PrefillGroupType)
-                      }
-                    >
-                      <FormControl>
-                        <SelectTrigger className='[&_[data-slot=select-value]_[data-prefill-description]]:hidden'>
-                          <SelectValue placeholder={t('Select a group type')} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          {PREFILL_GROUP_TYPES.map((type) => (
-                            <SelectItem key={type.value} value={type.value}>
-                              <div className='flex flex-col text-left'>
-                                <span className='font-medium'>
-                                  {t(type.label)}
-                                </span>
-                                <span
-                                  data-prefill-description
-                                  className='text-muted-foreground text-xs'
-                                >
-                                  {t(type.description)}
-                                </span>
-                              </div>
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <FormDescription>
-                      {t('Determines how this group is applied elsewhere.')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
-                <div className='flex items-center gap-2'>
-                  <h4 className='text-ui font-semibold'>{t('Project')}</h4>
-                  <StatusBadge
-                    label={t(meta.label)}
-                    variant={meta.badge}
-                    size='sm'
-                    copyable={false}
-                  />
+          <Form {...form}>
+            <form
+              id='prefill-group-form'
+              inert={isSaving}
+              onSubmit={form.handleSubmit(handleSubmit)}
+              className={sideDrawerFormClassName()}
+            >
+              <SideDrawerSection>
+                <div className='flex flex-col gap-1'>
+                  <h3 className='text-ui font-semibold'>
+                    {t('Group details')}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Give the group a recognizable name and optional description.'
+                    )}
+                  </p>
                 </div>
+
                 <FormField
                   control={form.control}
-                  name='items'
+                  name='name'
                   render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className='sr-only'>{t('Items')}</FormLabel>
+                    <FormItem
+                      textLimit={{
+                        value: normalizePrefillGroupText(
+                          field.value,
+                          currentGroup?.name
+                        ),
+                        max: 64,
+                        original: currentGroup?.name,
+                      }}
+                    >
+                      <FormLabel>{t('Group Name')}</FormLabel>
                       <FormControl>
-                        {selectedType === 'endpoint' ? (
-                          <JsonEditor
-                            value={(field.value as string) || ''}
-                            onChange={field.onChange}
-                            keyPlaceholder='provider'
-                            valuePlaceholder='{"path": "/v1/...","method": "POST"}'
-                            keyLabel={t('Provider')}
-                            valueLabel={t('Endpoint config')}
-                            valueType='any'
-                            template={ENDPOINT_TEMPLATES}
-                            emptyMessage={t(
-                              'Define endpoint mappings for each provider.'
-                            )}
-                          />
-                        ) : (
-                          <TagInput
-                            value={
-                              Array.isArray(field.value) ? field.value : []
-                            }
-                            onChange={field.onChange}
-                            placeholder={t('Enter a value and press Enter')}
-                          />
-                        )}
+                        <Input
+                          placeholder={t('Premium chat models')}
+                          {...field}
+                        />
                       </FormControl>
                       <FormDescription>
-                        {selectedType === 'endpoint'
-                          ? t(
-                              'Provide a JSON object where each key maps to an endpoint definition.'
-                            )
-                          : t('Add each model or tag you want to include.')}
+                        {t('Give this group a recognizable name.')}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
-            </SideDrawerSection>
-          </form>
-        </Form>
 
-        <SheetFooter className={sideDrawerFooterClassName()}>
-          <SheetClose
-            render={
-              <Button type='button' variant='outline' disabled={isSaving} />
-            }
-          >
-            {t('Cancel')}
-          </SheetClose>
-          <Button type='submit' form='prefill-group-form' disabled={isSaving}>
-            {isSaving && (
-              <CircleNotchIcon className='mr-2 size-4 animate-spin' />
-            )}
-            {isSaving && t('Saving...')}
-            {!isSaving && isEdit && t('Save changes')}
-            {!isSaving && !isEdit && t('Create')}
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+                <FormField
+                  control={form.control}
+                  name='description'
+                  render={({ field }) => (
+                    <FormItem
+                      textLimit={{
+                        value: normalizePrefillGroupText(
+                          field.value,
+                          currentGroup?.description
+                        ),
+                        max: 255,
+                        original: currentGroup?.description,
+                      }}
+                    >
+                      <FormLabel>{t('Description')}</FormLabel>
+                      <FormControl>
+                        <Textarea
+                          placeholder={t(
+                            'Optional notes about when to use this group'
+                          )}
+                          rows={3}
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Make it easier for teammates to pick the right group.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </SideDrawerSection>
+
+              <SideDrawerSection>
+                <div className='flex flex-col gap-1'>
+                  <h3 className='text-ui font-semibold'>
+                    {t('Configuration')}
+                  </h3>
+                  <p className='text-muted-foreground text-xs'>
+                    {t(
+                      'Choose the bundle type and define the items inside it.'
+                    )}
+                  </p>
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name='type'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Group Type')}</FormLabel>
+                      <Select
+                        items={PREFILL_GROUP_TYPES.map((type) => ({
+                          value: type.value,
+                          label: (
+                            <div className='flex flex-col text-left'>
+                              <span className='font-medium'>
+                                {t(type.label)}
+                              </span>
+                              <span
+                                data-prefill-description
+                                className='text-muted-foreground text-xs'
+                              >
+                                {t(type.description)}
+                              </span>
+                            </div>
+                          ),
+                        }))}
+                        value={field.value}
+                        onValueChange={(value) =>
+                          value !== null &&
+                          field.onChange(value as PrefillGroupType)
+                        }
+                      >
+                        <FormControl>
+                          <SelectTrigger className='w-full [&_[data-slot=select-value]_[data-prefill-description]]:hidden'>
+                            <SelectValue
+                              placeholder={t('Select a group type')}
+                            />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            {PREFILL_GROUP_TYPES.map((type) => (
+                              <SelectItem key={type.value} value={type.value}>
+                                <div className='flex flex-col text-left'>
+                                  <span className='font-medium'>
+                                    {t(type.label)}
+                                  </span>
+                                  <span
+                                    data-prefill-description
+                                    className='text-muted-foreground text-xs'
+                                  >
+                                    {t(type.description)}
+                                  </span>
+                                </div>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FormDescription>
+                        {t('Determines how this group is applied elsewhere.')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
+                  <div className='flex items-center gap-2'>
+                    <h4 className='text-ui font-semibold'>{t('Items')}</h4>
+                    <StatusBadge
+                      label={t(meta.label)}
+                      variant={meta.badge}
+                      size='sm'
+                      copyable={false}
+                    />
+                  </div>
+                  <FormField
+                    control={form.control}
+                    name='items'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className='sr-only'>{t('Items')}</FormLabel>
+                        <FormControl>
+                          {selectedType === 'endpoint' ? (
+                            <JsonEditor
+                              value={(field.value as string) || ''}
+                              onChange={field.onChange}
+                              keyPlaceholder='provider'
+                              valuePlaceholder='{"path": "/v1/...","method": "POST"}'
+                              keyLabel={t('Provider')}
+                              valueLabel={t('Endpoint config')}
+                              valueType='any'
+                              template={ENDPOINT_TEMPLATES}
+                              emptyMessage={t(
+                                'Define endpoint mappings for each provider.'
+                              )}
+                            />
+                          ) : (
+                            <TagInput
+                              onDraftChange={setItemDraft}
+                              value={
+                                Array.isArray(field.value) ? field.value : []
+                              }
+                              onChange={field.onChange}
+                              placeholder={t('Enter a value and press Enter')}
+                            />
+                          )}
+                        </FormControl>
+                        <FormDescription>
+                          {selectedType === 'endpoint'
+                            ? t(
+                                'Provide a JSON object where each key maps to an endpoint definition.'
+                              )
+                            : t('Add each model or tag you want to include.')}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </SideDrawerSection>
+            </form>
+          </Form>
+
+          <SheetFooter className={sideDrawerFooterClassName()}>
+            <SheetClose
+              render={
+                <Button type='button' variant='outline' disabled={isSaving} />
+              }
+            >
+              {t('Cancel')}
+            </SheetClose>
+            <Button type='submit' form='prefill-group-form' disabled={isSaving}>
+              {isSaving && (
+                <CircleNotchIcon className='mr-2 size-4 animate-spin' />
+              )}
+              {getRecordSubmitLabel(t, { editing: isEdit, pending: isSaving })}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
+      <ConfirmDialog
+        open={open && confirmClose}
+        onOpenChange={setConfirmClose}
+        title={t('Discard unsaved changes?')}
+        desc={t('Your changes have not been saved.')}
+        cancelBtnText={t('Stay')}
+        confirmText={t('Discard changes')}
+        destructive
+        handleConfirm={() => {
+          setConfirmClose(false)
+          onClose()
+        }}
+      />
+    </>
   )
 }

@@ -15,13 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { XIcon } from '@phosphor-icons/react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, AlertAction, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { Alert, AlertTitle } from '@/components/ui/alert'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import {
   countMessageCharacters,
@@ -29,62 +30,94 @@ import {
 } from '../../lib/input/message-length'
 
 interface MessageLengthFeedbackProps {
+  id?: string
+  action?: ReactNode
   text: string
   rejected: boolean
   tooLong: boolean
-  onDismiss: () => void
 }
 
 export function MessageLengthFeedback({
+  id,
+  action,
   text,
   rejected,
   tooLong,
-  onDismiss,
 }: MessageLengthFeedbackProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  if (rejected || tooLong) {
-    const max = formatNumber(MAX_USER_MESSAGE_CHARACTERS, locale)
-    return (
-      <Alert tone='warning'>
-        <AlertTitle>
-          {tooLong
-            ? t('Shorten your message from {{used}} to {{max}} characters.', {
-                used: formatNumber(countMessageCharacters(text), locale),
-                max,
-              })
-            : t('Text not added. The message limit is {{max}} characters.', {
-                max,
-              })}
-        </AlertTitle>
-        {!tooLong && (
-          <AlertAction>
-            <Button
-              type='button'
-              aria-label={t('Close')}
-              variant='ghost'
-              size='icon-xs'
-              onClick={onDismiss}
-            >
-              <XIcon className='size-4' />
-            </Button>
-          </AlertAction>
-        )}
-      </Alert>
-    )
-  }
-
-  const threshold = MAX_USER_MESSAGE_CHARACTERS * 0.9
-  if (text.length < threshold) return null
-  const used = countMessageCharacters(text)
-  if (used < threshold) return null
+  const count = useMemo(() => countMessageCharacters(text), [text])
+  const used = formatNumber(count, locale)
+  const max = formatNumber(MAX_USER_MESSAGE_CHARACTERS, locale)
+  const warning = rejected || tooLong
 
   return (
-    <div className='text-subtle-foreground w-full px-3 pb-1 text-end text-xs tabular-nums'>
-      {t('{{used}} / {{max}} characters', {
-        used: formatNumber(used, locale),
-        max: formatNumber(MAX_USER_MESSAGE_CHARACTERS, locale),
-      })}
+    <div className='w-full shrink-0'>
+      <div
+        className={cn(
+          'flex items-center justify-end gap-1.5 px-2 pb-1 md:px-3',
+          !action && 'pe-3'
+        )}
+      >
+        <span
+          id={id}
+          className={cn(
+            'text-end text-xs tabular-nums',
+            warning || count >= MAX_USER_MESSAGE_CHARACTERS * 0.9
+              ? 'text-warning-text'
+              : 'text-muted-foreground'
+          )}
+        >
+          {t('{{used}} / {{max}} characters', { used, max })}
+        </span>
+        {action}
+      </div>
+      {warning && (
+        <Alert tone='warning' className='rounded-none border-x-0 py-1.5'>
+          <AlertTitle>
+            {tooLong
+              ? t('Shorten your message from {{used}} to {{max}} characters.', {
+                  used,
+                  max,
+                })
+              : t('Text not added. The message limit is {{max}} characters.', {
+                  max,
+                })}
+          </AlertTitle>
+        </Alert>
+      )}
     </div>
+  )
+}
+
+export function ConfirmCurrentText({
+  open,
+  action,
+  disabled,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean
+  action: string
+  disabled: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onCancel()
+      }}
+      title={t('Use the current message?')}
+      desc={t(
+        'Your last edit exceeded the character limit and was not applied.'
+      )}
+      confirmText={action}
+      disabled={disabled}
+      handleConfirm={onConfirm}
+    />
   )
 }

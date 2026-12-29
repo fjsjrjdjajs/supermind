@@ -15,10 +15,12 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { Dialog } from '@/components/dialog'
 
 import { Combobox } from '../combobox'
 import {
@@ -110,6 +112,63 @@ afterEach(() => {
 })
 
 describe('popups inside a drawer', () => {
+  it.each(['drawer', 'dialog'])(
+    'dismisses only the innermost open control with Escape in a %s',
+    async (parent) => {
+      const change = vi.fn()
+      const onOpenChange = vi.fn()
+      const field = <ProviderCombobox onValueChange={change} />
+      render(
+        parent === 'drawer' ? (
+          <Drawer open onOpenChange={onOpenChange}>
+            <DrawerContent>
+              <DrawerTitle>Options</DrawerTitle>
+              <DrawerDescription>Choose account</DrawerDescription>
+              {field}
+            </DrawerContent>
+          </Drawer>
+        ) : (
+          <Dialog open onOpenChange={onOpenChange} title='Options'>
+            {field}
+          </Dialog>
+        )
+      )
+      const input = screen.getByRole('combobox', { name: 'Provider' })
+      const user = userEvent.setup()
+      await user.click(input)
+      expect(
+        await screen.findByRole('option', { name: 'Google' })
+      ).toBeVisible()
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+      expect(input).toHaveValue('OpenAI')
+      expect(onOpenChange).not.toHaveBeenCalled()
+      await user.keyboard('{Escape}')
+      expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
+      expect(change).not.toHaveBeenCalled()
+    }
+  )
+
+  it('lets a select close before the drawer handles Escape', async () => {
+    const onOpenChange = vi.fn()
+    render(
+      <Drawer open onOpenChange={onOpenChange}>
+        <DrawerContent>
+          <DrawerTitle>Options</DrawerTitle>
+          <DrawerDescription>Choose account</DrawerDescription>
+          <ProviderSelect onValueChange={vi.fn()} />
+        </DrawerContent>
+      </Drawer>
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Provider' }))
+    expect(await screen.findByRole('option', { name: 'Google' })).toBeVisible()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
+  })
   it('renders combobox options inside the drawer dialog and clicking one applies it without closing the drawer', async () => {
     const change = vi.fn()
     render(

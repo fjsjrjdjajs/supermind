@@ -130,6 +130,11 @@ function LegacyAudioPreview(props: { taskId: string }) {
         onOpenChange={setOpen}
         clips={artifactsQuery.data?.legacyAudioClips ?? []}
         loading={open && artifactsQuery.isPending}
+        onRetry={
+          artifactsQuery.isError
+            ? () => void artifactsQuery.refetch()
+            : undefined
+        }
       />
     </>
   )

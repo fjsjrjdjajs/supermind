@@ -16,7 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
@@ -136,13 +143,12 @@ async function renderForm(
 // The editor panel has its own Save; the page action bar's sits outside it.
 const topBar = () => {
   const save = screen
-    .getAllByRole('button', { name: /Save model prices/ })
+    .getAllByRole('button', { name: 'Save' })
     .find((button) => !button.closest('form'))
   if (!save?.parentElement) throw new Error('Page action bar not found')
   return within(save.parentElement)
 }
-const saveButton = () =>
-  topBar().getByRole('button', { name: /Save model prices/ })
+const saveButton = () => topBar().getByRole('button', { name: 'Save' })
 
 async function deleteRow(
   user: ReturnType<typeof userEvent.setup>,
@@ -152,6 +158,65 @@ async function deleteRow(
   await user.click(within(row).getByRole('button', { name: 'Open menu' }))
   await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
 }
+
+it.each([true, false])(
+  'keeps one live price draft when crossing the sheet breakpoint (starts in sheet: %s)',
+  async (inSheet) => {
+    const original = window.matchMedia.bind(window)
+    const changes = new EventTarget()
+    let narrow = inSheet
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+      const media = original(query)
+      if (query !== '(max-width: 1279px)') return media
+      return {
+        ...media,
+        matches: narrow,
+        addEventListener: changes.addEventListener.bind(changes),
+        removeEventListener: changes.removeEventListener.bind(changes),
+      }
+    })
+    const { onSave } = await renderForm()
+    const user = userEvent.setup()
+    await user.click(screen.getByText('deepseek-v4'))
+    const price = await screen.findByRole('textbox', { name: 'Input price' })
+    expect(
+      screen.getAllByRole('textbox', { name: 'Input price', hidden: true })
+    ).toHaveLength(1)
+    fireEvent.change(price, { target: { value: '9.75' } })
+    await user.tab()
+    act(() => {
+      narrow = !narrow
+      changes.dispatchEvent(new Event('change'))
+    })
+    expect(screen.getByRole('textbox', { name: 'Input price' })).toBe(price)
+    expect(price).toHaveValue('9.75')
+    if (inSheet) {
+      await user.keyboard('{Escape}')
+    } else {
+      await user.click(screen.getByRole('button', { name: 'Back to models' }))
+    }
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(price).toHaveValue('9.75')
+    expect(onSave).not.toHaveBeenCalled()
+  }
+)
+
+it('does not silently replace uncommitted input when switching models', async () => {
+  const user = userEvent.setup()
+  const { onSave } = await renderForm()
+  await user.click(screen.getByText('deepseek-v4'))
+  const price = await screen.findByRole('textbox', { name: 'Input price' })
+  fireEvent.change(price, { target: { value: '9.75' } })
+  await user.click(screen.getByText('gpt-image-2'))
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(price).toHaveValue('9.75')
+  await user.click(screen.getByText('gpt-image-2'))
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(await screen.findByDisplayValue('gpt-image-2')).toBeVisible()
+  expect(onSave).not.toHaveBeenCalled()
+})
 
 it('keeps a deleted saved price listed as pending deletion with an undo action', async () => {
   const user = userEvent.setup()

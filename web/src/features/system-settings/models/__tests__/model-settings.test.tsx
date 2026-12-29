@@ -141,7 +141,7 @@ it.each([
       </QueryClientProvider>
     )
     const input = screen.getByRole('textbox', { name: label })
-    const save = within(actions).getByRole('button', { name: 'Save Changes' })
+    const save = within(actions).getByRole('button', { name: 'Save' })
     fireEvent.input(input, { target: { value: invalid } })
     fireEvent.click(save)
     await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
@@ -156,3 +156,71 @@ it.each([
     client.clear()
   }
 )
+
+it('retries the failed model option and a later edit to an acknowledged option', async () => {
+  let release!: () => void
+  const write = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockImplementationOnce(async () => {
+      await write
+      return { data: { success: true } }
+    })
+    .mockResolvedValueOnce({ data: { success: false, message: 'Save failed' } })
+    .mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient()
+  const actions = document.createElement('div')
+  const page = (passthrough: boolean) => (
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <GlobalSettingsCard
+          defaultValues={{
+            global: {
+              pass_through_request_enabled: passthrough,
+              thinking_model_blacklist: '[]',
+              chat_completions_to_responses_policy: '{}',
+            },
+            general_setting: {
+              ping_interval_enabled: false,
+              ping_interval_seconds: 60,
+            },
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(page(false))
+  const toggle = screen.getByRole('switch', {
+    name: 'Enable Request Passthrough',
+  })
+  const models = screen.getByRole('textbox', {
+    name: 'Models that skip thinking suffix processing',
+  })
+  const save = within(actions).getByRole('button', { name: 'Save' })
+  fireEvent.click(toggle)
+  fireEvent.input(models, { target: { value: '["test"]' } })
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'global.pass_through_request_enabled',
+      value: true,
+    })
+  )
+  fireEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  release()
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(save).toBeEnabled())
+  rerender(page(true))
+  expect(toggle).not.toBeChecked()
+  expect(models).toHaveValue('["test"]')
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(put.mock.calls.slice(2).map(([, body]) => body)).toEqual([
+      { key: 'global.pass_through_request_enabled', value: false },
+      { key: 'global.thinking_model_blacklist', value: '["test"]' },
+    ])
+  )
+})

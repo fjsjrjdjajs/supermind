@@ -70,7 +70,9 @@ export function ApiKeysDeleteDialog() {
           <AlertDialogTitle>{t('Are you sure?')}</AlertDialogTitle>
           <AlertDialogDescription>
             {t('This will permanently delete API key')}{' '}
-            <span className='font-semibold'>{currentRow?.name}</span>
+            <span className='font-semibold wrap-anywhere'>
+              {currentRow?.name}
+            </span>
             {t('. This action cannot be undone.')}
           </AlertDialogDescription>
         </AlertDialogHeader>

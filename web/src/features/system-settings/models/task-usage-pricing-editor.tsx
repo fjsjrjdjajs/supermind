@@ -178,7 +178,7 @@ function TaskBillingPreview(props: TaskBillingPreviewProps) {
         </Field>
       ) : null}
       {enumFields.length + numberFields.length > 0 ? (
-        <div className='grid gap-3 sm:grid-cols-2'>
+        <div className='grid min-w-0 grid-cols-1 gap-3 @min-[24rem]/pricing-editor:grid-cols-2 [&>:last-child:nth-child(odd)]:col-span-full'>
           {enumFields.map(([field, definition]) => {
             const items = (definition.enum ?? []).map((value) => ({
               value,
@@ -434,36 +434,29 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
         destructive={!rawMatrix}
         handleConfirm={handleConfirmVisualSwitch}
       />
-      <div className='grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'>
-        <Field className='gap-2'>
-          <FieldLabel>{t('Editor mode')}</FieldLabel>
-          <Select
-            items={[
-              { value: 'visual', label: t('Visual editor') },
-              { value: 'raw', label: t('Expression editor') },
-            ]}
-            value={editorMode}
-            onValueChange={(value) =>
-              value !== null && handleModeChange(value as EditorMode)
-            }
-          >
-            <SelectTrigger
-              aria-label={t('Editor mode')}
-              className='w-full sm:w-56'
-              size='sm'
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                <SelectItem value='visual'>{t('Visual editor')}</SelectItem>
-                <SelectItem value='raw'>{t('Expression editor')}</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
-
+      <Field className='gap-2'>
+        <FieldLabel>{t('Editor mode')}</FieldLabel>
+        <Select
+          items={[
+            { value: 'visual', label: t('Visual editor') },
+            { value: 'raw', label: t('Expression editor') },
+          ]}
+          value={editorMode}
+          onValueChange={(value) =>
+            value !== null && handleModeChange(value as EditorMode)
+          }
+        >
+          <SelectTrigger aria-label={t('Editor mode')} className='w-full'>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              <SelectItem value='visual'>{t('Visual editor')}</SelectItem>
+              <SelectItem value='raw'>{t('Expression editor')}</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </Field>
       <Alert>
         <AlertDescription className='text-xs'>
           {t(
@@ -509,7 +502,7 @@ export const TaskUsagePricingEditor = memo(function TaskUsagePricingEditor(
                     <Label className='text-xs font-medium'>
                       {t('Usage prices')}
                     </Label>
-                    <div className='grid gap-3 sm:grid-cols-2'>
+                    <div className='grid min-w-0 grid-cols-1 gap-3 @min-[24rem]/pricing-editor:grid-cols-2 [&>:last-child:nth-child(odd)]:col-span-full'>
                       {numberFields.map(([field, definition]) => {
                         const description = taskPriceLabel(
                           definition.description,

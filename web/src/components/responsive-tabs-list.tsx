@@ -15,7 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { type ReactNode, useCallback, useLayoutEffect, useRef } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import {
   Select,
@@ -26,6 +32,7 @@ import {
 } from '@/components/ui/select'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 
 type ResponsiveTabsListProps<T extends string> = {
   label: string
@@ -41,14 +48,41 @@ type ResponsiveTabsListProps<T extends string> = {
 export function ResponsiveTabsList<T extends string>(
   props: ResponsiveTabsListProps<T>
 ) {
-  const narrow = useIsMobile()
+  const mobile = useIsMobile()
+  const [overflow, setOverflow] = useState(false)
+  const narrow = mobile || overflow
   const tabs = useRef<HTMLDivElement>(null)
   const picker = useRef<HTMLButtonElement>(null)
   const restoreTab = useRef(false)
+  const [restorePicker, setRestorePicker] = useState(false)
   const setPicker = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) restoreTab.current = picker.current === document.activeElement
+    if (!button) {
+      restoreTab.current =
+        picker.current === document.activeElement ||
+        picker.current?.getAttribute('aria-expanded') === 'true'
+    }
     picker.current = button
   }, [])
+
+  // The sidebar and drawers can leave much less room than the viewport.
+  // Measure the actual strip, including localized labels and dynamic badges.
+  useLayoutEffect(() => {
+    const frame = tabs.current
+    const strip = frame?.querySelector<HTMLElement>('[role="tablist"]')
+    if (!frame || !strip) return
+    const measure = () => {
+      if (!frame.clientWidth) return
+      setOverflow(
+        Math.max(frame.scrollWidth, strip.scrollWidth) > frame.clientWidth + 1
+      )
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(frame)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [props.options])
 
   // Follow the control across a breakpoint. Leave focus in the panel when
   // the user is editing a field there.
@@ -63,11 +97,16 @@ export function ResponsiveTabsList<T extends string>(
     restoreTab.current = false
   }, [narrow])
   return (
-    <>
+    <div className='relative min-w-0 shrink-0'>
       {narrow && (
         <Select<T>
           items={props.options}
           value={props.value}
+          onOpenChange={(open, { reason }) => {
+            setRestorePicker(
+              !open && (reason === 'item-press' || reason === 'escape-key')
+            )
+          }}
           onValueChange={(value) => {
             if (value !== null) props.onValueChange(value)
           }}
@@ -84,7 +123,11 @@ export function ResponsiveTabsList<T extends string>(
               }
             </SelectValue>
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent
+            // Use the default restoration only on a deliberate close. It
+            // respects focus moved to another field during the exit animation.
+            finalFocus={restorePicker}
+          >
             {props.options.map((option) => (
               <SelectItem
                 key={option.value}
@@ -97,11 +140,16 @@ export function ResponsiveTabsList<T extends string>(
           </SelectContent>
         </Select>
       )}
-      {/* Mounted triggers give each panel its accessible name at both widths. */}
+      {/* Keep the strip measurable and the panel labels mounted. Only the
+          visible control participates in keyboard and pointer navigation. */}
       <div
         ref={tabs}
-        hidden={narrow}
-        className='max-w-full min-w-0 shrink-0 overflow-x-auto'
+        inert={narrow}
+        aria-hidden={narrow || undefined}
+        className={cn(
+          'max-w-full min-w-0 overflow-x-auto',
+          narrow && 'invisible absolute inset-x-0 top-0 h-0 overflow-hidden'
+        )}
       >
         {props.children ?? (
           <TabsList
@@ -121,6 +169,6 @@ export function ResponsiveTabsList<T extends string>(
           </TabsList>
         )}
       </div>
-    </>
+    </div>
   )
 }

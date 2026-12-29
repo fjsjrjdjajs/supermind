@@ -67,6 +67,7 @@ function DrawerContent({
   className,
   children,
   ref,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
   // Popups rendered inside the drawer portal into this element so they stay
@@ -82,6 +83,30 @@ function DrawerContent({
           if (ref) ref.current = node
         }}
         data-slot='drawer-content'
+        onOpenAutoFocus={(event) => {
+          // Bring focus into the modal without opening the phone keyboard.
+          const title = content.current?.querySelector<HTMLElement>(
+            '[data-slot="drawer-title"]'
+          )
+          if (!title || content.current?.contains(document.activeElement))
+            return
+          event.preventDefault()
+          title.focus({ preventScroll: true })
+        }}
+        onEscapeKeyDown={(event) => {
+          // Vaul listens in the capture phase, before a nested Base UI list
+          // can consume Escape. Command's inline search also reports an
+          // expanded list, but it has no separate popup to dismiss.
+          if (
+            content.current?.querySelector(
+              '[data-popup-open], [role="combobox"][aria-expanded="true"]:not([data-slot="command-input"])'
+            )
+          ) {
+            event.preventDefault()
+            return
+          }
+          onEscapeKeyDown?.(event)
+        }}
         className={cn(
           'group/drawer-content bg-popover text-popover-foreground border-border-strong fixed z-50 flex h-auto flex-col overflow-hidden text-sm shadow-lg data-[vaul-drawer-direction=bottom]:inset-x-0 data-[vaul-drawer-direction=bottom]:bottom-0 data-[vaul-drawer-direction=bottom]:mt-24 data-[vaul-drawer-direction=bottom]:max-h-[80vh] data-[vaul-drawer-direction=bottom]:rounded-t-xl data-[vaul-drawer-direction=bottom]:border-t data-[vaul-drawer-direction=left]:inset-y-0 data-[vaul-drawer-direction=left]:left-0 data-[vaul-drawer-direction=left]:w-3/4 data-[vaul-drawer-direction=left]:rounded-r-xl data-[vaul-drawer-direction=left]:border-r data-[vaul-drawer-direction=right]:inset-y-0 data-[vaul-drawer-direction=right]:right-0 data-[vaul-drawer-direction=right]:w-3/4 data-[vaul-drawer-direction=right]:rounded-l-xl data-[vaul-drawer-direction=right]:border-l data-[vaul-drawer-direction=top]:inset-x-0 data-[vaul-drawer-direction=top]:top-0 data-[vaul-drawer-direction=top]:mb-24 data-[vaul-drawer-direction=top]:max-h-[80vh] data-[vaul-drawer-direction=top]:rounded-b-xl data-[vaul-drawer-direction=top]:border-b data-[vaul-drawer-direction=left]:sm:max-w-sm data-[vaul-drawer-direction=right]:sm:max-w-sm',
           className
@@ -127,7 +152,11 @@ function DrawerTitle({
   return (
     <DrawerPrimitive.Title
       data-slot='drawer-title'
-      className={cn('text-foreground text-title font-medium', className)}
+      tabIndex={-1}
+      className={cn(
+        'text-foreground text-title font-medium outline-none',
+        className
+      )}
       {...props}
     />
   )

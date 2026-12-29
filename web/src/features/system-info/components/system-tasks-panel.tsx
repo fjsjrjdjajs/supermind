@@ -55,7 +55,7 @@ export function SystemTasksPanel() {
   const hasActiveTasks = activeTasks.length > 0
 
   return (
-    <section className='flex flex-col gap-4'>
+    <section className='@container/tasks flex flex-col gap-4'>
       {/* The refresh note is long, so the description keeps at least 20rem
           and the controls wrap below it instead of squeezing it. */}
       <div className='flex flex-wrap items-end justify-between gap-3'>
@@ -67,7 +67,7 @@ export function SystemTasksPanel() {
             )}
           </p>
         </div>
-        <div className='flex max-w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
+        <div className='flex max-w-full min-w-0 items-center justify-between gap-3 @max-[56rem]/tasks:w-full'>
           <span
             className='text-muted-foreground inline-flex min-w-0 items-center gap-1.5 text-xs'
             aria-live='polite'

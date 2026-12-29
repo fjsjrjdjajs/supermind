@@ -71,6 +71,7 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
     <Dialog
       open={open}
       onOpenChange={setOpen}
+      focusTitle
       title={t('Log Details')}
       description={t('View the complete details for this log entry')}
       descriptionClassName='sr-only'

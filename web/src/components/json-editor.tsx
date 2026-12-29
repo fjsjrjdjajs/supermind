@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { JsonCodeEditor } from '@/components/json-code-editor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 
 type JsonEditorProps = {
   value: string
@@ -184,9 +185,9 @@ export function JsonEditor({
   }
 
   return (
-    <div className='space-y-2'>
+    <div className='@container/pairs min-w-0 space-y-2'>
       <div className='flex items-center justify-between'>
-        <div className='flex gap-2'>
+        <div className='flex flex-wrap gap-2'>
           <Button
             type='button'
             variant='outline'
@@ -225,32 +226,42 @@ export function JsonEditor({
         <div className='space-y-2'>
           {rows.length > 0 ? (
             <div className='space-y-2'>
-              <div className='grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium'>
+              <div className='text-ui hidden grid-cols-[1fr_1fr_auto] gap-2 font-medium @xl/pairs:grid'>
                 <div>{resolvedKeyLabel}</div>
                 <div>{resolvedValueLabel}</div>
-                <div className='w-10' />
+                <div className='w-8' />
               </div>
               {rows.map((row) => (
                 <div
                   key={row.id}
-                  className='grid grid-cols-[1fr_1fr_auto] gap-2'
+                  className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @max-xl/pairs:border-b @max-xl/pairs:pb-3 @xl/pairs:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
                 >
-                  <Input
-                    value={row.key}
-                    onChange={(e) =>
-                      handleRowChange(row.id, 'key', e.target.value)
-                    }
-                    placeholder={resolvedKeyPlaceholder}
-                    disabled={disabled}
-                  />
-                  <Input
-                    value={row.value}
-                    onChange={(e) =>
-                      handleRowChange(row.id, 'value', e.target.value)
-                    }
-                    placeholder={resolvedValuePlaceholder}
-                    disabled={disabled}
-                  />
+                  <Label className='min-w-0 flex-col items-stretch gap-1.5 @max-xl/pairs:col-start-1'>
+                    <span className='@xl/pairs:hidden'>{resolvedKeyLabel}</span>
+                    <Input
+                      aria-label={resolvedKeyLabel}
+                      value={row.key}
+                      onChange={(e) =>
+                        handleRowChange(row.id, 'key', e.target.value)
+                      }
+                      placeholder={resolvedKeyPlaceholder}
+                      disabled={disabled}
+                    />
+                  </Label>
+                  <Label className='min-w-0 flex-col items-stretch gap-1.5 @max-xl/pairs:col-start-1'>
+                    <span className='@xl/pairs:hidden'>
+                      {resolvedValueLabel}
+                    </span>
+                    <Input
+                      aria-label={resolvedValueLabel}
+                      value={row.value}
+                      onChange={(e) =>
+                        handleRowChange(row.id, 'value', e.target.value)
+                      }
+                      placeholder={resolvedValuePlaceholder}
+                      disabled={disabled}
+                    />
+                  </Label>
                   <Button
                     type='button'
                     variant='ghost'
@@ -258,7 +269,7 @@ export function JsonEditor({
                     aria-label={t('Delete row')}
                     onClick={() => handleDeleteRow(row.id)}
                     disabled={disabled}
-                    className='size-10'
+                    className='@max-xl/pairs:col-start-2 @max-xl/pairs:row-span-2 @max-xl/pairs:row-start-1'
                   >
                     <TrashIcon className='size-4' aria-hidden='true' />
                   </Button>

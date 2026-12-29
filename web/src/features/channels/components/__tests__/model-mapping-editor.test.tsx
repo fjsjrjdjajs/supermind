@@ -67,10 +67,14 @@ test('language changes preserve draft mappings and explain the same direction in
   )
 
   await act(() => i18n.changeLanguage('ru'))
-  expect(screen.getByText(ru.translation['Request Model Name'])).toBeVisible()
-  expect(screen.getByText(ru.translation['Upstream Model Name'])).toBeVisible()
-  expect(screen.getByDisplayValue('client-alias')).toBeVisible()
-  expect(screen.getByDisplayValue('provider-model')).toBeVisible()
+  expect(
+    screen.getByRole('combobox', { name: ru.translation['Request Model Name'] })
+  ).toHaveValue('client-alias')
+  expect(
+    screen.getByRole('combobox', {
+      name: ru.translation['Upstream Model Name'],
+    })
+  ).toHaveValue('provider-model')
 
   await user.click(screen.getByRole('tab', { name: 'JSON' }))
   expect(

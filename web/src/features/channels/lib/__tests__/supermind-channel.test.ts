@@ -29,6 +29,7 @@ import { channelSchema } from '../../types'
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   channelFormSchema,
+  getChannelFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToCreatePayload,
 } from '../channel-form'
@@ -52,6 +53,28 @@ function newAPIForm(baseUrl: string) {
 }
 
 describe('SuperMind channel', () => {
+  test.each(['batch', 'multi_to_single'] as const)(
+    '%s skips whitespace-only key rows without renumbering or rewriting the others',
+    (mode) => {
+      const payload = transformFormDataToCreatePayload({
+        ...newAPIForm('https://gateway.example'),
+        multi_key_mode: mode,
+        key: 'first\n \t \n second \n\u00a0\nfirst',
+      })
+      expect(payload.channel.key).toBe('first\n\n second \n\nfirst')
+    }
+  )
+
+  test('single mode leaves multiline input unchanged', () => {
+    const key = 'first\n \t \n second '
+    const payload = transformFormDataToCreatePayload({
+      ...newAPIForm('https://gateway.example'),
+      multi_key_mode: 'single',
+      key,
+    })
+    expect(payload.channel.key).toBe(key)
+  })
+
   test('registers selection, ordering, model discovery, and icon metadata', () => {
     const option = CHANNEL_TYPE_OPTIONS.find(
       (item) => item.value === CHANNEL_TYPE_NEW_API
@@ -72,6 +95,40 @@ describe('SuperMind channel', () => {
       'Enter API key for this channel'
     )
     expect(getChannelTypeConfig(CHANNEL_TYPE_NEW_API).icon).toBe('SuperMind')
+  })
+
+  test('bounds new channel labels while preserving existing long names', () => {
+    const valid = {
+      ...newAPIForm('https://supermind.example'),
+      name: 'я'.repeat(128),
+      tag: '🚀'.repeat(64),
+      remark: 'я'.repeat(255),
+    }
+    expect(channelFormSchema.safeParse(valid).success).toBe(true)
+    // The gateway trims Unicode White_Space, which differs from JS trim().
+    expect(
+      channelFormSchema.safeParse({ ...valid, tag: `\u0085${valid.tag}` })
+        .success
+    ).toBe(true)
+    expect(
+      channelFormSchema.safeParse({ ...valid, tag: `\uFEFF${valid.tag}` })
+        .success
+    ).toBe(false)
+    const spaced = { ...valid, tag: ` ${valid.tag}x` }
+    const editSpaced = getChannelFormSchema(spaced)
+    expect(editSpaced.safeParse({ ...spaced, priority: 2 }).success).toBe(true)
+    expect(
+      editSpaced.safeParse({ ...spaced, tag: ` ${valid.tag}y` }).success
+    ).toBe(false)
+    for (const field of ['name', 'tag', 'remark'] as const) {
+      const legacy = { ...valid, [field]: `${valid[field]}a` }
+      expect(channelFormSchema.safeParse(legacy).success).toBe(false)
+      const edit = getChannelFormSchema(legacy)
+      expect(edit.safeParse({ ...legacy, priority: 2 }).success).toBe(true)
+      expect(
+        edit.safeParse({ ...legacy, [field]: `${valid[field]}b` }).success
+      ).toBe(false)
+    }
   })
 
   test('requires a non-blank Base URL', () => {

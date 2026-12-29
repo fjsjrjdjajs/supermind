@@ -37,11 +37,16 @@ beforeEach(async () => {
   })
 })
 
-function renderCard(redemptionCode: string, onRedeem = vi.fn()) {
+function renderCard(
+  redemptionCode: string,
+  onRedeem = vi.fn(),
+  topupLink?: string
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <RechargeFormCard
         topupInfo={null}
+        topupLink={topupLink}
         presetAmounts={[]}
         selectedPreset={null}
         topupAmount={1}
@@ -91,3 +96,20 @@ it('does not ask for an amount and payment method when only codes can add funds'
     screen.queryByText('Choose an amount and payment method')
   ).not.toBeInTheDocument()
 })
+
+it('identifies an external top-up site separately from redeeming a code', () => {
+  renderCard('', vi.fn(), 'https://store.example.com/pay')
+  const link = screen.getByRole('link', { name: /store.example.com/ })
+  expect(link).toHaveAttribute('href', 'https://store.example.com/pay')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(screen.queryByText(/Need a redemption code/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Redeem' })).toBeDisabled()
+})
+
+it.each(['', '   ', 'javascript:void(0)', 'invalid'])(
+  'omits an empty or unusable external top-up link (%s)',
+  (url) => {
+    renderCard('', vi.fn(), url)
+    expect(screen.queryByRole('link')).toBeNull()
+  }
+)

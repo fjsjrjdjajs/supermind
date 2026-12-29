@@ -27,6 +27,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
+import { cn } from '@/lib/utils'
 
 import {
   ConversationList,
@@ -40,6 +41,10 @@ import {
 export function ConversationTools(props: ConversationListProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const hasBackgroundChat = Boolean(props.activity?.size)
+  const hasIssue =
+    props.activity &&
+    [...props.activity.values()].some((chat) => chat.status === 'unsaved')
 
   return (
     <>
@@ -48,10 +53,19 @@ export function ConversationTools(props: ConversationListProps) {
           render={
             <PromptInputButton
               aria-label={t('Conversations')}
-              className='text-muted-foreground hover:text-foreground font-medium @4xl/playground:hidden'
+              className='text-muted-foreground hover:text-foreground relative font-medium @4xl/playground:hidden'
               variant='ghost'
             >
               <ChatsCircleIcon size={16} />
+              {hasBackgroundChat && (
+                <span
+                  aria-hidden='true'
+                  className={cn(
+                    'absolute end-1 top-1 size-1.5 rounded-full',
+                    hasIssue ? 'bg-warning' : 'bg-brand'
+                  )}
+                />
+              )}
             </PromptInputButton>
           }
         />

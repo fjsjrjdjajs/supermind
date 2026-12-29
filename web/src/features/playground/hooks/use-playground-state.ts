@@ -49,15 +49,21 @@ export function usePlaygroundState() {
   )
 
   const [messages, setMessages] = useState<Message[]>([])
+  const visibleSession = useRef({ messages })
 
   const [groups, setGroups] = useState<GroupOption[]>([])
 
   const activeComposer = useRef<number | null>(null)
   const conversations = useSavedConversations({
-    replaceMessages: (loaded) => {
-      // Stop callbacks from the previous chat even before the next commit.
-      activeComposer.current = null
+    sessionRef: visibleSession,
+    replaceMessages: async (loaded, resumedKey) => {
+      const session = visibleSession.current
+      // Route a chunk synchronously even if it arrives before React commits
+      // the switch. A fresh server load must reject callbacks from old visits.
+      activeComposer.current = resumedKey ?? null
+      session.messages = loaded
       setMessages(loaded)
+      if (resumedKey !== undefined) return
 
       // Reloading after the answer was saved can interrupt its cost lookup.
       // Check just the latest missing charge, even if logging is disabled
@@ -72,19 +78,17 @@ export function usePlaygroundState() {
             message.quota === undefined
         )
       if (!answer?.requestId) return
-      void getRequestQuota(answer.requestId)
-        .catch(() => undefined)
-        .then((quota) => {
-          if (quota === undefined) return
-          setMessages((current) => {
-            // The same key can occur in another conversation or revision.
-            const index = current.indexOf(answer)
-            if (index === -1) return current
-            const messages = [...current]
-            messages[index] = { ...answer, quota }
-            return messages
-          })
-        })
+      const quota = await getRequestQuota(answer.requestId).catch(
+        () => undefined
+      )
+      if (quota === undefined) return
+      // The same key can occur in another conversation or revision.
+      const index = session.messages.indexOf(answer)
+      if (index === -1) return
+      const next = [...session.messages]
+      next[index] = { ...answer, quota }
+      session.messages = next
+      if (visibleSession.current === session) setMessages(next)
     },
   })
   const { composerKey, scheduleSave } = conversations
@@ -122,17 +126,25 @@ export function usePlaygroundState() {
   // Update messages; the conversation saves them, see `scheduleSave`
   const updateMessages = useCallback(
     (updater: MessageStateUpdater) => {
-      setMessages((prev) => {
-        // Returning to the same conversation restores the same request and
-        // message IDs. Only the current activation can save its messages.
-        if (composerKey !== activeComposer.current) return prev
-        const newMessages = applyMessageStateUpdate(prev, updater)
-        if (newMessages !== prev) scheduleSave(newMessages)
-        return newMessages
-      })
+      if (composerKey !== activeComposer.current) return
+      const session = visibleSession.current
+      const next = applyMessageStateUpdate(session.messages, updater)
+      if (next === session.messages) return
+      session.messages = next
+      setMessages(next)
+      scheduleSave(next)
     },
     [composerKey, scheduleSave]
   )
+
+  const markModelUnavailable = useCallback((group: string, model: string) => {
+    setConfig((prev) => {
+      if (prev.group !== group || prev.model !== model) return prev
+      const updated = { ...prev, keepRejectedModel: true }
+      saveConfig(updated)
+      return updated
+    })
+  }, [])
 
   return {
     // State
@@ -147,6 +159,7 @@ export function usePlaygroundState() {
 
     // Actions
     updateConfig,
+    markModelUnavailable,
     updateParameterEnabled,
     updateMessages,
     conversations,

@@ -21,10 +21,11 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { ReactIconByName } from '@/components/react-icon-by-name'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
+import { DialogClose } from '@/components/ui/dialog'
 import {
   Form,
   FormControl,
@@ -147,7 +148,8 @@ export function PaymentMethodDialog({
   }
 
   return (
-    <Dialog
+    <DraftDialog
+      dirty={form.formState.isDirty}
       open={open}
       onOpenChange={onOpenChange}
       title={isEditMode ? t('Edit payment method') : t('Add payment method')}
@@ -157,15 +159,11 @@ export function PaymentMethodDialog({
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => onOpenChange(false)}
-          >
+          <DialogClose render={<Button type='button' variant='outline' />}>
             {t('Cancel')}
-          </Button>
+          </DialogClose>
           <Button type='submit' form={PAYMENT_METHOD_FORM_ID}>
-            {isEditMode ? t('Update') : t('Add')}
+            {isEditMode ? t('Apply') : t('Add')}
           </Button>
         </>
       }
@@ -299,6 +297,6 @@ export function PaymentMethodDialog({
           />
         </form>
       </Form>
-    </Dialog>
+    </DraftDialog>
   )
 }

@@ -16,10 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect, useRef } from 'react'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { InlineCodeText } from '@/components/inline-code-text'
@@ -44,11 +41,11 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import {
   formatJsonForTextarea,
-  normalizeJsonString,
+  providerModelOptionValue,
   modelJsonField,
 } from './utils'
 
@@ -79,13 +76,6 @@ const createSchema = (initial: {
 type ClaudeSettingsFormValues = z.output<ReturnType<typeof createSchema>>
 type ClaudeSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
-type FlatClaudeSettings = {
-  'claude.model_headers_settings': string
-  'claude.default_max_tokens': string
-  'claude.thinking_adapter_enabled': boolean
-  'claude.thinking_adapter_budget_tokens_percentage': number
-}
-
 type ClaudeSettingsCardProps = {
   defaultValues: ClaudeSettingsFormInput
 }
@@ -93,20 +83,6 @@ type ClaudeSettingsCardProps = {
 export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const normalizedDefaultsRef = useRef<FlatClaudeSettings>({
-    'claude.model_headers_settings': normalizeJsonString(
-      defaultValues.claude.model_headers_settings
-    ),
-    'claude.default_max_tokens': normalizeJsonString(
-      defaultValues.claude.default_max_tokens
-    ),
-    'claude.thinking_adapter_enabled':
-      defaultValues.claude.thinking_adapter_enabled,
-    'claude.thinking_adapter_budget_tokens_percentage': Number(
-      defaultValues.claude.thinking_adapter_budget_tokens_percentage
-    ),
-  })
-
   const buildFormDefaults = (
     values: ClaudeSettingsFormInput
   ): ClaudeSettingsFormInput => ({
@@ -123,68 +99,32 @@ export function ClaudeSettingsCard({ defaultValues }: ClaudeSettingsCardProps) {
     },
   })
 
-  const form = useForm<
+  const { form, handleSubmit, isSubmitting } = useSettingsForm<
     ClaudeSettingsFormInput,
-    unknown,
     ClaudeSettingsFormValues
   >({
     resolver: zodResolver(createSchema(defaultValues.claude)),
     defaultValues: buildFormDefaults(defaultValues),
+    compareValues: (left, right, key) =>
+      providerModelOptionValue(key, left) ===
+      providerModelOptionValue(key, right),
+    onSubmit: (_data, changed, onSaved) =>
+      updateOption.saveOptions(
+        Object.entries(changed).map(([key, value]) => ({
+          key,
+          value: providerModelOptionValue(key, value),
+        })),
+        onSaved
+      ),
   })
-
-  useEffect(() => {
-    normalizedDefaultsRef.current = {
-      'claude.model_headers_settings': normalizeJsonString(
-        defaultValues.claude.model_headers_settings
-      ),
-      'claude.default_max_tokens': normalizeJsonString(
-        defaultValues.claude.default_max_tokens
-      ),
-      'claude.thinking_adapter_enabled':
-        defaultValues.claude.thinking_adapter_enabled,
-      'claude.thinking_adapter_budget_tokens_percentage': Number(
-        defaultValues.claude.thinking_adapter_budget_tokens_percentage
-      ),
-    }
-  }, [defaultValues])
-
-  useResetForm(form, buildFormDefaults(defaultValues))
-
-  const onSubmit = async (values: ClaudeSettingsFormValues) => {
-    const normalized: FlatClaudeSettings = {
-      'claude.model_headers_settings': normalizeJsonString(
-        values.claude.model_headers_settings
-      ),
-      'claude.default_max_tokens': normalizeJsonString(
-        values.claude.default_max_tokens
-      ),
-      'claude.thinking_adapter_enabled': values.claude.thinking_adapter_enabled,
-      'claude.thinking_adapter_budget_tokens_percentage':
-        values.claude.thinking_adapter_budget_tokens_percentage,
-    }
-
-    const updates = (
-      Object.keys(normalized) as Array<keyof FlatClaudeSettings>
-    ).filter((key) => normalized[key] !== normalizedDefaultsRef.current[key])
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    await updateOption.saveOptions(
-      updates.map((key) => ({ key, value: normalized[key] }))
-    )
-  }
 
   return (
     <SettingsSection title={t('Claude')}>
       <Form {...form}>
-        {/* eslint-disable-next-line react-hooks/refs */}
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}

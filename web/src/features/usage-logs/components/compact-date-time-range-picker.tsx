@@ -16,10 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { CalendarDotsIcon } from '@phosphor-icons/react'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
@@ -27,7 +28,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
+import { formatUptime } from '@/lib/format'
 import { PERIOD_LABEL_KEYS } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
@@ -57,15 +60,18 @@ function repeatedLocalTimes(date?: Date): Date[] {
   return toInputValue(late) === toInputValue(early) ? [early, late] : []
 }
 
-function displayTime(date: Date, format: string): string {
-  return dayjs(date).format(
-    repeatedLocalTimes(date).length ? `${format} [UTC]Z` : format
-  )
+function displayTime(date?: Date): string {
+  if (!date) return '-'
+  const format = repeatedLocalTimes(date).length
+    ? 'YYYY-MM-DD HH:mm:ss [UTC]Z'
+    : 'YYYY-MM-DD HH:mm:ss'
+  return dayjs(date).format(format)
 }
 
 function LocalTimeField(props: {
   label: string
   offsetLabel: string
+  errorId?: string
   date?: Date
   onChange: (date?: Date) => void
 }) {
@@ -78,6 +84,8 @@ function LocalTimeField(props: {
         step={1}
         value={toInputValue(props.date)}
         aria-label={props.label}
+        aria-invalid={props.errorId ? true : undefined}
+        aria-describedby={props.errorId}
         onChange={(event) => {
           const value = new Date(event.target.value)
           if (Number.isNaN(value.getTime())) {
@@ -96,6 +104,8 @@ function LocalTimeField(props: {
         <NativeSelect
           size='sm'
           aria-label={props.offsetLabel}
+          aria-invalid={props.errorId ? true : undefined}
+          aria-describedby={props.errorId}
           value={props.date?.getTime()}
           onChange={(event) =>
             props.onChange(new Date(Number(event.target.value)))
@@ -118,26 +128,58 @@ export function CompactDateTimeRangePicker({
   onChange,
   className,
 }: CompactDateTimeRangePickerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [open, setOpen] = useState(false)
   const [draftStart, setDraftStart] = useState(start)
   const [draftEnd, setDraftEnd] = useState(end)
+  const rangeErrorId = useId()
+  const reversedRange = !!draftStart && !!draftEnd && draftEnd < draftStart
 
-  const label = useMemo(() => {
-    if (!start && !end) return t('Date Range')
-    const startText = start ? displayTime(start, 'YYYY-MM-DD HH:mm:ss') : '-'
-    const endText = end ? displayTime(end, 'YYYY-MM-DD HH:mm:ss') : '-'
-    return `${startText} ~ ${endText}`
-  }, [end, start, t])
+  const exactRange = useMemo(() => {
+    if (!start && !end) return undefined
+    return `${displayTime(start)} ~ ${displayTime(end)}`
+  }, [end, start])
 
-  const mobileLabel = useMemo(() => {
-    if (!start || !end) return label
-    if (dayjs(start).isSame(end, 'day')) {
-      return `${displayTime(start, 'MM/DD HH:mm:ss')}–${displayTime(end, 'HH:mm:ss')}`
+  const summary = useMemo(() => {
+    if (
+      (!start && !end) ||
+      Number.isNaN(start?.getTime()) ||
+      Number.isNaN(end?.getTime())
+    ) {
+      return t('Date Range')
     }
-    // Keep the separator on the first line so wrapped timestamps align.
-    return label.replace(' ~ ', '\u00a0~ ')
-  }, [start, end, label])
+    const locale = toIntlLocale(i18n.language)
+    const dates = new Intl.DateTimeFormat(locale, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    })
+    if (!start) return t('Until {{date}}', { date: dates.format(end) })
+    if (!end) return t('From {{date}}', { date: dates.format(start) })
+
+    if (start.toDateString() === end.toDateString()) {
+      const date = dates.format(start)
+      const from = dayjs(start)
+      const until = dayjs(end)
+      if (
+        from.valueOf() === from.startOf('day').valueOf() &&
+        until.unix() === until.endOf('day').unix()
+      ) {
+        return date
+      }
+      // Across a clock change, local times alone can suggest a negative
+      // duration. The picker and the full description retain both offsets.
+      if (
+        end > start &&
+        start.getTimezoneOffset() !== end.getTimezoneOffset()
+      ) {
+        return `${date} · ${formatUptime(until.diff(from, 'second'), locale, 'second')}`
+      }
+      return `${date} · ${from.format('HH:mm')}–${until.format('HH:mm')}`
+    }
+    if (end < start) return `${dates.format(start)} – ${dates.format(end)}`
+    return dates.formatRange(start, end)
+  }, [start, end, i18n.language, t])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -148,6 +190,7 @@ export function CompactDateTimeRangePicker({
   }
 
   const applyDraft = () => {
+    if (reversedRange) return
     onChange({
       start: draftStart,
       end: draftEnd,
@@ -191,9 +234,9 @@ export function CompactDateTimeRangePicker({
           <Button
             type='button'
             variant='outline'
-            aria-label={label}
+            title={exactRange}
             className={cn(
-              'w-full justify-start gap-2 px-2.5 text-xs leading-5 font-normal tabular-nums max-sm:h-auto max-sm:min-h-8 max-sm:py-1.5',
+              'w-full min-w-0 gap-2 px-2.5 text-xs font-normal tabular-nums md:justify-start',
               !start && !end && 'text-muted-foreground',
               className
             )}
@@ -201,12 +244,10 @@ export function CompactDateTimeRangePicker({
         }
       >
         <CalendarDotsIcon className='text-muted-foreground size-4 shrink-0' />
-        <span className='hidden truncate sm:block'>{label}</span>
-        <span className='min-w-0 text-left leading-4 text-balance [overflow-wrap:anywhere] whitespace-normal sm:hidden'>
-          {mobileLabel}
-        </span>
+        <span className='truncate'>{summary}</span>
       </PopoverTrigger>
       <PopoverContent
+        aria-label={t('Date Range')}
         align='start'
         className='w-[min(520px,calc(100vw-2rem))] p-3'
       >
@@ -225,9 +266,16 @@ export function CompactDateTimeRangePicker({
               label={t('End Time')}
               offsetLabel={t('End time UTC offset')}
               date={draftEnd}
+              errorId={reversedRange ? rangeErrorId : undefined}
               onChange={setDraftEnd}
             />
           </div>
+
+          {reversedRange && (
+            <FieldError id={rangeErrorId}>
+              {t('End time cannot be earlier than start time')}
+            </FieldError>
+          )}
 
           <div className='grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap max-sm:[&>button:last-child]:col-span-full'>
             <Button
@@ -281,9 +329,10 @@ export function CompactDateTimeRangePicker({
             <Button
               size='sm'
               className='h-8 max-sm:w-full'
+              disabled={reversedRange}
               onClick={applyDraft}
             >
-              {t('Confirm')}
+              {t('Apply')}
             </Button>
           </div>
         </div>

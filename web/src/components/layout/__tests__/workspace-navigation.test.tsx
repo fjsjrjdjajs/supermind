@@ -28,7 +28,8 @@ import {
 
 import { SectionPageLayout } from '../components/section-page-layout'
 
-test('the skip link targets the single focusable workspace landmark', () => {
+test('the skip link focuses the workspace without triggering a navigation', async () => {
+  const user = userEvent.setup()
   render(
     <>
       <SkipToMain />
@@ -41,8 +42,15 @@ test('the skip link targets the single focusable workspace landmark', () => {
   )
   const main = screen.getByRole('main')
   expect(main.id).toBe('content')
-  expect(screen.getByRole('link')).toHaveAttribute('href', `#${main.id}`)
+  const link = screen.getByRole('link')
+  expect(link).toHaveAttribute('href', `#${main.id}`)
   expect(main).toHaveAttribute('tabindex', '-1')
+  const location = window.location.href
+  await user.tab()
+  expect(link).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(main).toHaveFocus()
+  expect(window.location.href).toBe(location)
   expect(
     screen.getByRole('heading', { name: 'Usage Logs', level: 1 })
   ).toBeVisible()

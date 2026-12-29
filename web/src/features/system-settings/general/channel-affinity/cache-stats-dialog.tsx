@@ -19,18 +19,16 @@ import { useEffect, useMemo, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
-import { formatTimestampToDate } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatNumber,
+  formatPercent,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getAffinityUsageCache } from './api'
-
-function formatRate(hit: number, total: number): string {
-  if (!total || total <= 0) return '-'
-  const r = (hit / total) * 100
-  if (!Number.isFinite(r)) return '-'
-  return `${r.toFixed(2)}%`
-}
 
 interface Props {
   open: boolean
@@ -44,7 +42,8 @@ interface Props {
 }
 
 export function CacheStatsDialog(props: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [loading, setLoading] = useState(false)
   const [stats, setStats] = useState<Record<string, unknown> | null>(null)
   const seqRef = useRef(0)
@@ -111,9 +110,13 @@ export function CacheStatsDialog(props: Props) {
       data.push({ key: t('TTL (seconds)'), value: s.window_seconds as number })
     }
     if (total > 0) {
+      const rate = (hit / total) * 100
+      const percent = Number.isFinite(rate)
+        ? formatPercent(rate, locale, 2)
+        : '-'
       data.push({
         key: t('Hit Rate'),
-        value: `${hit}/${total} (${formatRate(hit, total)})`,
+        value: `${formatNumber(hit, locale)}/${formatNumber(total, locale)} (${percent})`,
       })
     }
     if (Number(s.last_seen_at || 0) > 0) {
@@ -129,18 +132,20 @@ export function CacheStatsDialog(props: Props) {
     const totalTokens = Number(s.total_tokens || 0)
 
     if (promptTokens > 0) {
-      data.push({ key: 'Prompt tokens', value: promptTokens })
+      data.push({ key: t('Input tokens'), value: promptTokens })
     }
     if (cachedTokens > 0) {
-      data.push({ key: 'Cached tokens', value: cachedTokens })
+      data.push({ key: t('Cached tokens'), value: cachedTokens })
     }
     if (completionTokens > 0) {
-      data.push({ key: 'Completion tokens', value: completionTokens })
+      data.push({ key: t('Output tokens'), value: completionTokens })
     }
-    if (totalTokens > 0) data.push({ key: 'Total tokens', value: totalTokens })
+    if (totalTokens > 0) {
+      data.push({ key: t('Total tokens'), value: totalTokens })
+    }
 
     return data
-  }, [stats, props.target, t])
+  }, [stats, props.target, t, locale])
 
   return (
     <Dialog
@@ -169,8 +174,10 @@ export function CacheStatsDialog(props: Props) {
               className='flex justify-between gap-4 border-b pb-1 text-sm'
             >
               <span className='text-muted-foreground'>{row.key}</span>
-              <span className='text-right font-medium break-all'>
-                {row.value}
+              <span className='text-right font-medium wrap-anywhere'>
+                {typeof row.value === 'number'
+                  ? formatNumber(row.value, locale)
+                  : row.value}
               </span>
             </div>
           ))}

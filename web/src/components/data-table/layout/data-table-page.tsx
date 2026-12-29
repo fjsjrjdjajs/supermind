@@ -42,6 +42,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { PageFooterPortal } from '@/components/layout/components/page-footer'
+import { InertContext } from '@/components/ui/inert-context'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { scrollParent } from '@/lib/dom-utils'
 import { cn } from '@/lib/utils'
@@ -352,12 +353,11 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
 
   // Cards render their own fields, so the column picker would do nothing.
   const cardsShown = cardViewActive && viewMode === DATA_TABLE_VIEW_MODES.CARD
+  // An empty result still renders the header. Keep the same columns as the
+  // populated table so filtering out the last row cannot widen the page.
   const { frame, details } = useDetailColumns(
     props.table,
-    !showMobile &&
-      !cardsShown &&
-      !props.isLoading &&
-      props.table.getRowModel().rows.length > 0
+    !showMobile && !cardsShown && !props.isLoading
   )
   const toolbarNode = renderToolbar(props, viewToggle, cardsShown, showMobile)
   const showError =
@@ -445,8 +445,12 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
             onRetry={props.onRetry}
           />
         )}
-        {mobileNode}
-        {desktopNode}
+        <InertContext.Provider
+          value={props.table.options.meta?.isPlaceholderData === true}
+        >
+          {mobileNode}
+          {desktopNode}
+        </InertContext.Provider>
         {props.afterTable}
         {(!showMobile || props.showMobileBulkActions) && props.bulkActions}
       </div>

@@ -18,10 +18,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { FieldError } from '@/components/ui/field'
+
 import { buildSearchParams, useLogFilterTimeRange } from '../lib/filter'
+import { isValidLogChannelId } from '../lib/utils'
 import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import {
@@ -71,6 +74,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
   const [filters, setFilters] = useState<TaskLogsFilters>({})
+  const channelErrorId = useId()
+  const invalidChannel =
+    isAdmin && !isValidLogChannelId(filters.channel, props.logCategory)
 
   useEffect(() => {
     const baseFilters = {
@@ -114,6 +120,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   )
 
   const handleApply = useCallback(() => {
+    if (invalidChannel) return
     const filterParams = buildSearchParams(filters, props.logCategory)
     navigate({
       to: '/usage-logs/$section',
@@ -124,7 +131,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  }, [filters, invalidChannel, navigate, props.logCategory, queryClient])
 
   const handleReset = useCallback(() => {
     setFilters({})
@@ -189,12 +196,20 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const channelFilter = isAdmin ? (
     <LogsFilterField>
       <LogsFilterInput
+        inputMode='numeric'
         aria-label={t('Channel ID')}
+        aria-invalid={invalidChannel}
+        aria-describedby={invalidChannel ? channelErrorId : undefined}
         placeholder={t('Channel ID')}
         value={filters.channel || ''}
         onChange={(e) => handleChange('channel', e.target.value)}
         onKeyDown={handleKeyDown}
       />
+      {invalidChannel && (
+        <FieldError id={channelErrorId} className='mt-1 text-xs'>
+          {t('Enter a whole number, 0 or greater.')}
+        </FieldError>
+      )}
     </LogsFilterField>
   ) : null
 
@@ -218,6 +233,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       mobileFilterCount={[filterValue, filters.channel].filter(Boolean).length}
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}
+      searchDisabled={invalidChannel}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}
     />

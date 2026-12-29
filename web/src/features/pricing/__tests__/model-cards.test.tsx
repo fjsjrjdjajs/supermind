@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJSONStorage } from 'zustand/middleware'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -455,12 +456,14 @@ describe('model cards', () => {
   })
 
   it.each([
-    { success_rate: 0, expected: '0.00%' },
-    { success_rate: 99.8, expected: '99.80%' },
-    { success_rate: Number.NaN, expected: 'No data' },
+    { success_rate: 0, expected: '0.00%', tone: 'bg-destructive-subtle' },
+    { success_rate: 70, expected: '70.00%', tone: 'bg-warning-subtle' },
+    { success_rate: 90, expected: '90.00%', tone: 'bg-success-subtle' },
+    { success_rate: 99.8, expected: '99.80%', tone: 'bg-success-subtle' },
+    { success_rate: Number.NaN, expected: 'No data', tone: 'bg-muted' },
   ])(
     'shows $expected for the reported request success rate $success_rate',
-    ({ success_rate, expected }) => {
+    ({ success_rate, expected, tone }) => {
       render(
         <ModelCard
           model={pricingModel()}
@@ -471,10 +474,13 @@ describe('model cards', () => {
       const metrics = screen.getByLabelText(
         'Performance metrics for the last 24 hours'
       )
-      expect(within(metrics).getAllByText(expected)[0]).toBeVisible()
+      const status = within(metrics).getByText(expected)
+      expect(status).toBeVisible()
+      expect(status.closest('[data-slot="status-badge"]')).toHaveClass(tone)
       expect(within(metrics).getByText('Status')).toBeVisible()
       expect(within(metrics).getByText('1.20s')).toBeVisible()
-      expect(within(metrics).getByText('42.0 tokens/s')).toBeVisible()
+      expect(within(metrics).getByText('Throughput short')).toBeVisible()
+      expect(within(metrics).getByText('42.0')).toBeVisible()
     }
   )
 
@@ -765,6 +771,41 @@ describe('model cards', () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Details' }))
     expect(onModelClick).toHaveBeenCalledWith('example-model')
+  })
+
+  it('keeps the catalog usable when its optional statistics endpoint returns HTTP 500 and can retry', async () => {
+    const navigateToError = vi.fn()
+    queryClient = createAppQueryClient(navigateToError)
+    vi.spyOn(api, 'get')
+      .mockRejectedValueOnce(
+        Object.assign(new Error('Unavailable'), { response: { status: 500 } })
+      )
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            models: [
+              {
+                model_name: 'example-model',
+                avg_latency_ms: 1200,
+                success_rate: 100,
+                avg_tps: 42,
+              },
+            ],
+          },
+        },
+      })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid models={[pricingModel()]} onModelClick={vi.fn()} />
+      </QueryClientProvider>
+    )
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(navigateToError).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'example-model' })).toBeVisible()
+    await userEvent.click(retry)
+    expect(await screen.findByText('100.00%')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('fills rows of two or three cards and fetches metrics for exactly the visible models', async () => {

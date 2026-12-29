@@ -16,9 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
 import { JsonCodeEditor } from '@/components/json-code-editor'
@@ -39,13 +37,14 @@ import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 
 import {
+  SettingsFieldRow,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { modelJsonField } from './utils'
 
@@ -113,36 +112,17 @@ const createSchema = (initial: {
 type GlobalModelSettingsFormValues = z.output<ReturnType<typeof createSchema>>
 type GlobalModelSettingsFormInput = z.input<ReturnType<typeof createSchema>>
 
-type FlatGlobalModelSettings = {
-  'global.pass_through_request_enabled': boolean
-  'global.thinking_model_blacklist': string
-  'global.chat_completions_to_responses_policy': string
-  'general_setting.ping_interval_enabled': boolean
-  'general_setting.ping_interval_seconds': number
-}
-
-const flattenGlobalValues = (
-  values: GlobalModelSettingsFormValues
-): FlatGlobalModelSettings => ({
-  'global.pass_through_request_enabled':
-    values.global.pass_through_request_enabled,
-  'global.thinking_model_blacklist': normalizeJsonText(
-    values.global.thinking_model_blacklist,
-    '[]'
-  ),
-  'global.chat_completions_to_responses_policy': normalizeJsonText(
-    values.global.chat_completions_to_responses_policy,
-    '{}'
-  ),
-  'general_setting.ping_interval_enabled':
-    values.general_setting.ping_interval_enabled,
-  'general_setting.ping_interval_seconds':
-    values.general_setting.ping_interval_seconds,
-})
-
-function normalizeJsonText(value: string, fallback: string) {
-  const trimmed = (value ?? '').toString().trim()
-  return trimmed ? trimmed : fallback
+function globalModelOptionValue(key: string, value: unknown) {
+  switch (key) {
+    case 'global.thinking_model_blacklist':
+      return String(value ?? '').trim() || '[]'
+    case 'global.chat_completions_to_responses_policy':
+      return String(value ?? '').trim() || '{}'
+    case 'general_setting.ping_interval_seconds':
+      return Number(value)
+    default:
+      return Boolean(value)
+  }
 }
 
 type GlobalSettingsCardProps = {
@@ -153,44 +133,33 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
-  const form = useForm<
+  const { form, handleSubmit, isSubmitting } = useSettingsForm<
     GlobalModelSettingsFormInput,
-    unknown,
     GlobalModelSettingsFormValues
   >({
     resolver: zodResolver(createSchema(defaultValues.global)),
-    defaultValues: defaultValues as GlobalModelSettingsFormInput,
+    defaultValues,
+    compareValues: (left, right, key) =>
+      globalModelOptionValue(key, left) === globalModelOptionValue(key, right),
+    onSubmit: (_data, changed, onSaved) =>
+      updateOption.saveOptions(
+        Object.entries(changed).map(([key, value]) => ({
+          key,
+          value: globalModelOptionValue(key, value),
+        })),
+        onSaved
+      ),
   })
 
-  useResetForm(form, defaultValues as GlobalModelSettingsFormInput)
-
   const pingEnabled = form.watch('general_setting.ping_interval_enabled')
-
-  const onSubmit = async (values: GlobalModelSettingsFormValues) => {
-    const flattenedDefaults = flattenGlobalValues(defaultValues)
-    const flattenedValues = flattenGlobalValues(values)
-    const updates = Object.entries(flattenedValues).filter(
-      ([key, value]) =>
-        value !== flattenedDefaults[key as keyof FlatGlobalModelSettings]
-    )
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    await updateOption.saveOptions(
-      updates.map(([key, value]) => ({ key, value }))
-    )
-  }
 
   return (
     <SettingsSection title={t('Global Model Configuration')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}
@@ -248,9 +217,9 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
 
           <div className='min-w-0 space-y-4'>
             <div className='flex flex-wrap items-center gap-2'>
-              <h3 className='text-ui font-semibold'>
+              <h2 className='text-ui font-semibold'>
                 {t('ChatCompletions -> Responses Compatibility')}
-              </h3>
+              </h2>
               <StatusBadge
                 label={t('Preview')}
                 variant='neutral'
@@ -351,32 +320,28 @@ export function GlobalSettingsCard({ defaultValues }: GlobalSettingsCardProps) {
             control={form.control}
             name='general_setting.ping_interval_seconds'
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Ping Interval (seconds)')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='number'
-                    min={1}
-                    disabled={!pingEnabled}
-                    className='w-24'
-                    value={
-                      field.value === undefined || field.value === null
-                        ? ''
-                        : String(field.value)
-                    }
-                    onChange={(event) => field.onChange(event.target.value)}
-                    onBlur={field.onBlur}
-                    name={field.name}
-                    ref={field.ref}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Choose an interval shorter than the idle timeout of your proxy.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+              <SettingsFieldRow
+                label={t('Ping Interval (seconds)')}
+                description={t(
+                  'Choose an interval shorter than the idle timeout of your proxy.'
+                )}
+              >
+                <Input
+                  type='number'
+                  min={1}
+                  disabled={!pingEnabled}
+
+                  value={
+                    field.value === undefined || field.value === null
+                      ? ''
+                      : String(field.value)
+                  }
+                  onChange={(event) => field.onChange(event.target.value)}
+                  onBlur={field.onBlur}
+                  name={field.name}
+                  ref={field.ref}
+                />
+              </SettingsFieldRow>
             )}
           />
         </SettingsForm>

@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 
+export const CHANNEL_TEXT_LIMITS = { name: 128, tag: 64, remark: 255 } as const
+
 export const CHANNEL_PRIORITY_GUIDE_KEYS = {
   card: 'channels:priority-drag-guide:card:v1',
   table: 'channels:priority-drag-guide:v1',
@@ -314,7 +316,7 @@ export const MULTI_KEY_FILTER_OPTIONS = [
   { value: 'all', label: 'All Status' },
   { value: '1', label: 'Enabled' },
   { value: '2', label: 'Manual Disabled' },
-  { value: '3', label: 'Auto Disabled' },
+  { value: '3', label: 'Auto-disabled' },
 ] as const
 
 export const MULTI_KEY_CONFIRM_MESSAGES = {
@@ -457,7 +459,7 @@ export const FIELD_PLACEHOLDERS = {
   GROUP: 'Select groups',
   MODEL_MAPPING: '{"request_model": "actual_model"}',
   TEST_MODEL: 'Model to use for testing',
-  TAG: 'Optional tag for grouping channels',
+  TAG: 'Tag (optional)',
   REMARK: 'Optional notes about this channel',
   PARAM_OVERRIDE: '{"temperature": 0.7}',
   HEADER_OVERRIDE: '{"X-Custom-Header": "value"}',

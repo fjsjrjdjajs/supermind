@@ -90,11 +90,9 @@ it('keeps the preview expanded and the save action outside the scrolling embedde
     within(scrollRegion).getByRole('complementary', { name: 'Preview' })
   ).toBeVisible()
   expect(
-    within(scrollRegion).queryByRole('button', { name: 'Save model prices' })
+    within(scrollRegion).queryByRole('button', { name: 'Save' })
   ).not.toBeInTheDocument()
-  expect(
-    screen.getByRole('button', { name: 'Save model prices' })
-  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
   expect(
     screen.queryByRole('heading', { name: 'Edit model pricing' })
   ).not.toBeInTheDocument()
@@ -187,7 +185,7 @@ it.each(['default', 'unset'] as const)(
     if (!editor) throw new Error('Pricing editor form not found')
     // The page top bar has its own Save; this one is the editor's action bar.
     const button = within(editor).getByRole('button', {
-      name: 'Save model prices',
+      name: 'Save',
     })
     expect(region).not.toContainElement(button)
     expect(button.parentElement?.parentElement).toHaveClass('shrink-0')

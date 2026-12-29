@@ -44,6 +44,13 @@ export function normalizeJsonString(value: string) {
   }
 }
 
+export function providerModelOptionValue(key: string, value: unknown) {
+  if (key.endsWith('.thinking_adapter_budget_tokens_percentage')) {
+    return Number(value)
+  }
+  return typeof value === 'string' ? normalizeJsonString(value) : Boolean(value)
+}
+
 type JsonValidationOptions = {
   allowEmpty?: boolean
   predicate?: (value: unknown) => boolean

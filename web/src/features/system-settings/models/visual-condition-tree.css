@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 .billing-condition-group {
-  --condition-accent: var(--color-blue-500);
-  --condition-label: var(--color-blue-700);
+  --condition-accent: var(--info);
+  --condition-label: var(--info);
   --condition-line: color-mix(
     in oklch,
     var(--condition-accent) 45%,
@@ -35,25 +35,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 }
 
 .billing-condition-group[data-condition-kind='any'] {
-  --condition-accent: var(--color-violet-500);
-  --condition-label: var(--color-violet-700);
+  --condition-accent: var(--brand);
+  --condition-label: var(--signal);
 }
 
 .billing-condition-group[data-condition-kind='not'] {
-  --condition-accent: var(--color-amber-500);
-  --condition-label: var(--color-amber-800);
-}
-
-.dark .billing-condition-group {
-  --condition-label: var(--color-blue-300);
-}
-
-.dark .billing-condition-group[data-condition-kind='any'] {
-  --condition-label: var(--color-violet-300);
-}
-
-.dark .billing-condition-group[data-condition-kind='not'] {
-  --condition-label: var(--color-amber-300);
+  --condition-accent: var(--warning);
+  --condition-label: var(--warning-text);
 }
 
 .billing-condition-label {
@@ -98,7 +86,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   border-block-start: 1px solid var(--condition-line);
 }
 
-.billing-condition-row {
+.billing-condition-row[data-standalone] {
+  border-block-end: 1px solid var(--border);
+  padding-block-end: 1rem;
+}
+
+.billing-condition-row:not([data-standalone]) {
   min-width: 0;
   padding: 0.625rem;
   background: var(--background);
@@ -107,7 +100,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   transition: border-color 150ms;
 }
 
-.billing-condition-row:focus-within {
+.billing-condition-row:not([data-standalone]):focus-within {
   border-color: var(--condition-accent, var(--ring));
 }
 

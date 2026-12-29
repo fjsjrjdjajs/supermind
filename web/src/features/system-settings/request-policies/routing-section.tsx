@@ -48,6 +48,7 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
 import { SettingsAccordion } from '../components/settings-accordion'
+import { SettingsDraftGuard } from '../components/settings-draft-guard'
 import {
   SettingsControlChildren,
   SettingsSwitchField,
@@ -142,7 +143,7 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
 
   // The session rules stay in the main column, between the defaults they
   // inherit and the retry budget.
-  return (
+  const content = (
     <Form {...form}>
       <div className='min-w-0 space-y-5'>
         <SettingsPageFormActions
@@ -186,6 +187,11 @@ function RoutingPolicyEditor(props: { config: PolicyConfig }) {
       </div>
     </Form>
   )
+  return (
+    <SettingsDraftGuard dirty={form.formState.isDirty}>
+      {content}
+    </SettingsDraftGuard>
+  )
 }
 
 function AffinitySettings() {
@@ -198,7 +204,9 @@ function AffinitySettings() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{t('Session defaults')}</CardTitle>
+        <CardTitle role='heading' aria-level={2}>
+          {t('Session defaults')}
+        </CardTitle>
         <CardDescription>
           {t('Rules can inherit or override these defaults.')}
         </CardDescription>

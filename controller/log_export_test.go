@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
+	"github.com/SuperMind/supermind/relaykit/dto"
+	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 
@@ -126,6 +129,29 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			seedExportLogs(t, mainDB, model.LOG_DB, now)
 			query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
 
+			// A malformed ID must not widen a channel-specific read to all channels.
+			for _, handler := range []gin.HandlerFunc{GetAllLogs, GetLogsStat, GetLogsSelfStat, ExportAllLogs} {
+				for _, invalid := range []string{
+					"12x", "1.5", "-1", "9223372036854775808",
+					"0&channel=9", "&channel=9", "9&channel=7",
+				} {
+					rejected := callLogHandler(t, handler, 3, common.RoleAdminUser, query+"&channel="+invalid)
+					require.Len(t, rejected, 1)
+					assert.Equal(t, false, rejected[0]["success"])
+					assert.Equal(t, "Invalid channel ID", rejected[0]["message"])
+				}
+				malformed := callLogHandler(t, handler, 3, common.RoleAdminUser, query+"&channel=9%")
+				require.Len(t, malformed, 1)
+				assert.Equal(t, false, malformed[0]["success"])
+				assert.Equal(t, "Invalid parameters", malformed[0]["message"])
+			}
+			restricted := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&channel=9")
+			require.Len(t, restricted, 3)
+			assert.Equal(t, []any{"b-1", "a-1"}, exportedRequestIds(restricted))
+			legacy := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&channel=0")
+			require.Len(t, legacy, 4)
+			assert.Equal(t, []any{"a-2", "b-1", "a-1"}, exportedRequestIds(legacy))
+
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
@@ -186,6 +212,43 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				}, result, test.filter)
 			}
 		})
+	}
+}
+
+func TestLogAffinityStatsKeepExactRuleNames(t *testing.T) {
+	policy, err := model.BuildRequestPolicy(map[string]string{
+		"channel_affinity_setting.enabled":             "true",
+		"channel_affinity_setting.default_ttl_seconds": "60",
+		"channel_affinity_setting.rules": `[
+			{"name":"chat","model_regex":["^one$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true},
+			{"name":"chat ","model_regex":["^two$"],"key_sources":[{"type":"request_header","key":"X-Session"}],"include_rule_name":true}
+		]`,
+	})
+	require.NoError(t, err)
+	session := common.GetUUID()
+	var fingerprint string
+	for i, modelName := range []string{"one", "two"} {
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+		ctx.Request.Header.Set("X-Session", session)
+		service.RequestPolicy(ctx).ChannelRoutingPolicy = policy.ChannelRoutingPolicy
+		service.GetPreferredChannelByAffinity(ctx, modelName, "default")
+		stats, ok := service.GetChannelAffinityStatsContext(ctx)
+		require.True(t, ok)
+		fingerprint = stats.KeyFingerprint
+		usage := &dto.Usage{PromptTokens: 10, PromptTokensDetails: dto.InputTokenDetails{CachedTokens: i}}
+		service.ObserveChannelAffinityUsageCacheByRelayFormat(ctx, usage, types.RelayFormatOpenAI)
+	}
+
+	for i, name := range []string{"chat", "chat "} {
+		query := "rule_name=" + url.QueryEscape(name) + "&using_group=default&key_fp=" + fingerprint
+		result := callLogHandler(t, GetChannelAffinityUsageCacheStats, 1, common.RoleAdminUser, query)[0]
+		require.Equal(t, true, result["success"])
+		stats, ok := result["data"].(map[string]any)
+		require.True(t, ok)
+		assert.Equal(t, name, stats["rule_name"])
+		assert.EqualValues(t, 1, stats["total"])
+		assert.EqualValues(t, i, stats["hit"])
 	}
 }
 

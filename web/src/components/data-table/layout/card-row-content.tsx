@@ -153,32 +153,45 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
 
 function CardFields<TData>({ cells }: { cells: Cell<TData, unknown>[] }) {
   if (!cells.length) return null
+
+  // Place each label/value pair in the same grid. A shared baseline keeps text
+  // level with buttons, and stable cell keys keep focus when columns are hidden.
+  let valueRow = 0
+  let halfFilled = false
   return (
-    <div className='mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1.5'>
-      {cells.map((cell) => {
-        const label = getCellLabel(cell)
-        return (
-          <div
-            key={cell.id}
-            className={cn(
-              'min-w-0 flex-1 overflow-hidden',
-              cell.column.columnDef.meta?.mobileFullWidth && 'col-span-full'
-            )}
-          >
-            {label && (
-              <div className='text-muted-foreground text-2xs mb-0.5 leading-none wrap-anywhere select-none'>
-                {label}
-              </div>
-            )}
-            <div className='min-w-0 overflow-hidden text-xs wrap-anywhere [&_:is([data-slot=badge-cell],[data-slot=provider-badge],[data-slot=status-badge])]:ml-0'>
-              <StatusBadgeTypeContext.Provider value='text'>
+    <StatusBadgeTypeContext.Provider value='text'>
+      <div className='mt-1.5 grid min-w-0 grid-cols-2 gap-x-3 gap-y-1'>
+        {cells.map((cell) => {
+          const label = getCellLabel(cell)
+          const fullWidth = cell.column.columnDef.meta?.mobileFullWidth
+          if (!halfFilled || fullWidth) valueRow += 2
+          halfFilled = !halfFilled && !fullWidth
+          return (
+            <div
+              key={cell.id}
+              className={cn('contents', fullWidth && '*:col-span-full')}
+            >
+              {label && (
+                <div
+                  className='text-muted-foreground text-2xs min-w-0 wrap-anywhere select-none'
+                  style={{ gridRow: valueRow - 1 }}
+                >
+                  {label}
+                </div>
+              )}
+              <div
+                className='mb-1 min-w-0 self-baseline overflow-hidden text-xs wrap-anywhere only:self-stretch focus-within:overflow-visible [&_:is([data-slot=badge-cell],[data-slot=provider-badge],[data-slot=status-badge])]:ml-0'
+                style={{
+                  gridRow: label ? valueRow : `${valueRow - 1} / span 2`,
+                }}
+              >
                 {renderCellContent(cell) ?? '-'}
-              </StatusBadgeTypeContext.Provider>
+              </div>
             </div>
-          </div>
-        )
-      })}
-    </div>
+          )
+        })}
+      </div>
+    </StatusBadgeTypeContext.Provider>
   )
 }
 

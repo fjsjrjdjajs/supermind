@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/SuperMind/supermind/common"
@@ -31,9 +32,32 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 	}
 	if admin {
 		filter.Username = c.Query("username")
-		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
 	}
 	return filter
+}
+
+// Only the all-users endpoints and self/stat allow a channel filter.
+// A single zero is the legacy "all" value. A second channel makes the
+// filter ambiguous even when the first value is empty or zero.
+func readLogChannelFilter(c *gin.Context, filter *model.LogFilter) bool {
+	// Gin drops malformed pairs from its query cache. A partial result can
+	// silently turn a channel-specific search into an unfiltered export.
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return false
+	}
+	values := query["channel"]
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return true
+	}
+	id, err := strconv.ParseUint(values[0], 10, strconv.IntSize-1)
+	if len(values) != 1 || err != nil {
+		common.ApiErrorT(c, "Invalid channel ID")
+		return false
+	}
+	filter.Channel = int(id)
+	return true
 }
 
 // limitLogTimeRange returns the start of a log or dashboard search kept within
@@ -56,7 +80,11 @@ func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) 
 
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	logs, total, err := model.GetAllLogs(logFilterFromQuery(c, true), pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	filter := logFilterFromQuery(c, true)
+	if !readLogChannelFilter(c, &filter) {
+		return
+	}
+	logs, total, err := model.GetAllLogs(filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -112,6 +140,9 @@ func ExportUserLogs(c *gin.Context) {
 // range.
 func exportLogs(c *gin.Context, all bool) {
 	filter := logFilterFromQuery(c, all)
+	if all && !readLogChannelFilter(c, &filter) {
+		return
+	}
 	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 	if err != nil {
 		common.ApiError(c, err)
@@ -199,7 +230,11 @@ func GetLogByKey(c *gin.Context) {
 }
 
 func GetLogsStat(c *gin.Context) {
-	stat, err := model.SumUsedQuota(logFilterFromQuery(c, true), nil)
+	filter := logFilterFromQuery(c, true)
+	if !readLogChannelFilter(c, &filter) {
+		return
+	}
+	stat, err := model.SumUsedQuota(filter, nil)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -210,7 +245,9 @@ func GetLogsStat(c *gin.Context) {
 func GetLogsSelfStat(c *gin.Context) {
 	filter := logFilterFromQuery(c, false)
 	// Unlike the self list, self/stat also accepts a channel filter.
-	filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+	if !readLogChannelFilter(c, &filter) {
+		return
+	}
 	if c.GetInt("role") < common.RoleAdminUser {
 		startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
 		if err != nil {

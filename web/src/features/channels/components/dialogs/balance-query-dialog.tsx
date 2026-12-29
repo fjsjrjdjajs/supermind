@@ -33,6 +33,7 @@ import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
+import { useDialogRequest } from '@/hooks/use-dialog-request'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -57,6 +58,7 @@ type BalanceQueryDialogProps = {
 export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   const { t, i18n } = useTranslation()
   const { currentRow, setCurrentRow } = useChannels()
+  const beginRequest = useDialogRequest(props.open, currentRow?.id)
   const queryClient = useQueryClient()
   const [isQuerying, setIsQuerying] = useState(false)
   const [balance, setBalance] = useState<number | null>(null)
@@ -74,33 +76,47 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
   const handleQueryCodexUsage = async () => {
     const row = currentRow
     if (!row) return
+    const isCurrent = beginRequest()
     setIsQuerying(true)
     try {
       const res = await getCodexUsage(row.id)
+      if (!isCurrent()) return
       if (!res.success) {
         throw createServerError(res, t('Failed to fetch usage'))
       }
       setCodexUsageResponse(res)
     } catch (error: unknown) {
-      handleServerError(error, t('Failed to fetch usage'))
+      if (isCurrent()) handleServerError(error, t('Failed to fetch usage'))
     } finally {
-      setIsQuerying(false)
+      if (isCurrent()) setIsQuerying(false)
     }
   }
 
   useEffect(() => {
-    if (!isCodex) return
     if (!props.open) return
-    handleQueryCodexUsage()
+    setIsQuerying(false)
+    setBalance(null)
+    setBalanceUpdatedTime(null)
+    setRawResponse(props.initialRawResponse ?? null)
+    setCodexUsageResponse(null)
+    if (isCodex) void handleQueryCodexUsage()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.open, isCodex])
+  }, [props.open, currentRow?.id, isCodex, props.initialRawResponse])
 
   if (!currentRow) return null
 
   const handleQueryBalance = async () => {
+    const isCurrent = beginRequest()
     setIsQuerying(true)
     try {
       const response = await updateChannelBalance(currentRow.id)
+      if (response.success && response.balance !== undefined) {
+        // The server changed the balance even if another channel is open now.
+        void queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.lists(),
+        })
+      }
+      if (!isCurrent()) return
       if (response.success && response.balance !== undefined) {
         const newBalance = response.balance
         const now = Math.floor(Date.now() / 1000)
@@ -117,10 +133,6 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
           balance_detail: response.balance_detail ?? currentRow.balance_detail,
         })
 
-        // Invalidate queries to refresh the table
-        await queryClient.invalidateQueries({
-          queryKey: channelsQueryKeys.lists(),
-        })
         setRawResponse(null)
       } else if (response.success && response.raw_response !== undefined) {
         setRawResponse(response.raw_response)
@@ -128,9 +140,9 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
         handleServerError(response, t('Failed to query balance'))
       }
     } catch (error: unknown) {
-      handleServerError(error, t('Failed to query balance'))
+      if (isCurrent()) handleServerError(error, t('Failed to query balance'))
     } finally {
-      setIsQuerying(false)
+      if (isCurrent()) setIsQuerying(false)
     }
   }
 
@@ -179,7 +191,7 @@ export function BalanceQueryDialog(props: BalanceQueryDialogProps) {
       description={
         <>
           {t('Update balance for:')}
-          <strong>{currentRow.name}</strong>
+          <strong className='wrap-anywhere'>{currentRow.name}</strong>
         </>
       }
       contentHeight='auto'

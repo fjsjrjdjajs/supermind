@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { CodeIcon, EyeIcon, QuestionIcon } from '@phosphor-icons/react'
-import { memo, useCallback, useState, type ReactNode } from 'react'
+import { memo, useCallback, useRef, useState, type ReactNode } from 'react'
 import { useWatch, type UseFormReturn } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -65,7 +65,7 @@ import {
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
-import { SettingsPageActionsPortal } from '../components/settings-page-context'
+import { SettingsPageFormActions } from '../components/settings-page-context'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import {
   GroupRatioVisualEditor,
@@ -84,6 +84,7 @@ type GroupFormValues = {
 }
 
 type GroupRatioFormProps = {
+  onDuplicateNamesChange?: (hasDuplicates: boolean) => void
   form: UseFormReturn<GroupFormValues>
   onSave: (values: GroupFormValues) => Promise<void>
   isSaving: boolean
@@ -91,6 +92,7 @@ type GroupRatioFormProps = {
 
 export const GroupRatioForm = memo(function GroupRatioForm({
   form,
+  onDuplicateNamesChange,
   onSave,
   isSaving,
 }: GroupRatioFormProps) {
@@ -100,6 +102,14 @@ export const GroupRatioForm = memo(function GroupRatioForm({
   const [hasDuplicateNames, setHasDuplicateNames] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [section, setSection] = useState<GroupSettingsSection>('pricing')
+
+  const handleDuplicateNamesChange = useCallback(
+    (hasDuplicates: boolean) => {
+      setHasDuplicateNames(hasDuplicates)
+      onDuplicateNamesChange?.(hasDuplicates)
+    },
+    [onDuplicateNamesChange]
+  )
 
   const handleFieldChange = useCallback(
     (field: keyof GroupFormValues, value: string) => {
@@ -127,13 +137,13 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                 'Edit group settings as JSON. Changes are shared with the visual editor.'
               )}
         </p>
-        <div className='flex min-w-0 flex-wrap gap-2'>
+        <div className='flex min-w-0 flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:[&>button]:h-auto max-sm:[&>button]:min-h-9 max-sm:[&>button]:whitespace-normal'>
           <Button
             variant='outline'
             size='sm'
             onClick={() => setGuideOpen(true)}
           >
-            <QuestionIcon className='mr-2 size-4' />
+            <QuestionIcon data-icon='inline-start' />
             {t('Usage guide')}
           </Button>
           <Button
@@ -149,12 +159,12 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           >
             {editMode === 'visual' ? (
               <>
-                <CodeIcon className='mr-2 size-4' />
+                <CodeIcon data-icon='inline-start' />
                 {t('JSON Mode')}
               </>
             ) : (
               <>
-                <EyeIcon className='mr-2 size-4' />
+                <EyeIcon data-icon='inline-start' />
                 {t('Visual Mode')}
               </>
             )}
@@ -165,31 +175,26 @@ export const GroupRatioForm = memo(function GroupRatioForm({
       <GroupPricingGuide open={guideOpen} onOpenChange={setGuideOpen} />
 
       <Form {...form}>
-        <SettingsPageActionsPortal>
-          <Button
-            type='button'
-            size='sm'
-            onClick={
-              hasDuplicateNames
-                ? () => setSection('pricing')
-                : form.handleSubmit(onSave, (errors) => {
-                    if (errors.MaxTokenAutoGroups) {
-                      setEditMode('visual')
-                      setSection('auto')
-                      requestAnimationFrame(() =>
-                        form.setFocus('MaxTokenAutoGroups')
-                      )
-                    }
-                  })
-            }
-            disabled={isSaving || (hasDuplicateNames && section === 'pricing')}
-          >
-            {isSaving ? t('Saving...') : t('Save group settings')}
-          </Button>
-        </SettingsPageActionsPortal>
+        <SettingsPageFormActions
+          isSaving={isSaving}
+          isSaveDisabled={hasDuplicateNames && section === 'pricing'}
+          onSave={
+            hasDuplicateNames
+              ? () => setSection('pricing')
+              : form.handleSubmit(onSave, (errors) => {
+                  if (errors.MaxTokenAutoGroups) {
+                    setEditMode('visual')
+                    setSection('auto')
+                    requestAnimationFrame(() =>
+                      form.setFocus('MaxTokenAutoGroups')
+                    )
+                  }
+                })
+          }
+        />
         {editMode === 'visual' ? (
           <GroupRatioVisualEditor
-            onDuplicateNamesChange={setHasDuplicateNames}
+            onDuplicateNamesChange={handleDuplicateNamesChange}
             section={section}
             onSectionChange={setSection}
             groupRatio={values.GroupRatio ?? ''}
@@ -498,15 +503,19 @@ function GuideStepRow({
 
 function GroupPricingGuide({ open, onOpenChange }: GroupPricingGuideProps) {
   const { t } = useTranslation()
+  const heading = useRef<HTMLHeadingElement>(null)
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side='right'
+        initialFocus={heading}
         className={sideDrawerContentClassName('sm:max-w-2xl')}
       >
         <SheetHeader className={sideDrawerHeaderClassName()}>
-          <SheetTitle>{t('Group pricing usage guide')}</SheetTitle>
+          <SheetTitle ref={heading} tabIndex={-1}>
+            {t('Group pricing usage guide')}
+          </SheetTitle>
           <SheetDescription>
             {t(
               'Understand how user groups, token groups, ratios, and special rules work together.'
@@ -793,7 +802,7 @@ vip          0.5     ${t('No')}                ${t('Assigned by administrator on
 }`}</GuideCodeBlock>
                 <p className='text-muted-foreground text-ui leading-6'>
                   {t(
-                    'In the visual editor these appear as Extra visible and Hidden. In JSON, +: (or no prefix) adds a group and -: removes one.'
+                    'In the visual editor these appear as Visible and Hidden. In JSON, +: (or no prefix) adds a group and -: removes one.'
                   )}
                 </p>
               </AccordionContent>

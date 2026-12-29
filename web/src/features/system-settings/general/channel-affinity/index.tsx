@@ -25,12 +25,13 @@ import {
   ArrowsClockwiseIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { formatJsonDraft } from '@/components/json-code-editor/json-code-editor-utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -85,22 +86,31 @@ export function ChannelAffinitySection(props: Props) {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const rules = useMemo(() => parseRules(props.rulesJson), [props.rulesJson])
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
+  const [editingJsonText, setEditingJsonText] = useState(false)
   const queryClient = useQueryClient()
   const cacheQuery = useQuery({
     queryKey: cacheStatsQueryKey,
     queryFn: async () =>
       requireServerSuccess(await getCacheStats()).data ?? null,
   })
-  const cacheStats = cacheQuery.data ?? null
+  const cacheStats = cacheQuery.isSuccess ? cacheQuery.data : null
   const cacheLoading = cacheQuery.isFetching
+  const canClearCache = !cacheLoading && (cacheStats?.total ?? 0) > 0
 
   const [ruleEditorOpen, setRuleEditorOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<AffinityRule | null>(null)
   const [ruleTemplateKey, setRuleTemplateKey] = useState<string | null>(null)
   const [deletingRule, setDeletingRule] = useState<AffinityRule | null>(null)
-  const [clearAllDialogOpen, setClearAllDialogOpen] = useState(false)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
   const [clearRuleName, setClearRuleName] = useState<string | null>(null)
+  const clearTrigger = useRef<HTMLButtonElement>(null)
+  const refreshTrigger = useRef<HTMLButtonElement>(null)
   const [fillTemplateDialogOpen, setFillTemplateDialogOpen] = useState(false)
+
+  const restoreCacheFocus = () =>
+    clearTrigger.current?.isConnected && !clearTrigger.current.disabled
+      ? clearTrigger.current
+      : refreshTrigger.current
 
   const clearCacheMutation = useMutation({
     mutationFn: async (ruleName: string | null) =>
@@ -109,11 +119,13 @@ export function ChannelAffinitySection(props: Props) {
           ? await clearAllCache()
           : await clearRuleCache(ruleName)
       ),
-    onSuccess: async () => {
+    onSuccess: () => {
+      // The completed action can become unavailable as soon as the counts
+      // refresh. Return to the stable refresh control even with a slow GET.
+      clearTrigger.current = null
+      setClearDialogOpen(false)
       toast.success(t('Cleared channel affinity cache'))
-      setClearAllDialogOpen(false)
-      setClearRuleName(null)
-      await queryClient.invalidateQueries({ queryKey: cacheStatsQueryKey })
+      void queryClient.invalidateQueries({ queryKey: cacheStatsQueryKey })
     },
   })
 
@@ -152,13 +164,7 @@ export function ChannelAffinitySection(props: Props) {
   }
 
   const switchToJsonMode = () => {
-    props.onRulesChange(
-      JSON.stringify(
-        rules.map(({ id: _, ...r }) => r),
-        null,
-        2
-      )
-    )
+    setEditingJsonText(false)
     setEditMode('json')
   }
 
@@ -179,11 +185,11 @@ export function ChannelAffinitySection(props: Props) {
     <>
       <section
         aria-label={t('Session rules')}
-        className='bg-card min-w-0 overflow-hidden rounded-lg border'
+        className='bg-card @container/rules min-w-0 overflow-hidden rounded-lg border'
       >
         <div className='flex flex-col gap-1.5 px-4 pt-5 sm:px-5'>
           <div className='flex items-center gap-2'>
-            <h3 className='text-title font-medium'>{t('Session rules')}</h3>
+            <h2 className='text-title font-medium'>{t('Session rules')}</h2>
             <Badge className='tabular-nums'>{rules.length}</Badge>
           </div>
           <p className='text-muted-foreground text-ui'>
@@ -199,7 +205,10 @@ export function ChannelAffinitySection(props: Props) {
           className='gap-0'
         >
           <div className='flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5'>
-            <TabsList aria-label={t('Rule editor mode')}>
+            <TabsList
+              aria-label={t('Rule editor mode')}
+              className='@max-[40rem]/rules:w-full'
+            >
               <TabsTrigger value='visual' className='px-3'>
                 <FunnelSimpleIcon aria-hidden='true' />
                 {t('Visual')}
@@ -209,7 +218,7 @@ export function ChannelAffinitySection(props: Props) {
                 JSON
               </TabsTrigger>
             </TabsList>
-            <div className='flex flex-wrap items-center gap-2'>
+            <div className='grid w-full items-center gap-2 @min-[25rem]/rules:grid-cols-2 @min-[40rem]/rules:flex @min-[40rem]/rules:w-auto @max-[40rem]/rules:[&>button]:min-h-9'>
               <Button
                 variant='outline'
                 onClick={handleFillTemplates}
@@ -264,7 +273,9 @@ export function ChannelAffinitySection(props: Props) {
             <SessionRulesTable
               rules={rules}
               cacheStats={cacheStats}
-              cacheBusy={cacheLoading || clearCacheMutation.isPending}
+              clearCacheDisabled={
+                !canClearCache || clearCacheMutation.isPending
+              }
               enabled={props.enabled}
               globalSessionMode={props.globalSessionMode}
               onEdit={(rule) => {
@@ -273,7 +284,11 @@ export function ChannelAffinitySection(props: Props) {
                 setRuleEditorOpen(true)
               }}
               onDelete={setDeletingRule}
-              onClearCache={setClearRuleName}
+              onClearCache={(name, trigger) => {
+                clearTrigger.current = trigger
+                setClearRuleName(name)
+                setClearDialogOpen(true)
+              }}
               onFillTemplates={handleFillTemplates}
             />
           </TabsContent>
@@ -287,15 +302,22 @@ export function ChannelAffinitySection(props: Props) {
               </p>
               <JsonCodeEditor
                 id='channel-affinity-rules-json'
-                value={props.rulesJson}
-                onChange={props.onRulesChange}
+                value={
+                  editingJsonText
+                    ? props.rulesJson
+                    : formatJsonDraft(props.rulesJson).value
+                }
+                onChange={(value) => {
+                  setEditingJsonText(true)
+                  props.onRulesChange(value)
+                }}
                 heightClassName='h-[300px] min-h-[300px] max-h-[300px]'
               />
             </div>
           </TabsContent>
         </Tabs>
         <Separator />
-        <div className='bg-muted/25 flex flex-col gap-2 px-4 py-3 sm:px-5'>
+        <div className='bg-muted/25 @container/cache flex flex-col gap-2 px-4 py-3 sm:px-5'>
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <div
               role='status'
@@ -311,9 +333,11 @@ export function ChannelAffinitySection(props: Props) {
               {cacheStats ? (
                 <span className='flex flex-wrap items-baseline gap-1 font-medium tabular-nums'>
                   {formatNumber(cacheStats.total, locale)}
-                  <span className='text-muted-foreground font-normal'>
-                    / {formatNumber(cacheStats.cache_capacity, locale)}
-                  </span>
+                  {cacheStats.cache_capacity > 0 && (
+                    <span className='text-muted-foreground font-normal'>
+                      / {formatNumber(cacheStats.cache_capacity, locale)}
+                    </span>
+                  )}
                 </span>
               ) : (
                 <span className='text-muted-foreground'>
@@ -321,12 +345,15 @@ export function ChannelAffinitySection(props: Props) {
                 </span>
               )}
             </div>
-            <div className='flex flex-wrap items-center gap-2'>
+            <div className='grid w-full items-center gap-2 @min-[22rem]/cache:grid-cols-2 @min-[36rem]/cache:flex @min-[36rem]/cache:w-auto @max-[36rem]/cache:[&>button]:min-h-9'>
               <Button
+                ref={refreshTrigger}
                 variant='outline'
                 size='sm'
                 onClick={() => void cacheQuery.refetch()}
                 disabled={cacheLoading || clearCacheMutation.isPending}
+                focusableWhenDisabled
+                className='data-disabled:pointer-events-none data-disabled:opacity-50'
                 aria-busy={cacheLoading}
               >
                 <ArrowsClockwiseIcon
@@ -340,8 +367,12 @@ export function ChannelAffinitySection(props: Props) {
               <Button
                 variant='destructive'
                 size='sm'
-                onClick={() => setClearAllDialogOpen(true)}
-                disabled={clearCacheMutation.isPending}
+                onClick={(event) => {
+                  clearTrigger.current = event.currentTarget
+                  setClearRuleName(null)
+                  setClearDialogOpen(true)
+                }}
+                disabled={!canClearCache || clearCacheMutation.isPending}
               >
                 <EraserIcon aria-hidden='true' />
                 {t('Clear All Cache')}
@@ -388,37 +419,38 @@ export function ChannelAffinitySection(props: Props) {
       />
 
       <ConfirmDialog
-        open={clearAllDialogOpen}
+        open={clearDialogOpen}
+        finalFocus={restoreCacheFocus}
         onOpenChange={(open) => {
-          if (!clearCacheMutation.isPending) setClearAllDialogOpen(open)
+          if (!clearCacheMutation.isPending) setClearDialogOpen(open)
         }}
-        title={t('Confirm clearing all channel affinity cache')}
-        desc={t(
-          'Clear all cached session bindings? Subsequent requests will select channels again.'
-        )}
-        confirmText={t('Clear All Cache')}
+        title={
+          clearRuleName === null
+            ? t('Confirm clearing all channel affinity cache')
+            : t('Confirm clearing cache for this rule')
+        }
+        desc={
+          clearRuleName === null
+            ? t(
+                'Clear all cached session bindings? Subsequent requests will select channels again.'
+              )
+            : t(
+                'Clear cached session bindings for "{{name}}"? Subsequent requests will select channels again.',
+                { name: clearRuleName }
+              )
+        }
+        confirmText={
+          clearRuleName === null ? t('Clear All Cache') : t('Clear cache')
+        }
+        disabled={
+          !canClearCache ||
+          (clearRuleName !== null &&
+            (cacheStats?.by_rule_name?.[clearRuleName] ?? 0) <= 0)
+        }
         isLoading={clearCacheMutation.isPending}
-        handleConfirm={() => clearCacheMutation.mutate(null)}
+        handleConfirm={() => clearCacheMutation.mutate(clearRuleName)}
         destructive
       />
-
-      {clearRuleName !== null && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !clearCacheMutation.isPending) setClearRuleName(null)
-          }}
-          title={t('Confirm clearing cache for this rule')}
-          desc={t(
-            'Clear cached session bindings for "{{name}}"? Subsequent requests will select channels again.',
-            { name: clearRuleName }
-          )}
-          confirmText={t('Clear cache')}
-          isLoading={clearCacheMutation.isPending}
-          handleConfirm={() => clearCacheMutation.mutate(clearRuleName)}
-          destructive
-        />
-      )}
 
       <ConfirmDialog
         open={fillTemplateDialogOpen}

@@ -187,23 +187,28 @@ describe('create access token dialog', () => {
     const user = userEvent.setup()
     const dialog = await openCreate(user)
     const input = within(dialog).getByLabelText('Token name')
-    expect(input).toHaveAccessibleDescription('Enter at most 64 characters')
+    expect(input).toHaveAccessibleDescription('0 / 64')
 
     const name = '🚀'.repeat(64)
     await user.click(input)
     await user.paste(`${name}x`)
-    await user.click(permission(dialog, 'API keys', 'View'))
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
+    expect(input).toBeInvalid()
+    expect(input).toHaveAccessibleDescription(
+      /Maximum 64 characters. Entered 65 .1 over./
     )
+    await user.click(permission(dialog, 'API keys', 'View'))
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     expect(
-      await within(dialog).findByText('Name must be 64 characters or fewer')
+      await within(dialog).findByText(
+        /Maximum 64 characters. Entered 65 .1 over./
+      )
     ).toBeVisible()
     expect(api.post).not.toHaveBeenCalled()
 
     await user.clear(input)
     await user.paste(`  ${name}  `)
     expect(input).toHaveValue(`  ${name}  `)
+    expect(within(dialog).getByText('64 / 64')).toBeVisible()
     await waitFor(() => expect(input).toBeValid())
   })
 
@@ -212,9 +217,7 @@ describe('create access token dialog', () => {
     const user = userEvent.setup()
     const dialog = await openCreate(user)
     await user.type(within(dialog).getByLabelText('Token name'), 'ci')
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
-    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     expect(
       await within(dialog).findByText('Select at least one permission')
     ).toBeVisible()
@@ -263,9 +266,7 @@ describe('create access token dialog', () => {
     await user.click(
       within(dialog).getByRole('button', { name: 'Custom expiry' })
     )
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
-    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     expect(
       await within(dialog).findByText(
         'Choose a time at least one hour from now'
@@ -293,9 +294,7 @@ describe('create access token dialog', () => {
     await user.click(permission(dialog, 'Channels', 'Read'))
     await user.click(permission(dialog, 'API keys', 'View'))
     const before = Math.floor(Date.now() / 1000)
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
-    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     await verifyPassword(user)
     await waitFor(() =>
       expect(postCalls('/api/user/access_tokens')).toHaveLength(1)
@@ -356,9 +355,7 @@ describe('create access token dialog', () => {
     )
     expect(within(dialog).getByText(warning)).toBeVisible()
     await user.click(permission(dialog, 'API keys', 'View'))
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
-    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     await verifyPassword(user)
 
     const shown = await screen.findByRole('dialog', { name: 'Access tokens' })
@@ -472,9 +469,7 @@ describe('create access token dialog', () => {
     const dialog = await openCreate(user)
     await user.type(within(dialog).getByLabelText('Token name'), 'ci')
     await user.click(permission(dialog, 'API keys', 'View'))
-    await user.click(
-      within(dialog).getByRole('button', { name: 'Create access token' })
-    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
     await screen.findByLabelText('Password', { selector: 'input' })
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     const restored = await screen.findByRole('dialog', {

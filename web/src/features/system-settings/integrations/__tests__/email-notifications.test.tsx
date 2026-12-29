@@ -80,7 +80,7 @@ test('the default threshold shows as an amount and is not saved again when only 
     screen.getByRole('spinbutton', { name: 'Default reminder threshold (USD)' })
   ).toHaveValue(0.002)
   await user.click(screen.getByRole('switch', { name: 'Force AUTH LOGIN' }))
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'SMTPForceAuthLogin',
@@ -98,7 +98,7 @@ test('an edited default threshold is saved in quota units', async () => {
   })
   await user.clear(input)
   await user.type(input, '1')
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'QuotaRemindThreshold',
@@ -117,7 +117,7 @@ test('turning the reminder off hides the default threshold and saves the switch'
       name: 'Default reminder threshold (USD)',
     })
   ).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith('/api/option/', {
       key: 'QuotaRemindEnabled',

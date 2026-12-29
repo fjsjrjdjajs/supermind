@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
 import { StatusBadge } from '@/components/status-badge'
 import {
   AlertDialog,
@@ -50,6 +51,7 @@ import {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
 import {
@@ -65,7 +67,16 @@ interface BillingHistoryDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
-export function BillingHistoryDialog({
+export function BillingHistoryDialog(props: BillingHistoryDialogProps) {
+  // Start with a clean history and confirmation dialog after an account or
+  // role change. Normal close/reopen keeps the page and search in place.
+  const scope = useAuthStore(
+    ({ auth: { user } }) => `${user?.id}:${user?.role}`
+  )
+  return <AccountBillingHistory key={scope} {...props} />
+}
+
+function AccountBillingHistory({
   open,
   onOpenChange,
 }: BillingHistoryDialogProps) {
@@ -79,6 +90,7 @@ export function BillingHistoryDialog({
     keyword,
     loading,
     loaded,
+    failed,
     completing,
     isAdmin,
     handlePageChange,
@@ -86,7 +98,7 @@ export function BillingHistoryDialog({
     handleSearch,
     handleCompleteOrder,
     refresh,
-  } = useBillingHistory()
+  } = useBillingHistory({ enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
 
@@ -165,7 +177,15 @@ export function BillingHistoryDialog({
           >
             {/* Until the first answer, a still box as tall as the empty
                 state: no skeleton pulse, and no jump when it arrives. */}
-            {!loaded && <div className='min-h-40' />}
+            {failed ? (
+              <ErrorState
+                className='min-h-40'
+                title={t('Failed to load billing history')}
+                onRetry={loading ? undefined : refresh}
+              />
+            ) : (
+              !loaded && <div className='min-h-40' />
+            )}
             {loaded && records.length === 0 && (
               <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
                 <p className='text-sm font-medium'>

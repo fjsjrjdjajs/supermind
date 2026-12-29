@@ -184,7 +184,7 @@ function DryRunForm(props: RequestPluginDryRunDialogProps) {
           >
             <SelectTrigger
               id='request-plugin-dry-run-format'
-              className='w-full'
+              className='w-full max-md:text-base'
             >
               <SelectValue />
             </SelectTrigger>

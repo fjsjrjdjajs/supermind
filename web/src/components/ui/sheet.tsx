@@ -46,7 +46,7 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
     <SheetPrimitive.Backdrop
       data-slot='sheet-overlay'
       className={cn(
-        'fixed inset-0 z-50 bg-overlay-scrim transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0',
+        'fixed inset-0 z-50 bg-overlay-scrim scrim-motion',
         className
       )}
       {...props}
@@ -77,15 +77,15 @@ function SheetContent({
         data-slot='sheet-content'
         data-side={side}
         className={cn(
-          'bg-popover text-popover-foreground border-border-strong fixed z-50 flex flex-col gap-4 overflow-hidden bg-clip-padding text-sm shadow-lg transition duration-200 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0',
+          'bg-popover text-popover-foreground border-border-strong fixed z-50 flex flex-col gap-4 overflow-hidden bg-clip-padding text-sm shadow-lg motion-safe:transition-[opacity,translate] motion-safe:duration-(--motion-enter) motion-safe:ease-(--ease-out-expo) motion-safe:data-ending-style:duration-(--motion-exit) motion-safe:data-ending-style:opacity-0 motion-safe:data-starting-style:opacity-0',
           side === 'right' &&
-            'inset-y-0 right-0 h-full w-3/4 border-l data-ending-style:translate-x-[2.5rem] data-starting-style:translate-x-[2.5rem] sm:max-w-sm',
+            'inset-y-0 right-0 h-full w-3/4 border-l motion-safe:data-ending-style:translate-x-[1rem] motion-safe:data-starting-style:translate-x-[1rem] sm:max-w-sm',
           side === 'left' &&
-            'inset-y-0 left-0 h-full w-3/4 border-r data-ending-style:translate-x-[-2.5rem] data-starting-style:translate-x-[-2.5rem] sm:max-w-sm',
+            'inset-y-0 left-0 h-full w-3/4 border-r motion-safe:data-ending-style:translate-x-[-1rem] motion-safe:data-starting-style:translate-x-[-1rem] sm:max-w-sm',
           side === 'top' &&
-            'inset-x-0 top-0 h-auto border-b data-ending-style:translate-y-[-2.5rem] data-starting-style:translate-y-[-2.5rem]',
+            'inset-x-0 top-0 h-auto border-b motion-safe:data-ending-style:translate-y-[-1rem] motion-safe:data-starting-style:translate-y-[-1rem]',
           side === 'bottom' &&
-            'inset-x-0 bottom-0 h-auto border-t data-ending-style:translate-y-[2.5rem] data-starting-style:translate-y-[2.5rem]',
+            'inset-x-0 bottom-0 h-auto border-t motion-safe:data-ending-style:translate-y-[1rem] motion-safe:data-starting-style:translate-y-[1rem]',
           className
         )}
         {...props}

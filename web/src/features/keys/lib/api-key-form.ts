@@ -19,6 +19,7 @@ import type { TFunction } from 'i18next'
 import { z } from 'zod'
 
 import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
+import { countCharacters } from '@/lib/text-length'
 
 import { DEFAULT_GROUP } from '../constants'
 import type { ApiKey, ApiKeyFormData } from '../types'
@@ -60,11 +61,12 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
     .superRefine((data, ctx) => {
       // The server limits names to 50 characters (code points, as Go counts
       // runes); batch keys after the first get a 7-character "-xxxxxx" suffix.
-      if ([...data.name].length > apiKeyNameLimit(data.tokenCount)) {
+      const max = apiKeyNameLimit(data.tokenCount)
+      if (countCharacters(data.name) > max) {
         ctx.addIssue({
           code: 'custom',
           path: ['name'],
-          message: t('Token name is too long'),
+          message: t('Enter at most {{count}} characters', { count: max }),
         })
       }
 

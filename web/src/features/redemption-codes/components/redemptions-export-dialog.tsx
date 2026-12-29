@@ -107,7 +107,11 @@ export function RedemptionsExportDialog(props: RedemptionsExportDialogProps) {
       })}
       contentClassName='sm:max-w-md'
       bodyClassName='space-y-5'
-      footer={<Button onClick={handleComplete}>{t('Done')}</Button>}
+      footer={
+        <Button onClick={handleComplete}>
+          {saveToFile ? t('Download') : t('Close')}
+        </Button>
+      }
     >
       <div className='flex items-center gap-2'>
         <Checkbox

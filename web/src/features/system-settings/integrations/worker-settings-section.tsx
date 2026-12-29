@@ -125,7 +125,6 @@ export function WorkerSettingsSection({
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
             isSaving={isSaving}
-            saveLabel='Save Worker settings'
           />
           <FormField
             control={form.control}

@@ -35,7 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function composer(provider = false) {
+function composer(provider = false, globalDrop = false) {
   const links = new Map<string, Blob>()
   let sequence = 0
   vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
@@ -58,6 +58,7 @@ function composer(provider = false) {
     const input = (
       <PromptInput
         multiple
+        globalDrop={globalDrop}
         dropDisabled={disabled}
         onSubmit={send}
         onError={error}
@@ -126,6 +127,34 @@ it.each([false, true])(
     expect(links.size).toBe(1)
     unmount()
     expect(links.size).toBe(0)
+  }
+)
+
+it.each([false, true])(
+  'accepts files once in the configured drop area and preserves native text drops (global %s)',
+  (globalDrop) => {
+    const { input, disable, links } = composer(false, globalDrop)
+    const file = new File(['x'], 'image.png', { type: 'image/png' })
+    const transfer = { dataTransfer: { types: ['Files'], files: [file] } }
+    for (const type of ['text/plain', 'text/uri-list']) {
+      expect(fireEvent.drop(input, { dataTransfer: { types: [type] } })).toBe(
+        true
+      )
+    }
+    fireEvent.drop(document.body, transfer)
+    const outside = globalDrop ? 1 : 0
+    expect(links.size).toBe(outside)
+    input.addEventListener('drop', (event) => event.preventDefault(), {
+      capture: true,
+      once: true,
+    })
+    fireEvent.drop(input, transfer)
+    expect(links.size).toBe(outside)
+    fireEvent.drop(input, transfer)
+    expect(links.size).toBe(outside + 1)
+    disable(true)
+    fireEvent.drop(input, transfer)
+    expect(links.size).toBe(outside + 1)
   }
 )
 

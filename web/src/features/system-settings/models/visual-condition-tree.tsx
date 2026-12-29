@@ -21,6 +21,7 @@ import {
   SelectionSlashIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableRowActionMenu } from '@/components/data-table'
@@ -33,6 +34,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Field, FieldLabel } from '@/components/ui/field'
 import {
   Select,
   SelectContent,
@@ -42,6 +44,7 @@ import {
 } from '@/components/ui/select'
 import {
   createEmptyVisualCondition,
+  timeConditionBounds,
   visualNodeId,
   type VisualBillingIssue,
   type VisualComparison,
@@ -106,6 +109,7 @@ function conditionRows(
 }
 
 function ComparisonOperator(props: {
+  id?: string
   value: VisualComparison['operator']
   onChange: (value: VisualComparison['operator']) => void
 }) {
@@ -117,8 +121,8 @@ function ComparisonOperator(props: {
       onValueChange={(value) => value && props.onChange(value)}
     >
       <SelectTrigger
-        size='sm'
-        className='w-20'
+        id={props.id}
+        className='w-full'
         aria-label={t('Comparison operator')}
       >
         <SelectValue />
@@ -141,6 +145,7 @@ type ConditionProps = {
   onChange: (node: VisualCondition) => void
   onRemove?: () => void
   implicitRange?: boolean
+  standalone?: boolean
 }
 
 function ConditionActions(props: ConditionProps & { group: boolean }) {
@@ -245,110 +250,110 @@ function ConditionActions(props: ConditionProps & { group: boolean }) {
 
 function ConditionFields(props: ConditionProps) {
   const { t } = useTranslation()
+  const operatorId = useId()
+  const valueId = useId()
   const node = props.node
   const range = conditionRange(node)
   const comparison = node.kind === 'comparison' ? node : range?.[0]
   if (!comparison) return null
   const ids = range ? range.map((bound) => bound.id) : [comparison.id]
   const errors = props.issues.filter((issue) => ids.includes(issue.id))
+  const valueError = (bound: VisualComparison) => {
+    const issue = errors.find(
+      (item) =>
+        item.id === bound.id && item.message !== 'Choose a valid IANA timezone.'
+    )
+    if (!issue) return undefined
+    const bounds = timeConditionBounds(bound)
+    return bounds && issue.message === 'Enter a valid condition value.'
+      ? t('Enter a whole number from {{min}} to {{max}}.', bounds)
+      : t(issue.message)
+  }
   return (
-    <>
-      <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
-        <BillingTimeProbeFields
-          includeTokens
-          probe={comparison.probe}
-          timezone={comparison.timezone}
-          invalidTimezone={errors.some(
-            (issue) => issue.message === 'Choose a valid IANA timezone.'
-          )}
-          onChange={(probe, timezone) => {
-            if (node.kind === 'comparison') {
-              props.onChange({ ...node, probe, timezone })
-            } else if (range && (node.kind === 'all' || node.kind === 'any')) {
-              props.onChange({
-                ...node,
-                children: range.map((bound) => ({ ...bound, probe, timezone })),
-              })
-            }
-          }}
-        />
-        {node.kind === 'comparison' && (
-          <>
+    <div className='grid w-full min-w-0 grid-cols-1 items-start gap-3 @min-[23rem]/condition:grid-cols-2'>
+      <BillingTimeProbeFields
+        includeTokens
+        probe={comparison.probe}
+        timezone={comparison.timezone}
+        invalidTimezone={errors.some(
+          (issue) => issue.message === 'Choose a valid IANA timezone.'
+        )}
+        onChange={(probe, timezone) => {
+          if (node.kind === 'comparison') {
+            props.onChange({ ...node, probe, timezone })
+          } else if (range && (node.kind === 'all' || node.kind === 'any')) {
+            props.onChange({
+              ...node,
+              children: range.map((bound) => ({ ...bound, probe, timezone })),
+            })
+          }
+        }}
+      />
+      {node.kind === 'comparison' && (
+        <>
+          <Field className='min-w-0 gap-1.5'>
+            <FieldLabel htmlFor={operatorId}>
+              {t('Comparison operator')}
+            </FieldLabel>
             <ComparisonOperator
+              id={operatorId}
               value={node.operator}
               onChange={(operator) => props.onChange({ ...node, operator })}
             />
+          </Field>
+          <Field className='min-w-0 gap-1.5'>
+            <FieldLabel htmlFor={valueId}>{t('Condition value')}</FieldLabel>
             <BillingConditionValueInput
+              id={valueId}
               probe={node.probe}
               value={node.value}
-              invalid={errors.some(
-                (issue) => issue.message === 'Enter a valid condition value.'
-              )}
+              error={valueError(node)}
               onChange={(value) => props.onChange({ ...node, value })}
             />
-          </>
-        )}
-        {range && (node.kind === 'all' || node.kind === 'any') && (
-          <BillingTimeRangeFields
-            probe={comparison.probe}
-            start={range[0].value}
-            end={range[1].value}
-            invalidStart={errors.some(
-              (issue) =>
-                issue.id === range[0].id &&
-                issue.message === 'Enter a valid condition value.'
-            )}
-            invalidEnd={errors.some(
-              (issue) =>
-                issue.id === range[1].id &&
-                issue.message === 'Enter a valid condition value.'
-            )}
-            startOperator={
-              <ComparisonOperator
-                value={range[0].operator}
-                onChange={(operator) =>
-                  props.onChange({
-                    ...node,
-                    children: [{ ...range[0], operator }, range[1]],
-                  })
-                }
-              />
-            }
-            endOperator={
-              <ComparisonOperator
-                value={range[1].operator}
-                onChange={(operator) =>
-                  props.onChange({
-                    ...node,
-                    children: [range[0], { ...range[1], operator }],
-                  })
-                }
-              />
-            }
-            onChange={(start, end) =>
-              props.onChange({
-                ...node,
-                children: [
-                  { ...range[0], value: start },
-                  { ...range[1], value: end },
-                ],
-              })
-            }
-          />
-        )}
-      </div>
-      {[...new Map(errors.map((issue) => [issue.message, issue])).values()].map(
-        (issue) => (
-          <p
-            key={`${issue.id}:${issue.message}`}
-            role='alert'
-            className='text-destructive w-full text-xs'
-          >
-            {t(issue.message)}
-          </p>
-        )
+          </Field>
+        </>
       )}
-    </>
+      {range && (node.kind === 'all' || node.kind === 'any') && (
+        <BillingTimeRangeFields
+          probe={comparison.probe}
+          start={range[0].value}
+          end={range[1].value}
+          startError={valueError(range[0])}
+          endError={valueError(range[1])}
+          startOperator={
+            <ComparisonOperator
+              value={range[0].operator}
+              onChange={(operator) =>
+                props.onChange({
+                  ...node,
+                  children: [{ ...range[0], operator }, range[1]],
+                })
+              }
+            />
+          }
+          endOperator={
+            <ComparisonOperator
+              value={range[1].operator}
+              onChange={(operator) =>
+                props.onChange({
+                  ...node,
+                  children: [range[0], { ...range[1], operator }],
+                })
+              }
+            />
+          }
+          onChange={(start, end) =>
+            props.onChange({
+              ...node,
+              children: [
+                { ...range[0], value: start },
+                { ...range[1], value: end },
+              ],
+            })
+          }
+        />
+      )}
+    </div>
   )
 }
 
@@ -362,10 +367,18 @@ export function VisualConditionTree(props: ConditionProps) {
       <div
         role='group'
         aria-label={t('Condition {{path}}', { path: props.path })}
-        className='billing-condition-row flex flex-wrap items-center gap-2'
+        data-standalone={props.standalone || undefined}
+        className='billing-condition-row @container/condition grid min-w-0 grid-cols-1 gap-2'
       >
+        <div className='flex min-w-0 items-center justify-between gap-2'>
+          <span className='text-ui font-medium wrap-anywhere'>
+            {props.standalone
+              ? t('Tier conditions')
+              : t('Condition {{path}}', { path: props.path })}
+          </span>
+          <ConditionActions {...props} group={false} />
+        </div>
         <ConditionFields {...props} />
-        <ConditionActions {...props} group={false} />
       </div>
     )
   }
@@ -392,8 +405,7 @@ export function VisualConditionTree(props: ConditionProps) {
           >
             <SelectTrigger
               aria-label={t('Condition group')}
-              size='sm'
-              className='bg-background w-36'
+              className='bg-background min-w-0 flex-[1_1_10rem]'
             >
               <SelectValue />
             </SelectTrigger>
@@ -410,7 +422,7 @@ export function VisualConditionTree(props: ConditionProps) {
       </div>
       {range ? (
         <div className='billing-condition-range'>
-          <div className='billing-condition-row flex flex-wrap items-center gap-2'>
+          <div className='billing-condition-row @container/condition grid grid-cols-1 gap-2'>
             <ConditionFields {...props} />
           </div>
         </div>

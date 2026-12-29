@@ -36,6 +36,7 @@ type PlaygroundInputControlsProps = {
   models: ModelOption[]
   modelValue: string
   onGroupChange: (value: string) => void
+  onConfirmSend?: () => void
   onModelChange: (value: string) => void
   onStop?: () => void
   /** Defaults to `disabled`. */
@@ -53,6 +54,7 @@ export function PlaygroundInputControls({
   isModelLoading = false,
   models,
   modelValue,
+  onConfirmSend,
   onGroupChange,
   onModelChange,
   onStop,
@@ -73,59 +75,46 @@ export function PlaygroundInputControls({
       text,
     })
 
-  const renderSelector = () => (
-    <ModelGroupSelector
-      selectedModel={modelValue}
-      models={models}
-      onModelChange={onModelChange}
-      selectedGroup={groupValue}
-      groups={groups}
-      onGroupChange={onGroupChange}
-      disabled={isSelectorDisabled}
-    />
-  )
-
-  const renderSubmitButton = () =>
-    shouldShowStop ? (
-      <PromptInputButton
-        onClick={onStop}
-        aria-label={t('Stop')}
-        variant='default'
-        type='button'
-        className='max-sm:size-10 max-sm:p-0'
-      >
-        <SquareIcon weight='fill' size={16} />
-        <span className='hidden sm:inline'>{t('Stop')}</span>
-      </PromptInputButton>
-    ) : (
-      <PromptInputButton
-        aria-label={t('Send')}
-        disabled={!canSubmit}
-        type='submit'
-        variant='default'
-        className='max-sm:size-10 max-sm:p-0'
-      >
-        <PaperPlaneTiltIcon size={16} />
-        <span className='hidden sm:inline'>{t('Send')}</span>
-      </PromptInputButton>
-    )
-
+  // Keep the open selector, its search and the focus target when rotating.
+  // The model and action share a row, even when the tools need their own.
   return (
-    <div className='flex w-full flex-col gap-2.5 md:flex-row md:flex-wrap md:items-center'>
-      <div className='flex min-w-0 items-center justify-end md:hidden'>
-        {renderSelector()}
-      </div>
-
-      <div className='flex items-center justify-between gap-2 md:justify-start'>
-        {tools}
-        <div className='flex items-center gap-1.5 md:hidden'>
-          {renderSubmitButton()}
-        </div>
-      </div>
-
-      <div className='ms-auto hidden min-w-0 items-center gap-2 md:flex'>
-        {renderSelector()}
-        {renderSubmitButton()}
+    <div className='flex w-full flex-col gap-2 min-[28rem]:flex-row min-[28rem]:flex-wrap min-[28rem]:items-center'>
+      {tools}
+      <div className='flex min-w-0 items-center justify-end gap-2 min-[28rem]:ms-auto min-[28rem]:max-sm:flex-1'>
+        <ModelGroupSelector
+          selectedModel={modelValue}
+          models={models}
+          onModelChange={onModelChange}
+          selectedGroup={groupValue}
+          groups={groups}
+          onGroupChange={onGroupChange}
+          disabled={isSelectorDisabled}
+          className='max-sm:min-w-0 max-sm:shrink max-[28rem]:h-10 max-[28rem]:max-w-none max-[28rem]:flex-1'
+        />
+        {shouldShowStop ? (
+          <PromptInputButton
+            onClick={onStop}
+            aria-label={t('Stop')}
+            variant='default'
+            type='button'
+            className='max-sm:size-10 max-sm:p-0'
+          >
+            <SquareIcon weight='fill' size={16} />
+            <span className='hidden sm:inline'>{t('Stop')}</span>
+          </PromptInputButton>
+        ) : (
+          <PromptInputButton
+            aria-label={t('Send')}
+            disabled={!canSubmit}
+            type={onConfirmSend ? 'button' : 'submit'}
+            onClick={onConfirmSend}
+            variant='default'
+            className='max-sm:size-10 max-sm:p-0'
+          >
+            <PaperPlaneTiltIcon size={16} />
+            <span className='hidden sm:inline'>{t('Send')}</span>
+          </PromptInputButton>
+        )}
       </div>
     </div>
   )

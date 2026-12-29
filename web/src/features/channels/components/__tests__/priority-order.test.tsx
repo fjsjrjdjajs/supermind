@@ -245,7 +245,7 @@ test.each(['table', 'card'] as const)(
         name: view === 'card' ? 'Card view' : 'Table view',
       })
     ).toBeVisible()
-    await user.click(guide.getByRole('button', { name: 'Got it' }))
+    await user.click(guide.getByText('Close', { ignore: '.sr-only' }))
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
@@ -691,6 +691,31 @@ test('the page header provides the single sorting control without an ID switch',
       { name: 'Sort channels by' }
     )
   ).not.toBeInTheDocument()
+})
+
+test('a narrow pane gives mode switches and sorting separate full rows and room for both search prompts', async () => {
+  await mount('card', false)
+  const header = within(screen.getByRole('banner'))
+  const modes = header.getByRole('switch', { name: 'Tag Mode' })
+  const sort = header.getByRole('combobox', { name: 'Sort channels by' })
+  const fullRow = '[class~="@max-[37rem]/section-header:col-span-full"]'
+  const modesRow = modes.closest(fullRow)
+  expect(modesRow).not.toBeNull()
+  expect(sort.closest(fullRow)).not.toBeNull()
+  expect(sort.closest(fullRow)).not.toBe(modesRow)
+  const search = screen.getByPlaceholderText('Search by name, ID, or key')
+  const fields = search.closest('[data-slot=input-group]')?.parentElement
+  expect(fields).toHaveClass(
+    'grid-cols-2',
+    '@max-[32rem]/toolbar:grid-cols-[1.3fr_1fr]'
+  )
+  expect(fields).toContainElement(
+    screen.getByPlaceholderText('Search by model')
+  )
+  const filters = screen.getByRole('button', { name: 'Connection type' })
+  expect(filters.parentElement).toHaveClass(
+    '@max-[32rem]/toolbar:[&>button>svg:first-child]:hidden'
+  )
 })
 
 test('the header places reorder before batch mode while shared display controls stay in the table toolbar', async () => {

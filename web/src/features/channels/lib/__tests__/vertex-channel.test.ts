@@ -51,6 +51,18 @@ function savedSettings(form: ChannelFormValues): Record<string, unknown> {
 }
 
 describe('Vertex AI API Key project ID', () => {
+  test('batch creation preserves white space inside a JSON credentials document', () => {
+    const key = '[\n  \n  {"project_id":"test-project"}\n]'
+    const payload = transformFormDataToCreatePayload(
+      vertexAPIKeyForm({
+        vertex_key_type: 'json',
+        multi_key_mode: 'batch',
+        key,
+      })
+    )
+    expect(payload.channel.key).toBe(key)
+  })
+
   test('saves the trimmed project ID in API Key mode', () => {
     const settings = savedSettings(
       vertexAPIKeyForm({ vertex_project_id: ' my-project ' })

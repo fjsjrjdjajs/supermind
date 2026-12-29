@@ -28,7 +28,7 @@ import { expect, it } from 'vitest'
 
 import { SignUpForm } from '../sign-up/components/sign-up-form'
 
-it('shows and clears the username length error while typing before submitting', async () => {
+function renderSignUp() {
   const client = new QueryClient()
   client.setQueryData(['status'], {})
   const router = createRouter({
@@ -40,6 +40,10 @@ it('shows and clears the username length error while typing before submitting', 
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+}
+
+it('shows and clears the username length error while typing before submitting', async () => {
+  renderSignUp()
   const user = userEvent.setup()
   const field = await screen.findByRole('textbox', { name: 'Username' })
   await user.click(field)
@@ -51,4 +55,22 @@ it('shows and clears the username length error while typing before submitting', 
   )
   await user.keyboard('{Backspace}')
   expect(field).not.toBeInvalid()
+})
+
+it('only reveals the password field whose toggle was pressed', async () => {
+  renderSignUp()
+  const user = userEvent.setup()
+  const [togglePassword, toggleConfirmation] = await screen.findAllByRole(
+    'button',
+    { name: 'Show password' }
+  )
+  const password = screen.getByLabelText('Password')
+  const confirmation = screen.getByLabelText('Confirm password')
+  await user.click(togglePassword)
+  expect(password).toHaveAttribute('type', 'text')
+  expect(confirmation).toHaveAttribute('type', 'password')
+  await user.click(togglePassword)
+  await user.click(toggleConfirmation)
+  expect(password).toHaveAttribute('type', 'password')
+  expect(confirmation).toHaveAttribute('type', 'text')
 })

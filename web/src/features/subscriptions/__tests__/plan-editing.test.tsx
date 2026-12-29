@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -39,17 +39,18 @@ function renderPlanEditor(
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
   const user = userEvent.setup()
-  render(
+  const onOpenChange = vi.fn()
+  const view = (id: number, name: string, open = true) => (
     <SubscriptionsProvider>
       <SubscriptionsMutateDrawer
-        open
-        onOpenChange={vi.fn()}
+        open={open}
+        onOpenChange={onOpenChange}
         currentRow={{
           plan: {
             ...PLAN_FORM_DEFAULTS,
-            id: 7,
+            id,
             total_amount: allowance,
-            title,
+            title: name,
             currency: 'USD',
             allow_balance_pay: true,
             allow_wallet_overflow: true,
@@ -59,7 +60,14 @@ function renderPlanEditor(
       />
     </SubscriptionsProvider>
   )
-  return { put, user }
+  const { rerender } = render(view(7, title))
+  return {
+    put,
+    user,
+    onOpenChange,
+    showPlan: (id: number, name: string, open = true) =>
+      rerender(view(id, name, open)),
+  }
 }
 
 test('labels the main group for both plan transitions and submits its ID', async () => {
@@ -69,7 +77,7 @@ test('labels the main group for both plan transitions and submits its ID', async
   expect(screen.getByRole('combobox', { name: 'Downgrade Group' })).toHaveValue(
     'Main group'
   )
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
       plan: expect.objectContaining({
@@ -98,7 +106,7 @@ test.each([true, false])(
         expect(control).toHaveValue(clear)
       }
     }
-    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     const expected = reset ? '' : '__none__'
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
@@ -123,7 +131,7 @@ test('keeps an unavailable plan group visible without offering it as an upgrade'
 test('a small positive allowance never turns into an unlimited plan', async () => {
   const { put, user } = renderPlanEditor([], '', 'Basic', 500000)
   const field = screen.getByRole('spinbutton', { name: /^Plan allowance/ })
-  const save = screen.getByRole('button', { name: 'Save changes' })
+  const save = screen.getByRole('button', { name: 'Save' })
   await user.clear(field)
   await user.type(field, '0.0000005')
   await user.click(save)
@@ -148,7 +156,7 @@ test('a small positive allowance never turns into an unlimited plan', async () =
 test('leaves legacy allowances beyond JavaScript precision on the server', async () => {
   const { put, user } = renderPlanEditor([], '', 'Basic', 2 ** 53)
   await user.type(screen.getByRole('textbox', { name: 'Plan Title' }), ' plan')
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
       keep_total_amount: true,
@@ -178,7 +186,7 @@ test.each([
     await user.clear(quotaField)
     expect(quotaField).toHaveValue(null)
     if (quotaText) await user.type(quotaField, quotaText)
-    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
         plan: expect.objectContaining({
@@ -213,7 +221,7 @@ test('only a genuinely empty plan field shows its zero default on blur', async (
     expect(field).toHaveValue(null)
     badInput.mockRestore()
   }
-  expect(screen.getByRole('button', { name: '+ Create' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Create product' })).toBeDisabled()
 })
 
 test('creates a Pancake product only with a valid new product name and payable price', async () => {
@@ -224,7 +232,10 @@ test('creates a Pancake product only with a valid new product name and payable p
   })
   const title = screen.getByRole('textbox', { name: 'Plan Title' })
   const price = screen.getByRole('spinbutton', { name: 'Plan Price' })
-  const create = screen.getByRole('button', { name: '+ Create' })
+  const create = screen.getByRole('button', { name: 'Create product' })
+  expect(
+    screen.getByRole('combobox', { name: 'Waffo Pancake Product ID' })
+  ).toHaveAccessibleDescription(/Select an existing product/)
 
   await user.clear(price)
   await user.type(price, '10')
@@ -248,6 +259,85 @@ test('creates a Pancake product only with a valid new product name and payable p
       { name: maxTitle, amount: '9999.00' }
     )
   )
+})
+
+test('a late Pancake response cannot attach a product to a different plan', async () => {
+  const { user, showPlan, put, onOpenChange } = renderPlanEditor()
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const post = vi.spyOn(api, 'post').mockImplementationOnce(async () => {
+    await pending
+    return { data: { message: 'success', data: { product_id: 'PROD_A' } } }
+  })
+  const price = screen.getByRole('spinbutton', { name: 'Plan Price' })
+  await user.clear(price)
+  await user.type(price, '10')
+  await user.click(screen.getByRole('button', { name: 'Create product' }))
+  expect(post).toHaveBeenCalledOnce()
+  const save = screen.getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await user.keyboard('{Escape}')
+  const confirm = await screen.findByRole('alertdialog')
+  expect(confirm).toHaveTextContent('Closing the editor will not cancel it.')
+  await user.click(within(confirm).getByRole('button', { name: 'Close' }))
+  expect(onOpenChange).toHaveBeenCalledWith(false)
+  showPlan(7, 'Basic', false)
+  showPlan(8, 'Monthly')
+  await act(async () => {
+    release()
+    await pending
+  })
+  expect(screen.getByRole('textbox', { name: 'Plan Title' })).toHaveValue(
+    'Monthly'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/8', {
+    plan: expect.not.objectContaining({ waffo_pancake_product_id: 'PROD_A' }),
+  })
+})
+
+test('an earlier save cannot close a reopened editor even for the same plan', async () => {
+  const { put, user, showPlan, onOpenChange } = renderPlanEditor()
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  put.mockImplementationOnce(async () => {
+    await pending
+    return { data: { success: true } }
+  })
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  showPlan(7, 'Basic', false)
+  showPlan(7, 'Monthly')
+  await act(async () => {
+    release()
+    await pending
+  })
+  expect(onOpenChange).not.toHaveBeenCalled()
+  expect(screen.getByRole('textbox', { name: 'Plan Title' })).toHaveValue(
+    'Monthly'
+  )
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+})
+
+test('protects a plan draft on Escape and discards it only after confirmation', async () => {
+  const { user, onOpenChange } = renderPlanEditor()
+  const title = screen.getByRole('textbox', { name: 'Plan Title' })
+  await user.type(title, ' Plus')
+  await user.keyboard('{Escape}')
+  expect(await screen.findByText('Discard unsaved changes?')).toBeVisible()
+  expect(onOpenChange).not.toHaveBeenCalled()
+  await user.keyboard('{Escape}')
+  expect(title).toHaveValue('Basic Plus')
+  await user.keyboard('{Escape}')
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(onOpenChange).toHaveBeenCalledWith(false)
 })
 
 test('counts plan text in Unicode code points and keeps unchanged legacy values', async () => {
@@ -284,8 +374,12 @@ test('the editor counts pasted characters and identifies the field that is too l
   await user.click(subtitle)
   await user.paste('Я'.repeat(121))
   expect(title).toHaveAccessibleDescription('40 / 40')
-  expect(subtitle).toHaveAccessibleDescription('121 / 120')
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  expect(screen.getByText('121 / 120')).toBeVisible()
+  expect(subtitle).toBeInvalid()
+  expect(subtitle).toHaveAccessibleDescription(
+    'Maximum 120 characters. Entered 121 (1 over).'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(subtitle).toHaveAttribute('aria-invalid', 'true'))
   expect(title).toHaveAttribute('aria-invalid', 'false')
   expect(put).not.toHaveBeenCalled()
@@ -345,7 +439,7 @@ test.each([
       const title = screen.getByRole('textbox', { name: 'Plan Title' })
       await user.clear(title)
       await user.type(title, 'Pro')
-      await user.click(screen.getByRole('button', { name: 'Save changes' }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
         expect(put).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
           plan: expect.objectContaining({ title: 'Pro', total_amount: raw }),

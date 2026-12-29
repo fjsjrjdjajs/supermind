@@ -18,9 +18,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
+import {
+  CharacterCount,
+  TextLimitError,
+} from '@/components/text-limit-feedback'
+import { Alert, AlertAction, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
@@ -29,6 +33,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { getUserModels } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { readCachedStatus } from '@/lib/status-query'
+import { textLengthState } from '@/lib/text-length'
 
 const APP_CONFIGS = {
   claude: {
@@ -95,7 +100,15 @@ export function CCSwitchDialog(props: Props) {
   const [name, setName] = useState<string>(APP_CONFIGS.claude.defaultName)
   const [models, setModels] = useState<Record<string, string>>({})
 
-  const { data: modelsData } = useQuery({
+  const nameLength = textLengthState({ value: name, max: 64 })
+  const {
+    data: modelsData,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
+    retry: false,
+    meta: { errorToast: false, redirectOn500: false },
     queryKey: ['user-models-ccswitch'],
     queryFn: async () => requireServerSuccess(await getUserModels()),
     enabled: props.open,
@@ -128,10 +141,7 @@ export function CCSwitchDialog(props: Props) {
   }
 
   const handleSubmit = () => {
-    if (!models.model) {
-      toast.warning(t('Please select a primary model'))
-      return
-    }
+    if (nameLength.overLimit || !name.trim() || !models.model) return
     const key = props.tokenKey.startsWith('sk-')
       ? props.tokenKey
       : `sk-${props.tokenKey}`
@@ -153,7 +163,12 @@ export function CCSwitchDialog(props: Props) {
           <Button variant='outline' onClick={() => props.onOpenChange(false)}>
             {t('Cancel')}
           </Button>
-          <Button onClick={handleSubmit}>{t('Open CC Switch')}</Button>
+          <Button
+            onClick={handleSubmit}
+            disabled={!name.trim() || nameLength.overLimit || !models.model}
+          >
+            {t('Open CC Switch')}
+          </Button>
         </>
       }
     >
@@ -182,15 +197,51 @@ export function CCSwitchDialog(props: Props) {
         </div>
 
         <div className='space-y-2'>
-          <Label htmlFor='cc-switch-name'>{t('Name')}</Label>
+          <div className='flex items-center gap-2'>
+            <Label htmlFor='cc-switch-name' required>
+              {t('Name')}
+            </Label>
+            <CharacterCount length={nameLength} id='cc-switch-count' />
+          </div>
           <Input
             id='cc-switch-name'
+            aria-label={t('Name')}
+            aria-invalid={nameLength.overLimit}
+            aria-describedby={
+              nameLength.overLimit
+                ? 'cc-switch-count cc-switch-error'
+                : 'cc-switch-count'
+            }
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder={currentConfig.defaultName}
           />
+          {nameLength.overLimit && (
+            <p
+              className='text-destructive text-sm'
+              id='cc-switch-error'
+              role='alert'
+            >
+              <TextLimitError length={nameLength} />
+            </p>
+          )}
         </div>
 
+        {isError && (
+          <Alert tone='danger'>
+            <AlertTitle>{t('Failed to load models')}</AlertTitle>
+            <AlertAction>
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t('Retry')}
+              </Button>
+            </AlertAction>
+          </Alert>
+        )}
         {currentConfig.modelFields.map((field) => (
           <div key={field.key} className='space-y-2'>
             <Label htmlFor={`cc-switch-${field.key}`} required={field.required}>
@@ -204,7 +255,10 @@ export function CCSwitchDialog(props: Props) {
               onValueChange={(v) =>
                 setModels((prev) => ({ ...prev, [field.key]: v ?? '' }))
               }
-              placeholder={t('Select or enter model name')}
+              placeholder={
+                isFetching && !modelsData ? t('Loading') : t('Search models')
+              }
+              disabled={isError && !modelOptions.length}
               emptyText={t('No models found')}
             />
           </div>

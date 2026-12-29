@@ -15,7 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { expect, it, vi } from 'vitest'
@@ -62,6 +69,36 @@ it('keeps Stop prominent and usable while the composer is disabled', async () =>
   }
   expect(stop).toHaveBeenCalledTimes(buttons.length)
   expect(submit).not.toHaveBeenCalled()
+})
+
+it('makes room for the no-model notice on a short screen without hiding a draft or group switch', async () => {
+  const props = {
+    config: DEFAULT_CONFIG,
+    groups: [{ label: 'Other', value: 'other', ratio: 1 }],
+    groupValue: 'default',
+    modelValue: '',
+    models: [],
+    onConfigChange: vi.fn(),
+    onGroupChange: vi.fn(),
+    onModelChange: vi.fn(),
+    onParameterEnabledChange: vi.fn(),
+    onSubmit: vi.fn(),
+    parameterEnabled: DEFAULT_PARAMETER_ENABLED,
+    shortScreen: true,
+    modelsUnavailable: true,
+    canSwitchGroups: true,
+  }
+  const { rerender } = render(<PlaygroundInput {...props} />)
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.getAllByRole('combobox')[0]).toBeEnabled()
+  rerender(<PlaygroundInput {...props} temporarilyUnavailable />)
+  const field = screen.getByRole('textbox')
+  expect(field).toBeEnabled()
+  await userEvent.setup().type(field, 'keep this')
+  rerender(<PlaygroundInput {...props} />)
+  expect(screen.getByRole('textbox')).toHaveValue('keep this')
+  expect(field).toBeDisabled()
+  expect(props.onSubmit).not.toHaveBeenCalled()
 })
 
 it('keeps attached images when submitted without text', async () => {
@@ -120,6 +157,19 @@ it('shows the enabled count and aligns paired controls under their descriptions'
   await user.click(trigger)
   const seed = await screen.findByRole('switch', { name: 'Enable Seed' })
   expect(screen.getAllByRole('switch', { checked: false })).toHaveLength(6)
+  for (const name of [
+    'Temperature',
+    'Top P',
+    'Frequency Penalty',
+    'Presence Penalty',
+  ]) {
+    // Base UI waits for a measured track before showing the thumb. In
+    // jsdom the track has no dimensions, but its label must still be wired.
+    const group = screen.getByRole('group', { name })
+    const slider = within(group).getByRole('slider', { hidden: true })
+    expect(slider).toHaveAttribute('aria-labelledby', screen.getByText(name).id)
+    expect(slider).toBeDisabled()
+  }
   expect(seed.closest('.grid')).toHaveClass('grid-rows-[1fr_auto]')
   expect(screen.getByText(/Support varies by model/)).toBeVisible()
 })
@@ -140,17 +190,18 @@ it('lets the model and Send wrap together when a sidebar narrows the chat', () =
     />
   )
 
-  const desktopGroup = screen
-    .getAllByRole('combobox', { name: 'Select model' })
-    .find((selector) =>
-      selector.parentElement?.querySelector('[type=submit]')
-    )?.parentElement
+  const desktopGroup = screen.getByRole('combobox', {
+    name: 'Select model',
+  }).parentElement
   expect(desktopGroup?.parentElement).toContainElement(
     screen.getByRole('button', { name: 'Parameters' })
   )
   expect(desktopGroup).toHaveTextContent(model)
   expect(desktopGroup?.querySelector('[type=submit]')).toBeEnabled()
-  expect(desktopGroup?.parentElement).toHaveClass('md:flex-row', 'md:flex-wrap')
+  expect(desktopGroup?.parentElement).toHaveClass(
+    'min-[28rem]:flex-row',
+    'min-[28rem]:flex-wrap'
+  )
 })
 
 it('is one field: the shared field focus treatment, and a solid footer under the text', () => {
@@ -325,14 +376,64 @@ it('rejects a large paste before insertion and keeps the text and pasted image f
   expect(screen.getByRole('alert')).toHaveTextContent('20,000')
   expect(input).toHaveValue('draft')
   const send = screen.getAllByRole('button', { name: 'Send' })[0]
-  expect(send).toBeDisabled()
+  expect(send).toBeEnabled()
   await user.keyboard('{Enter}')
   expect(onSubmit).not.toHaveBeenCalled()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(screen.getByAltText('chat.png')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+  expect(screen.getByText('5 / 20,000 characters')).toBeVisible()
   expect(input).toHaveFocus()
   await user.click(send)
+  const prompt = await screen.findByRole('alertdialog')
+  expect(onSubmit).not.toHaveBeenCalled()
+  await user.click(within(prompt).getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('alert')).toBeVisible()
+  expect(input).toHaveValue('draft')
+  expect(screen.getByAltText('chat.png')).toBeInTheDocument()
+  await user.click(send)
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Send',
+    })
+  )
+  expect(onSubmit).toHaveBeenCalledTimes(1)
   expect(onSubmit).toHaveBeenCalledWith('draft', [imageURL])
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(input).toHaveValue('')
+  expect(screen.queryByAltText('chat.png')).toBeNull()
+})
+
+it('rejects mixed text and image pastes as a whole when the text exceeds the limit', async () => {
+  const user = userEvent.setup()
+  const { input, onSubmit } = renderComposer()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('data:image/png;base64,AA==')
+  fireEvent.drop(input, {
+    dataTransfer: {
+      types: ['Files', 'text/plain'],
+      files: [new File(['x'], 'keep.png', { type: 'image/png' })],
+      getData: () => 'x'.repeat(20_001),
+    },
+  })
+  await screen.findByAltText('keep.png')
+  await user.type(input, 'draft')
+  const image = new File(['y'], 'clipboard.png', { type: 'image/png' })
+  fireEvent.paste(input, {
+    clipboardData: {
+      types: ['text/plain', 'Files'],
+      items: [
+        { kind: 'string', type: 'text/plain' },
+        { kind: 'file', getAsFile: () => image },
+      ],
+      getData: () => 'x'.repeat(20_001),
+    },
+  })
+  expect(screen.getByRole('alert')).toHaveTextContent('20,000')
+  expect(input).toHaveValue('draft')
+  expect(screen.getByAltText('keep.png')).toBeInTheDocument()
+  expect(screen.queryByAltText('clipboard.png')).toBeNull()
+  await user.keyboard('{Enter}{Control>}{Enter}{/Control}')
+  expect(onSubmit).not.toHaveBeenCalled()
 })
 
 it('counts Unicode characters and allows replacing selected text exactly up to the limit', async () => {
@@ -351,7 +452,7 @@ it('counts Unicode characters and allows replacing selected text exactly up to t
   expect(onSubmit).toHaveBeenCalledWith(`${prefix}🙂`, [])
 })
 
-it('cancels a pending image read on rejected input and ignores Enter until dismissed', async () => {
+it('cancels a pending image read on rejected input and ignores Enter until the text changes', async () => {
   const { input, onSubmit } = renderComposer()
   const image = new File(['x'], 'image.png', { type: 'image/png' })
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local-image')
@@ -408,10 +509,11 @@ it('prevents a large drop or unanticipated input event from replacing a draft', 
   expect(onSubmit).toHaveBeenCalledWith('draft!', [])
 })
 
-it('shows a localized counter only near the limit and updates it when language changes', async () => {
+it('shows the number of characters from the first edit and updates it when language changes', async () => {
   const { input } = renderComposer()
-  fireEvent.change(input, { target: { value: 'short' } })
-  expect(screen.queryByText(/characters/)).not.toBeInTheDocument()
+  expect(screen.getByText('0 / 20,000 characters')).toBeVisible()
+  fireEvent.change(input, { target: { value: 'я🚀' } })
+  expect(screen.getByText('2 / 20,000 characters')).toBeVisible()
   fireEvent.change(input, { target: { value: 'x'.repeat(19_999) } })
   expect(screen.getByText('19,999 / 20,000 characters')).toBeVisible()
   try {
@@ -422,4 +524,26 @@ it('shows a localized counter only near the limit and updates it when language c
   } finally {
     await act(() => i18next.changeLanguage('en'))
   }
+})
+
+it('expands without replacing the editor, moving the selection or submitting the draft', async () => {
+  const { input, onSubmit } = renderComposer()
+  const user = userEvent.setup()
+  await user.type(input, 'a draft to edit')
+  input.setSelectionRange(2, 7)
+  await user.click(screen.getByRole('button', { name: 'Expand message field' }))
+  expect(input).toHaveFocus()
+  expect(input.selectionStart).toBe(2)
+  expect(input.selectionEnd).toBe(7)
+  expect(input).toHaveValue('a draft to edit')
+  expect(onSubmit).not.toHaveBeenCalled()
+  await user.click(
+    screen.getByRole('button', { name: 'Collapse message field' })
+  )
+  expect(input).toHaveFocus()
+  expect(input.selectionStart).toBe(2)
+  expect(input.selectionEnd).toBe(7)
+  await user.paste('note')
+  await user.keyboard('{Enter}')
+  expect(onSubmit).toHaveBeenCalledWith('a note to edit', [])
 })

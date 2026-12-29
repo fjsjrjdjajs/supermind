@@ -15,14 +15,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import {
-  WarningIcon,
-  CaretDownIcon,
-  CaretUpIcon,
-  PlusIcon,
-  TrashIcon,
-} from '@phosphor-icons/react'
-import { useCallback, useMemo, useState } from 'react'
+import { WarningIcon, TrashIcon } from '@phosphor-icons/react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
@@ -35,13 +29,10 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -50,6 +41,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+
+import { GroupRuleHeader } from './group-rule-header'
 
 const sectionCardClassName = 'min-w-0'
 const sectionHeaderClassName = 'gap-2 border-b'
@@ -99,18 +92,12 @@ function flattenRules(nested: Record<string, Record<string, string>>): Rule[] {
     if (typeof inner !== 'object' || inner === null) continue
     for (const [rawKey, desc] of Object.entries(inner)) {
       const { visible, groupName } = parseRawKey(rawKey)
-      let description = ''
-      if (!visible) {
-        description = 'remove'
-      } else if (typeof desc === 'string') {
-        description = desc
-      }
       rules.push({
         _id: uid(),
         userGroup,
         visible,
         targetGroup: groupName,
-        description,
+        description: visible && typeof desc === 'string' ? desc : '',
       })
     }
   }
@@ -122,7 +109,11 @@ function serializeRules(rules: Rule[]): string {
   for (const { userGroup, visible, targetGroup, description } of rules) {
     if (!userGroup || !targetGroup) continue
     if (!result[userGroup]) result[userGroup] = {}
-    result[userGroup][toRawKey(visible, targetGroup)] = description
+    // The marker belongs to the saved rule. Keep the draft description
+    // available if the user switches back to visible before saving.
+    result[userGroup][toRawKey(visible, targetGroup)] = visible
+      ? description
+      : 'remove'
   }
   return Object.keys(result).length === 0
     ? '{}'
@@ -130,6 +121,7 @@ function serializeRules(rules: Rule[]): string {
 }
 
 type GroupSelectProps = {
+  id?: string
   options: string[]
   value: string
   placeholder: string
@@ -147,6 +139,7 @@ function GroupSelect(props: GroupSelectProps) {
 
   return (
     <Combobox
+      id={props.id}
       options={knownOptions.map((name) => ({ value: name, label: name }))}
       value={props.value}
       onValueChange={(value) => {
@@ -154,7 +147,7 @@ function GroupSelect(props: GroupSelectProps) {
       }}
       className={props.className}
       placeholder={props.placeholder}
-      aria-label={props.placeholder}
+      aria-label={props.id ? undefined : props.placeholder}
     />
   )
 }
@@ -183,64 +176,23 @@ function GroupSection(props: GroupSectionProps) {
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className='rounded-lg border'>
-        <div className='flex items-center justify-between gap-2 p-3'>
-          <CollapsibleTrigger
-            render={
-              <Button
-                variant='ghost'
-                className='h-auto min-w-0 justify-start whitespace-normal'
-              />
-            }
-            aria-label={t('Rules for {{group}}', { group: props.groupName })}
-          >
-            {open ? (
-              <CaretUpIcon className='size-4' />
-            ) : (
-              <CaretDownIcon className='size-4' />
-            )}
-            <span className='min-w-0 truncate font-semibold'>
-              {props.groupName}
-            </span>
-            {!isKnownGroup && (
-              <StatusBadge variant='danger' copyable={false}>
-                <WarningIcon className='mr-1 size-3' />
-                {t('Not in pricing table')}
-              </StatusBadge>
-            )}
-            <StatusBadge variant='neutral' copyable={false}>
-              {props.items.length} {t('rules')}
-            </StatusBadge>
-          </CollapsibleTrigger>
-          <div className='flex shrink-0 items-center gap-1'>
-            <Button
-              variant='ghost'
-              size='sm'
-              className='size-7 p-0'
-              aria-label={t('Add rule')}
-              onClick={() => {
-                props.onAdd(props.groupName)
-                setOpen(true)
-              }}
-            >
-              <PlusIcon className='size-4' />
-            </Button>
-            <Button
-              variant='ghost'
-              size='sm'
-              className='text-destructive size-7 p-0'
-              aria-label={t('Remove {{group}}', { group: props.groupName })}
-              onClick={() => props.onRemoveGroup(props.groupName)}
-            >
-              <TrashIcon className='size-4' />
-            </Button>
-          </div>
-        </div>
+        <GroupRuleHeader
+          group={props.groupName}
+          known={isKnownGroup}
+          count={props.items.length}
+          addLabel={t('Add rule')}
+          onAdd={() => {
+            props.onAdd(props.groupName)
+            setOpen(true)
+          }}
+          onRemove={() => props.onRemoveGroup(props.groupName)}
+        />
         <CollapsibleContent>
-          <div className='space-y-2 border-t p-3'>
+          <div className='@container/rules divide-y border-t px-3'>
             {props.items.map((rule) => (
               <div
                 key={rule._id}
-                className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border p-3 sm:grid-cols-[130px_minmax(0,1fr)_minmax(0,1fr)_auto] sm:border-0 sm:p-0'
+                className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 @min-[30rem]/rules:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto]'
               >
                 <Select
                   value={rule.visible ? 'visible' : 'hidden'}
@@ -250,12 +202,12 @@ function GroupSection(props: GroupSectionProps) {
                   }
                 >
                   <SelectTrigger
-                    className='w-full sm:w-[130px]'
+                    className='w-full'
                     aria-label={t('Group visibility')}
                   >
                     <SelectValue>
                       <StatusBadge
-                        label={rule.visible ? t('Extra visible') : t('Hidden')}
+                        label={rule.visible ? t('Visible') : t('Hidden')}
                         variant={rule.visible ? 'info' : 'danger'}
                         copyable={false}
                       />
@@ -265,7 +217,7 @@ function GroupSection(props: GroupSectionProps) {
                     <SelectGroup>
                       <SelectItem value='visible'>
                         <StatusBadge
-                          label={t('Extra visible')}
+                          label={t('Visible')}
                           variant='info'
                           copyable={false}
                         />
@@ -280,7 +232,7 @@ function GroupSection(props: GroupSectionProps) {
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <div className='col-start-1 row-start-2 flex min-w-0 items-center gap-1.5 sm:col-start-auto sm:row-start-auto'>
+                <div className='col-span-full flex min-w-0 items-center gap-1.5 @min-[30rem]/rules:col-auto'>
                   <GroupSelect
                     className='min-w-0 flex-1'
                     options={props.groupOptions}
@@ -300,7 +252,7 @@ function GroupSection(props: GroupSectionProps) {
                 </div>
                 {rule.visible ? (
                   <Input
-                    className='col-start-1 row-start-3 min-w-0 sm:col-start-auto sm:row-start-auto'
+                    className='col-span-full min-w-0 @min-[30rem]/rules:col-auto'
                     aria-label={t('Description')}
                     value={rule.description}
                     placeholder={t('Description')}
@@ -309,14 +261,14 @@ function GroupSection(props: GroupSectionProps) {
                     }
                   />
                 ) : (
-                  <div className='text-muted-foreground hidden px-3 text-sm sm:block'>
+                  <div className='text-muted-foreground hidden px-3 text-sm @min-[30rem]/rules:block'>
                     -
                   </div>
                 )}
                 <Button
                   variant='ghost'
                   size='sm'
-                  className='text-destructive col-start-2 row-start-1 size-8 p-0 sm:col-start-auto sm:row-start-auto'
+                  className='text-destructive col-start-2 row-start-1 size-8 p-0 @min-[30rem]/rules:col-start-auto @min-[30rem]/rules:row-start-auto'
                   aria-label={t('Delete rule')}
                   onClick={() => props.onRemove(rule._id)}
                 >
@@ -335,6 +287,7 @@ export function GroupSpecialUsableRulesEditor(
   props: GroupSpecialUsableRulesEditorProps
 ) {
   const { t } = useTranslation()
+  const addGroupId = useId()
   const [rules, setRules] = useState<Rule[]>(() =>
     flattenRules(safeParseJson(props.value))
   )
@@ -350,18 +303,7 @@ export function GroupSpecialUsableRulesEditor(
 
   const updateRule = useCallback(
     (id: string, field: keyof Rule, val: string | boolean) => {
-      emitChange(
-        rules.map((r) => {
-          if (r._id !== id) return r
-          const updated = { ...r, [field]: val }
-          if (field === 'visible' && val === false) {
-            updated.description = 'remove'
-          } else if (field === 'visible' && val === true && !r.visible) {
-            if (updated.description === 'remove') updated.description = ''
-          }
-          return updated
-        })
-      )
+      emitChange(rules.map((r) => (r._id === id ? { ...r, [field]: val } : r)))
     },
     [rules, emitChange]
   )
@@ -444,12 +386,16 @@ export function GroupSpecialUsableRulesEditor(
             ))
           )}
 
-          <div className='flex items-center justify-center pt-2'>
+          <div className='mx-auto grid w-full max-w-sm gap-2 pt-2'>
+            <Label htmlFor={addGroupId}>
+              {t('Add rules for a user group')}
+            </Label>
             <GroupSelect
-              className='w-full sm:w-72'
+              id={addGroupId}
+              className='w-full'
               options={newGroupCandidates}
               value=''
-              placeholder={t('Add rules for a user group')}
+              placeholder={t('Select a group')}
               onValueChange={addRuleToGroup}
             />
           </div>

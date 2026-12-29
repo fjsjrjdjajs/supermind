@@ -3,6 +3,7 @@ package service
 import (
 	"hash/fnv"
 	"maps"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,8 +29,10 @@ const (
 	ginKeyChannelAffinitySkipRetry   = "channel_affinity_skip_retry_on_failure"
 	ginKeyChannelPriorityRetryOffset = "channel_priority_retry_offset"
 
-	channelAffinityCacheNamespace           = "supermind:channel_affinity:v1"
-	channelAffinityUsageCacheStatsNamespace = "supermind:channel_affinity_usage_cache_stats:v1"
+	// A v1 key can represent several rules. Let those entries expire rather
+	// than reusing a channel that may belong to another session.
+	channelAffinityCacheNamespace           = "supermind:channel_affinity:v2"
+	channelAffinityUsageCacheStatsNamespace = "supermind:channel_affinity_usage_cache_stats:v2"
 )
 
 var (
@@ -124,22 +127,14 @@ func GetChannelAffinityCacheStats() ChannelAffinityCacheStats {
 	mainCap, _ := cache.Capacity()
 	mainAlgo, _ := cache.Algorithm()
 
-	rules := setting.Rules
-	ruleByName := make(map[string]operation_setting.ChannelAffinityRule, len(rules))
-	for _, r := range rules {
-		name := strings.TrimSpace(r.Name)
-		if name == "" {
+	ruleByScope := make(map[string]string, len(setting.Rules))
+	byRuleName := make(map[string]int, len(setting.Rules))
+	for _, rule := range setting.Rules {
+		if !rule.IncludeRuleName || strings.TrimSpace(rule.Name) == "" {
 			continue
 		}
-		if !r.IncludeRuleName {
-			continue
-		}
-		ruleByName[name] = r
-	}
-
-	byRuleName := make(map[string]int, len(ruleByName))
-	for name := range ruleByName {
-		byRuleName[name] = 0
+		ruleByScope[channelAffinityRuleScope(rule.Name)] = rule.Name
+		byRuleName[rule.Name] = 0
 	}
 
 	keys, err := cache.Keys()
@@ -149,39 +144,13 @@ func GetChannelAffinityCacheStats() ChannelAffinityCacheStats {
 	}
 	total := len(keys)
 	unknown := 0
-	for _, k := range keys {
-		prefix := channelAffinityCacheNamespace + ":"
-		if !strings.HasPrefix(k, prefix) {
+	for _, key := range keys {
+		suffix, inNamespace := strings.CutPrefix(key, channelAffinityCacheNamespace+":")
+		scope, _, separated := strings.Cut(suffix, ":")
+		ruleName, known := ruleByScope[scope]
+		if !inNamespace || !separated || !known {
 			unknown++
 			continue
-		}
-		rest := strings.TrimPrefix(k, prefix)
-		parts := strings.Split(rest, ":")
-		if len(parts) < 2 {
-			unknown++
-			continue
-		}
-		ruleName := parts[0]
-		rule, ok := ruleByName[ruleName]
-		if !ok {
-			unknown++
-			continue
-		}
-		if rule.IncludeModelName {
-			if len(parts) < 3 {
-				unknown++
-				continue
-			}
-		}
-		if rule.IncludeUsingGroup {
-			minParts := 3
-			if rule.IncludeModelName {
-				minParts = 4
-			}
-			if len(parts) < minParts {
-				unknown++
-				continue
-			}
 		}
 		byRuleName[ruleName]++
 	}
@@ -212,23 +181,30 @@ func ClearChannelAffinityCacheAll() int {
 }
 
 func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
-	ruleName = strings.TrimSpace(ruleName)
-	if ruleName == "" {
+	trimmed := strings.TrimSpace(ruleName)
+	if trimmed == "" {
 		return 0, common.NewMessage("rule_name cannot be empty")
 	}
 
 	setting := model.CurrentChannelRoutingPolicy().Affinity
 
+	// JSON rules can differ only by whitespace. Older clients trimmed names,
+	// so allow that fallback only when it identifies a single rule.
 	var matchedRule *operation_setting.ChannelAffinityRule
+	matches := 0
 	for i := range setting.Rules {
 		r := &setting.Rules[i]
-		if strings.TrimSpace(r.Name) != ruleName {
-			continue
+		if r.Name == ruleName {
+			matchedRule = r
+			matches = 1
+			break
 		}
-		matchedRule = r
-		break
+		if strings.TrimSpace(r.Name) == trimmed {
+			matchedRule = r
+			matches++
+		}
 	}
-	if matchedRule == nil {
+	if matches != 1 {
 		return 0, common.NewMessage("Unknown rule name")
 	}
 	if !matchedRule.IncludeRuleName {
@@ -236,7 +212,7 @@ func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
 	}
 
 	cache := getChannelAffinityCache()
-	deleted, err := cache.DeleteByPrefix(ruleName)
+	deleted, err := cache.DeleteByPrefix(channelAffinityRuleScope(matchedRule.Name))
 	if err != nil {
 		return 0, err
 	}
@@ -332,19 +308,24 @@ func extractChannelAffinityValue(c *gin.Context, src operation_setting.ChannelAf
 	}
 }
 
+func channelAffinityRuleScope(name string) string {
+	return "rule=" + url.QueryEscape(name)
+}
+
 func buildChannelAffinityCacheKeySuffix(rule operation_setting.ChannelAffinityRule, modelName string, usingGroup string, affinityValue string) string {
-	parts := make([]string, 0, 4)
+	scope := "shared"
 	if rule.IncludeRuleName && rule.Name != "" {
-		parts = append(parts, rule.Name)
+		scope = channelAffinityRuleScope(rule.Name)
 	}
-	if rule.IncludeModelName && modelName != "" {
-		parts = append(parts, modelName)
+	if !rule.IncludeModelName {
+		modelName = ""
 	}
-	if rule.IncludeUsingGroup && usingGroup != "" {
-		parts = append(parts, usingGroup)
+	if !rule.IncludeUsingGroup {
+		usingGroup = ""
 	}
-	parts = append(parts, affinityValue)
-	return strings.Join(parts, ":")
+	// Keep fixed positions for the optional fields. Only the trailing session
+	// value is opaque and can contain literal colons.
+	return scope + ":" + url.QueryEscape(modelName) + ":" + url.QueryEscape(usingGroup) + ":" + affinityValue
 }
 
 func setChannelAffinityContext(c *gin.Context, meta channelAffinityMeta) {
@@ -390,10 +371,9 @@ func GetChannelAffinityStatsContext(c *gin.Context) (ChannelAffinityStatsContext
 	if !ok {
 		return ChannelAffinityStatsContext{}, false
 	}
-	ruleName := strings.TrimSpace(meta.RuleName)
 	keyFp := strings.TrimSpace(meta.KeyFingerprint)
 	usingGroup := strings.TrimSpace(meta.UsingGroup)
-	if ruleName == "" || keyFp == "" {
+	if strings.TrimSpace(meta.RuleName) == "" || keyFp == "" {
 		return ChannelAffinityStatsContext{}, false
 	}
 	ttlSeconds := int64(meta.TTLSeconds)
@@ -401,7 +381,7 @@ func GetChannelAffinityStatsContext(c *gin.Context) (ChannelAffinityStatsContext
 		return ChannelAffinityStatsContext{}, false
 	}
 	return ChannelAffinityStatsContext{
-		RuleName:       ruleName,
+		RuleName:       meta.RuleName,
 		UsingGroup:     usingGroup,
 		KeyFingerprint: keyFp,
 		TTLSeconds:     ttlSeconds,
@@ -792,7 +772,6 @@ func ObserveChannelAffinityUsageCacheFromContext(c *gin.Context, usage *dto.Usag
 }
 
 func GetChannelAffinityUsageCacheStats(ruleName, usingGroup, keyFp string) ChannelAffinityUsageCacheStats {
-	ruleName = strings.TrimSpace(ruleName)
 	usingGroup = strings.TrimSpace(usingGroup)
 	keyFp = strings.TrimSpace(keyFp)
 
@@ -905,13 +884,12 @@ func cachedTokenRateModeByRelayFormat(relayFormat types.RelayFormat) string {
 }
 
 func channelAffinityUsageCacheEntryKey(ruleName, usingGroup, keyFp string) string {
-	ruleName = strings.TrimSpace(ruleName)
-	usingGroup = strings.TrimSpace(usingGroup)
-	keyFp = strings.TrimSpace(keyFp)
-	if ruleName == "" || keyFp == "" {
+	if strings.TrimSpace(ruleName) == "" || keyFp == "" {
 		return ""
 	}
-	return ruleName + "\n" + usingGroup + "\n" + keyFp
+	// Match the exact rule scope used by session bindings. A v1 counter
+	// may already contain observations from several distinct rules.
+	return channelAffinityRuleScope(ruleName) + ":" + url.QueryEscape(usingGroup) + ":" + keyFp
 }
 
 func usageCacheSignals(usage *dto.Usage) (hit bool, cachedTokens int64, promptCacheHitTokens int64) {

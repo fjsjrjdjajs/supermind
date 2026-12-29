@@ -34,9 +34,12 @@ import {
   updateMessageByKey,
 } from '../lib'
 import type { Message, PlaygroundConfig, ParameterEnabled } from '../types'
-import { useStreamRequest } from './use-stream-request'
+import { sendStreamRequest } from './use-stream-request'
 
 interface UseChatHandlerOptions {
+  /** Stable for the life of a chat, even before its first server ID arrives. */
+  conversationKey?: number
+  trackAnswerCharge?: () => (() => void) | undefined
   config: PlaygroundConfig
   parameterEnabled: ParameterEnabled
   onModelUnavailable?: (group: string, model: string) => void
@@ -50,56 +53,59 @@ const STREAM_UPDATE_FLUSH_MS = 50
 const QUOTA_LOOKUP_RETRY_DELAYS_MS = [500, 1500]
 
 interface ActiveRequest {
+  group: string
+  model: string
   answerKey: string
+  stop: () => void
   requestId?: string
-  controller?: AbortController
+  cancel?: () => void
   flushTimer?: number
   content: string
   reasoning: string
 }
 
 export function useChatHandler({
+  conversationKey = 0,
+  trackAnswerCharge,
   config,
   parameterEnabled,
   onMessageUpdate,
   onModelUnavailable,
 }: UseChatHandlerOptions) {
   const { t } = useTranslation()
-  const { sendStreamRequest, stopStream, isStreaming } = useStreamRequest()
-  const [isRequesting, setIsRequesting] = useState(false)
-  const activeRequest = useRef<ActiveRequest | null>(null)
+  const requests = useRef(new Map<number, ActiveRequest>())
+  const [pending, setPending] = useState<ReadonlyMap<number, ActiveRequest>>(
+    () => new Map()
+  )
   const quotaLookupTimersRef = useRef(new Set<number>())
   const unmountedRef = useRef(false)
 
-  const cancelRequest = useCallback(() => {
-    const request = activeRequest.current
-    activeRequest.current = null
-    if (!request) return
-    window.clearTimeout(request.flushTimer)
-    request.controller?.abort()
-  }, [])
-
   useEffect(() => {
     unmountedRef.current = false
+    const active = requests.current
     const quotaLookupTimers = quotaLookupTimersRef.current
     return () => {
       unmountedRef.current = true
-      cancelRequest()
+      for (const request of active.values()) {
+        window.clearTimeout(request.flushTimer)
+        request.cancel?.()
+      }
+      active.clear()
       for (const timer of quotaLookupTimers) window.clearTimeout(timer)
       quotaLookupTimers.clear()
     }
-  }, [cancelRequest])
+  }, [])
 
   const updateCurrentAnswer = useCallback(
     (request: ActiveRequest, update: (message: Message) => Message) => {
-      if (request !== activeRequest.current) return
+      if (request !== requests.current.get(conversationKey)) return
       onMessageUpdate((messages) =>
         updateMessageByKey(messages, request.answerKey, (message) =>
           isPendingAssistantMessage(message) ? update(message) : message
         )
       )
     },
-    [onMessageUpdate]
+    [conversationKey, onMessageUpdate]
   )
 
   const flushStreamUpdates = useCallback(
@@ -124,6 +130,7 @@ export function useChatHandler({
   // found by its key, so a later request does not stop the lookup.
   const loadAnswerQuota = useCallback(
     (answerKey: string, requestId: string) => {
+      const release = trackAnswerCharge?.()
       let retries = 0
       const lookUp = async () => {
         const quota = await getRequestQuota(requestId).catch(() => undefined)
@@ -134,10 +141,14 @@ export function useChatHandler({
               message.requestId === requestId ? { ...message, quota } : message
             )
           )
+          release?.()
           return
         }
         const delay = QUOTA_LOOKUP_RETRY_DELAYS_MS[retries]
-        if (delay === undefined) return
+        if (delay === undefined) {
+          release?.()
+          return
+        }
         retries += 1
         const timer = window.setTimeout(() => {
           quotaLookupTimersRef.current.delete(timer)
@@ -147,7 +158,7 @@ export function useChatHandler({
       }
       void lookUp()
     },
-    [onMessageUpdate]
+    [onMessageUpdate, trackAnswerCharge]
   )
 
   const getDisplayError = useCallback(
@@ -174,20 +185,17 @@ export function useChatHandler({
       update: (message: Message) => Message,
       outcome: 'received' | 'stopped' | 'failed'
     ) => {
-      if (request !== activeRequest.current) return
+      if (request !== requests.current.get(conversationKey)) return
       flushStreamUpdates(request)
       updateCurrentAnswer(request, update)
-      activeRequest.current = null
-      setIsRequesting(false)
-      if (outcome === 'stopped') {
-        stopStream()
-        request.controller?.abort()
-      }
+      requests.current.delete(conversationKey)
+      setPending(new Map(requests.current))
+      if (outcome === 'stopped') request.cancel?.()
       if (outcome !== 'failed' && request.requestId) {
         loadAnswerQuota(request.answerKey, request.requestId)
       }
     },
-    [flushStreamUpdates, updateCurrentAnswer, stopStream, loadAnswerQuota]
+    [conversationKey, flushStreamUpdates, updateCurrentAnswer, loadAnswerQuota]
   )
 
   const failRequest = useCallback(
@@ -197,7 +205,7 @@ export function useChatHandler({
       errorCode?: string,
       retryAt?: number
     ) => {
-      if (request !== activeRequest.current) return
+      if (request !== requests.current.get(conversationKey)) return
       if (errorCode === 'model_not_found') {
         onModelUnavailable?.(config.group, config.model)
       }
@@ -214,13 +222,18 @@ export function useChatHandler({
           )
           if (retryAt !== undefined) return { ...failed, retryAt }
           return errorCode === 'model_not_found'
-            ? { ...failed, requestedModel: config.model }
+            ? {
+                ...failed,
+                requestedModel: config.model,
+                requestedGroup: config.group,
+              }
             : failed
         },
         'failed'
       )
     },
     [
+      conversationKey,
       finishAnswer,
       getDisplayError,
       t,
@@ -239,19 +252,24 @@ export function useChatHandler({
         config,
         parameterEnabled
       )
-      cancelRequest()
+      if (requests.current.has(conversationKey)) return
       const request: ActiveRequest = {
+        group: config.group,
+        model: config.model,
         answerKey: answer.key,
+        // Keep the original chat's message writer, including buffered text
+        // and any late usage lookup, even when stopping from another chat.
+        stop: () => finishAnswer(request, stopAssistantMessage, 'stopped'),
         content: '',
         reasoning: '',
       }
-      activeRequest.current = request
-      setIsRequesting(true)
+      requests.current.set(conversationKey, request)
+      setPending(new Map(requests.current))
 
       if (config.stream) {
-        void sendStreamRequest(payload, {
+        request.cancel = sendStreamRequest(payload, {
           onUpdate: (type, chunk) => {
-            if (request !== activeRequest.current) return
+            if (request !== requests.current.get(conversationKey)) return
             request[type] += chunk
             request.flushTimer ??= window.setTimeout(
               () => flushStreamUpdates(request),
@@ -282,11 +300,11 @@ export function useChatHandler({
         return
       }
 
-      stopStream()
-      request.controller = new AbortController()
-      void sendChatCompletion(payload, request.controller.signal)
+      const controller = new AbortController()
+      request.cancel = () => controller.abort()
+      void sendChatCompletion(payload, controller.signal)
         .then(({ completion, requestId }) => {
-          if (request !== activeRequest.current) return
+          if (request !== requests.current.get(conversationKey)) return
           const completed = applyChatCompletionResponse(answer, completion)
           if (!completed) {
             failRequest(request, ERROR_MESSAGES.API_REQUEST_ERROR)
@@ -304,7 +322,7 @@ export function useChatHandler({
           )
         })
         .catch((error: unknown) => {
-          if (request !== activeRequest.current) return
+          if (request !== requests.current.get(conversationKey)) return
           const { errorCode, errorMessage, retryAt } =
             parseRequestErrorDetails(error)
           failRequest(request, errorMessage, errorCode, retryAt)
@@ -313,9 +331,7 @@ export function useChatHandler({
     [
       config,
       parameterEnabled,
-      cancelRequest,
-      sendStreamRequest,
-      stopStream,
+      conversationKey,
       flushStreamUpdates,
       updateCurrentAnswer,
       finishAnswer,
@@ -323,14 +339,18 @@ export function useChatHandler({
     ]
   )
 
-  const stopGeneration = useCallback(() => {
-    const request = activeRequest.current
-    if (request) finishAnswer(request, stopAssistantMessage, 'stopped')
-  }, [finishAnswer])
+  const stopConversation = useCallback((key: number) => {
+    requests.current.get(key)?.stop()
+  }, [])
 
   return {
     sendChat,
-    stopGeneration,
-    isGenerating: isStreaming || isRequesting,
+    stopGeneration: () => stopConversation(conversationKey),
+    stopConversation,
+    isGenerating: pending.has(conversationKey),
+    selectionInUse: [...pending.values()].some(
+      (request) =>
+        request.group === config.group && request.model === config.model
+    ),
   }
 }

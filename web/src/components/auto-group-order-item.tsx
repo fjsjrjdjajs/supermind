@@ -22,7 +22,7 @@ import {
   XIcon,
 } from '@phosphor-icons/react'
 import { Reorder, useDragControls } from 'motion/react'
-import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import type { KeyboardEvent, PointerEvent, ReactNode, Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -34,6 +34,7 @@ type AutoGroupOrderItemProps = {
   index: number
   count: number
   leading?: ReactNode
+  handleRef?: Ref<HTMLButtonElement>
   children?: ReactNode
   onMove: (index: number, direction: 'up' | 'down') => void
   onRemove: (group: string) => void
@@ -67,6 +68,7 @@ export function AutoGroupOrderItem(props: AutoGroupOrderItemProps) {
       className='bg-background relative flex min-w-0 items-center gap-2 rounded-lg border p-2'
     >
       <Button
+        ref={props.handleRef}
         type='button'
         variant='ghost'
         size='icon-sm'

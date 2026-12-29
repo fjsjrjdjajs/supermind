@@ -15,7 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useEffect, useReducer, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  type ReactNode,
+} from 'react'
 
 import {
   ChatRuntimeContext,
@@ -46,6 +52,15 @@ function reduce(state: State, action: ChatRuntimeAction): State {
 
 export function ChatRuntimeBoundary({ children }: { children: ReactNode }) {
   const [{ visiting, owner, runtime }, dispatch] = useReducer(reduce, empty)
+  const leftChat = useRef(false)
+  useLayoutEffect(() => {
+    if (!visiting) {
+      leftChat.current = runtime !== null
+    } else if (leftChat.current) {
+      leftChat.current = false
+      runtime?.conversations.refreshIdleConversation()
+    }
+  }, [visiting, runtime])
   useEffect(() => {
     if (
       visiting ||

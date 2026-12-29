@@ -58,7 +58,13 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getSortLabels, type SortOption, type ViewMode } from '../constants'
+import {
+  CATALOG_CONTROLS_WIDTH,
+  getSortLabels,
+  SORT_OPTIONS,
+  type SortOption,
+  type ViewMode,
+} from '../constants'
 import type { PricingFilterCounts } from '../lib/filters'
 import type { PricingVendor, TokenUnit } from '../types'
 import { PricingSidebar } from './pricing-sidebar'
@@ -99,11 +105,19 @@ export function PricingToolbar(props: PricingToolbarProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const mobile = useIsMobile()
   const sortLabels = getSortLabels(t)
+  const compactSortLabels = getSortLabels(t, true)
 
+  const priceSelectorClass = cn(
+    '[&>button[aria-pressed=true]]:bg-brand-subtle [&>button[aria-pressed=true]]:text-signal',
+    mobile ? 'w-full [&>button]:flex-1' : 'h-8 [&>button]:h-8'
+  )
   const displayControls = (
     <>
       <ToggleGroup
-        className={mobile ? 'w-full [&>button]:flex-1' : undefined}
+        className={cn(
+          priceSelectorClass,
+          !mobile && 'w-full [&>button]:flex-auto'
+        )}
         value={[props.showRechargePrice ? 'recharge' : 'standard']}
         onValueChange={(values) => {
           if (values.length > 0) {
@@ -121,7 +135,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
         <span className='text-muted-foreground text-xs'>{t('Token unit')}</span>
       )}
       <ToggleGroup
-        className={mobile ? 'w-full [&>button]:flex-1' : undefined}
+        className={priceSelectorClass}
         value={[props.tokenUnit]}
         onValueChange={(values) => {
           if (values[0] === 'M' || values[0] === 'K') {
@@ -147,10 +161,10 @@ export function PricingToolbar(props: PricingToolbarProps) {
             variant='outline'
             size='sm'
             onClick={() => setMobileFiltersOpen(true)}
-            className='gap-1.5 max-md:order-1 max-md:min-h-8 max-md:px-2 xl:hidden'
+            className='h-8 gap-1.5 max-lg:px-2 max-md:order-1 xl:hidden'
           >
             <FunnelIcon className='size-4' />
-            <span className='max-md:sr-only'>{t('Filter')}</span>
+            <span className='max-lg:sr-only'>{t('Filter')}</span>
             {props.activeFilterCount > 0 && (
               <Badge className='text-2xs ml-0.5 size-5 justify-center p-0'>
                 {props.activeFilterCount}
@@ -158,7 +172,10 @@ export function PricingToolbar(props: PricingToolbarProps) {
             )}
           </Button>
 
-          <div className='text-muted-foreground flex items-baseline gap-1 text-sm max-md:me-auto'>
+          <div
+            role='status'
+            className='text-muted-foreground flex items-baseline gap-1 text-sm max-md:me-auto'
+          >
             {/* The count sits inside the sentence, so each language puts the
                 noun in the form its number takes ("Моделей: 12"). */}
             <span>
@@ -186,7 +203,17 @@ export function PricingToolbar(props: PricingToolbarProps) {
           </div>
         </div>
 
-        <div className='flex min-w-0 flex-wrap items-center gap-2 max-md:order-2'>
+        <div
+          className={cn(
+            'min-w-0 items-center gap-2',
+            mobile
+              ? 'flex flex-wrap max-md:order-2'
+              : [
+                  CATALOG_CONTROLS_WIDTH,
+                  'ms-auto grid grid-cols-[minmax(max-content,1fr)_auto_minmax(0,0.78fr)_auto]',
+                ]
+          )}
+        >
           {mobile ? (
             <Popover>
               <PopoverTrigger
@@ -195,6 +222,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
                     type='button'
                     variant='outline'
                     size='icon-sm'
+                    className='size-8'
                     aria-label={t('Display Options')}
                   />
                 }
@@ -221,17 +249,15 @@ export function PricingToolbar(props: PricingToolbarProps) {
                       props.onSortChange(event.currentTarget.value)
                     }
                   >
-                    {Object.entries(getSortLabels(t, true)).map(
-                      ([value, label]) => (
-                        <NativeSelectOption
-                          key={value}
-                          value={value}
-                          aria-label={sortLabels[value as SortOption]}
-                        >
-                          {label}
-                        </NativeSelectOption>
-                      )
-                    )}
+                    {Object.entries(compactSortLabels).map(([value, label]) => (
+                      <NativeSelectOption
+                        key={value}
+                        value={value}
+                        aria-label={sortLabels[value as SortOption]}
+                      >
+                        {label}
+                      </NativeSelectOption>
+                    ))}
                   </NativeSelect>
                 </label>
               </PopoverContent>
@@ -246,13 +272,18 @@ export function PricingToolbar(props: PricingToolbarProps) {
                       type='button'
                       variant='outline'
                       size='sm'
-                      className='h-8 gap-1.5 px-3 text-xs'
+                      className='h-8 w-full min-w-0 gap-1.5 px-2 text-xs'
+                      aria-label={
+                        sortLabels[props.sortBy as SortOption] || t('Sort')
+                      }
                     />
                   }
                 >
-                  <ArrowsDownUpIcon className='size-3.5' />
+                  {props.sortBy === SORT_OPTIONS.NAME && (
+                    <ArrowsDownUpIcon className='size-3.5' />
+                  )}
                   <span>
-                    {sortLabels[props.sortBy as SortOption] || t('Sort')}
+                    {compactSortLabels[props.sortBy as SortOption] || t('Sort')}
                   </span>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align='end' className='w-44'>

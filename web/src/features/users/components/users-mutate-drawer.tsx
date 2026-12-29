@@ -76,6 +76,7 @@ import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { formatQuota, quotaUnitsToDollars } from '@/lib/format'
 import { getAccountGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import { ROLE } from '@/lib/roles'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -289,9 +290,6 @@ export function UsersMutateDrawer({
   }
 
   const isDirty = form.formState.isDirty
-  const submitLabel = isUpdate
-    ? { idle: t('Save changes'), busy: t('Saving...') }
-    : { idle: t('Create User'), busy: t('Creating...') }
 
   return (
     <>
@@ -299,7 +297,7 @@ export function UsersMutateDrawer({
         open={open}
         onOpenChange={(v) => {
           if (!v && isSubmitting) return
-          if (!v && !isUpdate && isDirty) {
+          if (!v && isDirty) {
             setConfirmDiscard(true)
             return
           }
@@ -339,7 +337,9 @@ export function UsersMutateDrawer({
                   control={form.control}
                   name='username'
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem
+                      textLimit={{ value: field.value.trim(), max: 20 }}
+                    >
                       <FormLabel>{t('Username')}</FormLabel>
                       <FormControl>
                         <Input
@@ -372,7 +372,7 @@ export function UsersMutateDrawer({
                           value={String(field.value)}
                         >
                           <FormControl>
-                            <SelectTrigger>
+                            <SelectTrigger className='w-full'>
                               <SelectValue placeholder={t('Select a role')} />
                             </SelectTrigger>
                           </FormControl>
@@ -398,7 +398,7 @@ export function UsersMutateDrawer({
                   control={form.control}
                   name='display_name'
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem textLimit={{ value: field.value, max: 20 }}>
                       <FormLabel>{t('Display Name')}</FormLabel>
                       <FormControl>
                         <Input
@@ -432,12 +432,15 @@ export function UsersMutateDrawer({
                           value={field.value ?? ''}
                           autoComplete='new-password'
                           placeholder={
-                            isUpdate
-                              ? t('Leave empty to keep unchanged')
-                              : t('Enter password (8–128 characters)')
+                            isUpdate ? t('New password') : t('Enter password')
                           }
                         />
                       </FormControl>
+                      {isUpdate && (
+                        <FormDescription>
+                          {t('Leave empty to keep unchanged')}
+                        </FormDescription>
+                      )}
                       <PasswordStrength
                         id='user-password-strength'
                         value={field.value ?? ''}
@@ -534,7 +537,7 @@ export function UsersMutateDrawer({
                     control={form.control}
                     name='remark'
                     render={({ field }) => (
-                      <FormItem>
+                      <FormItem textLimit={{ value: field.value, max: 255 }}>
                         <FormLabel>{t('Remark')}</FormLabel>
                         <FormControl>
                           <Textarea
@@ -638,14 +641,17 @@ export function UsersMutateDrawer({
             <SheetClose
               render={<Button variant='outline' disabled={isSubmitting} />}
             >
-              {t('Close')}
+              {t('Cancel')}
             </SheetClose>
             <Button
               form='user-form'
               type='submit'
               disabled={!ready || isSubmitting}
             >
-              {isSubmitting ? submitLabel.busy : submitLabel.idle}
+              {getRecordSubmitLabel(t, {
+                editing: isUpdate,
+                pending: isSubmitting,
+              })}
             </Button>
           </SheetFooter>
         </SheetContent>

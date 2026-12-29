@@ -48,6 +48,7 @@ interface ComboboxInputProps {
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>
   'aria-label'?: string
   'aria-labelledby'?: string
+  'aria-describedby'?: string
   'aria-invalid'?: React.AriaAttributes['aria-invalid']
 }
 
@@ -68,6 +69,7 @@ export function ComboboxInput({
   onKeyDown,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
+  'aria-describedby': ariaDescribedBy,
   'aria-invalid': ariaInvalid,
 }: ComboboxInputProps) {
   const { t } = useTranslation()
@@ -95,6 +97,7 @@ export function ComboboxInput({
     ? (searchValue ?? (allowCustomValue ? selectedLabel : ''))
     : selectedLabel
   const customValue = searchValue?.trim() ?? value
+  const freeTextOnly = allowCustomValue && options.length === 0
 
   const filteredOptions = React.useMemo(() => {
     if (!searchValue?.trim()) return options
@@ -146,6 +149,8 @@ export function ComboboxInput({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // With no suggestions to confirm, Enter belongs to the field's own action.
+    if (freeTextOnly && (onKeyDown || e.key !== 'Enter')) return
     if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
       setOpen(true)
@@ -199,10 +204,11 @@ export function ComboboxInput({
   const showDropdown =
     open &&
     !disabled &&
+    !freeTextOnly &&
     (filteredOptions.length > 0 || (allowCustomValue && customValue))
 
   return (
-    <div ref={containerRef} className='relative'>
+    <div ref={containerRef} className='relative min-w-0 flex-1'>
       <Input
         ref={attachInput}
         id={id}
@@ -211,6 +217,7 @@ export function ComboboxInput({
         disabled={disabled}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         aria-invalid={ariaInvalid}
         aria-expanded={!!showDropdown}
         aria-controls={
@@ -222,7 +229,7 @@ export function ComboboxInput({
             : undefined
         }
         aria-haspopup='listbox'
-        aria-autocomplete='list'
+        aria-autocomplete={freeTextOnly ? 'none' : 'list'}
         autoComplete='off'
         placeholder={placeholder}
         value={displayValue}
@@ -259,9 +266,15 @@ export function ComboboxInput({
         }}
         // The caret shows only while the list is open, so a chosen value
         // does not look like text still being typed.
-        className={cn('pr-9', !open && 'caret-transparent', className)}
+        className={cn(
+          !freeTextOnly && 'pr-9',
+          !freeTextOnly && !open && 'caret-transparent',
+          className
+        )}
       />
-      <CaretUpDownIcon className='pointer-events-none absolute top-1/2 right-3 size-4 shrink-0 -translate-y-1/2 opacity-50' />
+      {!freeTextOnly && (
+        <CaretUpDownIcon className='pointer-events-none absolute top-1/2 right-3 size-4 shrink-0 -translate-y-1/2 opacity-50' />
+      )}
 
       {showDropdown && (
         <Popover.Root open modal={false}>

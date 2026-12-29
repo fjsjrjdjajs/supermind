@@ -20,8 +20,18 @@ import * as React from 'react'
 
 import { cn } from '@/lib/utils'
 
+import { InertContext } from './inert-context'
+
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
-  return <PopoverPrimitive.Root data-slot='popover' {...props} />
+  const inert = React.useContext(InertContext)
+  return (
+    <PopoverPrimitive.Root
+      key={inert ? 'inert' : 'active'}
+      data-slot='popover'
+      {...props}
+      open={inert ? false : props.open}
+    />
+  )
 }
 
 function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
@@ -65,7 +75,7 @@ function PopoverContent({
           data-slot='popover-content'
           className={cn(
             'max-h-(--available-height) max-w-[min(var(--available-width),calc(100vw-2rem))] overflow-y-auto overscroll-contain wrap-anywhere',
-            'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg p-2.5 text-sm border shadow-md outline-hidden duration-100',
+            'bg-popover text-popover-foreground popup-motion z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-lg p-2.5 text-sm border border-border-strong shadow-md outline-hidden',
             className
           )}
           {...props}

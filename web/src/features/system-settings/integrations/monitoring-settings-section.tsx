@@ -132,12 +132,12 @@ export function MonitoringSettingsSection({
             )}
           </p>
 
-          <div className='grid grid-cols-1 gap-4 md:grid-cols-4'>
+          <div className='grid grid-cols-1 items-start gap-4 @4xl/settings:grid-cols-3'>
             <FormField
               control={form.control}
               name='perf_metrics_setting.enabled'
               render={({ field }) => (
-                <SettingsSwitchItem>
+                <SettingsSwitchItem className='col-span-full'>
                   <SettingsSwitchContent>
                     <FormLabel>
                       {t('Enable model performance metrics')}
@@ -189,7 +189,7 @@ export function MonitoringSettingsSection({
                     disabled={!perfMetricsEnabled}
                   >
                     <FormControl>
-                      <SelectTrigger>
+                      <SelectTrigger className='w-full'>
                         <SelectValue />
                       </SelectTrigger>
                     </FormControl>

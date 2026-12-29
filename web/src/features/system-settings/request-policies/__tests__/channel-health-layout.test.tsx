@@ -16,10 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
+
+import { SettingsPageProvider } from '../../components/settings-page-context'
 import { ChannelHealthSection } from '../channel-health-section'
 import { defaultRequestPolicySettings } from '../defaults'
 
@@ -118,4 +128,62 @@ describe('channel health layout', () => {
       expect(formItemOf(control)?.parentElement).toBe(grid)
     }
   })
+})
+
+it('keeps the edited concurrency when a saved policy batch refreshes', async () => {
+  let release!: () => void
+  const write = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const patch = vi.spyOn(api, 'patch').mockImplementation(async (_, body) => {
+    await write
+    return { data: { success: true, data: body } }
+  })
+  const actions = document.createElement('div')
+  const page = (count: number, minutes: number) => (
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <ChannelHealthSection
+          defaultValues={{
+            ...defaultRequestPolicySettings,
+            'monitor_setting.auto_test_channel_enabled': true,
+            'monitor_setting.auto_test_channel_minutes': minutes,
+            'monitor_setting.channel_test_concurrency': count,
+          }}
+        />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(page(1, 10))
+  const count = screen.getByRole('spinbutton', {
+    name: 'Channel test concurrency',
+  })
+  const interval = screen.getByRole('spinbutton', {
+    name: 'Test interval (minutes)',
+  })
+  const save = within(actions).getByRole('button', { name: 'Save' })
+  fireEvent.change(count, { target: { value: '4' } })
+  fireEvent.change(interval, { target: { value: '17' } })
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(patch).toHaveBeenCalledWith('/api/option/request_policy', {
+      options: {
+        'monitor_setting.channel_test_concurrency': '4',
+        'monitor_setting.auto_test_channel_minutes': '17',
+      },
+    })
+  )
+  fireEvent.change(count, { target: { value: '1' } })
+  rerender(page(4, 17))
+  release()
+  await waitFor(() => expect(save).toBeEnabled())
+  expect(count).toHaveValue(1)
+  expect(interval).toHaveValue(17)
+  fireEvent.click(save)
+  await waitFor(() =>
+    expect(patch).toHaveBeenLastCalledWith('/api/option/request_policy', {
+      options: { 'monitor_setting.channel_test_concurrency': '1' },
+    })
+  )
+  patch.mockRestore()
 })

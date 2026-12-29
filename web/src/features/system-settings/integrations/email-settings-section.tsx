@@ -349,7 +349,7 @@ export function EmailSettingsSection({
                 control={form.control}
                 name='ResendApiKey'
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem data-settings-form-span='full'>
                     <FormLabel>{t('Resend API key')}</FormLabel>
                     <FormControl>
                       <PasswordInput
@@ -391,101 +391,99 @@ export function EmailSettingsSection({
                 )}
               />
 
-              <div className='grid gap-6 md:grid-cols-2'>
-                <FormField
-                  control={form.control}
-                  name='SMTPPort'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Port')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          autoComplete='off'
-                          type='number'
-                          placeholder='587'
-                          {...field}
-                          onChange={(event) =>
-                            field.onChange(event.target.value)
-                          }
-                        />
-                      </FormControl>
-                      <FormDescription>
-                        {t('Common ports include 25, 465, and 587')}
-                      </FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+              <FormField
+                control={form.control}
+                name='SMTPPort'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Port')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        autoComplete='off'
+                        type='number'
+                        placeholder='587'
+                        {...field}
+                        onChange={(event) => field.onChange(event.target.value)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Common ports include 25, 465, and 587')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-                <FormItem>
-                  <FormLabel>{t('SMTP encryption')}</FormLabel>
-                  <FormControl>
-                    <RadioGroup
-                      value={getSmtpSecurityMode({
-                        SMTPSSLEnabled: smtpSSL,
-                        SMTPStartTLSEnabled: smtpStartTLS,
-                      })}
-                      onValueChange={(value) => {
-                        const mode = value as SmtpSecurityMode
-                        form.setValue('SMTPSSLEnabled', mode === 'ssl_tls', {
+              <FormItem data-settings-form-span='full'>
+                <FormLabel>{t('SMTP encryption')}</FormLabel>
+                <FormControl>
+                  <RadioGroup
+                    value={getSmtpSecurityMode({
+                      SMTPSSLEnabled: smtpSSL,
+                      SMTPStartTLSEnabled: smtpStartTLS,
+                    })}
+                    onValueChange={(value) => {
+                      const mode = value as SmtpSecurityMode
+                      form.setValue('SMTPSSLEnabled', mode === 'ssl_tls', {
+                        shouldDirty: true,
+                      })
+                      form.setValue(
+                        'SMTPStartTLSEnabled',
+                        mode === 'starttls',
+                        {
                           shouldDirty: true,
-                        })
-                        form.setValue(
-                          'SMTPStartTLSEnabled',
-                          mode === 'starttls',
-                          {
-                            shouldDirty: true,
-                          }
-                        )
-                      }}
-                      className='gap-3'
-                    >
-                      <div className='flex items-center gap-2'>
-                        <RadioGroupItem value='none' id='smtp-security-none' />
-                        <Label
-                          htmlFor='smtp-security-none'
-                          className='cursor-pointer font-normal'
-                        >
-                          {t('No encryption')}
-                        </Label>
-                      </div>
-                      <div className='flex items-center gap-2'>
-                        <RadioGroupItem
-                          value='ssl_tls'
-                          id='smtp-security-ssl-tls'
-                        />
-                        <Label
-                          htmlFor='smtp-security-ssl-tls'
-                          className='cursor-pointer font-normal'
-                        >
-                          {t('SSL/TLS')}
-                        </Label>
-                      </div>
-                      <div className='flex items-center gap-2'>
-                        <RadioGroupItem
-                          value='starttls'
-                          id='smtp-security-starttls'
-                        />
-                        <Label
-                          htmlFor='smtp-security-starttls'
-                          className='cursor-pointer font-normal'
-                        >
-                          {t('STARTTLS')}
-                        </Label>
-                      </div>
-                    </RadioGroup>
-                  </FormControl>
-                  <FormDescription>
-                    {t('Choose one SMTP transport security mode')}
-                  </FormDescription>
-                </FormItem>
+                        }
+                      )
+                    }}
+                    className='gap-3'
+                  >
+                    <div className='flex items-center gap-2'>
+                      <RadioGroupItem value='none' id='smtp-security-none' />
+                      <Label
+                        htmlFor='smtp-security-none'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('No encryption')}
+                      </Label>
+                    </div>
+                    <div className='flex items-center gap-2'>
+                      <RadioGroupItem
+                        value='ssl_tls'
+                        id='smtp-security-ssl-tls'
+                      />
+                      <Label
+                        htmlFor='smtp-security-ssl-tls'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('SSL/TLS')}
+                      </Label>
+                    </div>
+                    <div className='flex items-center gap-2'>
+                      <RadioGroupItem
+                        value='starttls'
+                        id='smtp-security-starttls'
+                      />
+                      <Label
+                        htmlFor='smtp-security-starttls'
+                        className='cursor-pointer font-normal'
+                      >
+                        {t('STARTTLS')}
+                      </Label>
+                    </div>
+                  </RadioGroup>
+                </FormControl>
+                <FormDescription>
+                  {t('Choose one SMTP transport security mode')}
+                </FormDescription>
+              </FormItem>
 
+              <div className='grid grid-cols-1 items-stretch gap-x-8 gap-y-4 @3xl/settings:grid-cols-2'>
                 <FormField
                   control={form.control}
                   name='SMTPInsecureSkipVerify'
                   render={({ field }) => (
                     <SettingsSwitchItem>
-                      <SettingsSwitchContent>
+                      <SettingsSwitchContent className='self-start'>
                         <FormLabel>
                           {t('Skip SMTP TLS certificate verification')}
                         </FormLabel>
@@ -510,7 +508,7 @@ export function EmailSettingsSection({
                   name='SMTPForceAuthLogin'
                   render={({ field }) => (
                     <SettingsSwitchItem>
-                      <SettingsSwitchContent>
+                      <SettingsSwitchContent className='self-start'>
                         <FormLabel>{t('Force AUTH LOGIN')}</FormLabel>
                         <FormDescription>
                           {t(
@@ -555,28 +553,6 @@ export function EmailSettingsSection({
 
               <FormField
                 control={form.control}
-                name='SMTPFrom'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('From Address')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        autoComplete='off'
-                        placeholder='Site <mail@example.org>'
-                        {...field}
-                        onChange={(event) => field.onChange(event.target.value)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t('Display name and email used in outgoing messages')}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
                 name='SMTPToken'
                 render={({ field }) => (
                   <FormItem>
@@ -592,6 +568,27 @@ export function EmailSettingsSection({
                     </FormControl>
                     <FormDescription>
                       {t('Leave blank to keep the existing credential')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='SMTPFrom'
+                render={({ field }) => (
+                  <FormItem data-settings-form-span='full'>
+                    <FormLabel>{t('From Address')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        autoComplete='off'
+                        placeholder='Site <mail@example.org>'
+                        {...field}
+                        onChange={(event) => field.onChange(event.target.value)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Display name and email used in outgoing messages')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

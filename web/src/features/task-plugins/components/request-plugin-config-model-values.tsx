@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { PlusIcon, XIcon } from '@phosphor-icons/react'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -26,8 +26,10 @@ import {
   FieldDescription,
   FieldError,
   FieldLegend,
+  FieldLabel,
   FieldSet,
 } from '@/components/ui/field'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { resolveModelProvider } from '@/lib/model-provider'
@@ -63,6 +65,8 @@ export function RequestPluginConfigModelValues(
   props: RequestPluginConfigModelValuesProps
 ) {
   const { t, i18n } = useTranslation()
+  const mobile = useIsMobile()
+  const addButton = useRef<HTMLButtonElement>(null)
   const title =
     resolveLocalizedText(props.field.title, i18n.language) || props.name
   const description = resolveLocalizedText(
@@ -96,7 +100,7 @@ export function RequestPluginConfigModelValues(
     )
 
   return (
-    <FieldSet className={cn('gap-3', props.className)}>
+    <FieldSet className={cn('min-w-0 gap-3', props.className)}>
       <div className='space-y-0.5'>
         <FieldLegend variant='label' className='mb-0'>
           {title}
@@ -107,20 +111,33 @@ export function RequestPluginConfigModelValues(
         <p className='text-muted-foreground text-sm'>{t('None added yet')}</p>
       )}
       {valueField && props.rows.length > 0 && (
-        <div className='grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2'>
-          <div aria-hidden='true' className='text-muted-foreground text-xs'>
-            {t('Model')}
-          </div>
-          <div
-            aria-hidden='true'
-            className='text-muted-foreground flex items-center gap-1 text-xs'
-          >
-            <span>{valueTitle}</span>
-            <RequestPluginFieldHint
-              text={resolveLocalizedText(valueField.description, i18n.language)}
-            />
-          </div>
-          <div />
+        <div
+          className={cn(
+            'grid gap-2',
+            !mobile &&
+              'grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start'
+          )}
+        >
+          {!mobile && (
+            <>
+              <div aria-hidden='true' className='text-muted-foreground text-xs'>
+                {t('Model')}
+              </div>
+              <div
+                aria-hidden='true'
+                className='text-muted-foreground flex items-center gap-1 text-xs'
+              >
+                <span>{valueTitle}</span>
+                <RequestPluginFieldHint
+                  text={resolveLocalizedText(
+                    valueField.description,
+                    i18n.language
+                  )}
+                />
+              </div>
+              <div />
+            </>
+          )}
           {props.rows.map((row, index) => {
             const rowName = `${title} ${index + 1}`
             const model =
@@ -137,12 +154,24 @@ export function RequestPluginConfigModelValues(
                 key={row.key}
                 role='group'
                 aria-label={rowName}
-                className='contents'
+                className={
+                  mobile
+                    ? 'grid min-w-0 gap-3 rounded-md border p-3'
+                    : 'contents'
+                }
               >
                 <Field
                   data-invalid={modelError ? true : undefined}
                   className='min-w-0 gap-1'
                 >
+                  {mobile && (
+                    <FieldLabel
+                      htmlFor={`${props.id}-${row.key}-model`}
+                      className='text-xs'
+                    >
+                      {t('Model')}
+                    </FieldLabel>
+                  )}
                   <ComboboxInput
                     id={`${props.id}-${row.key}-model`}
                     options={modelOptions.filter(
@@ -171,21 +200,22 @@ export function RequestPluginConfigModelValues(
                   required
                   error={props.errorFor(`${props.name}.${row.key}.value`)}
                   disabled={props.disabled}
-                  layout='cell'
+                  layout={mobile ? 'compact' : 'cell'}
                   onChange={(next) => update(row, 'value', next)}
                 />
                 <Button
                   type='button'
                   variant='ghost'
                   size='icon-sm'
-                  className='mt-0.5'
+                  className={mobile ? 'justify-self-end' : 'mt-0.5'}
                   disabled={props.disabled}
                   aria-label={t('Delete {{name}}', { name: rowName })}
-                  onClick={() =>
+                  onClick={() => {
+                    addButton.current?.focus()
                     props.onChange(
                       props.rows.filter((item) => item.key !== row.key)
                     )
-                  }
+                  }}
                 >
                   <XIcon aria-hidden='true' />
                 </Button>
@@ -196,6 +226,7 @@ export function RequestPluginConfigModelValues(
       )}
       <div>
         <Button
+          ref={addButton}
           type='button'
           variant='ghost'
           size='sm'

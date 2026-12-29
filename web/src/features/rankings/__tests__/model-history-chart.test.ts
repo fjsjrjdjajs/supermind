@@ -100,10 +100,10 @@ function specAt(now: string, period: RankingPeriod = 'week', from = history) {
 }
 
 describe('Top Models chart', () => {
-  test('keeps a model named Other separate from the translated remainder', () => {
+  test('keeps a model named Other models separate from the translated remainder', () => {
     const models = [
-      { name: 'Other', vendor: 'A', total: 3 },
-      { name: 'Other (2)', vendor: 'B', total: 2 },
+      { name: 'Other models', vendor: 'A', total: 3 },
+      { name: 'Other models (2)', vendor: 'B', total: 2 },
       { name: 'Others', remainder: true, vendor: 'Various', total: 5 },
     ]
     const spec = specAt('2026-12-10T00:00:00Z', 'week', {
@@ -114,31 +114,36 @@ describe('Top Models chart', () => {
       ),
     })
     expect(spec.data[0].values.map((row) => row.model)).toEqual([
-      'Other',
-      'Other (2)',
-      'Other (3)',
+      'Other models',
+      'Other models (2)',
+      'Other models (3)',
     ])
     expect(
       spec.tooltip.dimension
         .updateContent([
-          { key: 'Other (3)', value: 5 },
-          { key: 'Other', value: 3 },
-          { key: 'Other (2)', value: 2 },
+          { key: 'Other models (3)', value: 5 },
+          { key: 'Other models', value: 3 },
+          { key: 'Other models (2)', value: 2 },
         ])
         .map((row) => row.key)
-    ).toEqual(['Total:', 'Other', 'Other (2)', 'Other (3)'])
+    ).toEqual([
+      'Total:',
+      'Other models',
+      'Other models (2)',
+      'Other models (3)',
+    ])
   })
   test('gives the leading model the accent, steps the rest down through the neutral and keeps the remainder faintest', () => {
     expect(specAt('2026-12-20T00:00:00Z').color).toEqual({
       type: 'ordinal',
       domain: ['alpha', 'beta', 'gamma'],
       range: [series[0], 'rgba(5, 5, 5, 0.62)', 'rgba(5, 5, 5, 0.44)'],
-      specified: { Other: 'rgba(5, 5, 5, 0.14)' },
+      specified: { 'Other models': 'rgba(5, 5, 5, 0.14)' },
     })
   })
 
-  test('keeps ten distinct rank swatches and separates a literal Others from the remainder', () => {
-    const models = Array.from({ length: 10 }, (_, i) => ({
+  test('keeps twenty distinct rank swatches and separates a literal Others from the remainder', () => {
+    const models = Array.from({ length: 20 }, (_, i) => ({
       name: i === 0 ? 'Others' : `model-${i}`,
       vendor: 'Various',
       total: 20 - i,
@@ -154,11 +159,11 @@ describe('Top Models chart', () => {
     })
     expect(spec.data[0].values.map((row) => row.model)).toEqual([
       ...models.map((row) => row.name),
-      'Other',
+      'Other models',
     ])
     const colors = spec.color as { range: string[] }
     expect(colors.range[0]).toBe(series[0])
-    expect(new Set(colors.range).size).toBe(10)
+    expect(new Set(colors.range).size).toBe(20)
     expect(spec.bar.style.texture({ model: 'model-4' })).toBe('circle')
     expect(spec.bar.style.texture({ model: 'model-7' })).toBe('vertical-line')
     expect(spec.bar.style.texture({ model: 'Others' })).toBeUndefined()
@@ -186,20 +191,20 @@ describe('Top Models chart', () => {
       'Dec 8 alpha',
       'Dec 8 beta',
       'Dec 8 gamma',
-      'Dec 8 Other',
+      'Dec 8 Other models',
       'Dec 9 alpha',
       'Dec 9 beta',
       'Dec 9 gamma',
-      'Dec 9 Other',
+      'Dec 9 Other models',
     ])
   })
 
-  test('lists a period in the tooltip largest first, "Other" last, each row with its swatch', () => {
+  test('lists a period in the tooltip largest first, "Other models" last, each row with its swatch', () => {
     const swatch = (fill: string) => ({ hasShape: true, shapeFill: fill })
     const rows = specAt('2026-12-20T00:00:00Z').tooltip.dimension.updateContent(
       [
         { key: 'beta', value: 300, ...swatch('b') },
-        { key: 'Other', value: 900, ...swatch('o') },
+        { key: 'Other models', value: 900, ...swatch('o') },
         { key: 'alpha', value: 500, ...swatch('a') },
       ]
     )
@@ -208,7 +213,7 @@ describe('Top Models chart', () => {
       { key: 'Total:', value: '1.7K' },
       { key: 'alpha', value: '500', ...swatch('a') },
       { key: 'beta', value: '300', ...swatch('b') },
-      { key: 'Other', value: '900', ...swatch('o') },
+      { key: 'Other models', value: '900', ...swatch('o') },
     ])
   })
 

@@ -61,7 +61,7 @@ export function ModelsPrimaryButtons() {
   }
 
   return (
-    <div className='flex flex-wrap items-center gap-2'>
+    <div className='flex flex-wrap items-center gap-2 max-sm:w-full'>
       {!compact && (
         <Button onClick={handleSync} variant='outline'>
           {t('Sync metadata')}
@@ -73,16 +73,24 @@ export function ModelsPrimaryButtons() {
         </Button>
       )}
       {/* Create Model */}
-      <Button onClick={handleCreateModel}>
+      <Button
+        className='max-sm:min-h-9 max-sm:grow'
+        onClick={handleCreateModel}
+      >
         <PlusIcon className='size-4' />
-        {t('Add Model')}
+        {t('Create Model')}
       </Button>
 
       {/* More Actions */}
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <Button variant='outline' size='icon' aria-label={t('Open menu')} />
+            <Button
+              variant='outline'
+              size='icon'
+              className='max-sm:size-9'
+              aria-label={t('Open menu')}
+            />
           }
         >
           <DotsThreeIcon className='size-4' />

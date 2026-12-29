@@ -56,7 +56,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { DraftNumberInput } from '@/components/draft-number-input'
 import {
   sideDrawerContentClassName,
   sideDrawerFooterClassName,
@@ -125,6 +124,7 @@ import {
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { resolveLocalizedText } from '@/lib/localized-text'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import { ROLE } from '@/lib/roles'
 import {
   requireServerSuccess,
@@ -158,6 +158,7 @@ import {
   FIELD_PLACEHOLDERS,
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
+  CHANNEL_TEXT_LIMITS,
 } from '../../constants'
 import { useChannelGroupOptions } from '../../hooks/use-channel-group-options'
 import { useChannelKeyDisclosure } from '../../hooks/use-channel-key-disclosure'
@@ -173,7 +174,8 @@ import {
 import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
-  channelFormSchema,
+  channelTagLimit,
+  getChannelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
   transformChannelToFormDefaults,
@@ -188,7 +190,6 @@ import {
   extractMappingSourceModels,
   hasModelConfigChanged,
   findMissingModelsInMapping,
-  validateModelMappingJson,
 } from '../../lib'
 import {
   getChannelConfigurationSection,
@@ -317,6 +318,9 @@ const MODEL_MAPPING_PREVIEW_FALLBACK: Array<{
 
 const ADVANCED_CUSTOM_ROUTE_TYPE_PREVIEW_LIMIT = 3
 const UPSTREAM_DETECTED_MODEL_PREVIEW_LIMIT = 8
+// A selected endpoint or key format can take more than one line on a phone.
+const channelSelectClassName =
+  'min-h-8 w-full py-0.5 text-start wrap-anywhere whitespace-normal data-[size=default]:h-auto'
 const SENSITIVE_FORM_FIELDS = [
   'type',
   'base_url',
@@ -467,9 +471,7 @@ export function ChannelMutateDrawer({
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
-  const initialModelsRef = useRef<string[]>([])
-  const initialModelMappingRef = useRef<string>('')
-  const initialStatusCodeMappingRef = useRef<string>('')
+  const [initialChannel, setInitialChannel] = useState<Channel>()
   const [statusCodeRiskOpen, setStatusCodeRiskOpen] = useState(false)
   const [statusCodeRiskDetailItems, setStatusCodeRiskDetailItems] = useState<
     string[]
@@ -620,6 +622,28 @@ export function ChannelMutateDrawer({
     isEditing && channelData?.data?.channel_info?.is_multi_key === true
 
   // Form setup
+  // Keep validation and the submitted changes relative to the same snapshot.
+  // A background refetch can replace the query data while a draft is open.
+  const original =
+    isEditing && initialChannel?.id === channelId ? initialChannel : undefined
+  const initialModels = useMemo(
+    () => parseModelsString(original?.models ?? ''),
+    [original?.models]
+  )
+  const channelFormSchema = useMemo(
+    () =>
+      getChannelFormSchema(original, {
+        priority: t('Enter a whole number from {{min}} to {{max}}.', {
+          min: Number.MIN_SAFE_INTEGER,
+          max: Number.MAX_SAFE_INTEGER,
+        }),
+        weight: t('Enter a whole number from {{min}} to {{max}}.', {
+          min: 0,
+          max: Number.MAX_SAFE_INTEGER,
+        }),
+      }),
+    [original, t]
+  )
   const form = useForm<ChannelFormValues>({
     resolver: zodResolver(channelFormSchema),
     defaultValues: CHANNEL_FORM_DEFAULT_VALUES,
@@ -951,7 +975,8 @@ export function ChannelMutateDrawer({
     formValues,
     formErrors,
     isEditing || pluginLogin,
-    boundTaskPlugin
+    boundTaskPlugin,
+    channelFormSchema
   )
 
   // Extract redirect models from model_mapping (target values)
@@ -1096,6 +1121,7 @@ export function ChannelMutateDrawer({
       setModelConfiguration(null)
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       loadedForm.current = null
+      setInitialChannel(undefined)
       setProviderTarget(null)
       setChoosingProvider(true)
       setConfigurationSection('connection')
@@ -1114,6 +1140,7 @@ export function ChannelMutateDrawer({
         return
       }
       const defaults = transformChannelToFormDefaults(channelData.data)
+      setInitialChannel(channelData.data)
       form.reset(defaults)
       resetModelMappingSync(defaults.model_mapping, defaults.models)
       loadedForm.current = {
@@ -1131,19 +1158,10 @@ export function ChannelMutateDrawer({
         setConfigurationSection('connection')
         setPendingErrorFocus(null)
       }
-      // Store initial values for comparison
-      initialModelsRef.current = parseModelsString(
-        channelData.data.models || ''
-      )
-      initialModelMappingRef.current = channelData.data.model_mapping || ''
-      initialStatusCodeMappingRef.current =
-        channelData.data.status_code_mapping || ''
     } else if (!isEditing) {
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       resetModelMappingSync()
-      initialModelsRef.current = []
-      initialModelMappingRef.current = ''
-      initialStatusCodeMappingRef.current = ''
+      setInitialChannel(undefined)
     }
   }, [isEditing, channelId, channelData, form, open, resetModelMappingSync])
 
@@ -1726,7 +1744,7 @@ export function ChannelMutateDrawer({
         }
 
         const riskyRedirects = collectNewDisallowedStatusCodeRedirects(
-          initialStatusCodeMappingRef.current,
+          original?.status_code_mapping ?? '',
           data.status_code_mapping
         )
         if (riskyRedirects.length > 0) {
@@ -1735,27 +1753,11 @@ export function ChannelMutateDrawer({
         }
       }
 
-      // Validate model_mapping JSON format
-      const hasModelMapping =
-        typeof data.model_mapping === 'string' &&
-        data.model_mapping.trim() !== ''
       const modelMappingValue = data.model_mapping || ''
-
-      if (hasModelMapping) {
-        const validation = validateModelMappingJson(modelMappingValue)
-        if (!validation.valid) {
-          form.setError('model_mapping', {
-            type: 'manual',
-            message: t(validation.error || 'Invalid model mapping'),
-          })
-          setConfigurationSection('routing')
-          setPendingErrorFocus('model_mapping')
-          handleServerError(
-            validation,
-            t(validation.error || 'Invalid model mapping')
-          )
-          return
-        }
+      const hasModelMapping = modelMappingValue.trim() !== ''
+      if (!hasModelMapping && modelMappingValue !== original?.model_mapping) {
+        // A cleared single-channel override is sent as the empty string.
+        data.model_mapping = ''
       }
 
       // Normalize models array
@@ -1773,8 +1775,8 @@ export function ChannelMutateDrawer({
           hasModelConfigChanged(
             normalizedModels,
             data.model_mapping || '',
-            initialModelsRef.current,
-            initialModelMappingRef.current
+            initialModels,
+            original?.model_mapping ?? ''
           )
 
         if (shouldPromptMissing) {
@@ -1819,6 +1821,8 @@ export function ChannelMutateDrawer({
       canEditSensitive,
       sensitiveLocked,
       channelData,
+      original,
+      initialModels,
       form,
       confirmMissingModelMappings,
       confirmStatusCodeRisk,
@@ -1875,7 +1879,13 @@ export function ChannelMutateDrawer({
         setChoosingProvider(false)
         return
       }
-      if (!v && !isEditing && isDirty) {
+      if (
+        !v &&
+        (isDirty ||
+          (isEditing &&
+            loadedForm.current?.channelId === channelId &&
+            loadedForm.current.snapshot !== JSON.stringify(form.getValues())))
+      ) {
         details.cancel()
         setConfirmDiscard(true)
         return
@@ -1894,6 +1904,7 @@ export function ChannelMutateDrawer({
       providerTarget,
       isDirty,
       isEditing,
+      channelId,
     ]
   )
 
@@ -2122,7 +2133,7 @@ export function ChannelMutateDrawer({
           control={form.control}
           name='tag'
           render={({ field }) => (
-            <FormItem>
+            <FormItem textLimit={channelTagLimit(field.value, original?.tag)}>
               <FormLabel>{t('Tag')}</FormLabel>
               <FormControl>
                 <Input placeholder={t(FIELD_PLACEHOLDERS.TAG)} {...field} />
@@ -2137,7 +2148,13 @@ export function ChannelMutateDrawer({
           control={form.control}
           name='remark'
           render={({ field }) => (
-            <FormItem>
+            <FormItem
+              textLimit={{
+                value: field.value,
+                max: CHANNEL_TEXT_LIMITS.remark,
+                original: original?.remark,
+              }}
+            >
               <FormLabel>{t('Remark')}</FormLabel>
               <FormControl>
                 <Textarea
@@ -2187,7 +2204,7 @@ export function ChannelMutateDrawer({
             }}
           >
             <FormControl>
-              <SelectTrigger>
+              <SelectTrigger className={channelSelectClassName}>
                 <SelectValue />
               </SelectTrigger>
             </FormControl>
@@ -2231,7 +2248,10 @@ export function ChannelMutateDrawer({
               }}
             >
               <FormControl>
-                <SelectTrigger disabled={sensitiveLocked || http1Selected}>
+                <SelectTrigger
+                  className={channelSelectClassName}
+                  disabled={sensitiveLocked || http1Selected}
+                >
                   <SelectValue />
                 </SelectTrigger>
               </FormControl>
@@ -2302,45 +2322,46 @@ export function ChannelMutateDrawer({
         icon={<PathIcon className='size-3.5' />}
       />
       <div className='grid gap-4 sm:grid-cols-2'>
-        <FormField
-          control={form.control}
-          name='priority'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Priority')}</FormLabel>
-              <FormControl>
-                <DraftNumberInput
-                  placeholder='0'
-                  {...field}
-                  onValueChange={field.onChange}
-                />
-              </FormControl>
-              <FormDescription>
-                {t(FIELD_DESCRIPTIONS.PRIORITY)}
-              </FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-
-        <FormField
-          control={form.control}
-          name='weight'
-          render={({ field }) => (
-            <FormItem>
-              <FormLabel>{t('Weight')}</FormLabel>
-              <FormControl>
-                <DraftNumberInput
-                  placeholder='0'
-                  {...field}
-                  onValueChange={field.onChange}
-                />
-              </FormControl>
-              <FormDescription>{t(FIELD_DESCRIPTIONS.WEIGHT)}</FormDescription>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {(['priority', 'weight'] as const).map((name) => (
+          <FormField
+            key={name}
+            control={form.control}
+            name={name}
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>
+                  {name === 'priority' ? t('Priority') : t('Weight')}
+                </FormLabel>
+                <FormControl>
+                  <Input
+                    {...field}
+                    inputMode={name === 'weight' ? 'numeric' : 'text'}
+                    placeholder='0'
+                    value={field.value ?? ''}
+                    onChange={(event) => {
+                      const text = event.currentTarget.value
+                      const number = Number(text)
+                      // Keep noncanonical and invalid drafts verbatim across blur and tab changes.
+                      field.onChange(
+                        Number.isSafeInteger(number) && String(number) === text
+                          ? number
+                          : text
+                      )
+                    }}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    name === 'priority'
+                      ? FIELD_DESCRIPTIONS.PRIORITY
+                      : FIELD_DESCRIPTIONS.WEIGHT
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        ))}
       </div>
 
       <FormField
@@ -2460,12 +2481,7 @@ export function ChannelMutateDrawer({
             <FormItem>
               <FormLabel>{t('Ignored upstream models')}</FormLabel>
               <FormControl>
-                <Input
-                  placeholder={t(
-                    'e.g., gpt-4.1-nano,regex:^claude-.*$,regex:^sora-.*$'
-                  )}
-                  {...field}
-                />
+                <Input placeholder={t('e.g. regex:^claude-')} {...field} />
               </FormControl>
               <FormDescription>
                 {t(
@@ -2601,15 +2617,18 @@ export function ChannelMutateDrawer({
                 onDraftRequestHandled={() => setMappingDraftRequest(null)}
               />
             </FormControl>
-            {modelMappingGuardrail.invalidJson && (
-              <Alert tone='danger'>
-                <AlertDescription>
-                  {t('Model Mapping must be a JSON object like')}{' '}
-                  <code className='font-mono'>{'{"gpt-4":"Azure-GPT4"}'}</code>
-                  {t('. Please fix the JSON before saving.')}
-                </AlertDescription>
-              </Alert>
-            )}
+            {modelMappingGuardrail.invalidJson &&
+              field.value !== original?.model_mapping && (
+                <Alert tone='danger'>
+                  <AlertDescription>
+                    {t('Model Mapping must be a JSON object like')}{' '}
+                    <code className='font-mono'>
+                      {'{"gpt-4":"Azure-GPT4"}'}
+                    </code>
+                    {t('. Please fix the JSON before saving.')}
+                  </AlertDescription>
+                </Alert>
+              )}
             {modelMappingGuardrail.missingSourceModels.length > 0 && (
               <Alert tone='warning'>
                 <AlertDescription className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
@@ -2681,7 +2700,13 @@ export function ChannelMutateDrawer({
             control={form.control}
             name='name'
             render={({ field }) => (
-              <FormItem>
+              <FormItem
+                textLimit={{
+                  value: field.value,
+                  max: CHANNEL_TEXT_LIMITS.name,
+                  original: original?.name,
+                }}
+              >
                 <FormLabel required>{t('Name')}</FormLabel>
                 <FormControl>
                   <Input placeholder={t(FIELD_PLACEHOLDERS.NAME)} {...field} />
@@ -3255,6 +3280,7 @@ export function ChannelMutateDrawer({
                       <FormLabel>{t('Upstream task plugins')}</FormLabel>
                       <FormControl>
                         <MultiSelect
+                          searchByLabel
                           options={taskPluginExtensionOptions}
                           selected={field.value ?? []}
                           onChange={handleTaskExtendPluginKeysChange}
@@ -3282,9 +3308,9 @@ export function ChannelMutateDrawer({
                 <FormItem
                   role='group'
                   aria-label={t('Models')}
-                  className='space-y-3'
+                  className='@container/models min-w-0 space-y-3'
                 >
-                  <div className='flex items-start justify-between gap-3'>
+                  <div className='flex min-w-0 flex-col items-start justify-between gap-3 @xl/models:flex-row'>
                     <div className='min-w-0 space-y-1'>
                       <FormLabel required>{t('Models')}</FormLabel>
                       <FormDescription>
@@ -3295,6 +3321,7 @@ export function ChannelMutateDrawer({
                       type='button'
                       variant='outline'
                       size='sm'
+                      className='w-full shrink-0 @xl/models:w-auto'
                       onClick={() => setModelConfiguration({})}
                       disabled={
                         currentModelsArray.length === 0 &&
@@ -3312,7 +3339,7 @@ export function ChannelMutateDrawer({
                       options={modelOptions}
                       selected={currentModelsArray}
                       onChange={handleModelsChange}
-                      placeholder={t('Select models or add custom ones')}
+                      placeholder={t('Select or add models')}
                       allowCreate
                       createLabel='Add custom model "{{value}}"'
                       maxVisibleChips={8}
@@ -3486,9 +3513,7 @@ export function ChannelMutateDrawer({
                         models={discovery.models}
                         selected={currentModelsArray}
                         existingModels={
-                          isEditing
-                            ? initialModelsRef.current
-                            : currentModelsArray
+                          isEditing ? initialModels : currentModelsArray
                         }
                         onChange={handleModelsChange}
                         showChanges={isEditing}
@@ -3683,7 +3708,7 @@ export function ChannelMutateDrawer({
         <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
           <fieldset
             disabled={sensitiveLocked}
-            className='space-y-4 disabled:opacity-60'
+            className='min-w-0 space-y-4 disabled:opacity-60'
           >
             {/* Azure (type 3) */}
             {currentType === 3 && (
@@ -3824,7 +3849,7 @@ export function ChannelMutateDrawer({
                       value={field.value ?? 'invoke_model'}
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className={channelSelectClassName}>
                           <SelectValue />
                         </SelectTrigger>
                       </FormControl>
@@ -3872,7 +3897,7 @@ export function ChannelMutateDrawer({
                       value={field.value}
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className={channelSelectClassName}>
                           <SelectValue placeholder={t('Select key format')} />
                         </SelectTrigger>
                       </FormControl>
@@ -4031,7 +4056,7 @@ export function ChannelMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className={channelSelectClassName}>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -4230,7 +4255,7 @@ export function ChannelMutateDrawer({
                       }
                     >
                       <FormControl>
-                        <SelectTrigger>
+                        <SelectTrigger className={channelSelectClassName}>
                           <SelectValue />
                         </SelectTrigger>
                       </FormControl>
@@ -4447,10 +4472,8 @@ export function ChannelMutateDrawer({
                   control={form.control}
                   name='multi_key_mode'
                   render={({ field }) => (
-                    <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                      <FormLabel className='text-muted-foreground text-xs font-medium'>
-                        {t('Add Mode')}
-                      </FormLabel>
+                    <FormItem>
+                      <FormLabel>{t('Add Mode')}</FormLabel>
                       <Select
                         disabled={sensitiveLocked}
                         items={keyAddModeOptions.map((option) => ({
@@ -4461,7 +4484,7 @@ export function ChannelMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger size='sm' className='w-full sm:w-56'>
+                          <SelectTrigger className={channelSelectClassName}>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -4726,7 +4749,7 @@ export function ChannelMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className={channelSelectClassName}>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -4780,7 +4803,7 @@ export function ChannelMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className={channelSelectClassName}>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -4844,12 +4867,10 @@ export function ChannelMutateDrawer({
     </div>
   )
 
-  let submitLabel = t('Create Channel')
-  if (isEditing) {
-    submitLabel = t('Update Channel')
-  } else if (pluginLogin) {
-    submitLabel = t('Save and log in')
-  }
+  const submitLabel =
+    !isEditing && pluginLogin
+      ? t('Save and log in')
+      : getRecordSubmitLabel(t, { editing: isEditing, pending: isSubmitting })
 
   let formContent: ReactNode
   if (!isEditing && !providerTarget) {
@@ -4963,8 +4984,12 @@ export function ChannelMutateDrawer({
               >
                 {taskPollingFields}
                 {proxyFields}
-                {httpProtocolFields}
-                {httpShardsFields}
+                <div className='@container/transport'>
+                  <div className='grid grid-cols-1 items-start gap-4 @3xl/transport:grid-cols-2'>
+                    {httpProtocolFields}
+                    {httpShardsFields}
+                  </div>
+                </div>
                 {tlsInsecureSkipVerifyFields}
               </fieldset>
             </div>
@@ -5002,12 +5027,12 @@ export function ChannelMutateDrawer({
         >
           <SheetHeader
             className={sideDrawerHeaderClassName(
-              'pr-12 sm:pr-14 [@media(max-height:30rem)]:py-2!'
+              'max-sm:pe-4 sm:pr-14 [@media(max-height:30rem)]:py-2!'
             )}
           >
             <div className='flex flex-col gap-2'>
               <div className='flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between'>
-                <div className='flex min-w-0 items-center gap-2 sm:gap-3'>
+                <div className='flex min-w-0 items-center gap-2 max-sm:pe-8 sm:gap-3'>
                   <SheetTitle className='flex shrink-0 items-center gap-2 sm:gap-3'>
                     <IconBadge
                       tone='neutral'

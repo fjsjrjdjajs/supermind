@@ -112,6 +112,7 @@ test('a dry run sends the sample request and shows the refusal with each step', 
     body: {},
     headers: { set: {}, remove: [] },
   })
+  expect(screen.getByLabelText('Format')).toHaveClass('max-md:text-base')
   const body = screen.getByRole('textbox', { name: 'Request body' })
   expect((body as HTMLTextAreaElement).value).toContain('alice@example.com')
   await user.type(screen.getByRole('combobox', { name: 'Group' }), 'vip')

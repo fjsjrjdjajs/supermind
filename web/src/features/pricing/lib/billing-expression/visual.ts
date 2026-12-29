@@ -74,6 +74,14 @@ const TIME_DOMAINS: Record<TimeFunction, [number, number]> = {
   month: [1, 12],
   day: [1, 31],
 }
+
+export function timeConditionBounds(node: VisualComparison) {
+  if (!(TIME_FUNCTIONS as readonly string[]).includes(node.probe)) return null
+  const [min, max] = TIME_DOMAINS[node.probe as TimeFunction]
+  // An exclusive upper bound can be one unit past the end, e.g. hour < 24.
+  return { min, max: node.operator === '<' ? max + 1 : max }
+}
+
 let nextId = 0
 export function visualNodeId(): string {
   return `draft-${++nextId}`
@@ -297,19 +305,15 @@ function writeVisualCondition(
     return `(${children.map((child) => `(${child})`).join(` ${operator} `)})`
   }
   const value = parseNonNegativeNumber(node.value)
-  let valid = value !== null
-  if ((TIME_FUNCTIONS as readonly string[]).includes(node.probe)) {
-    const [min, max] = TIME_DOMAINS[node.probe as TimeFunction]
-    valid =
-      valid &&
-      Number.isInteger(value) &&
-      Number(value) >= min &&
-      Number(value) <= max + (node.operator === '<' ? 1 : 0)
-  }
+  const bounds = timeConditionBounds(node)
+  const valid =
+    value !== null &&
+    (!bounds ||
+      (Number.isInteger(value) && value >= bounds.min && value <= bounds.max))
   if (!valid) {
     issues.push({ id: node.id, message: 'Enter a valid condition value.' })
   }
-  const isTime = (TIME_FUNCTIONS as readonly string[]).includes(node.probe)
+  const isTime = bounds !== null
   if (isTime) {
     const originalProbe =
       node.origin?.kind === 'binary' ? node.origin.left : null

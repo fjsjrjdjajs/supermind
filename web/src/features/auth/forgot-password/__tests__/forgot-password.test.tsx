@@ -60,7 +60,7 @@ test('offers the reset form when the site can send email', () => {
 
   expect(screen.getByRole('textbox', { name: 'Email' })).toBeInTheDocument()
   expect(screen.getByText(/Enter your registered email/)).toBeVisible()
-  expect(
-    screen.getByRole('button', { name: 'Send reset email' })
-  ).toBeInTheDocument()
+  const submit = screen.getByRole('button', { name: 'Send reset email' })
+  expect(submit).toHaveClass('whitespace-normal', 'h-auto', 'min-h-10')
+  expect(submit.closest('form')).toHaveClass('grid-cols-1')
 })

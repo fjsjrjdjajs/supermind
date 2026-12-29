@@ -17,6 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router'
+import {
+  act,
   fireEvent,
   render,
   screen,
@@ -37,7 +44,7 @@ import { TokenLimitSection } from '../token-limit-section'
 
 test.each([
   {
-    name: 'Save rate limits',
+    name: 'Save',
     section: (
       <RateLimitSection
         defaultValues={{
@@ -51,7 +58,7 @@ test.each([
     ),
   },
   {
-    name: 'Save token limits',
+    name: 'Save',
     section: (
       <TokenLimitSection
         defaultValues={{ 'token_setting.max_user_tokens': 750 }}
@@ -66,11 +73,17 @@ test.each([
       .mockResolvedValue({ data: { success: true } })
     const user = userEvent.setup()
     const actions = document.createElement('div')
+    const router = createRouter({
+      routeTree: createRootRoute(),
+      history: createMemoryHistory(),
+    })
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsPageProvider actionsContainer={actions}>
-          {section}
-        </SettingsPageProvider>
+        <RouterContextProvider router={router}>
+          <SettingsPageProvider actionsContainer={actions}>
+            {section}
+          </SettingsPageProvider>
+        </RouterContextProvider>
       </QueryClientProvider>
     )
 
@@ -89,6 +102,65 @@ test.each([
   }
 )
 
+test.each(['during the write', 'after the write', 'during the retry'])(
+  'token limits retain the latest edit when settings refresh %s',
+  async (refresh) => {
+    let finishWrite!: () => void
+    let finishRetry!: () => void
+    const put = vi
+      .spyOn(api, 'put')
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishWrite = resolve))
+        return { data: { success: true } }
+      })
+      .mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => (finishRetry = resolve))
+        return { data: { success: true } }
+      })
+    const key = 'token_setting.max_user_tokens'
+    const client = new QueryClient()
+    const actions = document.createElement('div')
+    const view = (limit: number) => (
+      <QueryClientProvider client={client}>
+        <SettingsPageProvider actionsContainer={actions}>
+          <TokenLimitSection defaultValues={{ [key]: limit }} />
+        </SettingsPageProvider>
+      </QueryClientProvider>
+    )
+    const { rerender } = render(view(750))
+    const input = screen.getByRole('spinbutton', {
+      name: 'Maximum tokens per user',
+    })
+    const save = within(actions).getByRole('button', {
+      name: 'Save',
+    })
+    fireEvent.change(input, { target: { value: '900' } })
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith('/api/option/', { key, value: 900 })
+    )
+    fireEvent.change(input, { target: { value: '750' } })
+    if (refresh === 'during the write') rerender(view(900))
+    await act(async () => finishWrite())
+    if (refresh === 'after the write') rerender(view(900))
+
+    expect(input).toHaveValue(750)
+    fireEvent.click(save)
+    await waitFor(() =>
+      expect(put).toHaveBeenNthCalledWith(2, '/api/option/', {
+        key,
+        value: 750,
+      })
+    )
+    if (refresh === 'during the retry') rerender(view(900))
+    await act(async () => finishRetry())
+    expect(input).toHaveValue(750)
+    rerender(view(750))
+    rerender(view(800))
+    expect(input).toHaveValue(800)
+  }
+)
+
 test('adding a rate limit cannot replace a group hidden by search', async () => {
   const change = vi.fn()
   const user = userEvent.setup()
@@ -103,6 +175,14 @@ test('adding a rate limit cannot replace a group hidden by search', async () => 
   const dialog = within(screen.getByRole('dialog'))
   const name = dialog.getByLabelText('Group Name')
   const add = dialog.getByRole('button', { name: 'Add' })
+  await user.type(name, 'unfinished')
+  await user.keyboard('{Escape}')
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Cancel',
+    })
+  )
+  expect(name).toHaveValue('unfinished')
   for (const [draft, error] of [
     ['demo', 'Group name already exists'],
     ['  demo ', 'Group name already exists'],
@@ -168,13 +248,13 @@ test('missing limits cannot silently disable throttling or replace an existing l
   const success = screen.getByRole('spinbutton', { name: /Max Successful/ })
   await user.clear(requests)
   await user.clear(success)
-  await user.click(screen.getByRole('button', { name: 'Update' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(await screen.findAllByText('Enter a whole number')).toHaveLength(2)
   expect(onSave).not.toHaveBeenCalled()
 
   await user.type(requests, '0')
   await user.type(success, '20')
-  await user.click(screen.getByRole('button', { name: 'Update' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledWith({
     groupName: 'basic',
     maxRequests: 0,
@@ -198,11 +278,11 @@ test('clearing a positive limit allows replacement and zero remains invalid', as
   await user.clear(success)
   expect(success).toHaveValue(null)
   await user.type(success, '0')
-  await user.click(screen.getByRole('button', { name: 'Update' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).not.toHaveBeenCalled()
   await user.clear(success)
   await user.type(success, '15')
-  await user.click(screen.getByRole('button', { name: 'Update' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledWith({
     groupName: 'basic',
     maxRequests: 0,

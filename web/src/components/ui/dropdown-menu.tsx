@@ -25,9 +25,18 @@ import {
   handleDropdownMenuItemSelect,
   type DropdownMenuItemSelectHandler,
 } from './dropdown-menu-events'
+import { InertContext } from './inert-context'
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
-  return <MenuPrimitive.Root data-slot='dropdown-menu' {...props} />
+  const inert = React.useContext(InertContext)
+  return (
+    <MenuPrimitive.Root
+      key={inert ? 'inert' : 'active'}
+      data-slot='dropdown-menu'
+      {...props}
+      open={inert ? false : props.open}
+    />
+  )
 }
 
 function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
@@ -62,7 +71,7 @@ function DropdownMenuContent({
         <MenuPrimitive.Popup
           data-slot='dropdown-menu-content'
           className={cn(
-            'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 z-50 max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg p-1 border shadow-md duration-100 outline-none data-closed:overflow-hidden',
+            'bg-popover text-popover-foreground popup-motion z-50 max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-lg p-1 border border-border-strong shadow-md outline-none data-closed:overflow-hidden',
             className
           )}
           {...props}
@@ -170,7 +179,7 @@ function DropdownMenuSubContent({
     <DropdownMenuContent
       data-slot='dropdown-menu-sub-content'
       className={cn(
-        'bg-popover text-popover-foreground data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 w-auto min-w-[96px] rounded-lg p-1 border shadow-md duration-100',
+        'bg-popover text-popover-foreground popup-motion w-auto min-w-[96px] rounded-lg p-1 border border-border-strong shadow-md',
         className
       )}
       align={align}

@@ -32,11 +32,9 @@ export function UsersPrimaryButtons() {
   }
 
   return (
-    <div className='flex gap-2'>
-      <Button onClick={handleCreate}>
-        <PlusIcon className='size-4' />
-        {t('Add User')}
-      </Button>
-    </div>
+    <Button className='max-sm:min-h-9 max-sm:grow' onClick={handleCreate}>
+      <PlusIcon className='size-4' />
+      {t('Create User')}
+    </Button>
   )
 }

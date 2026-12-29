@@ -15,9 +15,20 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import {
+  useId,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode,
+} from 'react'
 
-import { FormItem } from '@/components/ui/form'
+import {
+  FormControl,
+  FormDescription,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/components/ui/form'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ignoreHandledServerError } from '@/lib/handle-server-error'
@@ -74,6 +85,27 @@ export function SettingsFormGridItem(props: SettingsFormGridItemProps) {
     >
       {props.children}
     </div>
+  )
+}
+
+/** A standalone value alongside its explanation when there is room. */
+export function SettingsFieldRow(props: {
+  label: string
+  description: string
+  children: ReactElement
+}) {
+  return (
+    <FormItem
+      data-settings-form-span='full'
+      className='min-w-0 @3xl/settings:grid-cols-[minmax(0,1fr)_16rem] @3xl/settings:gap-x-8 @3xl/settings:gap-y-1'
+    >
+      <FormLabel>{props.label}</FormLabel>
+      <div className='grid min-w-0 gap-1.5 @3xl/settings:col-start-2 @3xl/settings:row-span-2 @3xl/settings:row-start-1 @3xl/settings:self-center'>
+        <FormControl>{props.children}</FormControl>
+        <FormMessage />
+      </div>
+      <FormDescription>{props.description}</FormDescription>
+    </FormItem>
   )
 }
 

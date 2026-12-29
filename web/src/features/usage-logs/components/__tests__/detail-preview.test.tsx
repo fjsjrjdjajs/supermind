@@ -191,7 +191,11 @@ test.each([
     other: { group_ratio: 1 },
     expected: 'Group Ratio 1x',
   },
-  { name: 'missing price fallback', other: {}, expected: '—' },
+  {
+    name: 'labelled detail action when the price is missing',
+    other: {},
+    expected: 'Details',
+  },
 ])('$name stays visible without a plugin counter', ({ other, expected }) => {
   const preview = renderPreview({
     ...other,

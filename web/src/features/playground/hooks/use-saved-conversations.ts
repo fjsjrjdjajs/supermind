@@ -16,7 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 
 import { handleServerError } from '@/lib/handle-server-error'
 import { getServerErrorStatus } from '@/lib/server-error-message'
@@ -30,19 +37,14 @@ import {
   updateSavedConversation,
 } from '../api'
 import {
-  ARRIVING_ANSWER_SAVE_INTERVAL_MS,
   createConversationSaver,
   getConversationTitle,
-  hasMessageContent,
   prepareMessagesForStorage,
-  isAssistantMessagePending,
   loadActiveConversationId,
   normalizeStoredMessages,
   removeLegacyMessages,
-  sanitizeMessagesOnLoad,
   saveActiveConversationId,
   saveMessages,
-  settleArrivingMessages,
   takeLegacyMessages,
   upsertConversation,
   type ConversationSaver,
@@ -55,13 +57,14 @@ export function savedConversationsQueryKey(userId: number | undefined) {
 }
 
 interface UseSavedConversationsOptions {
+  /** The visible conversation owns its message snapshot even while a lookup is pending. */
+  sessionRef?: RefObject<{ messages: Message[] }>
   /** Shows a conversation's messages without saving them again. */
-  replaceMessages: (messages: Message[]) => void
+  replaceMessages: (messages: Message[], resumedKey?: number) => void
 }
 
 interface Activation {
-  id: number | null
-  revision: number
+  saved?: SavedConversation
   messages: Message[]
   /** Opens this conversation on the next visit. Off when one failed to load. */
   remember?: boolean
@@ -69,12 +72,40 @@ interface Activation {
   onFirstSave?: () => void
 }
 
+interface ConversationSession {
+  key: number
+  saved?: SavedConversation
+  pendingCharges: number
+  saver: ConversationSaver
+  messages: Message[]
+  issue: SaveIssue | null
+}
+
+export interface ConversationActivity {
+  saved: SavedConversation
+  /** A failed checkpoint does not stop a background response. */
+  generatingKey?: number
+  status: 'generating' | 'saving' | 'unsaved'
+  hasLocalChanges: boolean
+}
+
+function hasLocalChanges(chat: ConversationSession) {
+  return chat.saver.isArriving() || chat.saver.hasUnsavedChanges()
+}
+
+function hasPendingWork(chat: ConversationSession) {
+  return chat.pendingCharges > 0 || hasLocalChanges(chat)
+}
+
 /**
  * The chat's saved conversations: which one is open, saving its changes (an
  * answer as it arrives, see `scheduleSave`), opening another, starting a new
  * one and deleting.
  */
-export function useSavedConversations(options: UseSavedConversationsOptions) {
+export function useSavedConversations({
+  replaceMessages,
+  sessionRef,
+}: UseSavedConversationsOptions) {
   const queryClient = useQueryClient()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const listKey = useMemo(() => savedConversationsQueryKey(userId), [userId])
@@ -87,16 +118,15 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
   const [isLoadingConversation, setIsLoadingConversation] = useState(true)
   const [isDeleting, setIsDeleting] = useState(false)
 
-  const saverRef = useRef<ConversationSaver | null>(null)
+  const nextKey = useRef(0)
+  const active = useRef<ConversationSession | null>(null)
+  const background = useRef(new Map<number, ConversationSession>())
+  const [activity, setActivity] = useState<
+    ReadonlyMap<number, ConversationActivity>
+  >(() => new Map())
   const loadRef = useRef(0)
-  const issueRef = useRef<SaveIssue | null>(null)
-  // The messages while an answer arrives, when they were last saved, and the
-  // next save planned for them.
-  const arrivingRef = useRef<Message[] | null>(null)
-  const arrivingSavedAtRef = useRef<number | null>(null)
-  const arrivingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const replaceMessagesRef = useRef(options.replaceMessages)
-  replaceMessagesRef.current = options.replaceMessages
+  const replaceMessagesRef = useRef(replaceMessages)
+  replaceMessagesRef.current = replaceMessages
 
   const conversationsQuery = useQuery({
     queryKey: listKey,
@@ -127,66 +157,134 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     [queryClient, listKey]
   )
 
-  const stopArriving = useCallback(() => {
-    if (arrivingTimerRef.current !== null) {
-      clearTimeout(arrivingTimerRef.current)
-      arrivingTimerRef.current = null
+  // Publish only state changes, never individual chunks from a hidden chat.
+  const refreshActivity = useCallback(() => {
+    const next = new Map<number, ConversationActivity>()
+    for (const chat of background.current.values()) {
+      if (!chat.saved) continue
+      let status: ConversationActivity['status'] = 'saving'
+      if (chat.issue) status = 'unsaved'
+      else if (chat.saver.isArriving()) status = 'generating'
+      next.set(chat.saved.id, {
+        saved: chat.saved,
+        generatingKey: chat.saver.isArriving() ? chat.key : undefined,
+        status,
+        hasLocalChanges: hasLocalChanges(chat),
+      })
     }
-    arrivingRef.current = null
-    arrivingSavedAtRef.current = null
+    setActivity(next)
   }, [])
 
-  /** Saves the answer still arriving the way a reload would show it now. */
-  const saveArriving = useCallback(() => {
-    arrivingTimerRef.current = null
-    const messages = arrivingRef.current
-    const saver = saverRef.current
-    if (!messages || !saver) return
-    arrivingSavedAtRef.current = Date.now()
-    // Refused for lack of room: tried again once the answer ends.
-    if (issueRef.current?.kind === 'full') return
-    saver.schedule(settleArrivingMessages(messages))
-    void saver.flush()
-  }, [])
+  // A refetch after a deletion in another tab must not make a local answer
+  // unreachable. Only the displayed list includes these recovery entries.
+  const conversationList = useMemo(() => {
+    const listed = conversationsQuery.data
+    if (!activity.size) return listed
+    let rows = listed ?? []
+    const ids = new Set(rows.map((item) => item.id))
+    for (const { saved } of activity.values()) {
+      if (!ids.has(saved.id)) rows = upsertConversation(rows, saved)
+    }
+    return rows
+  }, [conversationsQuery.data, activity])
 
-  /** Shows a conversation and saves its changes from now on. */
+  const releaseIfIdle = useCallback(
+    (chat: ConversationSession) => {
+      if (!background.current.has(chat.key)) return
+      if (!hasPendingWork(chat)) {
+        background.current.delete(chat.key)
+        chat.saver.dispose()
+      }
+      refreshActivity()
+    },
+    [refreshActivity]
+  )
+
+  // The usage log can land after the final text has already been saved.
+  const trackAnswerCharge = useCallback(() => {
+    // The reply may finish before the next conversation has loaded.
+    const chat =
+      active.current?.key === composerKey
+        ? active.current
+        : background.current.get(composerKey)
+    if (!chat) return
+    chat.pendingCharges++
+    return () => {
+      chat.pendingCharges--
+      if (active.current === chat) {
+        // Let the runtime finish even if the last lookup found no usage log.
+        if (!chat.pendingCharges) refreshActivity()
+      } else {
+        releaseIfIdle(chat)
+      }
+    }
+  }, [composerKey, refreshActivity, releaseIfIdle])
+
+  const show = useCallback(
+    (chat: ConversationSession, remember = true) => {
+      const previous = active.current
+      if (previous && previous !== chat) {
+        // The reply can finish or hit a revision conflict during the GET for
+        // the next chat. Keep its writer until the final save succeeds.
+        if (previous.saved && hasPendingWork(previous)) {
+          background.current.set(previous.key, previous)
+        } else {
+          previous.saver.dispose()
+        }
+      }
+      const resumed = background.current.delete(chat.key)
+      active.current = chat
+      if (sessionRef) sessionRef.current = chat
+      refreshActivity()
+      setComposerKey(chat.key)
+      const id = chat.saved?.id ?? null
+      setActiveId(id)
+      if (remember) saveActiveConversationId(id)
+      setIssue(chat.issue)
+      if (resumed) replaceMessagesRef.current(chat.messages, chat.key)
+      else replaceMessagesRef.current(chat.messages)
+    },
+    [refreshActivity, sessionRef]
+  )
+
+  /** Start a new activation only for a new chat or a fresh server revision. */
   const activate = useCallback(
     (activation: Activation) => {
-      saverRef.current?.dispose()
       let onFirstSave = activation.onFirstSave
-      const saver = createConversationSaver({
-        id: activation.id,
-        revision: activation.revision,
-        create: createSavedConversation,
-        update: updateSavedConversation,
-        onSaved: (saved) => {
-          keepInList(saved)
-          onFirstSave?.()
-          onFirstSave = undefined
-          if (saverRef.current === saver) {
-            setActiveId(saved.id)
-            saveActiveConversationId(saved.id)
-          }
-        },
-        onIssue: (next) => {
-          if (saverRef.current !== saver) return
-          issueRef.current = next
-          setIssue(next)
-        },
-      })
-      saverRef.current = saver
-      stopArriving()
-      setComposerKey((key) => key + 1)
-      setActiveId(activation.id)
-      if (activation.remember !== false) {
-        saveActiveConversationId(activation.id)
+      const chat: ConversationSession = {
+        key: ++nextKey.current,
+        saved: activation.saved,
+        pendingCharges: 0,
+        messages: activation.messages,
+        issue: null,
+        saver: createConversationSaver({
+          id: activation.saved?.id ?? null,
+          revision: activation.saved?.revision ?? 0,
+          create: createSavedConversation,
+          update: updateSavedConversation,
+          onSaved: (saved) => {
+            chat.saved = saved
+            keepInList(saved)
+            onFirstSave?.()
+            onFirstSave = undefined
+            if (active.current === chat) {
+              setActiveId(saved.id)
+              saveActiveConversationId(saved.id)
+            }
+          },
+          onIssue: (next) => {
+            if (chat.issue === next) return
+            chat.issue = next
+            if (active.current === chat) setIssue(next)
+            else if (background.current.has(chat.key)) refreshActivity()
+          },
+          onIdle: () => releaseIfIdle(chat),
+        }),
       }
-      issueRef.current = null
-      setIssue(null)
-      replaceMessagesRef.current(activation.messages)
-      return saver
+      show(chat, activation.remember)
+      return chat.saver
     },
-    [keepInList, stopArriving]
+    [keepInList, refreshActivity, releaseIfIdle, show]
   )
 
   const cancelPendingLoad = useCallback(() => {
@@ -196,7 +294,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
   const showNewConversation = useCallback(() => {
     cancelPendingLoad()
     setIsLoadingConversation(false)
-    activate({ id: null, revision: 0, messages: [] })
+    activate({ messages: [] })
   }, [activate, cancelPendingLoad])
 
   /**
@@ -205,12 +303,17 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
    * decides, or when another load started meanwhile.
    */
   const leaveOpenConversation = useCallback(async (load: number) => {
-    const saver = saverRef.current
-    if (saver?.hasUnsavedChanges()) {
+    const chat = active.current
+    if (!chat) return load === loadRef.current
+    const { saver } = chat
+    // A new conversation needs a server ID to be reachable from the list.
+    // Once assigned, its checkpoints can continue in the background.
+    const canLeave = () => chat.saved && saver.isArriving() && !chat.issue
+    if (saver.hasUnsavedChanges() && !canLeave()) {
       // Also keeps the input closed while the save is on its way.
       setIsLoadingConversation(true)
       await saver.flush()
-      if (saver.hasUnsavedChanges()) {
+      if (saver.hasUnsavedChanges() && !canLeave()) {
         if (load === loadRef.current) setIsLoadingConversation(false)
         return false
       }
@@ -221,16 +324,29 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
   const openConversation = useCallback(
     async (id: number, quietWhenMissing = false) => {
       const load = ++loadRef.current
-      if (!(await leaveOpenConversation(load))) return
+      // A saved chat with a write conflict can stay in memory while the
+      // user stops another reply. Never substitute a GET if that reply
+      // finished saving while its navigation confirmation was open.
+      if (!active.current?.issue && !(await leaveOpenConversation(load))) return
+      const live = [...background.current.values()].find(
+        (chat) => chat.saved?.id === id
+      )
+      if (
+        active.current?.issue &&
+        !(active.current.saved && live && hasLocalChanges(live))
+      ) {
+        return
+      }
+      if (live) {
+        show(live)
+        setIsLoadingConversation(false)
+        return
+      }
       setIsLoadingConversation(true)
       try {
-        const conversation = await getSavedConversation(id)
+        const { messages, ...saved } = await getSavedConversation(id)
         if (load !== loadRef.current) return
-        activate({
-          id: conversation.id,
-          revision: conversation.revision,
-          messages: normalizeStoredMessages(conversation.messages),
-        })
+        activate({ saved, messages: normalizeStoredMessages(messages) })
       } catch (error) {
         if (load !== loadRef.current) return
         const missing = getServerErrorStatus(error) === 404
@@ -238,16 +354,19 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
           void queryClient.invalidateQueries({ queryKey: listKey })
         }
         if (!(missing && quietWhenMissing)) handleServerError(error)
-        // A failed switch keeps the open conversation, its draft and saver.
-        // On initial load there is no previous conversation to return to.
-        if (!saverRef.current) {
-          activate({ id: null, revision: 0, messages: [], remember: missing })
+        // A failed switch keeps the open chat. On return, a confirmed
+        // deletion of the idle chat has the same result as on first load.
+        if (
+          !active.current ||
+          (quietWhenMissing && missing && active.current.saved?.id === id)
+        ) {
+          activate({ messages: [], remember: missing })
         }
       } finally {
         if (load === loadRef.current) setIsLoadingConversation(false)
       }
     },
-    [activate, leaveOpenConversation, queryClient, listKey]
+    [activate, leaveOpenConversation, queryClient, listKey, show]
   )
 
   const startNewConversation = useCallback(async () => {
@@ -270,7 +389,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
         })
         if (load !== loadRef.current) return false
         keepInList(saved)
-        activate({ id: saved.id, revision: saved.revision, messages })
+        activate({ saved, messages })
         return true
       } catch (error) {
         if (load === loadRef.current) handleServerError(error)
@@ -290,6 +409,7 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
       setIsLoadingConversation(false)
       return
     }
+    const backgroundSessions = background.current
     const timer = window.setTimeout(() => {
       const legacy = takeLegacyMessages()
       if (legacy) {
@@ -297,8 +417,6 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
         setIsLoadingConversation(false)
         let saved = false
         const saver = activate({
-          id: null,
-          revision: 0,
           messages: legacy,
           onFirstSave: () => {
             saved = true
@@ -325,69 +443,41 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     return () => {
       window.clearTimeout(timer)
       cancelPendingLoad()
-      const saver = saverRef.current
-      saverRef.current = null
-      const arriving = arrivingRef.current
-      stopArriving()
-      if (!saver) return
-      if (useAuthStore.getState().auth.user?.id !== userId) {
-        // Signed out or into another account: the requests would no longer
-        // be this user's.
-        saver.discard()
-        return
+      const sessions = [...backgroundSessions.values()]
+      if (active.current) sessions.push(active.current)
+      active.current = null
+      backgroundSessions.clear()
+      const sameAccount = useAuthStore.getState().auth.user?.id === userId
+      for (const chat of sessions) {
+        if (sameAccount) chat.saver.dispose()
+        else chat.saver.discard()
       }
-      // Leaving the chat keeps an answer still arriving, as far as it came.
-      if (arriving) {
-        saver.schedule(sanitizeMessagesOnLoad(arriving))
-      }
-      saver.dispose()
     }
     // Runs once per signed-in user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId])
 
-  /**
-   * Saves the messages after a quiet period. While an answer arrives, the
-   * question and the first text are saved immediately. Later chunks are
-   * batched until the next checkpoint or the end of the answer.
-   */
-  const scheduleSave = useCallback(
-    (messages: Message[]) => {
-      const saver = saverRef.current
-      const pending = messages.find(isAssistantMessagePending)
-      if (!pending) {
-        const answerEnded = arrivingRef.current !== null
-        stopArriving()
-        saver?.schedule(messages)
-        if (answerEnded) void saver?.flush()
-        return
+  const scheduleSave = useCallback((messages: Message[]) => {
+    const chat = active.current
+    if (!chat) return
+    chat.messages = messages
+    chat.saver.schedule(messages)
+  }, [])
+
+  const updateBackgroundAnswer = useCallback(
+    (update: (messages: Message[]) => Message[]) => {
+      const chat = background.current.get(composerKey)
+      if (!chat) return false
+      const next = update(chat.messages)
+      if (next !== chat.messages) {
+        const wasArriving = chat.saver.isArriving()
+        chat.messages = next
+        chat.saver.schedule(next)
+        if (wasArriving !== chat.saver.isArriving()) refreshActivity()
       }
-      const previous = arrivingRef.current?.find(isAssistantMessagePending)
-      arrivingRef.current = messages
-      if (
-        previous &&
-        !hasMessageContent(previous) &&
-        hasMessageContent(pending)
-      ) {
-        if (arrivingTimerRef.current !== null) {
-          clearTimeout(arrivingTimerRef.current)
-        }
-        saveArriving()
-        return
-      }
-      if (arrivingTimerRef.current !== null) return
-      const savedAt = arrivingSavedAtRef.current
-      const wait =
-        savedAt === null
-          ? 0
-          : savedAt + ARRIVING_ANSWER_SAVE_INTERVAL_MS - Date.now()
-      if (wait > 0) {
-        arrivingTimerRef.current = setTimeout(saveArriving, wait)
-      } else {
-        saveArriving()
-      }
+      return true
     },
-    [saveArriving, stopArriving]
+    [composerKey, refreshActivity]
   )
 
   /**
@@ -395,8 +485,8 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
    * or a new chat when it has none.
    */
   const discardChanges = useCallback(() => {
-    saverRef.current?.discard()
-    saverRef.current = null
+    active.current?.saver.discard()
+    active.current = null
     if (activeId === null || issue?.kind === 'missing') {
       void queryClient.invalidateQueries({ queryKey: listKey })
       showNewConversation()
@@ -414,7 +504,13 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
 
   const deleteConversation = useCallback(
     async (id: number) => {
-      const deleting = id === activeId ? saverRef.current : null
+      if (
+        [...background.current.values()].some((chat) => chat.saved?.id === id)
+      ) {
+        return
+      }
+      const deleting = id === activeId ? active.current?.saver : null
+      if (deleting && (deleting.isArriving() || active.current?.issue)) return
       const load = deleting ? ++loadRef.current : null
       setIsDeleting(true)
       if (deleting) setIsLoadingConversation(true)
@@ -432,10 +528,10 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
       if (
         deleting &&
         load === loadRef.current &&
-        deleting === saverRef.current
+        deleting === active.current?.saver
       ) {
         deleting.discard()
-        saverRef.current = null
+        active.current = null
         showNewConversation()
       }
       queryClient.setQueryData<SavedConversation[]>(listKey, (list) =>
@@ -446,17 +542,61 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
   )
 
   const finishSaving = useCallback(async () => {
-    const saver = saverRef.current
+    const saver = active.current?.saver
     if (saver?.hasUnsavedChanges()) await saver.flush()
     return (
-      saver === saverRef.current &&
+      saver === active.current?.saver &&
+      background.current.size === 0 &&
+      !active.current?.pendingCharges &&
       !saver?.hasUnsavedChanges() &&
-      !issueRef.current
+      !active.current?.issue
     )
   }, [])
 
+  // A background reply can keep the runtime mounted while the user visits
+  // another page. The idle chat they return to may have changed elsewhere.
+  const refreshIdleConversation = () => {
+    const chat = active.current
+    if (
+      chat?.saved &&
+      !chat.issue &&
+      !hasPendingWork(chat) &&
+      !isLoadingConversation &&
+      !isDeleting
+    ) {
+      void openConversation(chat.saved.id, true)
+    }
+  }
+
+  const hasSaveIssue =
+    issue !== null ||
+    [...activity.values()].some((item) => item.status === 'unsaved')
+  useEffect(() => {
+    if (!hasSaveIssue) return
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (useAuthStore.getState().auth.user?.id !== userId) return
+      const needsRecovery = (chat: ConversationSession) =>
+        chat.issue !== null && chat.saver.hasUnsavedChanges()
+      if (
+        !(active.current && needsRecovery(active.current)) &&
+        ![...background.current.values()].some(needsRecovery)
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [hasSaveIssue, userId])
+
   return {
+    activity,
+    conversationList,
+    trackAnswerCharge,
+    updateBackgroundAnswer,
     finishSaving,
+    refreshIdleConversation,
     conversationsQuery,
     composerKey,
     activeId,
@@ -469,10 +609,10 @@ export function useSavedConversations(options: UseSavedConversationsOptions) {
     forkConversation,
     discardChanges,
     saveAsNewConversation: () => {
-      void saverRef.current?.saveAsNew()
+      void active.current?.saver.saveAsNew()
     },
     retrySave: () => {
-      void saverRef.current?.retry()
+      void active.current?.saver.retry()
     },
     deleteConversation,
   }

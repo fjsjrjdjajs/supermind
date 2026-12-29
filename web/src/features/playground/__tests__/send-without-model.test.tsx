@@ -37,8 +37,11 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Playground } from '..'
+import { chatModelsKey } from '../api'
+import { savedConversationsQueryKey } from '../hooks/use-saved-conversations'
 import {
   createUserMessage,
+  loadActiveConversationId,
   prepareMessagesForStorage,
   saveConfig,
 } from '../lib'
@@ -77,6 +80,7 @@ async function renderChat(options: {
   models: string[]
   unavailableModels?: string[]
   savedChat?: boolean
+  savedRejection?: { requestedModel: string; requestedGroup?: string }
   laterExchange?: boolean
   savedImage?: boolean
   savedAnswer?: () => string
@@ -201,7 +205,9 @@ async function renderChat(options: {
                   content: options.savedAnswer?.() ?? 'Earlier answer',
                 },
               ],
-              status: 'complete',
+              status: options.savedRejection ? 'error' : 'complete',
+              errorCode: options.savedRejection ? 'model_not_found' : undefined,
+              ...options.savedRejection,
               requestId: options.charge ? 'req-8' : undefined,
             },
             ...(options.laterExchange
@@ -283,7 +289,7 @@ async function renderChat(options: {
       </QueryClientProvider>
     </StrictMode>
   )
-  return { post, put, stored, redirect, router }
+  return { post, put, stored, redirect, router, client }
 }
 
 test('switching conversations waits for a decision and never transfers an image', async () => {
@@ -300,7 +306,13 @@ test('switching conversations waits for a decision and never transfers an image'
     new File(['x'], 'draft.png', { type: 'image/png' })
   )
   await user.click(earlier)
-  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  const confirmation = await screen.findByRole('alertdialog')
+  expect(confirmation).toHaveAccessibleName('Unsent message')
+  expect(confirmation).toHaveTextContent(
+    'Your draft and any attachments will be lost.'
+  )
+  expect(confirmation).not.toHaveTextContent('Unsaved changes')
+  await user.click(within(confirmation).getByRole('button', { name: 'Stay' }))
   expect(screen.getByAltText('draft.png')).toBeInTheDocument()
   expect(api.get).not.toHaveBeenCalledWith(
     '/api/playground/conversations/8',
@@ -308,7 +320,7 @@ test('switching conversations waits for a decision and never transfers an image'
   )
   await user.type(prompt(), 'private')
   await user.click(earlier)
-  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  await user.click(await screen.findByRole('button', { name: 'Discard draft' }))
   await screen.findByText('Earlier question')
   expect(prompt()).toHaveValue('')
   expect(screen.queryByAltText('draft.png')).not.toBeInTheDocument()
@@ -568,10 +580,16 @@ test('New chat confirms a text draft even before the first conversation is saved
   await vi.waitFor(() => expect(prompt()).toBeEnabled())
   await user.type(prompt(), 'unsent')
   await user.click(next)
-  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  const confirmation = await screen.findByRole('alertdialog')
+  expect(confirmation).toHaveAccessibleName('Unsent message')
+  expect(confirmation).toHaveTextContent(
+    'Your draft and any attachments will be lost.'
+  )
+  expect(confirmation).not.toHaveTextContent('Unsaved changes')
+  await user.click(within(confirmation).getByRole('button', { name: 'Stay' }))
   expect(prompt()).toHaveValue('unsent')
   await user.click(next)
-  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  await user.click(await screen.findByRole('button', { name: 'Discard draft' }))
   await vi.waitFor(() => expect(prompt()).toHaveValue(''))
   expect(SSE).not.toHaveBeenCalled()
 })
@@ -641,14 +659,11 @@ test('without a model the whole composer is locked, so nothing looks usable', as
   expect(
     screen.getByRole('button', { name: /^Parameters, \d+ enabled$/ })
   ).toBeDisabled()
-  // The footer holds one Send button and one model selector per layout,
-  // phone and desktop.
-  for (const send of screen.getAllByRole('button', { name: /Send/ })) {
-    expect(send).toBeDisabled()
-  }
-  for (const selector of screen.getAllByRole('combobox')) {
-    expect(selector).toBeDisabled()
-  }
+  expect(
+    screen.getByRole('button', { name: 'Expand message field' })
+  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  expect(screen.getByRole('combobox', { name: 'Select model' })).toBeDisabled()
   expect(SSE).not.toHaveBeenCalled()
   expect(post).not.toHaveBeenCalled()
 })
@@ -815,6 +830,167 @@ test.each([
   }
 )
 
+test('a background request still requires an explicit replacement after the catalog removes its model', async () => {
+  const user = userEvent.setup()
+  const options = { role: ROLE.USER, models: ['gpt-a'], savedChat: true }
+  const { client } = await renderChat(options)
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const field = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(field()).toBeEnabled())
+  await user.type(field(), 'Question{Enter}')
+  await history.findByRole('button', { name: /^Question/ })
+  await user.click(history.getByRole('button', { name: /^Earlier/ }))
+  await screen.findByText('Earlier answer')
+  options.models = ['gpt-b']
+  await act(() =>
+    client.invalidateQueries({ queryKey: chatModelsKey(1, 'default') })
+  )
+  const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+  await vi.waitFor(() => expect(selector).not.toHaveTextContent('gpt-a'))
+  await user.type(field(), 'Draft')
+  expect(screen.getAllByRole('button', { name: 'Send' })[0]).toBeDisabled()
+  await user.clear(field())
+  const error = { code: 'model_not_found', message: 'Unknown model: gpt-a' }
+  act(() => {
+    createSource.mock.results[0].value.dispatchEvent(
+      new MessageEvent('error', { data: JSON.stringify({ error }) })
+    )
+  })
+  await user.click(history.getByRole('button', { name: /^Question/ }))
+  await screen.findByText('Choose another model or try again later.')
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  await user.click(screen.getAllByRole('combobox', { name: 'Select model' })[0])
+  await user.click(await screen.findByRole('option', { name: 'gpt-b' }))
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(SSE).toHaveBeenCalledTimes(2)
+  const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+  expect(JSON.parse(request.payload).model).toBe('gpt-b')
+})
+
+test.each(['choose a replacement', 'restore the original group'])(
+  'a rejected group that disappeared must wait to %s',
+  async (decision) => {
+    const user = userEvent.setup()
+    const options = {
+      role: ROLE.USER,
+      models: ['backup', 'original'],
+      otherGroups: { special: ['original'] } as Record<string, string[]>,
+    }
+    const { client } = await renderChat(options)
+    const selector = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(selector()).toHaveTextContent('backup'))
+    await user.click(selector())
+    await user.click(await screen.findByRole('button', { name: 'special' }))
+    await user.keyboard('{Escape}')
+    await vi.waitFor(() => expect(selector()).toHaveTextContent('original'))
+    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+    delete options.otherGroups.special
+    if (decision === 'restore the original group') {
+      await act(() =>
+        client.invalidateQueries({ queryKey: ['playground-groups', 1] })
+      )
+    }
+    act(() => {
+      const error = { code: 'model_not_found', message: 'Unknown model' }
+      createSource.mock.results[0].value.dispatchEvent(
+        new MessageEvent('error', { data: JSON.stringify({ error }) })
+      )
+    })
+    await screen.findByText('Choose another model or try again later.')
+    await vi.waitFor(() => expect(selector()).toBeEnabled())
+    await user.click(selector())
+    await screen.findByRole('option', { name: 'backup' })
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+
+    if (decision === 'choose a replacement') {
+      await user.click(selector())
+      await user.click(await screen.findByRole('option', { name: 'backup' }))
+    } else {
+      options.otherGroups.special = ['original']
+      await act(() =>
+        client.invalidateQueries({ queryKey: ['playground-groups', 1] })
+      )
+      await act(() =>
+        client.invalidateQueries({ queryKey: chatModelsKey(1, 'special') })
+      )
+    }
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+    const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject(
+      decision === 'choose a replacement'
+        ? { group: 'default', model: 'backup' }
+        : { group: 'special', model: 'original' }
+    )
+  }
+)
+
+test.each([
+  { model: 'replacement', selectInOtherChat: false },
+  { model: 'original', selectInOtherChat: false },
+  { model: 'replacement', selectInOtherChat: true },
+  { model: 'original', selectInOtherChat: true },
+])(
+  'a different group needs confirmation in the rejected chat (model $model, picked elsewhere $selectInOtherChat)',
+  async ({ model, selectInOtherChat }) => {
+    const user = userEvent.setup()
+    await renderChat({
+      role: ROLE.USER,
+      savedChat: true,
+      models: ['original'],
+      otherGroups: { premium: [model] },
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const picker = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('original'))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask anything' }),
+      'Question{Enter}'
+    )
+    const first = await history.findByRole('button', { name: /^Question/ })
+    await user.click(history.getByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Earlier answer')
+    await user.click(picker())
+    await user.click(await screen.findByRole('button', { name: 'premium' }))
+    if (selectInOtherChat) {
+      await user.click(await screen.findByRole('option', { name: model }))
+    } else {
+      await user.keyboard('{Escape}')
+    }
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('premium'))
+    await vi.waitFor(() => expect(picker()).toHaveTextContent(model))
+
+    act(() => {
+      const error = { code: 'model_not_found', message: 'Unknown model' }
+      createSource.mock.results[0].value.dispatchEvent(
+        new MessageEvent('error', { data: JSON.stringify({ error }) })
+      )
+    })
+    expect(picker()).toHaveTextContent(model)
+    await user.click(first)
+    await screen.findByText('Choose another model or try again later.')
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(SSE).toHaveBeenCalledOnce()
+    await user.click(picker())
+    await user.click(await screen.findByRole('option', { name: model }))
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+    const request = vi.mocked(SSE).mock.calls[1][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject({
+      group: 'premium',
+      model,
+    })
+  }
+)
+
 test('a group named any-group cannot use the combined list of models', async () => {
   const user = userEvent.setup()
   await renderChat({
@@ -873,6 +1049,486 @@ test('a starter prompt sends once the group has a model', async () => {
   const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
   expect(JSON.parse(request.payload)).toMatchObject({ model: 'gpt-a' })
 })
+
+function writeAnswer(source: EventTarget, content: string, done = false) {
+  const data = JSON.stringify({ choices: [{ delta: { content } }] })
+  source.dispatchEvent(new MessageEvent('message', { data }))
+  if (done) {
+    source.dispatchEvent(new MessageEvent('message', { data: '[DONE]' }))
+  }
+}
+
+test('opening another conversation keeps both replies live and Stop affects only the visible one', async () => {
+  const user = userEvent.setup()
+  const options = {
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    otherGroups: { vip: ['gpt-vip'] },
+  }
+  const { put, post, client } = await renderChat(options)
+  put.mockImplementation(async (url, input) => {
+    const id = Number(url.split('/').at(-1))
+    const { revision, title } = input as { revision: number; title: string }
+    return {
+      data: { success: true, data: { id, title, revision: revision + 1 } },
+    }
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Question{Enter}')
+  const first = await history.findByRole('button', { name: /^Question/ })
+  const earlier = history.getByRole('button', { name: /^Earlier/ })
+  expect(earlier).toBeEnabled()
+  await user.click(earlier)
+  await screen.findByText('Earlier answer')
+  expect(prompt()).toBeEnabled()
+  expect(
+    history.queryByRole('button', { name: 'Delete conversation: Question' })
+  ).toBeNull()
+  expect(
+    history.getByRole('button', { name: 'Stop response in Question' })
+  ).toBeEnabled()
+  await user.type(prompt(), 'Another{Enter}')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+  const [a, b] = createSource.mock.results.map((result) => result.value)
+  act(() => {
+    writeAnswer(a, 'First part')
+    writeAnswer(b, 'Other part')
+  })
+  const log = () => screen.getByRole('log')
+  await vi.waitFor(() => expect(log()).toHaveTextContent('Other part'))
+  expect(log()).not.toHaveTextContent('First part')
+  await user.click(first)
+  await vi.waitFor(() => expect(log()).toHaveTextContent('First part'))
+  expect(log()).not.toHaveTextContent('Other part')
+  await user.click(screen.getAllByRole('button', { name: 'Stop' })[0])
+  expect(a.close).toHaveBeenCalledOnce()
+  expect(b.close).not.toHaveBeenCalled()
+  await user.click(history.getByRole('button', { name: 'New chat' }))
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Unsent draft')
+  // Stopping the first of two requests for the same model must not release
+  // the second one's selection. A different group can use its own fallback.
+  options.models = ['gpt-b']
+  await act(() =>
+    client.invalidateQueries({ queryKey: chatModelsKey(1, 'default') })
+  )
+  const [selector] = screen.getAllByRole('combobox', { name: 'Select model' })
+  await vi.waitFor(() => expect(selector).not.toHaveTextContent('gpt-a'))
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await user.click(selector)
+  await user.click(await screen.findByRole('button', { name: 'vip' }))
+  await user.keyboard('{Escape}')
+  await vi.waitFor(() => expect(selector).toHaveTextContent('gpt-vip'))
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  act(() => writeAnswer(b, ' completed', true))
+  await vi.waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/playground/conversations/8',
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            status: 'complete',
+            versions: [
+              expect.objectContaining({ content: 'Other part completed' }),
+            ],
+          }),
+        ]),
+      }),
+      expect.anything()
+    )
+  )
+  expect(prompt()).toHaveValue('Unsent draft')
+  expect(loadActiveConversationId()).toBeNull()
+  expect(SSE).toHaveBeenCalledTimes(2)
+  expect(post).toHaveBeenCalledOnce()
+})
+
+test('a failed first save cannot strand a live reply in another chat', async () => {
+  const user = userEvent.setup()
+  const { put, post } = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Question{Enter}')
+  await history.findByRole('button', { name: /^Question/ })
+  await user.click(history.getByRole('button', { name: 'New chat' }))
+  post.mockRejectedValue({
+    response: { status: 409, data: { code: 'PLAYGROUND_CONVERSATION_LIMIT' } },
+  })
+  await user.type(prompt(), 'Another{Enter}')
+  await screen.findByText('This conversation is not saved.')
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledTimes(2))
+  const [a, b] = createSource.mock.results.map((result) => result.value)
+  expect(history.getByRole('button', { name: /^Question/ })).toBeDisabled()
+  const stop = history.getByRole('button', {
+    name: 'Stop response in Question',
+  })
+  act(() => writeAnswer(a, 'A partial'))
+  const row = stop.closest('li')
+  await user.click(stop)
+  expect(row).toHaveFocus()
+  expect(a.close).toHaveBeenCalledOnce()
+  expect(b.close).not.toHaveBeenCalled()
+  act(() => {
+    writeAnswer(a, ' ignored', true)
+    writeAnswer(b, 'B retained', true)
+  })
+  await vi.waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/playground/conversations/17',
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({
+            stoppedByUser: true,
+            versions: [expect.objectContaining({ content: 'A partial' })],
+          }),
+        ]),
+      }),
+      expect.anything()
+    )
+  )
+  const log = screen.getByRole('log')
+  expect(log).toHaveTextContent('B retained')
+  expect(log).not.toHaveTextContent('A partial')
+  expect(loadActiveConversationId()).toBeNull()
+  expect(screen.getByText('This conversation is not saved.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
+})
+
+async function startConflictingReplies(status: number, code: string) {
+  const user = userEvent.setup()
+  const { put } = await renderChat({
+    role: ROLE.USER,
+    models: ['gpt-a'],
+    savedChat: true,
+    secondChat: true,
+  })
+  put.mockImplementation(async (url, input) => {
+    if (url.endsWith('/8')) throw { response: { status, data: { code } } }
+    const { revision, title } = input as { revision: number; title: string }
+    return {
+      data: {
+        success: true,
+        data: { id: 17, title, revision: revision + 1 },
+      },
+    }
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Question{Enter}')
+  const first = await history.findByRole('button', { name: /^Question/ })
+  await user.click(history.getByRole('button', { name: /^Earlier/ }))
+  await screen.findByText('Earlier answer')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Ask anything' }),
+    'Second{Enter}'
+  )
+  await screen.findByText('This conversation is not saved.')
+  await vi.waitFor(() => expect(createSource).toHaveBeenCalledTimes(2))
+  const [a, b] = createSource.mock.results.map((result) => result.value)
+  return { user, history, prompt, first, a, b }
+}
+
+test.each([
+  [409, 'PLAYGROUND_CONVERSATION_STALE'],
+  [404, 'PLAYGROUND_CONVERSATION_NOT_FOUND'],
+] as const)(
+  'a %i save conflict permits returning to a live reply',
+  async (status, code) => {
+    const { user, history, first, a, b } = await startConflictingReplies(
+      status,
+      code
+    )
+    expect(history.getByRole('button', { name: 'New chat' })).toBeDisabled()
+    expect(history.getByRole('button', { name: /^Other/ })).toBeDisabled()
+    expect(first).toBeEnabled()
+    act(() => writeAnswer(a, 'A partial'))
+    await user.click(first)
+    await vi.waitFor(() =>
+      expect(screen.getByRole('log')).toHaveTextContent('A partial')
+    )
+    await user.click(screen.getAllByRole('button', { name: 'Stop' })[0])
+    expect(a.close).toHaveBeenCalledOnce()
+    expect(b.close).not.toHaveBeenCalled()
+    expect(
+      history.queryByRole('button', { name: 'Delete conversation: Earlier' })
+    ).toBeNull()
+    expect(
+      history.getByRole('button', { name: 'Stop response in Earlier' })
+    ).toBeEnabled()
+    act(() => writeAnswer(b, 'B retained', true))
+    await user.click(history.getByRole('button', { name: /^Earlier/ }))
+    await vi.waitFor(() =>
+      expect(screen.getByRole('log')).toHaveTextContent('B retained')
+    )
+    expect(
+      screen.getByRole('button', { name: 'Save as a new conversation' })
+    ).toBeEnabled()
+    expect(
+      history.getByRole('button', { name: 'Delete conversation: Earlier' })
+    ).toBeDisabled()
+    expect(history.getByRole('button', { name: /^Question/ })).toBeDisabled()
+    expect(
+      vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/8'))
+    ).toHaveLength(1)
+    expect(
+      vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/17'))
+    ).toHaveLength(0)
+  }
+)
+
+test('a finished background reply cannot replace a conflicted chat during draft confirmation', async () => {
+  const { user, history, prompt, first, a, b } = await startConflictingReplies(
+    409,
+    'PLAYGROUND_CONVERSATION_STALE'
+  )
+  act(() => writeAnswer(b, 'Keep local answer', true))
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Keep my draft')
+  await user.click(first)
+  const discard = await screen.findByRole('button', { name: 'Discard draft' })
+  expect(discard).toBeEnabled()
+  act(() => writeAnswer(a, 'A done', true))
+  await vi.waitFor(() => expect(discard).toBeDisabled())
+  await user.click(screen.getByRole('button', { name: 'Stay' }))
+  expect(prompt()).toHaveValue('Keep my draft')
+  expect(screen.getByRole('log')).toHaveTextContent('Keep local answer')
+  expect(history.getByRole('button', { name: /^Question/ })).toBeDisabled()
+  expect(loadActiveConversationId()).toBe(8)
+  expect(
+    vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/17'))
+  ).toHaveLength(0)
+})
+
+async function startBackgroundReply(charge?: Promise<number>) {
+  const user = userEvent.setup()
+  const chat = await renderChat({ role: ROLE.USER, models: ['gpt-a'], charge })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  await user.type(prompt(), 'Question{Enter}')
+  await history.findByRole('button', { name: /^Question/ })
+  const source = createSource.mock.results[0].value
+  await user.click(history.getByRole('button', { name: 'New chat' }))
+  await vi.waitFor(() => expect(prompt()).toBeEnabled())
+  return { ...chat, user, history, source, prompt }
+}
+
+test('a background reply deleted elsewhere stays available to save as a new chat after list refresh', async () => {
+  const { user, history, source, put, post, client, router } =
+    await startBackgroundReply()
+  const canUnload = () =>
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(canUnload()).toBe(true)
+  put.mockRejectedValue({
+    response: {
+      status: 404,
+      data: { code: 'PLAYGROUND_CONVERSATION_NOT_FOUND' },
+    },
+  })
+  act(() => writeAnswer(source, 'Keep this local answer', true))
+  await history.findByText('Unsaved changes')
+  await user.click(screen.getByRole('link', { name: 'Channels' }))
+  await screen.findByRole('heading', { name: 'Channels' })
+  expect(canUnload()).toBe(false)
+  await act(() => router.navigate({ to: '/chat' }))
+  await act(() =>
+    client.invalidateQueries({ queryKey: savedConversationsQueryKey(1) })
+  )
+  const list = within(
+    screen.getByRole('complementary', { name: 'Conversations' })
+  )
+  await user.click(list.getByRole('button', { name: /^Question/ }))
+  expect(await screen.findByText('Keep this local answer')).toBeVisible()
+  post.mockResolvedValueOnce({
+    data: { success: true, data: { id: 21, revision: 1, title: 'Question' } },
+  })
+  await user.click(
+    screen.getByRole('button', { name: 'Save as a new conversation' })
+  )
+  await vi.waitFor(() => expect(loadActiveConversationId()).toBe(21))
+  expect(canUnload()).toBe(true)
+  expect(post.mock.lastCall?.[1]).toMatchObject({
+    messages: [
+      { from: 'user' },
+      { versions: [{ content: 'Keep this local answer' }] },
+    ],
+  })
+  expect(SSE).toHaveBeenCalledOnce()
+})
+
+test.each(['before', 'after'])(
+  'a charge recovered from history %s switching survives resuming and saving a live chat',
+  async (timing) => {
+    const user = userEvent.setup()
+    let recover!: (quota: number) => void
+    const charge = new Promise<number>((resolve) => {
+      recover = resolve
+    })
+    const { put } = await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      secondChat: true,
+      charge,
+    })
+    put.mockImplementation(async (url, input) => {
+      const { revision, title } = input as { revision: number; title: string }
+      return {
+        data: {
+          success: true,
+          data: {
+            id: Number(url.split('/').at(-1)),
+            revision: revision + 1,
+            title,
+          },
+        },
+      }
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    await user.click(await history.findByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Earlier answer')
+    await user.type(
+      screen.getByRole('textbox', { name: 'Ask anything' }),
+      'Follow-up{Enter}'
+    )
+    await vi.waitFor(() => expect(createSource).toHaveBeenCalledOnce())
+    if (timing === 'before') {
+      await act(async () => recover(5000))
+      expect(await screen.findByText(/^Cost:/)).toBeVisible()
+    }
+    await user.click(history.getByRole('button', { name: /^Other/ }))
+    await vi.waitFor(() => expect(loadActiveConversationId()).toBe(9))
+    if (timing === 'after') await act(async () => recover(5000))
+    expect(screen.queryByText(/^Cost:/)).toBeNull()
+    await user.click(history.getByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Follow-up')
+    expect(screen.queryByText(/^Cost:/)).toBeVisible()
+    const source = createSource.mock.results[0].value
+    act(() => writeAnswer(source, 'New answer', true))
+    await vi.waitFor(() =>
+      expect(put.mock.lastCall).toMatchObject([
+        '/api/playground/conversations/8',
+        {
+          messages: [
+            { versions: [{ content: 'Earlier question' }] },
+            { requestId: 'req-8', quota: 5000 },
+            { versions: [{ content: 'Follow-up' }] },
+            { versions: [{ content: 'New answer' }] },
+          ],
+        },
+        expect.anything(),
+      ])
+    )
+  }
+)
+
+test('a delayed charge reaches the saved background reply without changing the open draft', async () => {
+  let resolve!: (value: number) => void
+  const promise = new Promise<number>((done) => {
+    resolve = done
+  })
+  const { user, source, prompt, stored } = await startBackgroundReply(promise)
+  await user.type(prompt(), 'Still typing')
+  act(() => {
+    source.dispatchEvent(
+      Object.assign(new Event('open'), {
+        headers: { 'x-oneapi-request-id': ['finished-later'] },
+      })
+    )
+    writeAnswer(source, 'Background reply', true)
+  })
+  await vi.waitFor(() =>
+    expect(stored.messages[1]?.versions[0].content).toBe('Background reply')
+  )
+  await act(async () => resolve(73))
+  await vi.waitFor(() => expect(stored.messages[1]?.quota).toBe(73))
+  expect(prompt()).toHaveValue('Still typing')
+  expect(loadActiveConversationId()).toBeNull()
+})
+
+test.each(['during switch', 'after reopening'])(
+  'the saved answer gets its delayed cost when it finishes %s',
+  async (timing) => {
+    let finishOpen!: () => void
+    let finishCharge!: (amount: number) => void
+    const delayOpen = new Promise<void>((done) => {
+      finishOpen = done
+    })
+    const charge = new Promise<number>((done) => {
+      finishCharge = done
+    })
+    const user = userEvent.setup()
+    const { stored } = await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      delayOpen,
+      charge,
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const prompt = () => screen.getByRole('textbox', { name: 'Ask anything' })
+    await vi.waitFor(() => expect(prompt()).toBeEnabled())
+    await user.type(prompt(), 'Question{Enter}')
+    await history.findByRole('button', { name: /^Question/ })
+    const source = createSource.mock.results[0].value
+    await user.click(history.getByRole('button', { name: /^Earlier/ }))
+    await vi.waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith(
+        '/api/playground/conversations/8',
+        expect.anything()
+      )
+    )
+    if (timing === 'after reopening') {
+      await act(async () => finishOpen())
+      await screen.findByText('Earlier question')
+    }
+    act(() => {
+      source.dispatchEvent(
+        Object.assign(new Event('open'), {
+          headers: { 'x-oneapi-request-id': ['late-cost'] },
+        })
+      )
+      writeAnswer(source, 'Original answer', true)
+    })
+    await vi.waitFor(() =>
+      expect(stored.messages[1]?.versions[0].content).toBe('Original answer')
+    )
+    if (timing === 'during switch') {
+      await act(async () => finishOpen())
+      await screen.findByText('Earlier question')
+    } else {
+      await user.click(history.getByRole('button', { name: /^Question/ }))
+      await screen.findByText('Original answer')
+      await user.click(screen.getByRole('link', { name: 'Channels' }))
+      await screen.findByRole('heading', { name: 'Channels' })
+    }
+    await act(async () => finishCharge(83))
+    await vi.waitFor(() => expect(stored.messages[1]?.quota).toBe(83))
+    expect(stored.messages[1]?.requestId).toBe('late-cost')
+    expect(SSE).toHaveBeenCalledOnce()
+  }
+)
 
 test('chat finishes and saves its stream on another route', async () => {
   const user = userEvent.setup()
@@ -1103,29 +1759,47 @@ test.each(['finish', 'stop', 'switch account', 'save conflict'])(
   }
 )
 
-test('returning after an idle departure opens the current server revision', async () => {
-  const user = userEvent.setup()
-  let answer = 'First revision'
-  const { router } = await renderChat({
-    role: ROLE.USER,
-    models: ['gpt-a'],
-    savedChat: true,
-    savedAnswer: () => answer,
-  })
-  const history = within(
-    await screen.findByRole('complementary', { name: 'Conversations' })
-  )
-  const open = await history.findByRole('button', { name: /^Earlier/ })
-  await vi.waitFor(() => expect(open).toBeEnabled())
-  await user.click(open)
-  await screen.findByText('First revision')
-  await user.click(screen.getByRole('link', { name: 'Channels' }))
-  answer = 'Edited elsewhere'
-  await act(() => router.navigate({ to: '/chat' }))
-  await screen.findByText('Edited elsewhere')
-  expect(screen.queryByText('First revision')).not.toBeInTheDocument()
-  expect(SSE).not.toHaveBeenCalled()
-})
+test.each([false, true])(
+  'returning to an idle chat opens the current server revision (background reply: %s)',
+  async (backgroundReply) => {
+    const user = userEvent.setup()
+    let answer = 'First revision'
+    const { router, stored } = await renderChat({
+      role: ROLE.USER,
+      models: ['gpt-a'],
+      savedChat: true,
+      savedAnswer: () => answer,
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const open = await history.findByRole('button', { name: /^Earlier/ })
+    await vi.waitFor(() => expect(open).toBeEnabled())
+    if (backgroundReply) {
+      const field = screen.getByRole('textbox', { name: 'Ask anything' })
+      await user.type(field, 'Question{Enter}')
+      await history.findByRole('button', { name: /^Question/ })
+    }
+    await user.click(open)
+    await screen.findByText('First revision')
+    await user.click(screen.getByRole('link', { name: 'Channels' }))
+    answer = 'Edited elsewhere'
+    await act(() => router.navigate({ to: '/chat' }))
+    await screen.findByText('Edited elsewhere')
+    expect(screen.queryByText('First revision')).not.toBeInTheDocument()
+    expect(SSE).toHaveBeenCalledTimes(backgroundReply ? 1 : 0)
+    if (backgroundReply) {
+      const source = createSource.mock.results[0].value
+      act(() => writeAnswer(source, 'Background answer', true))
+      await vi.waitFor(() =>
+        expect(stored.messages[1]?.versions[0].content).toBe(
+          'Background answer'
+        )
+      )
+      expect(screen.queryByText('Background answer')).not.toBeInTheDocument()
+    }
+  }
+)
 
 test('leaving the chat prompts for a private composer draft', async () => {
   const user = userEvent.setup()
@@ -1135,11 +1809,17 @@ test('leaving the chat prompts for a private composer draft', async () => {
   await user.type(prompt(), 'Private question')
   expect(prompt()).toHaveValue('Private question')
   await user.click(screen.getByRole('link', { name: 'Channels' }))
-  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  const confirmation = await screen.findByRole('alertdialog')
+  expect(confirmation).toHaveAccessibleName('Unsent message')
+  expect(confirmation).toHaveTextContent(
+    'Your draft and any attachments will be lost.'
+  )
+  expect(confirmation).not.toHaveTextContent('Unsaved changes')
+  await user.click(within(confirmation).getByRole('button', { name: 'Stay' }))
   expect(prompt()).toHaveValue('Private question')
   expect(JSON.stringify(localStorage)).not.toContain('Private question')
   await user.click(screen.getByRole('link', { name: 'Channels' }))
-  await user.click(await screen.findByRole('button', { name: 'Leave' }))
+  await user.click(await screen.findByRole('button', { name: 'Discard draft' }))
   expect(await screen.findByRole('heading', { name: 'Channels' })).toBeVisible()
 })
 
@@ -1358,6 +2038,166 @@ test.each(['navigate', 'switch account'])(
   }
 )
 
+test('a saved rejection without a group requires a choice even for the same model ID', async () => {
+  const user = userEvent.setup()
+  await renderChat({
+    role: ROLE.USER,
+    models: ['shared'],
+    savedChat: true,
+    savedRejection: { requestedModel: 'shared' },
+  })
+  const history = within(
+    await screen.findByRole('complementary', { name: 'Conversations' })
+  )
+  await user.click(await history.findByRole('button', { name: /^Earlier/ }))
+  await screen.findByText('Choose another model or try again later.')
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  await user.click(screen.getAllByRole('combobox', { name: 'Select model' })[0])
+  await user.click(await screen.findByRole('option', { name: 'shared' }))
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload)).toMatchObject({
+    model: 'shared',
+    group: 'default',
+  })
+})
+
+test.each(['Retry', 'Save & Submit'])(
+  '%s discloses the destination of an earlier rejected question before opening a new chat',
+  async (action) => {
+    const user = userEvent.setup()
+    const { post } = await renderChat({
+      role: ROLE.USER,
+      models: ['original'],
+      otherGroups: { premium: ['premium-model'] },
+      savedChat: true,
+      laterExchange: true,
+      savedRejection: { requestedModel: 'original', requestedGroup: 'default' },
+    })
+    const history = within(
+      await screen.findByRole('complementary', { name: 'Conversations' })
+    )
+    const picker = () =>
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    await vi.waitFor(() => expect(picker()).toHaveTextContent('original'))
+    await user.click(picker())
+    await user.click(await screen.findByRole('button', { name: 'premium' }))
+    await user.click(
+      await screen.findByRole('option', { name: 'premium-model' })
+    )
+    await user.click(await history.findByRole('button', { name: /^Earlier/ }))
+    await screen.findByText('Later answer')
+    const log = within(screen.getByRole('log'))
+    if (action === 'Save & Submit') {
+      await user.click(log.getAllByRole('button', { name: 'Edit' })[0])
+      const editor = log.getByRole('textbox', { name: 'Edit' })
+      await user.click(within(editor).getByRole('textbox'))
+      await user.keyboard('{Control>}a{/Control}')
+      await user.paste('Changed question')
+    }
+    await user.click(log.getByRole('button', { name: action }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('premium-model')
+    expect(dialog).toHaveTextContent('group “premium”')
+    await user.click(within(dialog).getByRole('button', { name: 'Stay' }))
+    expect(post).not.toHaveBeenCalled()
+    expect(SSE).not.toHaveBeenCalled()
+    await user.click(log.getByRole('button', { name: action }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', {
+        name: action === 'Retry' ? 'Regenerate' : 'Send',
+      })
+    )
+    await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+    const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+    expect(JSON.parse(request.payload)).toMatchObject({
+      model: 'premium-model',
+      group: 'premium',
+      messages: [
+        {
+          role: 'user',
+          content: action === 'Retry' ? 'Earlier question' : 'Changed question',
+        },
+      ],
+    })
+  }
+)
+
+test('losing a model while confirming a fork leaves the decision with the user', async () => {
+  const { user, log, post, client } = await openTwoExchanges()
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    client.setQueryData(chatModelsKey(1, 'default'), {
+      models: [{ label: 'gpt-new', value: 'gpt-new' }],
+      unavailableModels: [],
+    })
+  })
+  await dialog.findByText('Choose another model or try again later.')
+  expect(dialog.getByRole('button', { name: 'Regenerate' })).toBeDisabled()
+  await user.click(dialog.getByRole('button', { name: 'Stay' }))
+  await vi.waitFor(() =>
+    expect(
+      screen.getAllByRole('combobox', { name: 'Select model' })[0]
+    ).toHaveTextContent('gpt-new')
+  )
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('revoking a group blocks a fork even when its model catalog is still cached', async () => {
+  const { user, log, post, client } = await openTwoExchanges()
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await act(async () => {
+    client.setQueryData(
+      ['playground-groups', 1],
+      [{ label: 'other', value: 'other' }]
+    )
+  })
+  await vi.waitFor(() =>
+    expect(dialog.getByRole('button', { name: 'Regenerate' })).toBeDisabled()
+  )
+  await user.click(dialog.getByRole('button', { name: 'Stay' }))
+  expect(log.getByText('Later answer')).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+  expect(SSE).not.toHaveBeenCalled()
+})
+
+test('a catalog refresh while reserving a new chat cannot change the confirmed model', async () => {
+  const { user, log, post, stored, client } = await openTwoExchanges()
+  let release!: () => void
+  post.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { data: { success: true, data: stored } }
+  })
+  await user.click(log.getAllByRole('button', { name: 'Regenerate' })[1])
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Regenerate',
+    })
+  )
+  await screen.findByText('Loading conversation...')
+  const picker = screen.getAllByRole('combobox', { name: 'Select model' })[0]
+  expect(picker).toHaveTextContent('gpt-a')
+  await act(async () => {
+    client.setQueryData(chatModelsKey(1, 'default'), {
+      models: [{ label: 'gpt-new', value: 'gpt-new' }],
+      unavailableModels: [],
+    })
+  })
+  await vi.waitFor(() => expect(picker).not.toHaveTextContent('gpt-a'))
+  expect(SSE).not.toHaveBeenCalled()
+  await act(async () => release())
+  await vi.waitFor(() => expect(SSE).toHaveBeenCalledOnce())
+  const request = vi.mocked(SSE).mock.calls[0][1] as { payload: string }
+  expect(JSON.parse(request.payload).model).toBe('gpt-a')
+})
+
 test.each(['success', '429', 'stop', 'save failure'])(
   'regenerating an older answer preserves the original history on %s',
   async (outcome) => {
@@ -1449,7 +2289,7 @@ test.each(['success', '429', 'stop', 'save failure'])(
 
 test('retries a saved image question only after explicit consent to omit the image', async () => {
   const user = userEvent.setup()
-  await renderChat({
+  const { client } = await renderChat({
     role: ROLE.USER,
     models: ['gpt-a'],
     savedChat: true,
@@ -1466,15 +2306,33 @@ test('retries a saved image question only after explicit consent to omit the ima
     await log.findByText('Attached images are unavailable in saved chats.')
   ).toBeVisible()
   expect(log.queryByRole('img')).not.toBeInTheDocument()
-  const retries = log.getAllByRole('button', { name: 'Regenerate' })
-  const retry = retries.at(-1)
-  if (!retry) throw new Error('Missing retry action')
-  await user.click(retry)
+  const retry = async () => {
+    const button = log.getAllByRole('button', { name: 'Regenerate' }).at(-1)
+    if (!button) throw new Error('Missing retry action')
+    await user.click(button)
+  }
+  await retry()
   const firstDecision = within(await screen.findByRole('alertdialog'))
+  const modelKey = chatModelsKey(1, 'default')
+  const original = client.getQueryData(modelKey)
+  const send = firstDecision.getByRole('button', {
+    name: 'Send without images',
+  })
+  await act(async () => {
+    client.setQueryData(modelKey, { models: [], unavailableModels: ['gpt-a'] })
+  })
+  await vi.waitFor(() => expect(send).toBeDisabled())
+  expect(
+    firstDecision.getByText('Choose another model or try again later.')
+  ).toBeVisible()
+  await act(async () => {
+    client.setQueryData(modelKey, original)
+  })
+  await vi.waitFor(() => expect(send).toBeEnabled())
   expect(SSE).not.toHaveBeenCalled()
   await user.click(firstDecision.getByRole('button', { name: 'Stay' }))
   expect(log.getByText('Earlier answer')).toBeVisible()
-  await user.click(retry)
+  await retry()
   const decision = within(await screen.findByRole('alertdialog'))
   await user.click(
     decision.getByRole('button', { name: 'Send without images' })

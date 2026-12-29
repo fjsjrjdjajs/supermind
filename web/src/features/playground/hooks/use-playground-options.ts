@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { handleServerError } from '@/lib/handle-server-error'
@@ -35,7 +35,7 @@ type UsePlaygroundOptionsParams = {
   currentGroup: string
   currentModel: string
   keepRejectedModel?: boolean
-  isGenerating: boolean
+  selectionInUse: boolean
   setGroups: (groups: GroupOption[]) => void
   updateConfig: <K extends keyof PlaygroundConfig>(
     key: K,
@@ -47,31 +47,12 @@ export function usePlaygroundOptions({
   currentGroup,
   currentModel,
   keepRejectedModel,
-  isGenerating,
+  selectionInUse,
   setGroups,
   updateConfig,
 }: UsePlaygroundOptionsParams) {
   const { t } = useTranslation()
   const userId = useAuthStore((s) => s.auth.user?.id)
-
-  const {
-    data: catalog,
-    error: modelsError,
-    isError: isModelsError,
-    isLoading: isLoadingModels,
-  } = useQuery({
-    queryKey: chatModelsKey(userId, currentGroup),
-    queryFn: () => getUserModels(currentGroup),
-    enabled: currentGroup !== '',
-    // The operator may have just checked the provider on the Channels page.
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    refetchInterval: (query) =>
-      keepRejectedModel || query.state.data?.unavailableModels.length
-        ? 60_000
-        : false,
-    meta: { errorToast: false, redirectOn500: false },
-  })
 
   const {
     data: groupsData,
@@ -80,6 +61,39 @@ export function usePlaygroundOptions({
   } = useQuery({
     queryKey: ['playground-groups', userId],
     queryFn: getUserGroups,
+    refetchInterval: keepRejectedModel ? 60_000 : false,
+  })
+
+  // The picker can browse a replacement while the request configuration
+  // retains the rejected pair. Picking a model commits its group as well.
+  const [browsedGroup, setBrowsedGroup] = useState<string | null>(null)
+  const groupToShow = (keepRejectedModel && browsedGroup) || currentGroup
+  const pickerGroup =
+    keepRejectedModel && groupsData
+      ? (getGroupFallback(groupsData, groupToShow) ?? groupToShow)
+      : groupToShow
+  const pickerModel =
+    keepRejectedModel && (!groupsData?.length || pickerGroup !== currentGroup)
+      ? ''
+      : currentModel
+
+  const {
+    data: catalog,
+    error: modelsError,
+    isError: isModelsError,
+    isLoading: isLoadingModels,
+  } = useQuery({
+    queryKey: chatModelsKey(userId, pickerGroup),
+    queryFn: () => getUserModels(pickerGroup),
+    enabled: pickerGroup !== '',
+    // The operator may have just checked the provider on the Channels page.
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) =>
+      keepRejectedModel || query.state.data?.unavailableModels.length
+        ? 60_000
+        : false,
+    meta: { errorToast: false, redirectOn500: false },
   })
 
   // Without a group, the server lists the models of every group the account
@@ -122,13 +136,17 @@ export function usePlaygroundOptions({
   }, [isGroupsError, groupsError, t])
 
   useEffect(() => {
-    // A refresh can arrive before the active request's rejection.
-    // Keep that request's selection until its outcome is known.
-    if (isGenerating || !modelsData || awaitingModel) return
+    // A catalog refresh can remove the model before a background request
+    // reports its rejection. Keep the selection until its outcome is known.
+    if (selectionInUse || !modelsData || awaitingModel) return
     // A disabled or deleted channel can disappear from both lists. Only
     // release the original selection once the same ID is usable again.
     if (keepRejectedModel) {
-      if (modelsData.some((model) => model.value === currentModel)) {
+      if (
+        pickerModel &&
+        modelsData.some((model) => model.value === pickerModel)
+      ) {
+        setBrowsedGroup(null)
         updateConfig('keepRejectedModel', false)
       }
       return
@@ -147,9 +165,10 @@ export function usePlaygroundOptions({
   }, [
     modelsData,
     currentModel,
+    pickerModel,
     awaitingModel,
     keepRejectedModel,
-    isGenerating,
+    selectionInUse,
     updateConfig,
   ])
 
@@ -157,20 +176,37 @@ export function usePlaygroundOptions({
     if (!groupsData) return
 
     setGroups(groupsData)
-    if (isGenerating) return
+    if (selectionInUse || keepRejectedModel) return
     const fallback = getGroupFallback(groupsData, currentGroup)
 
     if (fallback) {
       updateConfig('group', fallback)
     }
-  }, [groupsData, currentGroup, isGenerating, setGroups, updateConfig])
+  }, [
+    groupsData,
+    currentGroup,
+    keepRejectedModel,
+    selectionInUse,
+    setGroups,
+    updateConfig,
+  ])
 
   const hasModelsInOtherGroups =
     hasOtherGroups &&
     !isAnyGroupError &&
     (anyGroupModelsData?.models.length ?? 0) > 0
   return {
-    // Only the chosen group's query can supply models for selection and sending.
+    pickerGroup,
+    pickerModel,
+    onGroupChange: (group: string) => {
+      if (keepRejectedModel) setBrowsedGroup(group)
+      else updateConfig('group', group)
+    },
+    onModelChange: (model: string) => {
+      if (pickerGroup !== currentGroup) updateConfig('group', pickerGroup)
+      updateConfig('model', model)
+      setBrowsedGroup(null)
+    },
     models: modelsData ?? [],
     hasUnavailableModels: Boolean(
       keepRejectedModel || catalog?.unavailableModels.length

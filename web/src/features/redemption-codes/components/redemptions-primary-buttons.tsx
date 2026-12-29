@@ -112,7 +112,7 @@ export function RedemptionsPrimaryButtons() {
 
   return (
     <>
-      <div className='flex flex-wrap gap-2 max-sm:*:grow'>
+      <div className='flex max-w-full flex-wrap gap-2 @max-[40rem]/content:w-screen @max-[40rem]/content:*:min-h-9 @max-[40rem]/content:*:flex-1'>
         <Button
           variant='outline'
           disabled={!canDelete}

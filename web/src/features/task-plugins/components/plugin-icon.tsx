@@ -121,7 +121,7 @@ export function PluginIcon(props: PluginIconProps) {
     <div
       aria-hidden='true'
       className={cn(
-        'flex items-center justify-center rounded-md font-semibold select-none',
+        'flex shrink-0 items-center justify-center rounded-md font-semibold whitespace-nowrap select-none',
         textAvatarClass(descriptor.colorSeed)
       )}
       style={{

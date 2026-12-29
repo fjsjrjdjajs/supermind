@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { WarningIcon, HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
-import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,7 +24,7 @@ import {
   staticDataTableClassNames as tableStyles,
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
-import { getPerfMetrics } from '@/features/performance-metrics/api'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   formatLatency,
   formatThroughput,
@@ -37,13 +36,14 @@ import type {
   PerformanceSeriesPoint,
 } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { useModelPerformance } from '../hooks/use-model-performance'
 import type { UptimeDayPoint } from '../lib/mock-stats'
 import type { PricingModel } from '../types'
 import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
+import { ModelMetricsWarning } from './model-perf-badge'
 
 function StatCard(props: {
   icon: React.ComponentType<{ className?: string }>
@@ -122,19 +122,14 @@ function toGroupUptimeSeries(group: PerformanceGroup): UptimeDayPoint[] {
 export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useQuery({
-    queryKey: ['perf-metrics', props.model.model_name],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
-    staleTime: 60 * 1000,
-  })
+  const metricsQuery = useModelPerformance(props.model.model_name)
   const groups = useMemo(
-    () => metricsQuery.data?.data.groups ?? [],
+    () => metricsQuery.data?.data?.groups ?? [],
     [metricsQuery.data]
   )
-  const summary = metricsQuery.data?.data.summary
+  const summary = metricsQuery.data?.data?.summary
   const series = useMemo(
-    () => metricsQuery.data?.data.series ?? [],
+    () => metricsQuery.data?.data?.series ?? [],
     [metricsQuery.data]
   )
   const performances = useMemo<PerformanceRow[]>(
@@ -158,7 +153,18 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
     return map
   }, [groups])
 
-  if (metricsQuery.isLoading || performances.length === 0) {
+  const warning = <ModelMetricsWarning query={metricsQuery} />
+  if (metricsQuery.isError && !performances.length) return warning
+  if (metricsQuery.isLoading) {
+    return (
+      <Skeleton
+        role='status'
+        aria-label={t('Loading')}
+        className='h-24 w-full'
+      />
+    )
+  }
+  if (performances.length === 0) {
     return (
       <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
         {t('Performance data is not yet available for this model.')}
@@ -173,6 +179,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
 
   return (
     <div className='flex flex-col gap-4'>
+      {warning}
       <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
         <StatCard
           icon={TimerIcon}
@@ -188,7 +195,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
         <StatCard
           icon={HeartbeatIcon}
           label={t('Success rate')}
-          value={formatUptimePct(successRate)}
+          value={formatUptimePct(successRate, locale)}
           hint={
             incidentCount > 0
               ? t('{{count}} incidents in the last 24 hours', {
@@ -252,6 +259,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
               cellClassName: tableStyles.compactCell,
               cell: (perf) => (
                 <UptimeSparkline
+                  periodLabel={t('Availability (last 24h)')}
                   size='sm'
                   series={uptimeByGroup[perf.group] ?? []}
                   overallSuccessRate={perf.success_rate}

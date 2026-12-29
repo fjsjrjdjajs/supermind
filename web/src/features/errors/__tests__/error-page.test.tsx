@@ -31,10 +31,30 @@ it('sits on the canvas with a mono status code and no panel around it', () => {
   expect(main.className).not.toMatch(/\bbg-/)
   const code = screen.getByRole('heading', { level: 1, name: '404' })
   expect(code).toHaveClass('font-mono', 'tabular-nums')
+  expect(code.parentElement).toHaveClass('text-center')
   // The code ends in a prompt caret that assistive technology skips.
   expect(code).toHaveTextContent('404_')
   expect(
     screen.getByRole('heading', { level: 2, name: 'Page not found' })
   ).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Back' })).toBeVisible()
+  const back = screen.getByRole('button', { name: 'Back' })
+  expect(back).toBeVisible()
+  expect(back.parentElement).toHaveClass('justify-center')
+})
+
+it('uses the available, scrollable workspace inside the console', () => {
+  render(
+    <main>
+      <ErrorPage
+        embedded
+        status={403}
+        title='Forbidden'
+        description='Denied.'
+      />
+    </main>
+  )
+  expect(screen.getAllByRole('main')).toHaveLength(1)
+  const page = screen.getByRole('heading', { name: '403' }).closest('section')
+  expect(page).toHaveClass('min-h-0', 'overflow-y-auto')
+  expect(page).not.toHaveClass('min-h-svh')
 })

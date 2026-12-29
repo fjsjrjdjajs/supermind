@@ -140,7 +140,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         cell: ({ row }) => {
           const plan = row.original.plan
           return (
-            <BadgeCell className='landscape-phone:flex-wrap max-md:flex-wrap'>
+            <BadgeCell className='flex-wrap justify-center-safe'>
               {!plan.stripe_price_id &&
                 !plan.creem_product_id &&
                 !plan.waffo_pancake_product_id && (
@@ -196,8 +196,11 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
             )
           }
           return (
-            <BadgeCell>
-              <GroupBadge group={group} />
+            <BadgeCell className='max-w-48'>
+              <GroupBadge
+                group={group}
+                className='h-auto min-h-5 [&>.truncate]:wrap-anywhere [&>.truncate]:whitespace-normal'
+              />
             </BadgeCell>
           )
         },

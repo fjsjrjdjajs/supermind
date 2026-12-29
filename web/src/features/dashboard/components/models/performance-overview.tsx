@@ -117,7 +117,10 @@ export function PerformanceOverview() {
             <InlineMetric
               icon={HeartbeatIcon}
               label={t('Success rate')}
-              value={formatUptimePct(summary?.success_rate ?? Number.NaN)}
+              value={formatUptimePct(
+                summary?.success_rate ?? Number.NaN,
+                locale
+              )}
               valueClassName={getSuccessRateTextClass(
                 summary?.success_rate ?? Number.NaN
               )}
@@ -182,6 +185,8 @@ function InlineMetric(props: {
 }
 
 function ModelBadge(props: { model: PerfModelSummary }) {
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const model = props.model
 
   return (
@@ -202,7 +207,7 @@ function ModelBadge(props: { model: PerfModelSummary }) {
           getSuccessRateTextClass(model.success_rate)
         )}
       >
-        {formatUptimePct(model.success_rate)}
+        {formatUptimePct(model.success_rate, locale)}
       </span>
     </span>
   )

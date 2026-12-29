@@ -170,6 +170,7 @@ export function ActivityTimeCell(props: {
   // happened, unlike an expiry displayed by TimestampCell on its own.
   const now = props.now ?? Date.now()
 
+  // Share the cell width across rows so a shorter date cannot shift the divider.
   return (
     <dl
       data-table-text='secondary'
@@ -177,7 +178,7 @@ export function ActivityTimeCell(props: {
         'grid min-w-0 text-start text-xs font-normal',
         props.layout === 'columns'
           ? 'grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3 gap-y-1'
-          : 'grid-cols-1 items-center gap-y-1 in-data-[column-id]:grid-cols-[max-content_max-content] in-data-[column-id]:gap-x-3 in-data-[column-id]:[&>dd]:border-s in-data-[column-id]:[&>dd]:ps-3',
+          : 'grid-cols-1 items-center gap-y-1 in-data-[column-id]:grid-cols-[max-content_minmax(max-content,1fr)] in-data-[column-id]:gap-x-3 in-data-[column-id]:[&>dd]:border-s in-data-[column-id]:[&>dd]:ps-3',
         props.format === 'responsive' &&
           '@max-[40rem]/table:in-data-[column-id]:grid-cols-[auto_5ch] @max-[40rem]/table:in-data-[column-id]:gap-x-1 @max-[40rem]/table:in-data-[column-id]:[&>dd]:border-0 @max-[40rem]/table:in-data-[column-id]:[&>dd]:ps-0'
       )}

@@ -37,6 +37,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { DataTableRowActions } from '../components/data-table-row-actions'
 import { ModelMutateDrawer } from '../components/drawers/model-mutate-drawer'
+import { PrefillGroupFormDrawer } from '../components/drawers/prefill-group-form-drawer'
 import { ModelsDialogs } from '../components/models-dialogs'
 import { ModelsProvider } from '../components/models-provider'
 import { modelsQueryKeys } from '../lib/query-keys'
@@ -131,15 +132,13 @@ describe('model pricing entry', () => {
       'aria-disabled',
       'true'
     )
-    expect(
-      await screen.findByRole('button', { name: 'Save model prices' })
-    ).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeVisible()
     const price = await screen.findByRole('textbox', {
       name: 'Price per request',
     })
     await user.clear(price)
     await user.type(price, '0')
-    await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
         changes: [
@@ -315,8 +314,11 @@ describe('model pricing entry', () => {
     expect(price).toHaveValue('2')
 
     await user.click(screen.getByRole('tab', { name: 'Model metadata' }))
+    expect(
+      screen.queryByRole('textbox', { name: 'Price per request' })
+    ).not.toBeInTheDocument()
     await user.click(screen.getByRole('radio', { name: 'Exact Match' }))
-    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(
       await screen.findByText(
         'Save or discard pricing changes before changing the name rule.'
@@ -344,6 +346,75 @@ describe('model pricing entry', () => {
 })
 
 describe('metadata editing', () => {
+  it('previews an eligible Unicode model and counts the draft tag before blur', async () => {
+    const modelName = '🌸'.repeat(65)
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/vendors/') {
+        return { data: { success: true, data: { items: [] } } }
+      }
+      return {
+        data: {
+          success: true,
+          data: {
+            inherited_version: 'preview-v1',
+            auto_vendor: { name: 'Example', icon: 'OpenAI' },
+          },
+        },
+      }
+    })
+    const client = renderModelActions({
+      ...model,
+      id: 0,
+      model_name: modelName,
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Add metadata' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith(
+        '/api/models/vendor-preview',
+        expect.objectContaining({ params: { model_name: modelName } })
+      )
+    )
+    const tags = screen.getByRole('textbox', { name: 'Tags' })
+    await user.click(tags)
+    await user.type(tags, 'one{Enter}')
+    fireEvent.change(tags, { target: { value: 'я'.repeat(252) } })
+    expect(tags).toHaveFocus()
+    expect(tags).toBeInvalid()
+    expect(tags).toHaveAccessibleDescription(
+      /Maximum 255 characters. Entered 256/
+    )
+    fireEvent.change(tags, { target: { value: 'я'.repeat(251) } })
+    expect(tags).toBeValid()
+    expect(screen.getByText('255 / 255')).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(screen.getByText('255 / 255')).toBeVisible()
+    client.clear()
+  })
+
+  it('retains a new metadata tag when Escape is pressed before blur', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url === '/api/models/7' ? model : { items: [] },
+      },
+    }))
+    const client = renderModelActions()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    const tags = await screen.findByRole('textbox', { name: 'Tags' })
+    await user.type(tags, 'new-tag{Escape}')
+    const warning = await screen.findByRole('alertdialog')
+    await user.click(within(warning).getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('new-tag')).toBeVisible()
+    await user.keyboard('{Escape}')
+    await user.click(
+      await screen.findByRole('button', { name: 'Discard changes' })
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    client.clear()
+  })
+
   it('previews the current exact name and ignores a late answer for a previous one', async () => {
     let finish!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -404,7 +475,7 @@ describe('metadata editing', () => {
       'Automatic · OpenAI'
     )
     await user.type(screen.getByLabelText('Description'), 'New description')
-    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await user.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith(
         '/api/models/',
@@ -513,7 +584,7 @@ describe('metadata editing', () => {
       await screen.findByRole('dialog', { name: 'Create Vendor' })
     )
     await user.type(dialog.getByLabelText('Vendor Name *'), 'OPENAI')
-    await user.click(dialog.getByRole('button', { name: 'Create Vendor' }))
+    await user.click(dialog.getByRole('button', { name: 'Create' }))
     const field = await screen.findByRole('combobox', { name: 'Model vendor' })
     expect(field).toHaveValue('OPENAI')
     await user.click(field)
@@ -525,7 +596,7 @@ describe('metadata editing', () => {
     expect(
       screen.getByRole('switch', { name: 'Model square visibility' })
     ).not.toBeChecked()
-    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await user.click(screen.getByRole('button', { name: 'Create' }))
     await waitFor(() =>
       expect(post).toHaveBeenLastCalledWith(
         '/api/models/',
@@ -589,7 +660,7 @@ describe('metadata editing', () => {
     await act(async () => {
       await client.invalidateQueries({ queryKey: ['models'] })
     })
-    const save = screen.getByRole('button', { name: 'Save metadata' })
+    const save = screen.getByRole('button', { name: 'Create' })
     await user.click(save)
     expect(await screen.findByText(/The matching rule changed/)).toBeVisible()
     expect(save).toBeDisabled()
@@ -636,7 +707,7 @@ describe('metadata editing', () => {
     await user.click(screen.getByRole('button', { name: 'Add metadata' }))
     await user.type(screen.getByLabelText('Description'), 'Draft')
     expect(await screen.findByText('Preview unavailable')).toBeVisible()
-    const save = screen.getByRole('button', { name: 'Save metadata' })
+    const save = screen.getByRole('button', { name: 'Create' })
     expect(save).toBeDisabled()
     retry = true
     await user.click(screen.getByRole('button', { name: 'Retry' }))
@@ -705,10 +776,14 @@ describe('metadata editing', () => {
     const dialog = within(
       await screen.findByRole('dialog', { name: 'Create Vendor' })
     )
-    expect(dialog.getByText(/saved in the directory/)).toBeVisible()
+    expect(
+      dialog.getByText(
+        /added to the directory immediately\. Submit the model form/
+      )
+    ).toBeVisible()
     const name = dialog.getByLabelText('Vendor Name *')
     await user.type(name, 'Acme')
-    const submit = dialog.getByRole('button', { name: 'Create Vendor' })
+    const submit = dialog.getByRole('button', { name: 'Create' })
     await user.click(submit)
     expect(await dialog.findByText('Cannot create vendor')).toBeVisible()
     expect(name).toHaveValue('Acme')
@@ -724,7 +799,7 @@ describe('metadata editing', () => {
     )
     expect(redirect).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Description')).toHaveValue('Original draft')
-    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     expect(put.mock.calls[0][1]).toMatchObject({
       vendor_id: 8,
@@ -763,7 +838,7 @@ describe('metadata editing', () => {
       await screen.findByRole('dialog', { name: 'Create Vendor' })
     )
     await user.type(dialog.getByLabelText('Vendor Name *'), ' acme ')
-    await user.click(dialog.getByRole('button', { name: 'Create Vendor' }))
+    await user.click(dialog.getByRole('button', { name: 'Create' }))
     await user.click(
       await dialog.findByRole('button', { name: 'Use existing vendor' })
     )
@@ -793,7 +868,7 @@ describe('metadata editing', () => {
     await user.click(screen.getByRole('button', { name: 'Add metadata' }))
     const field = await screen.findByRole('combobox', { name: 'Model vendor' })
     expect(screen.getByText('Loading vendors…')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
     finish()
     expect(
       await screen.findByText('The vendor directory is empty.')
@@ -802,9 +877,7 @@ describe('metadata editing', () => {
     expect(screen.getByText('Default placeholder')).toBeVisible()
     expect(screen.queryByText(/Inherited from/)).not.toBeInTheDocument()
     await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Save metadata' })
-      ).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
     )
     client.clear()
   })
@@ -876,7 +949,7 @@ describe('metadata editing', () => {
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     const field = await screen.findByRole('combobox', { name: 'Model vendor' })
     expect(field).toHaveValue('Vendor #3')
-    const save = screen.getByRole('button', { name: 'Save metadata' })
+    const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)
     expect(await screen.findByText('vendor does not exist')).toBeVisible()
     expect(put.mock.calls[0][1]).toMatchObject({ vendor_id: 3 })
@@ -928,7 +1001,7 @@ describe('metadata editing', () => {
     client.setQueryData(key, { ...model, record_version: 'visible' })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Edit' }))
-    const save = screen.getByRole('button', { name: 'Save metadata' })
+    const save = screen.getByRole('button', { name: 'Save' })
     expect(save).toBeDisabled()
     expect(screen.queryByLabelText('Description')).not.toBeInTheDocument()
     await act(async () =>
@@ -1021,11 +1094,9 @@ describe('metadata editing', () => {
       await user.type(screen.getByLabelText('Model Name *'), 'duplicate-model')
       await user.type(screen.getByLabelText('Description'), 'Keep this draft')
       await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Save metadata' })
-        ).toBeEnabled()
+        expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
       )
-      await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+      await user.click(screen.getByRole('button', { name: 'Create' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'Model name already exists'
       )
@@ -1040,11 +1111,9 @@ describe('metadata editing', () => {
       await user.clear(screen.getByLabelText('Model Name *'))
       await user.type(screen.getByLabelText('Model Name *'), 'unique-model')
       await waitFor(() =>
-        expect(
-          screen.getByRole('button', { name: 'Save metadata' })
-        ).toBeEnabled()
+        expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
       )
-      await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+      await user.click(screen.getByRole('button', { name: 'Create' }))
       await waitFor(() =>
         expect(
           screen.getByLabelText('Description').closest('form')
@@ -1130,9 +1199,7 @@ describe('metadata editing', () => {
       )
       view.rerender(tree(second, true))
       await waitFor(() => expect(get).toHaveBeenCalledWith('/api/models/8'))
-      expect(
-        screen.getByRole('button', { name: 'Save metadata' })
-      ).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
       await act(async () =>
         resolveDetail({ data: { success: true, data: second } })
       )
@@ -1144,7 +1211,7 @@ describe('metadata editing', () => {
       expect(
         screen.getByRole('combobox', { name: 'Model vendor' })
       ).toHaveValue('No vendor')
-      fireEvent.click(screen.getByRole('button', { name: 'Save metadata' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() =>
         expect(put).toHaveBeenCalledWith(
           '/api/models/',
@@ -1220,9 +1287,7 @@ describe('metadata editing', () => {
     expect(vendorInput).toHaveValue('Another vendor')
     await user.clear(description)
     await user.type(description, 'Updated metadata')
-    await user.click(
-      screen.getByRole('button', { name: /Update Model|Save metadata/ })
-    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(put).toHaveBeenCalled())
     expect(
       get.mock.calls.some(([url]) => String(url).startsWith('/api/option'))
@@ -1326,7 +1391,7 @@ describe('metadata editing', () => {
     expect(
       screen.getByRole('textbox', { name: 'Price per request' })
     ).toHaveValue('0')
-    await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
         changes: [
@@ -1354,7 +1419,7 @@ describe('metadata editing', () => {
       screen.getByRole('textbox', { name: 'Price per request' }),
       '0'
     )
-    await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(patch).toHaveBeenLastCalledWith('/api/option/model_pricing', {
         changes: [
@@ -1423,4 +1488,173 @@ it('rejects a blank or overlong vendor name and icon, as the server does', async
     vendorFormSchema.safeParse({ name: 'Acme', icon: 'i'.repeat(129) }).success
   ).toBe(false)
   expect(vendorFormSchema.parse({ name: '  Acme  ' }).name).toBe('Acme')
+})
+
+it('accepts 128 Unicode characters for a model and rejects the 129th', async () => {
+  const { modelFormSchema } = await import('../lib/model-form')
+  const name = '🚀'.repeat(128)
+  expect(
+    modelFormSchema.safeParse({ model_name: name, vendor_id: 0 }).success
+  ).toBe(true)
+  expect(
+    modelFormSchema.safeParse({ model_name: `${name}x`, vendor_id: 0 }).success
+  ).toBe(false)
+})
+
+it('preserves a prefill group draft on Escape until discard is confirmed', async () => {
+  const onClose = vi.fn()
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <PrefillGroupFormDrawer open onClose={onClose} currentGroup={null} />
+    </QueryClientProvider>
+  )
+  const name = await screen.findByRole('textbox', { name: 'Group Name' })
+  const items = screen.getByRole('textbox', { name: 'Items' })
+  await user.click(items)
+  await user.paste('model-draft')
+  await user.keyboard('{Escape}')
+  expect(onClose).not.toHaveBeenCalled()
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(screen.getByText('model-draft')).toBeVisible()
+  await user.type(name, 'Local draft')
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(onClose).toHaveBeenCalledTimes(1)
+  client.clear()
+})
+
+it('locks the prefill draft while saving and unlocks it after a failed request', async () => {
+  let finish!: () => void
+  const put = vi.spyOn(api, 'put').mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    return { data: { success: false } }
+  })
+  const onClose = vi.fn()
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <PrefillGroupFormDrawer
+        open
+        currentGroup={{ id: 1, name: 'Saved', type: 'tag', items: ['one'] }}
+        onClose={onClose}
+      />
+    </QueryClientProvider>
+  )
+  const name = await screen.findByRole('textbox', { name: 'Group Name' })
+  await user.clear(name)
+  await user.type(name, 'Draft')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  expect(name.closest('form')).toHaveAttribute('inert')
+  await user.keyboard('{Escape}')
+  expect(onClose).not.toHaveBeenCalled()
+  await act(async () => finish())
+  expect(name.closest('form')).not.toHaveAttribute('inert')
+  expect(name).toHaveValue('Draft')
+  await user.type(name, ' retry')
+  put.mockResolvedValueOnce({ data: { success: true } })
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  expect(put).toHaveBeenLastCalledWith(
+    '/api/prefill_group',
+    expect.objectContaining({ name: 'Draft retry' })
+  )
+  client.clear()
+})
+
+it('preserves legacy spaces in an unchanged prefill name and removes them on an intentional rename', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient()
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <PrefillGroupFormDrawer
+        open
+        currentGroup={{
+          id: 2,
+          name: ' Main',
+          description: ' old ',
+          type: 'tag',
+          items: ['one'],
+        }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  const name = await screen.findByRole('textbox', { name: 'Group Name' })
+  expect(name).toHaveValue(' Main')
+  const description = screen.getByRole('textbox', { name: 'Description' })
+  await user.clear(description)
+  await user.type(description, 'old')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenLastCalledWith(
+      '/api/prefill_group',
+      expect.objectContaining({ name: ' Main', description: 'old' })
+    )
+  )
+  await user.clear(name)
+  await user.type(name, 'Main')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenLastCalledWith(
+      '/api/prefill_group',
+      expect.objectContaining({ name: 'Main', description: 'old' })
+    )
+  )
+  client.clear()
+})
+
+it('validates prefill group names and descriptions after trimming', async () => {
+  const { getPrefillGroupFormSchema } = await import('../types')
+  const prefillGroupFormSchema = getPrefillGroupFormSchema()
+  const group = {
+    name: '😃'.repeat(64),
+    type: 'model',
+    description: 'я'.repeat(255),
+    items: ['model'],
+  }
+  expect(
+    prefillGroupFormSchema.parse({ ...group, name: ` ${group.name} ` })
+  ).toEqual(group)
+  for (const patch of [
+    { name: '   ' },
+    { name: `${group.name}a` },
+    { description: `${group.description}b` },
+  ]) {
+    expect(
+      prefillGroupFormSchema.safeParse({ ...group, ...patch }).success
+    ).toBe(false)
+  }
+  const legacy = {
+    ...group,
+    name: `${group.name}a`,
+    description: `${group.description}b`,
+  }
+  const edit = getPrefillGroupFormSchema(legacy)
+  expect(edit.safeParse({ ...legacy, items: ['changed'] }).success).toBe(true)
+  const blank = { ...group, name: ' ' }
+  const editBlank = getPrefillGroupFormSchema(blank)
+  expect(editBlank.parse({ ...blank, items: ['new'] }).name).toBe(' ')
+  expect(editBlank.safeParse({ ...blank, name: '  ' }).success).toBe(false)
+  expect(
+    prefillGroupFormSchema.safeParse({ ...group, name: '\u0085' }).success
+  ).toBe(false)
+  expect(edit.safeParse({ ...legacy, name: `${group.name}c` }).success).toBe(
+    false
+  )
+  const spaced = { ...group, name: ' Main', description: ' legacy ' }
+  const editSpaced = getPrefillGroupFormSchema(spaced)
+  expect(editSpaced.parse(spaced)).toEqual(spaced)
+  const trimmed = { ...spaced, name: 'Main', description: 'legacy' }
+  expect(editSpaced.parse(trimmed)).toEqual(trimmed)
 })

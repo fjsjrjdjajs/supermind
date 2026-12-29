@@ -38,7 +38,10 @@ import {
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { handleServerError } from '@/lib/handle-server-error'
 
+import { FormNavigationGuard } from '../components/form-navigation-guard'
+import { SettingsDraftGuard } from '../components/settings-draft-guard'
 import { SettingsSection } from '../components/settings-section'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { positiveIntegerSchema } from '../utils/numeric-field'
 import { GroupRatioForm } from './group-ratio-form'
@@ -164,6 +167,9 @@ export function RatioSettingsCard({
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [duplicateGroups, setDuplicateGroups] = useState(false)
+  const [pendingTab, setPendingTab] = useState<RatioTabId | null>(null)
   const [selectedTab, setSelectedTab] = useState<RatioTabId>(
     visibleTabs[0] ?? 'models'
   )
@@ -223,18 +229,6 @@ export function RatioSettingsCard({
     modelNormalizedDefaults.current
   )
 
-  const groupNormalizedDefaults = useRef({
-    GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
-    TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
-    UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
-    GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
-    AutoGroups: normalizeJsonString(groupDefaults.AutoGroups),
-    MaxTokenAutoGroups: groupDefaults.MaxTokenAutoGroups,
-    DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
-    GroupSpecialUsableGroup: normalizeJsonString(
-      groupDefaults.GroupSpecialUsableGroup
-    ),
-  })
   const modelSchema = useMemo(() => createModelSchema(t), [t])
   const groupSchema = useMemo(() => createGroupSchema(t), [t])
 
@@ -249,10 +243,8 @@ export function RatioSettingsCard({
     },
   })
 
-  const groupForm = useForm<GroupFormValues>({
-    resolver: zodResolver(groupSchema),
-    mode: 'onChange',
-    defaultValues: {
+  const groupFormDefaults = useMemo(
+    () => ({
       ...groupDefaults,
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
@@ -262,8 +254,35 @@ export function RatioSettingsCard({
       GroupSpecialUsableGroup: formatJsonForTextarea(
         groupDefaults.GroupSpecialUsableGroup
       ),
-    },
-  })
+    }),
+    [groupDefaults]
+  )
+  const { form: groupForm, submitValues: saveGroupRatios } =
+    useSettingsForm<GroupFormValues>({
+      resolver: zodResolver(groupSchema),
+      mode: 'onChange',
+      defaultValues: groupFormDefaults,
+      compareValues: (left, right) =>
+        typeof left === 'string' && typeof right === 'string'
+          ? normalizeJsonString(left) === normalizeJsonString(right)
+          : left === right,
+      onSubmit: async (values, changedFields, onSaved) => {
+        const specialGroupsKey =
+          'group_ratio_setting.group_special_usable_group'
+        await updateOption.saveOptions(
+          Object.entries(values)
+            .filter(([field]) => Object.hasOwn(changedFields, field))
+            .map(([field, value]) => ({
+              key:
+                field === 'GroupSpecialUsableGroup' ? specialGroupsKey : field,
+              value:
+                typeof value === 'string' ? normalizeJsonString(value) : value,
+            })),
+          (key) =>
+            onSaved(key === specialGroupsKey ? 'GroupSpecialUsableGroup' : key)
+        )
+      },
+    })
 
   useEffect(() => {
     modelNormalizedDefaults.current = {
@@ -280,33 +299,6 @@ export function RatioSettingsCard({
       PluginBillingExpr: formatJsonForTextarea(modelDefaults.PluginBillingExpr),
     })
   }, [modelDefaults, modelForm])
-
-  useEffect(() => {
-    groupNormalizedDefaults.current = {
-      GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
-      TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
-      UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
-      GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
-      AutoGroups: normalizeJsonString(groupDefaults.AutoGroups),
-      MaxTokenAutoGroups: groupDefaults.MaxTokenAutoGroups,
-      DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
-      GroupSpecialUsableGroup: normalizeJsonString(
-        groupDefaults.GroupSpecialUsableGroup
-      ),
-    }
-
-    groupForm.reset({
-      ...groupDefaults,
-      GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
-      TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
-      UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
-      GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
-      AutoGroups: formatJsonForTextarea(groupDefaults.AutoGroups),
-      GroupSpecialUsableGroup: formatJsonForTextarea(
-        groupDefaults.GroupSpecialUsableGroup
-      ),
-    })
-  }, [groupDefaults, groupForm])
 
   const saveModelRatios = useCallback(
     async (values: ModelFormValues) => {
@@ -340,45 +332,6 @@ export function RatioSettingsCard({
     [t, pricingBaseline, savePricing, pricingQuery]
   )
 
-  const saveGroupRatios = useCallback(
-    async (values: GroupFormValues) => {
-      const normalized = {
-        GroupRatio: normalizeJsonString(values.GroupRatio),
-        TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
-        UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
-        GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
-        AutoGroups: normalizeJsonString(values.AutoGroups),
-        MaxTokenAutoGroups: values.MaxTokenAutoGroups,
-        DefaultUseAutoGroup: values.DefaultUseAutoGroup,
-        GroupSpecialUsableGroup: normalizeJsonString(
-          values.GroupSpecialUsableGroup
-        ),
-      }
-
-      // Map form field names to API keys (most are 1:1, except GroupSpecialUsableGroup)
-      const apiKeyMap: Record<string, string> = {
-        GroupSpecialUsableGroup:
-          'group_ratio_setting.group_special_usable_group',
-      }
-
-      const updates = (
-        Object.keys(normalized) as Array<keyof typeof normalized>
-      ).filter(
-        (key) => normalized[key] !== groupNormalizedDefaults.current[key]
-      )
-
-      await updateOption.saveOptions(
-        updates.map((key) => ({
-          key: apiKeyMap[key] || key,
-          value: normalized[key],
-        }))
-      )
-
-      groupNormalizedDefaults.current = normalized
-    },
-    [updateOption]
-  )
-
   const handleResetRatios = useCallback(() => {
     setConfirmOpen(true)
   }, [])
@@ -398,9 +351,15 @@ export function RatioSettingsCard({
   const defaultTab = visibleTabs[0] ?? 'models'
   const activeTab = visibleTabs.includes(selectedTab) ? selectedTab : defaultTab
 
+  const changeTab = (next: RatioTabId) => {
+    if (activeTab === next) return
+    if (dirty) setPendingTab(next)
+    else setSelectedTab(next)
+  }
+
   const renderTabContent = (tab: RatioTabId) => {
     if (tab === 'models' || tab === 'unset-models') {
-      if (pricingQuery.isError) {
+      if (pricingQuery.isError && !pricingBaseline) {
         return (
           <ErrorState
             description={pricingQuery.error.message}
@@ -428,6 +387,7 @@ export function RatioSettingsCard({
             form={modelForm}
             savedValues={savedModelValues}
             onSave={saveModelRatios}
+            onDraftChange={setDirty}
             onReset={handleResetRatios}
             isSaving={updateOption.isPending || savePricing.isPending}
             isResetting={resetMutation.isPending}
@@ -438,17 +398,29 @@ export function RatioSettingsCard({
     }
     if (tab === 'groups') {
       return (
-        <GroupRatioForm
-          form={groupForm}
-          onSave={saveGroupRatios}
-          isSaving={updateOption.isPending}
-        />
+        <SettingsDraftGuard
+          dirty={groupForm.formState.isDirty || duplicateGroups}
+        >
+          <GroupRatioForm
+            form={groupForm}
+            onDuplicateNamesChange={setDuplicateGroups}
+            onSave={(values) =>
+              saveGroupRatios(values).catch((error) => handleServerError(error))
+            }
+            isSaving={updateOption.isPending}
+          />
+        </SettingsDraftGuard>
       )
     }
     if (tab === 'tool-prices') {
-      return <ToolPriceSettings defaultValue={toolPricesDefault} />
+      return (
+        <ToolPriceSettings
+          defaultValue={toolPricesDefault}
+          onDraftChange={setDirty}
+        />
+      )
     }
-    return <UpstreamRatioSync />
+    return <UpstreamRatioSync onDraftChange={setDirty} />
   }
 
   return (
@@ -467,13 +439,13 @@ export function RatioSettingsCard({
       ) : (
         <Tabs
           value={activeTab}
-          onValueChange={(tab) => setSelectedTab(tab as RatioTabId)}
+          onValueChange={(tab) => changeTab(tab as RatioTabId)}
           className='h-full min-h-0 gap-6'
         >
           <ResponsiveTabsList
             label={t(titleKey)}
             value={activeTab}
-            onValueChange={setSelectedTab}
+            onValueChange={changeTab}
             listClassName='max-w-full justify-start overflow-x-auto'
             tabClassName='flex-none px-3'
             options={visibleTabs.map((value) => ({
@@ -499,6 +471,28 @@ export function RatioSettingsCard({
           </SettingsSection>
         </Tabs>
       )}
+
+      <FormNavigationGuard when={dirty} />
+      <ConfirmDialog
+        open={pendingTab !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingTab(null)
+        }}
+        title={t('Discard unsaved changes?')}
+        desc={t('Your changes have not been saved.')}
+        cancelBtnText={t('Stay')}
+        confirmText={t('Discard changes')}
+        destructive
+        handleConfirm={() => {
+          if (!pendingTab) return
+          if (activeTab === 'models' || activeTab === 'unset-models') {
+            modelForm.reset()
+          }
+          setDirty(false)
+          setSelectedTab(pendingTab)
+          setPendingTab(null)
+        }}
+      />
 
       <ConfirmDialog
         open={confirmOpen}

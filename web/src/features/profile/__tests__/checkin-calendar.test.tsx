@@ -169,8 +169,14 @@ it('keeps the displayed month, days and amount together while the next response 
   expect(get).toHaveBeenCalledWith('2026-11')
   expect(screen.getByText('2026-12')).toBeVisible()
   expect(
-    screen.getByRole('button', { name: '9', current: 'date' })
+    screen.getByText('9', { selector: 'time[aria-current="date"]' })
   ).toBeVisible()
+  expect(screen.queryByRole('button', { name: '9' })).toBeNull()
+  const checkin = screen.getByRole('button', { name: '8' })
+  await user.click(checkin)
+  expect(await screen.findByText('+$1.75')).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(checkin).toHaveFocus()
   expect(screen.getByText('This month').parentElement).toHaveTextContent(
     '$1.75'
   )
@@ -180,9 +186,7 @@ it('keeps the displayed month, days and amount together while the next response 
   expect(screen.getByText('This month').parentElement).toHaveTextContent(
     '$1.25'
   )
-  expect(
-    screen.queryByRole('button', { current: 'date' })
-  ).not.toBeInTheDocument()
+  expect(document.querySelector('[aria-current="date"]')).toBeNull()
 })
 
 it('uses the server day for the award and month across a year boundary', async () => {

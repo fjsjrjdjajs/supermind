@@ -258,8 +258,26 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     queueSearchValue(value)
   }
 
+  // Each pair stays on one line when controls wrap in a narrow pane.
+  const standardFilters =
+    filters.length > 0 &&
+    props.customSearch === undefined &&
+    props.leftActions == null &&
+    !(isMobile && props.collapsibleOnMobile)
+  const pairedSearch = standardFilters && !!props.additionalSearch
+  const denseFilters = pairedSearch && filters.length >= 3
+  const filterGrid = standardFilters && !pairedSearch && filters.length === 4
+  const splitSearch = standardFilters && !pairedSearch && !filterGrid
+  const hasSelection = props.table.getState().columnFilters.length > 0
   const searchInput = (
-    <InputGroup className='w-full @lg/toolbar:max-w-88 @lg/toolbar:flex-[1_1_17rem]'>
+    <InputGroup
+      className={cn(
+        'w-full',
+        splitSearch && '@3xl/toolbar:max-w-88 @3xl/toolbar:flex-[1_1_17rem]',
+        filterGrid && 'flex-1',
+        !standardFilters && '@lg/toolbar:max-w-88 @lg/toolbar:flex-[1_1_17rem]'
+      )}
+    >
       <InputGroupAddon aria-hidden='true'>
         <MagnifyingGlassIcon />
       </InputGroupAddon>
@@ -286,6 +304,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         title={filter.title}
         options={filter.options}
         singleSelect={filter.singleSelect}
+        inGrid={filterGrid}
       />
     )
   })
@@ -313,7 +332,10 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       <Button
         variant='ghost'
         onClick={handleReset}
-        className='text-muted-foreground hover:text-foreground gap-1 px-2'
+        className={cn(
+          'text-muted-foreground hover:text-foreground gap-1 px-2',
+          denseFilters && '@max-[40rem]/toolbar:grow'
+        )}
       >
         {t('Reset')}
         <Cross2Icon />
@@ -422,6 +444,23 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
     )
   }
 
+  const actions = (
+    <div
+      className={cn(
+        actionGroupClass,
+        splitSearch && '@max-md/toolbar:w-full',
+        denseFilters && isFiltered && '@max-[40rem]/toolbar:w-full'
+      )}
+    >
+      {props.preActions}
+      {resetButton}
+      {searchButton}
+      {viewToggleNode}
+      {viewOptionsNode}
+      {expandToggle}
+    </div>
+  )
+
   return (
     <div
       role='group'
@@ -433,21 +472,51 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         props.className
       )}
     >
-      <div className='flex min-w-0 flex-[1_1_16rem] flex-wrap items-center gap-2'>
-        {props.customSearch !== undefined ? props.customSearch : searchInput}
-        {props.additionalSearch}
-        {filterChips}
+      {pairedSearch && (
+        <div
+          className={cn(
+            'grid min-w-0 flex-[1_1_32rem] grid-cols-2 gap-2 @min-[74rem]/toolbar:max-w-[44.5rem] [&>[data-slot=input-group]]:w-full [&>[data-slot=input-group]]:max-w-none',
+            denseFilters && '@max-[32rem]/toolbar:grid-cols-[1.3fr_1fr]'
+          )}
+        >
+          {searchInput}
+          {props.additionalSearch}
+        </div>
+      )}
+      <div
+        className={cn(
+          filterGrid ? 'contents' : 'flex min-w-0 flex-wrap items-center gap-2',
+          pairedSearch ? 'flex-auto' : 'flex-[1_1_16rem]',
+          denseFilters &&
+            '@max-[32rem]/toolbar:[&>button>svg:first-child]:hidden @max-[40rem]/toolbar:[&>button]:grow',
+          splitSearch &&
+            '@max-3xl/toolbar:contents @max-md/toolbar:[&>button]:flex-auto'
+        )}
+      >
+        {!pairedSearch && (
+          <>
+            {props.customSearch !== undefined
+              ? props.customSearch
+              : searchInput}
+            {props.additionalSearch}
+          </>
+        )}
+        {filterGrid ? (
+          <div
+            className={cn(
+              'order-last grid w-full grid-cols-2 gap-2 @min-[49rem]/toolbar:grid-cols-[auto_auto_auto_auto]',
+              !hasSelection && '@min-[67rem]/toolbar:contents'
+            )}
+          >
+            {filterChips}
+          </div>
+        ) : (
+          filterChips
+        )}
         {expanded && hasExpandable && props.expandable}
+        {pairedSearch && actions}
       </div>
-
-      <div className={actionGroupClass}>
-        {props.preActions}
-        {resetButton}
-        {searchButton}
-        {viewToggleNode}
-        {viewOptionsNode}
-        {expandToggle}
-      </div>
+      {!pairedSearch && actions}
     </div>
   )
 }

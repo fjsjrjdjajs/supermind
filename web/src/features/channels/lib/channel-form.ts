@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { z } from 'zod'
 
+import { textLengthState, trimUnicodeSpace } from '@/lib/text-length'
+
 import {
+  CHANNEL_TEXT_LIMITS,
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
   CHANNEL_TYPE_NEW_API,
   CHANNEL_TYPE_OLLAMA,
@@ -40,6 +43,7 @@ import {
   validateAdvancedCustomConfig,
 } from './advanced-custom'
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
+import { validateModelMappingJson } from './model-mapping-validation'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 // ============================================================================
@@ -127,17 +131,6 @@ function isOptionalJsonObject(value: string | undefined): boolean {
   }
 }
 
-function isOptionalModelMapping(value: string | undefined): boolean {
-  try {
-    const parsed = parseOptionalJson(value)
-    if (parsed === undefined) return true
-    if (!isJsonObjectValue(parsed)) return false
-    return Object.values(parsed).every((item) => typeof item === 'string')
-  } catch {
-    return false
-  }
-}
-
 function isOptionalStatusCodeMapping(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -201,7 +194,7 @@ function addRequiredIssue(
   })
 }
 
-export const channelFormSchema = z
+const channelFields = z
   .object({
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
@@ -213,15 +206,9 @@ export const channelFormSchema = z
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
-    model_mapping: z
-      .string()
-      .optional()
-      .refine(
-        isOptionalModelMapping,
-        'Model mapping must be a JSON object with string values'
-      ),
-    priority: z.number().optional(),
-    weight: z.number().optional(),
+    model_mapping: z.string().optional(),
+    priority: z.union([z.number(), z.string()]).optional(),
+    weight: z.union([z.number(), z.string()]).optional(),
     test_model: z.string().optional(),
     auto_ban: z.number().optional(),
     status: z.number(),
@@ -233,10 +220,7 @@ export const channelFormSchema = z
         'Status code mapping must use valid HTTP status codes'
       ),
     tag: z.string().optional(),
-    remark: z
-      .string()
-      .max(255, 'Remark must be 255 characters or fewer')
-      .optional(),
+    remark: z.string().optional(),
     setting: z
       .string()
       .optional()
@@ -430,7 +414,92 @@ export const channelFormSchema = z
     }
   })
 
-export type ChannelFormValues = z.infer<typeof channelFormSchema>
+export function channelTagLimit(value?: string, original?: string | null) {
+  return {
+    value: trimUnicodeSpace(value ?? ''),
+    max: CHANNEL_TEXT_LIMITS.tag,
+    original: original == null ? original : trimUnicodeSpace(original),
+  }
+}
+
+function optionalRoutingNumber(value: string | number | undefined) {
+  return value === undefined || value === '' ? undefined : Number(value)
+}
+
+export function getChannelFormSchema(
+  original?: Pick<Channel, 'name' | 'tag' | 'remark' | 'model_mapping'> & {
+    priority?: number | string | null
+    weight?: number | string | null
+  },
+  routingErrors = {
+    priority: 'Enter a whole number',
+    weight: 'Enter a whole number',
+  }
+) {
+  const schema = channelFields.superRefine((channel, ctx) => {
+    if (
+      channel.model_mapping &&
+      channel.model_mapping !== original?.model_mapping
+    ) {
+      const validation = validateModelMappingJson(channel.model_mapping, {
+        requireModelNames: true,
+      })
+      if (!validation.valid) {
+        addRequiredIssue(
+          ctx,
+          'model_mapping',
+          validation.error || ERROR_MESSAGES.INVALID_MODEL_MAPPING
+        )
+      }
+    }
+    for (const field of ['priority', 'weight'] as const) {
+      const value = channel[field]
+      // Existing routing values are omitted from updates when left untouched.
+      if (
+        value === undefined ||
+        value === '' ||
+        (typeof value === 'number' && value === original?.[field])
+      ) {
+        continue
+      }
+      const number = Number(value)
+      if (
+        (typeof value === 'string' && !/^[+-]?\d+$/.test(value)) ||
+        !Number.isSafeInteger(number) ||
+        (field === 'weight' && number < 0)
+      ) {
+        addRequiredIssue(ctx, field, routingErrors[field])
+      }
+    }
+    const messages = {
+      name: 'Enter at most 128 characters',
+      tag: 'Tag must be 64 characters or fewer',
+      remark: 'Remark must be 255 characters or fewer',
+    }
+    for (const field of ['name', 'tag', 'remark'] as const) {
+      const limit =
+        field === 'tag'
+          ? channelTagLimit(channel.tag, original?.tag)
+          : {
+              value: channel[field],
+              max: CHANNEL_TEXT_LIMITS[field],
+              original: original?.[field],
+            }
+      if (textLengthState(limit).overLimit) {
+        addRequiredIssue(ctx, field, messages[field])
+      }
+    }
+  })
+  return schema.transform((channel) => ({
+    ...channel,
+    priority:
+      optionalRoutingNumber(channel.priority) ?? (original ? 0 : undefined),
+    weight: optionalRoutingNumber(channel.weight) ?? (original ? 0 : undefined),
+  }))
+}
+
+export const channelFormSchema = getChannelFormSchema()
+export type ChannelFormValues = z.input<typeof channelFormSchema>
 
 // ============================================================================
 // Default Form Values
@@ -448,8 +517,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   models: '',
   group: ['default'],
   model_mapping: '',
-  priority: 0,
-  weight: 0,
+  priority: '',
+  weight: '',
   test_model: '',
   auto_ban: 1,
   status: CHANNEL_STATUS.ENABLED,
@@ -914,18 +983,29 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
   channel: Partial<Channel>
 } {
   const mode = formData.multi_key_mode || 'single'
+  const vertexJSON =
+    formData.type === 41 && formData.vertex_key_type !== 'api_key'
+  let key = formData.key
+  if (mode !== 'single' && !vertexJSON) {
+    // The gateway skips empty lines and reports original row indices.
+    // Keep every nonblank credential and its position intact.
+    key = key
+      .split('\n')
+      .map((line) => (trimUnicodeSpace(line) ? line : ''))
+      .join('\n')
+  }
 
   const channel: Partial<Channel> = {
     name: formData.name,
     type: formData.type,
     base_url: normalizeBaseUrl(formData.base_url) || null,
-    key: formData.key,
+    key,
     openai_organization: formData.openai_organization || null,
     models: formData.models,
     group: formatGroups(formData.group),
     model_mapping: formData.model_mapping || null,
-    priority: formData.priority || null,
-    weight: formData.weight || null,
+    priority: optionalRoutingNumber(formData.priority) ?? null,
+    weight: optionalRoutingNumber(formData.weight) ?? null,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status: formData.status,
@@ -972,8 +1052,8 @@ export function transformFormDataToUpdatePayload(
     models: formData.models,
     group: formatGroups(formData.group),
     model_mapping: formData.model_mapping || null,
-    priority: formData.priority ?? 0,
-    weight: formData.weight ?? 0,
+    priority: optionalRoutingNumber(formData.priority) ?? 0,
+    weight: optionalRoutingNumber(formData.weight) ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status_code_mapping: formData.status_code_mapping || null,

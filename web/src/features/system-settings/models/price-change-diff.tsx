@@ -280,6 +280,7 @@ export function PriceChangesDialog(props: {
   const { t } = useTranslation()
   return (
     <ConfirmDialog
+      focusTitle
       open={props.open}
       onOpenChange={props.onOpenChange}
       title={t('Confirm price changes')}

@@ -134,10 +134,17 @@ function show() {
       </RouterContextProvider>
     </QueryClientProvider>
   )
+  return router
 }
 it('opens global affinity settings and the complete rules table without switching views', async () => {
   show()
   expect(await screen.findByRole('table')).toBeVisible()
+  for (const name of ['Session defaults', 'Session rules', 'Retry budget']) {
+    expect(screen.getByRole('heading', { level: 2, name })).toBeVisible()
+  }
+  expect(
+    screen.getByRole('heading', { level: 3, name: 'Affinity cache settings' })
+  ).toBeVisible()
   expect(
     screen.getByRole('radio', {
       name: 'Prefer the original channel, allow switching',
@@ -188,9 +195,7 @@ it('opens global affinity settings and the complete rules table without switchin
       name: 'Keep the session binding when the channel is unavailable',
     })
   ).toBeVisible()
-  expect(screen.getAllByRole('button', { name: 'Save Changes' })).toHaveLength(
-    1
-  )
+  expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1)
   expect(
     screen.queryByRole('button', { name: 'Manage all session rules' })
   ).not.toBeInTheDocument()
@@ -223,15 +228,19 @@ it('editing a rule and retries saves one draft without dropping transforms or ex
   const behavior = within(dialog).getByRole('combobox', {
     name: 'Session behavior',
   })
-  expect(behavior).toHaveValue('prefer')
-  await userEvent.selectOptions(behavior, 'strict')
+  expect(behavior).toHaveTextContent(
+    'Prefer the original channel, allow switching'
+  )
+  behavior.focus()
+  await userEvent.keyboard('{Enter}{End}{Enter}')
+  expect(behavior).toHaveTextContent('Require the original channel')
   fireEvent.change(within(dialog).getByRole('textbox', { name: /^Name/ }), {
-    target: { value: 'Renamed session' },
+    target: { value: ' Renamed session ' },
   })
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
   expect(api.patch).not.toHaveBeenCalled()
   expect(screen.getByRole('table')).toHaveTextContent('Renamed session')
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   const payload = vi.mocked(api.patch).mock.calls[0][1] as {
     options: Record<string, string>
@@ -251,6 +260,30 @@ it('editing a rule and retries saves one draft without dropping transforms or ex
     param_override_template: { temperature: 0 },
     future_field: { retained: true },
   })
+})
+
+it('preserves distinct session rule names when only the behavior changes', async () => {
+  const rule = JSON.parse(options['channel_affinity_setting.rules'])[0]
+  currentOptions['channel_affinity_setting.rules'] = JSON.stringify([
+    { ...rule, name: 'chat', model_regex: ['^one$'] },
+    { ...rule, name: 'chat ', model_regex: ['^two$'] },
+  ])
+  show()
+  const edit = await screen.findAllByRole('button', { name: 'Edit Rule' })
+  await userEvent.click(edit[1])
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('textbox', { name: /^Name/ })).toHaveValue('chat ')
+  dialog.getByRole('combobox', { name: 'Session behavior' }).focus()
+  await userEvent.keyboard('{Enter}{End}{Enter}')
+  await userEvent.click(dialog.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
+  expect(
+    JSON.parse(currentOptions['channel_affinity_setting.rules'])
+  ).toMatchObject([
+    { name: 'chat', model_regex: ['^one$'], session_mode: 'prefer' },
+    { name: 'chat ', model_regex: ['^two$'], session_mode: 'strict' },
+  ])
 })
 
 it('keeps binding options available for rule overrides regardless of the global default', async () => {
@@ -300,7 +333,7 @@ it('keeps binding options available for rule overrides regardless of the global 
     })
   )
   expect(api.patch).not.toHaveBeenCalled()
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(vi.mocked(api.patch).mock.calls[0][1]).toEqual({
     options: {
@@ -325,12 +358,12 @@ it('a failed save retains the edited retries and rules for another save', async 
   fireEvent.change(within(dialog).getByRole('textbox', { name: /^Name/ }), {
     target: { value: 'Unsaved rule' },
   })
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Save rejected')).toBeVisible()
   expect(retries).toHaveValue(5)
   expect(screen.getByRole('table')).toHaveTextContent('Unsaved rule')
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2))
 })
 
@@ -382,7 +415,7 @@ it.each([
     expect(
       screen.queryByRole('radio', { name: 'Use per-rule settings' })
     ).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
     expect(vi.mocked(api.patch).mock.calls[0][1]).toEqual({
       options: { 'channel_affinity_setting.session_mode': mode },
@@ -395,7 +428,7 @@ it.each([
     const dialog = screen.getByRole('dialog')
     expect(
       within(dialog).getByRole('combobox', { name: 'Session behavior' })
-    ).toHaveValue('inherit')
+    ).toHaveTextContent('Inherit global default')
     expect(dialog).toHaveTextContent(`Global default: ${label}`)
   }
 )
@@ -420,7 +453,7 @@ it('switching between visual and JSON editing preserves the shared draft', async
       name: 'Maximum retries',
     })
   ).toHaveValue(7)
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(currentOptions.RetryTimes).toBe('7')
   expect(
@@ -448,13 +481,18 @@ it('editing a rule without a session mode saves the chosen override with the ret
   const behavior = within(dialog).getByRole('combobox', {
     name: 'Session behavior',
   })
-  expect(behavior).toHaveValue('prefer')
-  await userEvent.selectOptions(behavior, 'strict')
+  expect(behavior).toHaveTextContent(
+    'Prefer the original channel, allow switching'
+  )
+  await userEvent.click(behavior)
+  await userEvent.click(
+    screen.getByRole('option', { name: 'Require the original channel' })
+  )
   fireEvent.change(within(dialog).getByRole('textbox', { name: /^Name/ }), {
     target: { value: 'Renamed rule' },
   })
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(currentOptions.RetryTimes).toBe('4')
   const savedRule = JSON.parse(
@@ -489,11 +527,13 @@ it('switches a rule between inheritance and override while preserving other rule
     ).getByRole('button', { name: 'Edit Rule' })
   )
   let dialog = screen.getByRole('dialog')
-  await userEvent.selectOptions(
-    within(dialog).getByRole('combobox', { name: 'Session behavior' }),
-    'inherit'
+  await userEvent.click(
+    within(dialog).getByRole('combobox', { name: 'Session behavior' })
   )
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await userEvent.click(
+    screen.getByRole('option', { name: 'Inherit global default' })
+  )
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
   expect(
     screen.getByRole('row', { name: /Session rule.*X-Session/ })
   ).toHaveTextContent('Inherit global default')
@@ -503,7 +543,7 @@ it('switches a rule between inheritance and override while preserving other rule
   expect(
     screen.getByRole('row', { name: /Session rule.*X-Session/ })
   ).toHaveTextContent('Require the original channel')
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(
     JSON.parse(currentOptions['channel_affinity_setting.rules'])[0].session_mode
@@ -516,12 +556,14 @@ it('switches a rule between inheritance and override while preserving other rule
   dialog = screen.getByRole('dialog')
   expect(
     within(dialog).getByRole('combobox', { name: 'Session behavior' })
-  ).toHaveValue('inherit')
-  await userEvent.selectOptions(
-    within(dialog).getByRole('combobox', { name: 'Session behavior' }),
-    'off'
+  ).toHaveTextContent('Inherit global default')
+  await userEvent.click(
+    within(dialog).getByRole('combobox', { name: 'Session behavior' })
   )
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await userEvent.click(
+    screen.getByRole('option', { name: 'Do not keep sessions' })
+  )
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
   expect(
     screen.getByRole('row', { name: /Session rule.*X-Session/ })
   ).toHaveTextContent('Do not keep sessions')
@@ -531,7 +573,7 @@ it('switches a rule between inheritance and override while preserving other rule
   expect(
     screen.getByRole('radio', { name: 'Require the original channel' })
   ).toBeChecked()
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2))
   expect(currentOptions['channel_affinity_setting.session_mode']).toBe('strict')
   const savedRules = JSON.parse(
@@ -545,15 +587,61 @@ it('switches a rule between inheritance and override while preserving other rule
   expect(savedRules[1]).toEqual(second)
 })
 
-it('a new blank rule inherits the global default', async () => {
+it('a new blank rule inherits the global default and trims its name', async () => {
   show()
   await userEvent.click(await screen.findByRole('button', { name: 'Add Rule' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'Blank Rule' }))
+  const editor = within(screen.getByRole('dialog'))
   expect(
-    within(screen.getByRole('dialog')).getByRole('combobox', {
-      name: 'Session behavior',
-    })
-  ).toHaveValue('inherit')
+    editor.getByRole('combobox', { name: 'Session behavior' })
+  ).toHaveTextContent('Inherit global default')
+  fireEvent.change(editor.getByRole('textbox', { name: /^Name/ }), {
+    target: { value: ' New session ' },
+  })
+  fireEvent.change(editor.getByRole('textbox', { name: /^Model Regex/ }), {
+    target: { value: '.*' },
+  })
+  fireEvent.change(editor.getByRole('textbox', { name: 'Key source 1 path' }), {
+    target: { value: 'metadata.session' },
+  })
+  await userEvent.click(editor.getByRole('button', { name: 'Apply' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
+  expect(
+    JSON.parse(currentOptions['channel_affinity_setting.rules'])[1]
+  ).toMatchObject({ name: 'New session', session_mode: 'inherit' })
+})
+
+it('identifies each key source and keeps the remaining input when removing a neighbour', async () => {
+  show()
+  await userEvent.click(await screen.findByRole('button', { name: 'Add Rule' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Blank Rule' }))
+  const editor = within(screen.getByRole('dialog'))
+  expect(editor.getByRole('button', { name: 'Apply' })).toBeVisible()
+  await userEvent.click(editor.getByRole('button', { name: 'Add' }))
+  expect(
+    editor.getByRole('combobox', { name: 'Key source 2 type' })
+  ).toBeVisible()
+  fireEvent.change(editor.getByRole('textbox', { name: 'Key source 2 path' }), {
+    target: { value: 'metadata.user_id' },
+  })
+  await userEvent.click(
+    editor.getByRole('button', { name: 'Remove key source 1' })
+  )
+  expect(
+    editor.getByRole('textbox', { name: 'Key source 1 path' })
+  ).toHaveValue('metadata.user_id')
+  expect(
+    editor.getByRole('combobox', { name: 'Key source 1 type' })
+  ).toHaveFocus()
+  expect(
+    editor.queryByRole('button', { name: 'Remove key source 2' })
+  ).toBeNull()
+  await userEvent.click(
+    editor.getByRole('button', { name: 'Remove key source 1' })
+  )
+  expect(editor.getByRole('button', { name: 'Add' })).toHaveFocus()
+  expect(api.patch).not.toHaveBeenCalled()
 })
 
 it('refreshing settings preserves unsaved rule and retry edits', async () => {
@@ -594,12 +682,81 @@ it('refreshing settings preserves unsaved rule and retry edits', async () => {
     ).toHaveValue(120)
   )
   expect(screen.getByText('No rules yet')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(vi.mocked(api.patch).mock.calls[0][1]).toEqual({
     options: { RetryTimes: '7', 'channel_affinity_setting.rules': '[]' },
   })
 })
+
+it.each(['Leave', 'Stay'])(
+  'keeps one navigation decision when two destinations are requested (%s)',
+  async (decision) => {
+    const router = show()
+    const retries = await screen.findByRole('spinbutton', {
+      name: 'Maximum retries',
+    })
+    fireEvent.change(retries, { target: { value: '7' } })
+    await act(async () => router.history.push('/first'))
+    await screen.findByRole('alertdialog', { name: 'Unsaved changes' })
+    await act(async () => router.history.push('/second'))
+    const prompt = screen.getByRole('alertdialog', { name: 'Unsaved changes' })
+    await userEvent.click(
+      within(prompt).getByRole('button', { name: decision })
+    )
+    await waitFor(() =>
+      expect(router.history.location.pathname).toBe(
+        decision === 'Leave' ? '/first' : '/'
+      )
+    )
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+)
+
+it.each(['continue', 'stay'])(
+  'settles a navigation requested during a routing save (%s)',
+  async (decision) => {
+    let finish!: () => void
+    const saved = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(api.patch).mockImplementationOnce(async () => {
+      await saved
+      return {
+        data: {
+          success: true,
+          data: { options: { ...options, RetryTimes: '7' } },
+        },
+      }
+    })
+    const router = show()
+    const retries = await screen.findByRole('spinbutton', {
+      name: 'Maximum retries',
+    })
+    fireEvent.change(retries, { target: { value: '7' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.patch).toHaveBeenCalledOnce())
+    await act(async () => router.history.push('/other'))
+    const prompt = await screen.findByRole('alertdialog', {
+      name: 'Unsaved changes',
+    })
+    if (decision === 'stay') {
+      await userEvent.click(
+        within(prompt).getByRole('button', { name: 'Stay' })
+      )
+    }
+    await act(async () => finish())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    )
+    await waitFor(() =>
+      expect(router.history.location.pathname).toBe(
+        decision === 'stay' ? '/' : '/other'
+      )
+    )
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  }
+)
 
 it('disabling global affinity preserves every rule and saves zero retries as zero', async () => {
   show()
@@ -614,7 +771,7 @@ it('disabling global affinity preserves every rule and saves zero retries as zer
       name: 'Enable session affinity',
     })
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(1))
   expect(vi.mocked(api.patch).mock.calls[0][1]).toEqual({
     options: { RetryTimes: '0', 'channel_affinity_setting.enabled': 'false' },
@@ -637,7 +794,7 @@ it('invalid JSON stays editable and prevents saving', async () => {
     'true'
   )
   expect(editor).toHaveValue('[')
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Invalid rules JSON format')).toBeVisible()
   expect(editor).toHaveValue('[')
   expect(api.patch).not.toHaveBeenCalled()
@@ -646,9 +803,11 @@ it('invalid JSON stays editable and prevents saving', async () => {
 it('cache cleanup confirms its scope and uses the existing API without saving the draft', async () => {
   vi.spyOn(api, 'delete').mockResolvedValue({ data: { success: true } })
   show()
-  await userEvent.click(
-    await screen.findByRole('button', { name: 'Clear All Cache' })
-  )
+  const clearAll = await screen.findByRole('button', {
+    name: 'Clear All Cache',
+  })
+  await waitFor(() => expect(clearAll).toBeEnabled())
+  await userEvent.click(clearAll)
   await userEvent.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
       name: 'Clear All Cache',
@@ -690,15 +849,21 @@ it('refreshing cache statistics reads the counts without deleting cache or savin
 
 it('clearing a rule from its cache cell targets that rule and refreshes both row counts', async () => {
   const rule = JSON.parse(options['channel_affinity_setting.rules'])[0]
+  const name = 'Session rule:west '
   currentOptions['channel_affinity_setting.rules'] = JSON.stringify([
-    rule,
+    { ...rule, name },
     { ...rule, name: 'Other rule' },
   ])
   const get = vi.mocked(api.get).getMockImplementation()
   if (!get) throw new Error('API fixture is not initialized')
   let cleared = false
+  let finishRefresh!: () => void
+  const refreshing = new Promise<void>((resolve) => {
+    finishRefresh = resolve
+  })
   vi.mocked(api.get).mockImplementation(async (url, config) => {
     if (url !== '/api/option/channel_affinity_cache') return get(url, config)
+    if (cleared) await refreshing
     return {
       data: {
         success: true,
@@ -706,7 +871,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
           enabled: true,
           total: cleared ? 3 : 5,
           unknown: 0,
-          by_rule_name: { 'Session rule': cleared ? 0 : 2, 'Other rule': 3 },
+          by_rule_name: { [name]: cleared ? 0 : 2, 'Other rule': 3 },
           cache_capacity: 100000,
           cache_algo: 'lru',
         },
@@ -719,7 +884,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
   })
   show()
   const clear = await screen.findByRole('button', {
-    name: 'Clear cache for Session rule',
+    name: 'Clear cache for Session rule:west',
   })
   await waitFor(() => expect(clear).toBeEnabled())
   const cacheCell = clear.closest('td')
@@ -736,6 +901,7 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
   expect(api.delete).not.toHaveBeenCalled()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   expect(api.delete).not.toHaveBeenCalled()
+  await waitFor(() => expect(clear).toHaveFocus())
   await userEvent.click(clear)
   await userEvent.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
@@ -743,10 +909,25 @@ it('clearing a rule from its cache cell targets that rule and refreshes both row
     })
   )
 
+  const refresh = await screen.findByRole('button', {
+    name: 'Refresh cache statistics',
+  })
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  await waitFor(() => expect(refresh).toHaveFocus())
+  expect(refresh).toHaveAttribute('aria-busy', 'true')
+  expect(clear).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Clear All Cache' })).toBeDisabled()
+  await act(async () => finishRefresh())
   await waitFor(() => expect(cacheCell).toHaveTextContent('0'))
+  expect(clear).toBeDisabled()
+  expect(refresh).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Clear All Cache' })).toBeEnabled()
+  expect(
+    screen.getByRole('button', { name: 'Clear cache for Other rule' })
+  ).toBeEnabled()
   expect(api.delete).toHaveBeenCalledExactlyOnceWith(
     '/api/option/channel_affinity_cache',
-    { params: { rule_name: 'Session rule' } }
+    { params: { rule_name: name } }
   )
   expect(
     screen
@@ -828,6 +1009,7 @@ it.each(['business', 'network'])(
 
     await waitFor(() => expect(confirm).toBeEnabled())
     expect(dialog).toBeVisible()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
     expect(clear.closest('td')).toHaveTextContent('2')
     vi.mocked(api.delete).mockResolvedValueOnce({ data: { success: true } })
     await userEvent.click(confirm)
@@ -839,7 +1021,10 @@ it.each(['business', 'network'])(
   }
 )
 
-it('saving a renamed rule refreshes statistics and enables its cache action', async () => {
+it('refreshes a renamed rule and enables cleanup only for non-empty scopes', async () => {
+  vi.spyOn(api, 'delete').mockResolvedValue({ data: { success: true } })
+  let count = 0
+  let unknown = 0
   const get = vi.mocked(api.get).getMockImplementation()
   if (!get) throw new Error('API fixture is not initialized')
   vi.mocked(api.get).mockImplementation(async (url, config) => {
@@ -853,11 +1038,11 @@ it('saving a renamed rule refreshes statistics and enables its cache action', as
           success: true,
           data: {
             enabled: true,
-            total: 0,
-            unknown: 0,
-            by_rule_name: { [savedRules[0].name]: 0 },
-            cache_capacity: 100000,
-            cache_algo: 'lru',
+            total: count + unknown,
+            unknown,
+            by_rule_name: { [savedRules[0].name]: count },
+            cache_capacity: 0,
+            cache_algo: 'redis',
           },
         },
       }
@@ -876,15 +1061,39 @@ it('saving a renamed rule refreshes statistics and enables its cache action', as
   })
   expect(clear).toBeDisabled()
 
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
 
+  await waitFor(() => expect(clear.closest('td')).toHaveTextContent('0'))
+  const clearAll = screen.getByRole('button', { name: 'Clear All Cache' })
+  const entries = screen.getByRole('status')
+  expect(entries).toHaveTextContent(/Cache Entries\s*0$/)
+  expect(entries).not.toHaveTextContent('/')
+  const refresh = screen.getByRole('button', {
+    name: 'Refresh cache statistics',
+  })
+  expect(clear).toBeDisabled()
+  expect(clearAll).toBeDisabled()
+  expect(refresh).toBeEnabled()
+  fireEvent.click(clear)
+  fireEvent.click(clearAll)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+
+  // Shared and orphaned entries are counted only by the global action.
+  unknown = 1
+  await userEvent.click(refresh)
+  await waitFor(() => expect(clearAll).toBeEnabled())
+  expect(entries).toHaveTextContent(/Cache Entries\s*1$/)
+  expect(clear).toBeDisabled()
+  count = 1
+  await userEvent.click(refresh)
   await waitFor(() => expect(clear).toBeEnabled())
-  expect(clear.closest('td')).toHaveTextContent('0')
+  expect(clear.closest('td')).toHaveTextContent('1')
+  expect(api.delete).not.toHaveBeenCalled()
 })
 
 it('keyboard navigation switches editor tabs and restores the visual draft', async () => {
   const user = userEvent.setup()
-  show()
+  const router = show()
   const visual = await screen.findByRole('tab', { name: 'Visual' })
   visual.focus()
   await user.keyboard('{ArrowRight}{Enter}')
@@ -899,6 +1108,11 @@ it('keyboard navigation switches editor tabs and restores the visual draft', asy
   expect(visual).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('table')).toHaveTextContent('Session rule')
   expect(screen.getByRole('button', { name: 'Add Rule' })).toBeEnabled()
+  act(() => router.history.push('/overview'))
+  await waitFor(() =>
+    expect(router.history.location.pathname).toBe('/overview')
+  )
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   expect(api.patch).not.toHaveBeenCalled()
 })
 
@@ -913,7 +1127,7 @@ it('cancelling deletion from the rule menu leaves the rule in the draft', async 
   await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   expect(screen.getByRole('table')).toHaveTextContent('Session rule')
-  await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(api.patch).not.toHaveBeenCalled()
 })
 
@@ -981,6 +1195,10 @@ it('unavailable cache statistics show an unknown count and refresh recovers the 
   })
   const status = within(section).getByRole('status')
   await waitFor(() => expect(status).toHaveTextContent('Unavailable'))
+  const clearAll = within(section).getByRole('button', {
+    name: 'Clear All Cache',
+  })
+  expect(clearAll).toBeDisabled()
   const row = within(section).getByRole('row', {
     name: /Session rule.*X-Session/,
   })
@@ -997,6 +1215,7 @@ it('unavailable cache statistics show an unknown count and refresh recovers the 
     within(section).getByRole('button', { name: 'Refresh cache statistics' })
   )
   await waitFor(() => expect(status).toHaveTextContent(/2\s*\/\s*100,000/))
+  expect(clearAll).toBeEnabled()
   expect(
     within(row).getByRole('button', { name: 'Clear cache for Session rule' })
   ).toBeEnabled()
@@ -1047,3 +1266,27 @@ it.each([
     expect(api.patch).not.toHaveBeenCalled()
   }
 )
+
+it('discards changed key-source rows only after confirmation', async () => {
+  const user = userEvent.setup()
+  show()
+  await user.click(await screen.findByRole('button', { name: 'Add Rule' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Blank Rule' }))
+  const dialog = within(screen.getByRole('dialog'))
+  await user.type(
+    dialog.getByRole('textbox', { name: 'Key source 1 path' }),
+    'metadata.test'
+  )
+  await user.keyboard('{Escape}')
+  const warning = await screen.findByRole('alertdialog')
+  await user.click(within(warning).getByRole('button', { name: 'Cancel' }))
+  expect(
+    dialog.getByRole('textbox', { name: 'Key source 1 path' })
+  ).toHaveValue('metadata.test')
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  await user.click(
+    await screen.findByRole('button', { name: 'Discard changes' })
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(api.patch).not.toHaveBeenCalled()
+})

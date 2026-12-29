@@ -53,8 +53,12 @@ export function useDetailColumns<TData>(table: Table<TData>, enabled: boolean) {
     if (!responsive) return noDetailColumns
     const ids = columns
       .filter((column) => {
-        const threshold = column.columnDef.meta?.detailsBelow
-        return threshold && width < threshold && !column.getCanSort()
+        const meta = column.columnDef.meta
+        return (
+          meta?.detailsBelow &&
+          width < meta.detailsBelow &&
+          (!column.getCanSort() || meta.hasToolbarSort)
+        )
       })
       .map((column) => column.id)
     if (!ids.length) return noDetailColumns

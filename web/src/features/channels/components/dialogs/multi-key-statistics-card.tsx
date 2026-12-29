@@ -17,6 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
+
 type StatisticsCardProps = {
   label: string
   count: number
@@ -24,18 +27,20 @@ type StatisticsCardProps = {
 }
 
 export function StatisticsCard({ label, count, total }: StatisticsCardProps) {
-  const { t } = useTranslation()
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return (
-    <div className='rounded-md border p-3'>
-      <div className='text-muted-foreground mb-1 text-xs font-medium'>
+    <div className='flex min-w-0 items-center justify-between gap-x-2 px-3 py-1.5 sm:flex-col sm:items-start sm:gap-y-1 sm:py-3'>
+      <span className='text-muted-foreground text-xs leading-snug'>
         {label}
-      </div>
-      <div className='flex items-baseline gap-2'>
-        <span className='text-foreground text-2xl font-semibold'>{count}</span>
-        <span className='text-muted-foreground text-sm'>
-          {t('of')} {total}
+      </span>
+      <span className='text-muted-foreground shrink-0 text-xs tabular-nums sm:text-sm'>
+        <span className='text-foreground text-sm font-semibold sm:text-xl'>
+          {formatNumber(count, locale)}
         </span>
-      </div>
+        {' / '}
+        {formatNumber(total, locale)}
+      </span>
     </div>
   )
 }

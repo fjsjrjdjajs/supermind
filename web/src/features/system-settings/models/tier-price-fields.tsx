@@ -25,14 +25,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { PricingCurrency } from '@/features/model-pricing/currency'
 import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
@@ -45,6 +37,8 @@ import {
 } from '@/features/pricing/lib/cache-pricing'
 import { cn } from '@/lib/utils'
 
+const PRICE_FIELDS_GRID =
+  'grid min-w-0 grid-cols-1 gap-3 @min-[23rem]/tier:grid-cols-2'
 const PRICE_VARS = BILLING_EXTRA_VARS.map((variable) => ({
   ...variable,
   key: variable.key as VisualPrice['variable'],
@@ -52,7 +46,7 @@ const PRICE_VARS = BILLING_EXTRA_VARS.map((variable) => ({
 const CACHE_PRICE_VARS = PRICE_VARS.filter(
   (variable) => variable.group === 'cache' && variable.key !== 'img_cr'
 )
-const MEDIA_PRICE_ORDER = ['img', 'img_cr', 'img_o', 'ai', 'ao']
+const MEDIA_PRICE_ORDER = ['img', 'img_o', 'img_cr', 'ai', 'ao']
 const MEDIA_PRICE_VARS = PRICE_VARS.filter(
   (variable) => variable.group === 'media' || variable.key === 'img_cr'
 ).sort(
@@ -63,6 +57,7 @@ type PriceFieldProps = {
   currency: PricingCurrency
   label: string
   hint?: string
+  fullRow?: boolean
   value: number | string
   onChange: (next: string) => void
   included?: boolean
@@ -73,6 +68,7 @@ type PriceFieldProps = {
 function PriceField({
   label,
   hint,
+  fullRow,
   value,
   onChange,
   currency,
@@ -83,8 +79,16 @@ function PriceField({
   const id = useId()
   const { t } = useTranslation()
   return (
-    <div className='w-56 max-w-full space-y-0.5'>
-      <div className='flex items-center gap-1'>
+    <div
+      className={cn(
+        'min-w-0',
+        fullRow && 'col-span-full',
+        onInclude
+          ? 'row-span-2 grid grid-rows-subgrid gap-y-1.5'
+          : 'space-y-1.5'
+      )}
+    >
+      <div className='flex min-w-0 items-center gap-1.5 self-end'>
         {onInclude && (
           <Checkbox
             aria-label={t('Include {{price}}', { price: label })}
@@ -96,17 +100,19 @@ function PriceField({
           {label}
         </Label>
       </div>
-      <PricingAmountInput
-        id={id}
-        currency={currency}
-        aria-label={label}
-        value={value}
-        onChange={onChange}
-        disabled={included === false}
-        aria-invalid={invalid || undefined}
-        className='h-8 w-full'
-      />
-      {hint && <p className='text-muted-foreground text-xs'>{hint}</p>}
+      <div className='min-w-0'>
+        <PricingAmountInput
+          id={id}
+          currency={currency}
+          aria-label={label}
+          value={value}
+          onChange={onChange}
+          disabled={included === false}
+          aria-invalid={invalid || undefined}
+          className='h-8 w-full'
+        />
+        {hint && <p className='text-muted-foreground mt-1 text-xs'>{hint}</p>}
+      </div>
     </div>
   )
 }
@@ -115,7 +121,6 @@ type TierPriceFieldsProps = {
   imageCount?: boolean
   billingUnit?: 'token' | 'request'
   fixedPrice?: string
-  onBillingUnitChange?: (unit: 'token' | 'request') => void
   onFixedPriceChange?: (value: string) => void
   currency: PricingCurrency
   prices: Partial<Record<VisualPrice['variable'], number | string>>
@@ -161,6 +166,10 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
     return (
       <PriceField
         key={variable.key}
+        fullRow={
+          variable.key === 'img_cr' ||
+          (variable.key === 'cr' && props.cacheMode !== 'custom')
+        }
         currency={props.currency}
         label={label}
         value={props.prices[variable.key] ?? 0}
@@ -177,59 +186,20 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
       />
     )
   }
-  const billingControl = props.onBillingUnitChange && (
-    <Select
-      items={[
-        { value: 'token', label: t('Per token') },
-        {
-          value: 'request',
-          label: props.imageCount ? t('Price per image') : t('Per-call'),
-        },
-      ]}
-      value={props.billingUnit ?? 'token'}
-      onValueChange={(value) => {
-        if (value === 'token' || value === 'request') {
-          props.onBillingUnitChange?.(value)
-        }
-      }}
-    >
-      <SelectTrigger
-        aria-label={t('Tier billing mode')}
-        size='sm'
-        className='w-full sm:w-48'
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        <SelectGroup>
-          <SelectItem value='token'>{t('Per token')}</SelectItem>
-          <SelectItem value='request'>
-            {props.imageCount ? t('Price per image') : t('Per-call')}
-          </SelectItem>
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  )
   if (props.billingUnit === 'request') {
     return (
-      <>
-        {billingControl}
-        <PriceField
-          currency={props.currency}
-          label={
-            props.imageCount ? t('Price per image') : t('Price per request')
-          }
-          value={props.fixedPrice ?? ''}
-          onChange={(value) => props.onFixedPriceChange?.(value)}
-          hint={`${props.currency.symbol}/${props.imageCount ? t('image') : t('request')}`}
-          invalid={props.invalidVariables?.includes('fixed')}
-        />
-      </>
+      <PriceField
+        currency={props.currency}
+        label={props.imageCount ? t('Price per image') : t('Price per request')}
+        value={props.fixedPrice ?? ''}
+        onChange={(value) => props.onFixedPriceChange?.(value)}
+        hint={`${props.currency.symbol}/${props.imageCount ? t('image') : t('request')}`}
+        invalid={props.invalidVariables?.includes('fixed')}
+      />
     )
   }
   return (
     <>
-      {billingControl}
       <div className='space-y-2'>
         <div className='flex items-center justify-between gap-3'>
           <Label className='font-semibold'>{t('Token prices')}</Label>
@@ -239,7 +209,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
         </div>
 
         <div className='space-y-3'>
-          <div className='flex flex-wrap gap-x-4 gap-y-2'>
+          <div className={PRICE_FIELDS_GRID}>
             {renderPriceVariable({ key: 'p', label: 'Input price' })}
             {renderPriceVariable({ key: 'c', label: 'Output price' })}
           </div>
@@ -254,7 +224,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
                 value={[props.cacheMode]}
                 spacing={2}
                 variant='outline'
-                className='grid w-full grid-cols-2 @min-[48rem]/pricing-editor:grid-cols-4'
+                className='grid w-full auto-rows-fr grid-cols-1 items-stretch gap-x-3 gap-y-2 @min-[18.5rem]/tier:grid-cols-2 @min-[48rem]/tier:grid-cols-4'
                 onValueChange={(values) => {
                   const mode = values[0] as CachePricingMode | undefined
                   if (!mode || mode === props.cacheMode) return
@@ -274,7 +244,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
                     key={mode}
                     value={mode}
                     aria-label={t(option.label)}
-                    className='aria-pressed:border-brand aria-pressed:bg-accent h-auto min-h-14 min-w-0 flex-col items-start gap-1 px-3 py-2 text-left whitespace-normal'
+                    className='aria-pressed:border-brand aria-pressed:bg-brand-subtle h-full min-h-14 min-w-0 flex-col items-start gap-1 px-3 py-2 text-left wrap-anywhere whitespace-normal'
                   >
                     <span className='text-xs font-medium'>
                       {t(option.label)}
@@ -289,7 +259,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
                 {t(CACHE_PRICING_MODES[props.cacheMode].description)}
               </FieldDescription>
             </Field>
-            <div className='flex flex-wrap items-end gap-x-4 gap-y-2'>
+            <div className={PRICE_FIELDS_GRID}>
               {CACHE_PRICE_VARS.filter((variable) =>
                 CACHE_PRICING_MODES[props.cacheMode].variables.includes(
                   variable.key
@@ -317,6 +287,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
           variant='ghost'
           size='sm'
           className='h-7 px-2 text-xs'
+          aria-expanded={mediaOpen}
           onClick={() => setMediaOpen((prev) => !prev)}
         >
           <CaretDownIcon
@@ -328,7 +299,7 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
           {t('Media pricing')}
         </Button>
         {mediaOpen && (
-          <div className='flex flex-wrap gap-x-4 gap-y-2'>
+          <div className={PRICE_FIELDS_GRID}>
             {MEDIA_PRICE_VARS.map(renderPriceVariable)}
           </div>
         )}

@@ -521,9 +521,9 @@ it('prefills and creates metadata only when the user explicitly saves it', async
   )
   expect(post).not.toHaveBeenCalled()
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Save metadata' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled()
   )
-  await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith(
       '/api/models/',

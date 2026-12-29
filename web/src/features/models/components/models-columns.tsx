@@ -170,7 +170,7 @@ export function useModelsColumns(
       },
       {
         id: 'pricing',
-        header: t('Pricing'),
+        header: mobile ? t('Price') : t('Pricing'),
         meta: { label: t('Pricing'), detailsBelow: 544 },
         size: 225,
         enableSorting: false,
@@ -202,7 +202,7 @@ export function useModelsColumns(
           return (
             <Button
               variant='ghost'
-              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal hover:bg-transparent in-data-[slot=table-cell]:justify-center-safe'
+              className='h-auto w-full max-w-full min-w-0 justify-start px-0 py-1 text-left font-normal wrap-anywhere whitespace-normal hover:bg-transparent in-data-[slot=table-cell]:justify-center-safe'
               onClick={() => {
                 setCurrentRow(row.original)
                 setOpen('price-model')
@@ -292,11 +292,7 @@ export function useModelsColumns(
       },
       {
         accessorKey: 'sync_official',
-        header: () => (
-          <TruncatedCell className='max-w-[120px]'>
-            {t('Sync policy')}
-          </TruncatedCell>
-        ),
+        header: t('Sync policy'),
         size: 145,
         enableSorting: false,
         meta: {
@@ -305,13 +301,13 @@ export function useModelsColumns(
           detailsBelow: 1200,
         },
         cell: ({ row }) => (
-          <TruncatedCell className='text-muted-foreground max-w-[120px] text-sm'>
+          <span className='text-muted-foreground text-sm whitespace-normal'>
             {row.original.id > 0 &&
               (row.original.sync_official
                 ? t('Allow updates')
                 : t('Keep local'))}
             {!row.original.id && '—'}
-          </TruncatedCell>
+          </span>
         ),
       },
       {

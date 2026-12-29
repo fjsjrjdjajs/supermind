@@ -38,6 +38,7 @@ export function ChannelPriorityDemo(props: {
   viewMode: DataTableViewMode
   mode: 'same' | 'insert'
   playing: boolean
+  sideBySide: boolean
   onComplete: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -90,6 +91,7 @@ export function ChannelPriorityDemo(props: {
       <div
         className={cn(
           'mb-3 grid gap-1.5 rounded-lg border p-3',
+          props.sideBySide && 'mb-0 gap-1 p-2',
           same
             ? 'border-brand/30 bg-brand-subtle'
             : 'border-warning-border bg-warning-subtle'
@@ -108,8 +110,11 @@ export function ChannelPriorityDemo(props: {
       <ol
         aria-label={card ? t('Card view') : t('Table view')}
         className={cn(
-          'bg-muted/30 relative m-0 list-none overflow-hidden rounded-xl border p-0',
-          card ? 'h-60' : 'h-52'
+          '@container/demo bg-muted/30 relative m-0 list-none overflow-hidden rounded-xl border p-0',
+          card ? 'h-60' : 'h-52',
+          props.sideBySide &&
+            'absolute end-3 top-13 h-57 w-[calc(50%-1.125rem)]',
+          props.sideBySide && !card && '[&>li]:translate-y-3'
         )}
       >
         {!card && current.lifted && (
@@ -166,9 +171,10 @@ export function ChannelPriorityDemo(props: {
           let layout = 'right-3 h-13 items-center gap-2 px-3'
           if (card) {
             layout =
-              'h-24 w-[calc(50%-1.125rem)] flex-col items-start justify-between p-3'
+              'h-24 w-[calc(50%-1.125rem)] flex-col items-start justify-between p-3 @max-[19rem]/demo:px-2'
           } else if (lifted) {
-            layout = 'right-6 left-auto h-9 w-[60%] items-center gap-2 px-2'
+            layout =
+              'right-6 left-auto h-9 w-[60%] items-center gap-2 px-2 @max-[22rem]/demo:right-3 @max-[22rem]/demo:left-10 @max-[22rem]/demo:w-auto @max-[22rem]/demo:gap-1'
           }
           return (
             <motion.li
@@ -213,7 +219,7 @@ export function ChannelPriorityDemo(props: {
                   )}
                 />
               )}
-              <div className='relative flex min-w-0 items-center gap-2'>
+              <div className='relative flex min-w-0 items-center gap-2 @max-[19rem]/demo:gap-1'>
                 <span
                   className='text-muted-foreground relative shrink-0'
                   aria-hidden
@@ -230,18 +236,20 @@ export function ChannelPriorityDemo(props: {
                 appearance='outline'
                 className={cn(
                   'relative shrink-0 tabular-nums',
-                  !card && 'ml-auto',
+                  card
+                    ? '@max-[19rem]/demo:h-auto @max-[19rem]/demo:w-full @max-[19rem]/demo:flex-col @max-[19rem]/demo:gap-0 @max-[19rem]/demo:py-0.5'
+                    : 'ml-auto',
                   peer && 'border-brand/30 text-signal'
                 )}
               >
-                {t('Priority')} {formatNumber(priority, locale)}
+                {t('Priority')} <span>{formatNumber(priority, locale)}</span>
               </Badge>
               {lifted && card && (
                 <CursorIcon
                   aria-hidden
                   weight='fill'
                   className={cn(
-                    'text-primary absolute top-1/2 size-5 drop-shadow',
+                    'text-primary absolute top-1/2 size-5 drop-shadow @max-[19rem]/demo:top-8',
                     same && reached ? 'left-1/2' : '-left-2'
                   )}
                 />
@@ -252,7 +260,12 @@ export function ChannelPriorityDemo(props: {
       </ol>
       <p
         role='status'
-        className='text-muted-foreground mt-3 min-h-5 text-sm leading-5'
+        className={cn(
+          'text-muted-foreground',
+          props.sideBySide
+            ? 'mt-1 min-h-8 text-ui leading-4'
+            : 'mt-3 min-h-5 text-sm leading-5 max-sm:min-h-10'
+        )}
       >
         {instruction}
       </p>

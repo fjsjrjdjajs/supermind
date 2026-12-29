@@ -20,7 +20,7 @@ import {
   ArrowsCounterClockwiseIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -40,6 +40,7 @@ import {
   isValidPricingCurrency,
 } from '@/features/model-pricing/currency'
 import { applyPriceSyncSelections } from '@/features/model-pricing/pricing'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -94,8 +95,13 @@ type SyncPreview = {
   exchangeRateSummary?: string
 }
 
-export function UpstreamRatioSync() {
+export function UpstreamRatioSync({
+  onDraftChange,
+}: {
+  onDraftChange?: (dirty: boolean) => void
+}) {
   const { t } = useTranslation()
+  const mobile = useIsMobile()
   const queryClient = useQueryClient()
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const currency = useMemo(
@@ -386,6 +392,9 @@ export function UpstreamRatioSync() {
   const isLoading =
     loadingBaseline || fetchMutation.isPending || syncMutation.isPending
   const selectedModels = Object.keys(selections)
+  useEffect(() => {
+    onDraftChange?.(selectedModels.length > 0)
+  }, [onDraftChange, selectedModels.length])
   const batchAdjustmentDisabled =
     isLoading || selectedModels.length === 0 || rate === null
   const selectSourcesButton = (
@@ -399,7 +408,7 @@ export function UpstreamRatioSync() {
     </Button>
   )
   return (
-    <div className='flex h-full min-h-0 flex-col gap-3 max-md:overflow-y-auto max-md:overscroll-contain'>
+    <div className='flex h-full min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain'>
       <div className='flex shrink-0 flex-wrap items-center gap-2'>
         <PriceAdjustmentSelect
           value={null}
@@ -417,7 +426,7 @@ export function UpstreamRatioSync() {
             : t('A valid site exchange rate is required.')}
         </span>
       </div>
-      <div className='min-w-0 max-md:shrink-0 md:min-h-0 md:flex-1'>
+      <div className={mobile ? 'min-w-0 shrink-0' : 'min-h-72 min-w-0 flex-1'}>
         {fetchMutation.isError ? (
           <ErrorState
             description={fetchMutation.error.message}

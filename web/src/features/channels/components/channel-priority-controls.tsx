@@ -104,7 +104,7 @@ export function ChannelSortControl(props: {
     { value: 'test_time', label: t('Last Tested') },
   ]
   return (
-    <ButtonGroup aria-label={t('Sort channels by')} className='shrink-0'>
+    <ButtonGroup aria-label={t('Sort channels by')} className='min-w-0 flex-1'>
       <Select
         value={props.field}
         disabled={props.disabled}
@@ -115,7 +115,7 @@ export function ChannelSortControl(props: {
       >
         <SelectTrigger
           aria-label={t('Sort channels by')}
-          className='bg-background min-w-24'
+          className='bg-background min-w-0 flex-1 max-sm:min-h-9 max-sm:px-2 max-sm:py-1 max-sm:whitespace-normal max-sm:data-[size=default]:h-auto sm:@max-[22rem]/channel-actions:gap-1 sm:@max-[22rem]/channel-actions:px-1.5'
         >
           <SelectValue />
         </SelectTrigger>
@@ -131,6 +131,7 @@ export function ChannelSortControl(props: {
         type='button'
         size='icon'
         variant='outline'
+        className='max-sm:h-auto max-sm:min-h-9 max-sm:w-9'
         disabled={props.disabled}
         aria-label={props.desc ? t('Descending') : t('Ascending')}
         title={props.desc ? t('Descending') : t('Ascending')}
@@ -185,15 +186,20 @@ export function ChannelPriorityModeToggle(props: {
   }
   if (props.reason === 'busy') hint = t('Saving...')
   return (
-    <ButtonGroup aria-label={t('Drag mode')} className='shrink-0'>
+    <ButtonGroup
+      aria-label={t('Drag mode')}
+      className='w-full shrink-0 max-sm:h-full max-sm:[&>button]:h-auto max-sm:[&>button]:w-9'
+    >
       <Tooltip>
         <TooltipTrigger
-          render={<span className='inline-flex [&>button]:rounded-r-none' />}
+          render={
+            <span className='inline-flex grow [&>button]:rounded-r-none' />
+          }
         >
           <Button
             type='button'
             variant='outline'
-            className='text-muted-foreground aria-pressed:border-brand/30 aria-pressed:bg-brand-subtle aria-pressed:text-signal aria-pressed:hover:bg-brand-subtle'
+            className='text-muted-foreground aria-pressed:border-brand/30 aria-pressed:bg-brand-subtle aria-pressed:text-signal aria-pressed:hover:bg-brand-subtle w-full max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal'
             aria-pressed={props.active}
             disabled={!!props.reason}
             onClick={() => {

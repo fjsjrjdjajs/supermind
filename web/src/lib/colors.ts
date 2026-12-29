@@ -34,33 +34,31 @@ export type SemanticColor =
   | 'grey'
   | 'slate'
 
-// Named label colors resolve to the chart palette; the names that read as a
-// status resolve to the status tones, matching StatusBadge.
+// A saved color names the swatch shown in the picker and on the API card.
 export const colorToBgClass: Record<SemanticColor, string> = {
-  blue: 'bg-chart-2',
-  green: 'bg-success',
-  cyan: 'bg-chart-7',
-  purple: 'bg-chart-4',
-  pink: 'bg-chart-1',
-  red: 'bg-destructive',
-  orange: 'bg-chart-6',
-  amber: 'bg-chart-3',
-  yellow: 'bg-warning',
-  lime: 'bg-chart-8',
-  'light-green': 'bg-chart-8',
-  teal: 'bg-chart-5',
-  'light-blue': 'bg-info',
-  indigo: 'bg-chart-4',
-  violet: 'bg-chart-4',
-  grey: 'bg-neutral',
-  slate: 'bg-neutral',
+  blue: 'bg-swatch-blue',
+  green: 'bg-swatch-green',
+  cyan: 'bg-swatch-cyan',
+  purple: 'bg-swatch-purple',
+  pink: 'bg-swatch-pink',
+  red: 'bg-swatch-red',
+  orange: 'bg-swatch-orange',
+  amber: 'bg-swatch-amber',
+  yellow: 'bg-swatch-yellow',
+  lime: 'bg-swatch-lime',
+  'light-green': 'bg-swatch-light-green',
+  teal: 'bg-swatch-teal',
+  'light-blue': 'bg-swatch-light-blue',
+  indigo: 'bg-swatch-indigo',
+  violet: 'bg-swatch-violet',
+  grey: 'bg-swatch-grey',
+  slate: 'bg-swatch-slate',
 }
 
 export function getBgColorClass(color?: string): string {
-  if (!color) return colorToBgClass.blue
-  return (
-    (colorToBgClass as Record<string, string>)[color] || colorToBgClass.blue
-  )
+  return color && Object.hasOwn(colorToBgClass, color)
+    ? colorToBgClass[color as SemanticColor]
+    : colorToBgClass.blue
 }
 
 /**

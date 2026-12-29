@@ -36,6 +36,7 @@ import type { TopupRecord } from '../types'
 // ============================================================================
 
 interface UseBillingHistoryOptions {
+  enabled?: boolean
   /** Initial page number */
   initialPage?: number
   /** Initial page size */
@@ -43,7 +44,7 @@ interface UseBillingHistoryOptions {
 }
 
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
-  const { initialPage = 1, initialPageSize = 10 } = options
+  const { enabled = true, initialPage = 1, initialPageSize = 10 } = options
   const isAdmin = useIsAdmin()
 
   const [records, setRecords] = useState<TopupRecord[]>([])
@@ -54,9 +55,9 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const debouncedKeyword = useDebounce(keyword)
   const requestIdRef = useRef(0)
   const [loading, setLoading] = useState(false)
-  // Whether any answer has arrived: until then the dialog shows the skeleton,
-  // afterwards it keeps the last answer on screen while the next one loads.
-  const [loaded, setLoaded] = useState(false)
+  // Keep the last successful page visible while refreshing. A failed
+  // request must never be presented as an empty list of orders.
+  const [status, setStatus] = useState<'initial' | 'ready' | 'error'>('initial')
   const [completing, setCompleting] = useState(false)
 
   /**
@@ -73,22 +74,29 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
       if (requestId !== requestIdRef.current) return
 
       if (isApiSuccess(response) && response.data) {
+        // Orders may age out of the history window between visits.
+        const total = response.data.total || 0
+        const lastPage = Math.max(1, Math.ceil(total / pageSize))
+        if (page > lastPage) {
+          setPage(lastPage)
+          return
+        }
         setRecords(response.data.items || [])
-        setTotal(response.data.total || 0)
-      } else {
-        handleServerError(response, i18next.t('Failed to load billing history'))
-        setRecords([])
-        setTotal(0)
+        setTotal(total)
+        setStatus('ready')
+        return
       }
-    } catch (error) {
-      if (requestId !== requestIdRef.current) return
-      handleServerError(error, i18next.t('Failed to load billing history'))
       setRecords([])
       setTotal(0)
+      setStatus('error')
+    } catch {
+      if (requestId !== requestIdRef.current) return
+      setRecords([])
+      setTotal(0)
+      setStatus('error')
     } finally {
       if (requestId === requestIdRef.current) {
         setLoading(false)
-        setLoaded(true)
       }
     }
   }, [debouncedKeyword, isAdmin, page, pageSize])
@@ -151,10 +159,13 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
 
   // Fetch data after the search draft has settled.
   useEffect(() => {
-    if (keyword !== debouncedKeyword) return
+    if (!enabled || keyword !== debouncedKeyword) return
 
-    fetchBillingHistory()
-  }, [debouncedKeyword, fetchBillingHistory, keyword])
+    void fetchBillingHistory()
+    return () => {
+      requestIdRef.current++
+    }
+  }, [enabled, debouncedKeyword, fetchBillingHistory, keyword])
 
   return {
     records,
@@ -163,7 +174,8 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     pageSize,
     keyword,
     loading,
-    loaded,
+    loaded: status === 'ready',
+    failed: status === 'error',
     completing,
     isAdmin,
     handlePageChange,

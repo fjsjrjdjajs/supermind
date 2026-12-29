@@ -90,6 +90,100 @@ func modelManagementRequest(t *testing.T, handler gin.HandlerFunc, method, path 
 	return recorder
 }
 
+func TestPrefillGroupTextDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.PrefillGroup{}))
+			const path = "/api/prefill_group/"
+			name, description := strings.Repeat("🚀", 64), strings.Repeat("я", 255)
+			good := gin.H{"name": name, "description": description, "type": "model", "items": []string{"example"}}
+			var created struct {
+				Success bool
+				Data    model.PrefillGroup
+			}
+			modelManagementRequest(t, CreatePrefillGroup, http.MethodPost, path, good, &created)
+			require.True(t, created.Success)
+			require.Positive(t, created.Data.Id)
+			for _, bad := range []struct{ name, description string }{
+				{"  ", ""}, {name + "x", ""}, {"different", description + "a"},
+			} {
+				body := gin.H{"type": "model", "name": bad.name, "description": bad.description, "items": []string{"example"}}
+				var result struct{ Success bool }
+				modelManagementRequest(t, CreatePrefillGroup, http.MethodPost, path, body, &result)
+				assert.False(t, result.Success)
+				body["id"] = created.Data.Id
+				modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, body, &result)
+				assert.False(t, result.Success)
+			}
+			var groups []model.PrefillGroup
+			require.NoError(t, db.Find(&groups).Error)
+			require.Len(t, groups, 1)
+			assert.Equal(t, name, groups[0].Name)
+			assert.Equal(t, description, groups[0].Description)
+
+			// The old API stored whitespace verbatim. Editing only the items in
+			// the web console must not rename the group to an existing neighbor.
+			plain := model.PrefillGroup{Name: "Main", Type: "model"}
+			spaced := model.PrefillGroup{Name: " Main", Description: " legacy ", Type: "model"}
+			require.NoError(t, plain.Insert())
+			require.NoError(t, spaced.Insert())
+			body := gin.H{"id": spaced.Id, "type": "model", "name": spaced.Name, "description": spaced.Description, "items": []string{"new"}}
+			var changed struct{ Success bool }
+			modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, body, &changed)
+			require.True(t, changed.Success)
+			var preserved model.PrefillGroup
+			require.NoError(t, db.First(&preserved, spaced.Id).Error)
+			assert.Equal(t, spaced.Name, preserved.Name)
+			assert.Equal(t, spaced.Description, preserved.Description)
+			assert.JSONEq(t, `["new"]`, string(preserved.Items))
+			assert.Equal(t, spaced.CreatedTime, preserved.CreatedTime)
+
+			// A deliberate edit to remove the spaces must resolve conflicts
+			// normally, then persist exactly what was accepted.
+			body["name"], body["description"] = plain.Name, "legacy"
+			modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, body, &changed)
+			require.False(t, changed.Success)
+			require.NoError(t, db.Model(&plain).Update("name", "Other").Error)
+			modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, body, &changed)
+			require.True(t, changed.Success)
+			require.NoError(t, db.First(&preserved, spaced.Id).Error)
+			assert.Equal(t, "Main", preserved.Name)
+			assert.Equal(t, "legacy", preserved.Description)
+
+			// A legacy name consisting entirely of spaces can be retained
+			// while editing items, but cannot be assigned to another group.
+			blank := model.PrefillGroup{Name: " ", Type: "model"}
+			require.NoError(t, blank.Insert())
+			body["id"], body["name"] = blank.Id, blank.Name
+			modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, body, &changed)
+			require.True(t, changed.Success)
+			var edited model.PrefillGroup
+			require.NoError(t, db.First(&edited, blank.Id).Error)
+			assert.Equal(t, blank.Name, edited.Name)
+			assert.JSONEq(t, `["new"]`, string(edited.Items))
+
+			// SQLite previously accepted labels longer than the declared sizes.
+			if dialect.kind == "sqlite" {
+				legacy := name + "x"
+				require.NoError(t, db.Model(&groups[0]).Update("name", legacy).Error)
+				var result struct{ Success bool }
+				good["id"], good["name"], good["items"] = created.Data.Id, legacy, []string{"new"}
+				modelManagementRequest(t, UpdatePrefillGroup, http.MethodPut, path, good, &result)
+				require.True(t, result.Success)
+				var updated model.PrefillGroup
+				require.NoError(t, db.First(&updated, created.Data.Id).Error)
+				assert.Equal(t, legacy, updated.Name)
+				assert.JSONEq(t, `["new"]`, string(updated.Items))
+				assert.Equal(t, created.Data.CreatedTime, updated.CreatedTime)
+			}
+		})
+	}
+}
+
 func TestModelManagementDatabaseMatrix(t *testing.T) {
 	_, err := jsplugin.DefaultRegistry.Register(`
 export const meta = {apiVersion: 1, key: "model-management-task", name: "Management task fixture", version: "1.0.0", author: {name: "Test"}, models: ["matrix-task"], fetchMode: "per_task", usageSchema: {seconds: {type: "number", unit: "second"}}};

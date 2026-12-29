@@ -51,7 +51,7 @@ export type ApiKeyGroupOption = {
 
 type ApiKeyGroupComboboxProps = Pick<
   React.ComponentProps<'button'>,
-  'id' | 'aria-describedby' | 'aria-invalid'
+  'id' | 'ref' | 'aria-describedby' | 'aria-invalid'
 > & {
   options: ApiKeyGroupOption[]
   value?: string
@@ -115,7 +115,7 @@ export function ApiKeyGroupCombobox({
             disabled={disabled}
             className={cn(
               FIELD_SURFACE,
-              'data-popup-open:border-ring relative flex h-8 w-full min-w-0 items-center justify-between gap-2 px-2.5 text-start text-ui',
+              'data-popup-open:border-ring relative flex h-8 w-full min-w-0 items-center justify-between gap-2 px-2.5 text-start text-base md:text-ui',
               isAutoSelected &&
                 cn(
                   AUTO_GROUP_FRAME_CLASS_NAME,
@@ -160,7 +160,7 @@ export function ApiKeyGroupCombobox({
             value={searchValue}
             onValueChange={setSearchValue}
           />
-          <CommandList className='max-h-[360px]'>
+          <CommandList className='max-h-[min(22.5rem,calc(var(--available-height)-3.5rem))]'>
             <CommandEmpty>{t('No group found.')}</CommandEmpty>
             <CommandGroup>
               {filteredOptions.map((option) => {

@@ -16,10 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, useRef, useEffect } from 'react'
-import { useForm } from 'react-hook-form'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import * as z from 'zod'
 
 import {
@@ -43,12 +41,12 @@ import {
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { handleServerError } from '@/lib/handle-server-error'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
 import {
   SettingsControlChildren,
   SettingsControlGroup,
+  SettingsFieldRow,
   SettingsForm,
   SettingsFormGrid,
   SettingsSwitchContent,
@@ -56,7 +54,7 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import type { HealthSettings } from './defaults'
 import { useSavePolicy } from './use-save-policy'
@@ -129,18 +127,6 @@ function normalizeLineEndings(value: string) {
   return value.replaceAll('\r\n', '\n')
 }
 
-type NormalizedChannelHealthValues = {
-  ChannelDisableThreshold: string
-  AutomaticDisableChannelEnabled: boolean
-  AutomaticEnableChannelEnabled: boolean
-  AutomaticDisableKeywords: string
-  AutomaticDisableStatusCodes: string
-  'monitor_setting.auto_test_channel_enabled': boolean
-  'monitor_setting.auto_test_channel_minutes': number
-  'monitor_setting.channel_test_concurrency': number
-  'monitor_setting.channel_test_mode': ChannelTestMode
-}
-
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
   if (value === 'auto_ban_only' || value === 'passive_recovery') {
     return value
@@ -171,49 +157,19 @@ const buildFormDefaults = (
   },
 })
 
-const normalizeDefaults = (
-  defaults: ChannelHealthSectionProps['defaultValues']
-): NormalizedChannelHealthValues => ({
-  ChannelDisableThreshold: (defaults.ChannelDisableThreshold ?? '').trim(),
-  AutomaticDisableChannelEnabled: defaults.AutomaticDisableChannelEnabled,
-  AutomaticEnableChannelEnabled: defaults.AutomaticEnableChannelEnabled,
-  AutomaticDisableKeywords: normalizeLineEndings(
-    defaults.AutomaticDisableKeywords ?? ''
-  ),
-  AutomaticDisableStatusCodes: parseHttpStatusCodeRules(
-    defaults.AutomaticDisableStatusCodes ?? ''
-  ).normalized,
-  'monitor_setting.auto_test_channel_enabled':
-    defaults['monitor_setting.auto_test_channel_enabled'],
-  'monitor_setting.auto_test_channel_minutes':
-    defaults['monitor_setting.auto_test_channel_minutes'],
-  'monitor_setting.channel_test_concurrency':
-    defaults['monitor_setting.channel_test_concurrency'],
-  'monitor_setting.channel_test_mode': normalizeChannelTestMode(
-    defaults['monitor_setting.channel_test_mode']
-  ),
-})
-
-const normalizeFormValues = (
-  values: ChannelHealthFormValues
-): NormalizedChannelHealthValues => ({
-  ChannelDisableThreshold: values.ChannelDisableThreshold.trim(),
-  AutomaticDisableChannelEnabled: values.AutomaticDisableChannelEnabled,
-  AutomaticEnableChannelEnabled: values.AutomaticEnableChannelEnabled,
-  AutomaticDisableKeywords: normalizeLineEndings(
-    values.AutomaticDisableKeywords
-  ),
-  AutomaticDisableStatusCodes: parseHttpStatusCodeRules(
-    values.AutomaticDisableStatusCodes
-  ).normalized,
-  'monitor_setting.auto_test_channel_enabled':
-    values.monitor_setting.auto_test_channel_enabled,
-  'monitor_setting.auto_test_channel_minutes':
-    values.monitor_setting.auto_test_channel_minutes,
-  'monitor_setting.channel_test_concurrency':
-    values.monitor_setting.channel_test_concurrency,
-  'monitor_setting.channel_test_mode': values.monitor_setting.channel_test_mode,
-})
+function channelHealthOptionValue(key: string, value: unknown) {
+  const text = String(value)
+  switch (key) {
+    case 'ChannelDisableThreshold':
+      return text.trim()
+    case 'AutomaticDisableKeywords':
+      return normalizeLineEndings(text)
+    case 'AutomaticDisableStatusCodes':
+      return parseHttpStatusCodeRules(text).normalized
+    default:
+      return text
+  }
+}
 
 export function ChannelHealthSection({
   defaultValues,
@@ -221,28 +177,31 @@ export function ChannelHealthSection({
   const { t } = useTranslation()
   const updateOption = useSavePolicy()
   const channelHealthSchema = createChannelHealthSchema(t)
-  const baselineRef = useRef<NormalizedChannelHealthValues>(
-    normalizeDefaults(defaultValues)
-  )
-
   const formDefaults = useMemo(
     () => buildFormDefaults(defaultValues),
     [defaultValues]
   )
 
-  const form = useForm<
+  const { form, handleSubmit, isSubmitting } = useSettingsForm<
     ChannelHealthFormInput,
-    unknown,
     ChannelHealthFormValues
   >({
     resolver: zodResolver(channelHealthSchema),
     defaultValues: formDefaults,
+    compareValues: (left, right, key) =>
+      channelHealthOptionValue(key, left) ===
+      channelHealthOptionValue(key, right),
+    onSubmit: async (_data, changed) => {
+      await updateOption.mutateAsync(
+        Object.fromEntries(
+          Object.entries(changed).map(([key, value]) => [
+            key,
+            channelHealthOptionValue(key, value),
+          ])
+        )
+      )
+    },
   })
-
-  useResetForm(form, formDefaults)
-  useEffect(() => {
-    baselineRef.current = normalizeDefaults(defaultValues)
-  }, [defaultValues])
 
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
   const scheduledChecks = form.watch(
@@ -271,27 +230,6 @@ export function ChannelHealthSection({
     [autoDisableStatusCodes]
   )
 
-  const onSubmit = async (values: ChannelHealthFormValues) => {
-    const normalized = normalizeFormValues(values)
-    const updates = (
-      Object.keys(normalized) as Array<keyof NormalizedChannelHealthValues>
-    ).filter((key) => normalized[key] !== baselineRef.current[key])
-
-    if (updates.length === 0) {
-      toast.info(t('No changes to save'))
-      return
-    }
-
-    try {
-      await updateOption.mutateAsync(
-        Object.fromEntries(updates.map((key) => [key, String(normalized[key])]))
-      )
-      baselineRef.current = normalized
-    } catch (error) {
-      handleServerError(error)
-    }
-  }
-
   return (
     <SettingsSection title={t('Channel health')}>
       <div className='text-muted-foreground space-y-1 text-sm'>
@@ -314,16 +252,16 @@ export function ChannelHealthSection({
         )}
       </div>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={form.formState.isSubmitting}
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
 
           <div className='flex min-w-0 flex-col gap-4'>
-            <h4 className='text-ui font-semibold'>
+            <h2 className='text-ui font-semibold'>
               {t('Channel health checks')}
-            </h4>
+            </h2>
             <SettingsFormGrid>
               <SettingsControlGroup>
                 <FormField
@@ -443,24 +381,20 @@ export function ChannelHealthSection({
                 control={form.control}
                 name='monitor_setting.channel_test_concurrency'
                 render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Channel test concurrency')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        type='number'
-                        min={1}
-                        max={MAX_CHANNEL_TEST_CONCURRENCY}
-                        step={1}
-                        {...safeNumberFieldProps(field)}
-                      />
-                    </FormControl>
-                    <FormDescription>
-                      {t(
-                        'Maximum number of channels tested at the same time (1-32)'
-                      )}
-                    </FormDescription>
-                    <FormMessage />
-                  </FormItem>
+                  <SettingsFieldRow
+                    label={t('Channel test concurrency')}
+                    description={t(
+                      'Maximum number of channels tested at the same time (1-32)'
+                    )}
+                  >
+                    <Input
+                      type='number'
+                      min={1}
+                      max={MAX_CHANNEL_TEST_CONCURRENCY}
+                      step={1}
+                      {...safeNumberFieldProps(field)}
+                    />
+                  </SettingsFieldRow>
                 )}
               />
 
@@ -492,7 +426,7 @@ export function ChannelHealthSection({
           <Separator />
 
           <div className='flex min-w-0 flex-col gap-4'>
-            <h4 className='text-ui font-semibold'>{t('Auto-disable rules')}</h4>
+            <h2 className='text-ui font-semibold'>{t('Auto-disable rules')}</h2>
             <SettingsFormGrid>
               <FormField
                 control={form.control}

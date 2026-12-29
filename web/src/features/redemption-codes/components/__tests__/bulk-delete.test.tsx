@@ -156,6 +156,7 @@ test('invalid-code cleanup stays disabled until the server finds a match and ref
     </QueryClientProvider>
   )
   const button = screen.getByRole('button', { name: 'Delete Invalid' })
+  expect(button.parentElement).toHaveClass('@max-[40rem]/content:*:flex-1')
   expect(button).toBeDisabled()
   await waitFor(() => expect(client.isFetching()).toBe(0))
   expect(check).toHaveBeenCalledWith(
@@ -276,16 +277,17 @@ test('phone cards keep code details and target only the checked codes', async (c
   ).not.toBeChecked()
 })
 
-test('a cleanup in another session removes the obsolete row when the status refreshes', async () => {
+test('a status refresh keeps focus on a surviving code and closes the menu of a removed code', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const user = userEvent.setup()
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   clients.push(client)
-  let showFirstCode = true
+  let name = 'code-11'
   let hasInvalid = true
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    const items = showFirstCode ? [{ ...codes[0], status: 3 }] : []
+    const items = name ? [{ ...codes[0], name, status: 3 }] : []
     return {
       data: {
         success: true,
@@ -301,11 +303,23 @@ test('a cleanup in another session removes the obsolete row when the status refr
   await screen.findByText('code-11')
   await waitFor(() => expect(button).toBeEnabled())
 
+  const copy = { name: 'Copy redemption code' }
+  screen.getByRole('button', copy).focus()
+  name = 'code-11 renamed'
+  await client.refetchQueries({ queryKey: ['redemptions', 'invalid'] })
+  expect(await screen.findByText(name)).toBeVisible()
+  expect(screen.getByRole('button', copy)).toHaveFocus()
+
+  await user.click(screen.getByRole('button', { name: 'Open menu' }))
+  expect(await screen.findByRole('menu')).toBeVisible()
+
   // A different code was redeemed between checks, so cleanup remains available.
-  showFirstCode = false
+  name = ''
   await client.refetchQueries({ queryKey: ['redemptions', 'invalid'] })
   expect(button).toBeEnabled()
   await screen.findByText('No Redemption Codes Found')
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  expect(screen.queryByText('code-11 renamed')).not.toBeInTheDocument()
   expect(screen.queryByText('code-11')).toBeNull()
   expect(screen.getByDisplayValue('code-11')).toBeVisible()
   expect(screen.getByText('Try adjusting your search')).toBeVisible()

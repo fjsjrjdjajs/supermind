@@ -173,6 +173,20 @@ test.each([
   }
 )
 
+test('keeps unassigned requests free of placeholder models and channel IDs', async () => {
+  await renderLogs(ROLE.ADMIN, {
+    ...record,
+    type: LOG_TYPE_ENUM.ERROR,
+    channel: 0,
+    channel_name: '',
+    model_name: '',
+  })
+  const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell')
+  expect(cells[1].querySelector('[data-slot=status-badge]')).toBeNull()
+  expect(cells[4]).not.toHaveTextContent('#0')
+  expect(cells[4].querySelector('[tabindex="0"]')).toBeNull()
+})
+
 test('shows a readable source and copies its exact filter value only when visible', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -188,7 +202,7 @@ test('shows a readable source and copies its exact filter value only when visibl
   expect(screen.getByTitle('Click to view full details')).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Channel Affinity' })).toBeVisible()
   const source = screen.getByRole('button', {
-    name: 'Copy for filtering: Built-in chat',
+    name: /Built-in chat.*playground-default.*Exact API key name/,
   })
   source.focus()
   await user.keyboard('{Enter}')
@@ -196,23 +210,50 @@ test('shows a readable source and copies its exact filter value only when visibl
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   expect(screen.queryByText('Built-in chat')).toBeNull()
   expect(
-    screen.queryByRole('button', { name: /Copy for filtering/ })
+    screen.queryByRole('button', {
+      name: /playground-default|Exact API key name/,
+    })
   ).toBeNull()
   expect(screen.queryByTitle(/playground-default/)).toBeNull()
+  await waitFor(() =>
+    expect(screen.queryByText(/playground-default/)).toBeNull()
+  )
   expect(screen.queryByTitle('Click to view full details')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Channel Affinity' })).toBeNull()
   const row = within(screen.getAllByRole('row')[1])
   expect(row.queryByText('tester')).toBeNull()
   expect(row.queryByText('primary')).toBeNull()
+  expect(row.queryByText('#3')).toBeNull()
+  expect(row.queryByText('$0.01')).toBeNull()
   for (const masked of row.getAllByText('••••')) {
     await user.click(masked)
   }
   expect(copy).toHaveBeenCalledTimes(1)
   expect(screen.queryByRole('dialog')).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Show' }))
+  expect(row.getByText('$0.01')).toBeVisible()
   await user.click(screen.getByTitle('Click to view full details'))
   expect(await screen.findByRole('dialog')).toHaveTextContent('Built-in chat')
 })
+
+test.each([
+  { other: { cache_tokens: 147 }, summary: 'Cache Read 147' },
+  {
+    other: { cache_creation_tokens_5m: 202, cache_creation_tokens_1h: 309 },
+    summary: 'Cache Write 511',
+  },
+  {
+    other: { cache_tokens: 147, cache_creation_tokens: 511 },
+    summary: 'Cache ↓ 147 ↑ 511',
+  },
+])(
+  'labels the cache usage under the cost as $summary',
+  async ({ other, summary }) => {
+    await renderLogs(ROLE.ADMIN, { ...record, other: JSON.stringify(other) })
+    const cost = screen.getByText('$0.01').closest('td')
+    expect(cost).toHaveTextContent(summary)
+  }
+)
 
 test('keeps the merged details: tokens under the cost and the API key under the admin user', async () => {
   await renderLogs(ROLE.ADMIN)

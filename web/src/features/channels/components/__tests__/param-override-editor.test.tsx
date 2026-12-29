@@ -85,7 +85,7 @@ test('clearing and retyping a prune path keeps focus on that row and leaves the 
   expect(screen.getByDisplayValue('b')).toBeVisible()
   await user.type(firstPath, 'z')
   expect(firstPath).toHaveFocus()
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [
       {
@@ -124,7 +124,7 @@ test('a newly added prune condition stays editable after deleting another row an
   await user.click(screen.getByRole('button', { name: 'Duplicate' }))
   await user.click(screen.getByRole('button', { name: 'JSON Text' }))
   await user.click(screen.getByRole('button', { name: 'Visual' }))
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   const expected = {
     mode: 'prune_objects',
     path: 'messages',
@@ -153,7 +153,7 @@ test('switching prune simple and advanced modes retains unfinished rows but savi
   expect(
     screen.getAllByRole('combobox', { name: 'Match Mode' })[0]
   ).toHaveValue('Regex')
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [
       {
@@ -171,7 +171,7 @@ test('saving an unfinished prune rule is blocked without discarding the draft', 
   const onSave = await renderPruneRules([])
   await user.click(screen.getAllByRole('button', { name: 'Add Condition' })[0])
   const path = screen.getByPlaceholderText('type')
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).not.toHaveBeenCalled()
   expect(path).toBeVisible()
   await user.type(path, 'role')
@@ -179,7 +179,7 @@ test('saving an unfinished prune rule is blocked without discarding the draft', 
     screen.getByRole('textbox', { name: 'Match Value (optional)' }),
     'tool'
   )
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledOnce()
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [
@@ -208,7 +208,7 @@ test('an imported prune rule with an explicit empty type is preserved when saved
       onSave={onSave}
     />
   )
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledOnce()
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual(payload)
 })
@@ -247,7 +247,7 @@ test('selecting Regex saves a literal Go pattern with the condition flags', asyn
   await user.click(
     screen.getByRole('switch', { name: 'Pass when key is missing' })
   )
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledOnce()
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [
@@ -299,7 +299,7 @@ test('importing and duplicating regex rules preserves patterns through JSON and 
   await user.click(screen.getByRole('button', { name: 'Duplicate' }))
   await user.click(screen.getByRole('button', { name: 'JSON Text' }))
   await user.click(screen.getByRole('button', { name: 'Visual' }))
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledOnce()
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [operation, operation],
@@ -330,7 +330,7 @@ test('prune-object conditions offer Regex and preserve literal and empty pattern
     name: 'Match Value (optional)',
   })
   fireEvent.change(matchValue, { target: { value: ' 1e3 ' } })
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(JSON.parse(onSave.mock.calls[0][0])).toEqual({
     operations: [
       {
@@ -343,7 +343,7 @@ test('prune-object conditions offer Regex and preserve literal and empty pattern
   })
 
   await user.clear(matchValue)
-  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onSave).toHaveBeenCalledTimes(2)
   expect(JSON.parse(onSave.mock.calls[1][0])).toEqual({
     operations: [
@@ -382,7 +382,7 @@ test('on a phone the rule list can be folded while the selected rule stays edita
     expect(screen.getByDisplayValue('title')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Duplicate' }))
     await user.click(screen.getByRole('button', { name: 'Delete' }))
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
     expect(
       JSON.parse(onSave.mock.calls[0][0]).operations.map(
         (rule: { path: string }) => rule.path

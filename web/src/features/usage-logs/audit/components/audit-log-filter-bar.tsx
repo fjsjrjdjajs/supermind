@@ -208,6 +208,7 @@ export function AuditLogFilterBar(props: {
         </>
       }
       advancedFilters={advancedFilters}
+      insideSheet={props.accessOnly}
       mobilePinnedFilters={dateFilter}
       mobileFilters={
         <>

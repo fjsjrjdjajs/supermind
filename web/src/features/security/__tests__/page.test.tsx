@@ -167,6 +167,11 @@ describe('security page migration', () => {
     expect(
       await within(verification).findByText('Two-Factor Authentication')
     ).toBeVisible()
+    expect(
+      verification.compareDocumentPosition(
+        screen.getByRole('region', { name: 'Account Actions' })
+      ) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(verification).toHaveClass('xl:sticky', 'xl:top-0')
     expect(verification.parentElement).toHaveClass(
       'grid',
@@ -245,9 +250,7 @@ describe('security page migration', () => {
   it('Profile retains preferences and no longer mounts security controls or requests', async () => {
     await renderPage('/profile')
     await waitFor(() =>
-      expect(
-        screen.getByRole('button', { name: 'Save Settings' })
-      ).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
     )
     expect(
       screen.queryByRole('button', { name: 'Change Password' })
@@ -268,7 +271,7 @@ describe('security page migration', () => {
     ).toBeVisible()
     const settings = screen.getByRole('region', { name: 'Settings' })
     expect(
-      await within(settings).findByRole('button', { name: 'Save Settings' })
+      await within(settings).findByRole('button', { name: 'Save' })
     ).toBeVisible()
     expect(settings.querySelector('[data-slot="card"]')).toBeNull()
   })
@@ -279,7 +282,7 @@ describe('security page migration', () => {
       useAuthStore.getState().auth.setUser({ ...profile, role })
       await renderPage('/profile')
       const settings = await screen.findByRole('button', {
-        name: 'Save Settings',
+        name: 'Save',
       })
       expect(
         screen.queryByText('Sidebar Personal Settings')

@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { PencilSimpleIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
+import { PlusIcon } from '@phosphor-icons/react'
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -200,8 +200,8 @@ export function AmountDiscountVisualEditor({
           <div className='divide-y sm:hidden'>
             {discounts.map((discount) => (
               <div key={discount.amount} className='p-4'>
-                <div className='mb-3 flex items-start justify-between'>
-                  <div className='flex-1'>
+                <div className='mb-3 flex items-start justify-between gap-2'>
+                  <div className='min-w-0 flex-1 wrap-anywhere'>
                     <div className='mb-2 font-mono text-base font-medium'>
                       ${discount.amount}
                     </div>
@@ -213,32 +213,13 @@ export function AmountDiscountVisualEditor({
                       {formatPercentage(discount.discountRate)} {t('off')}
                     </StatusBadge>
                   </div>
-                  <div className='flex gap-1'>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='sm'
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        handleEdit(discount)
-                      }}
-                    >
-                      <PencilSimpleIcon className='size-4' />
-                    </Button>
-                    <Button
-                      type='button'
-                      variant='ghost'
-                      size='sm'
-                      onClick={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        handleDelete(discount.amount)
-                      }}
-                    >
-                      <TrashIcon className='size-4' />
-                    </Button>
-                  </div>
+                  <StaticRowActions
+                    editLabel={t('Edit')}
+                    deleteLabel={t('Delete')}
+                    menuLabel={t('Open menu')}
+                    onEdit={() => handleEdit(discount)}
+                    onDelete={() => handleDelete(discount.amount)}
+                  />
                 </div>
                 <div className='text-sm'>
                   <span className='text-muted-foreground'>

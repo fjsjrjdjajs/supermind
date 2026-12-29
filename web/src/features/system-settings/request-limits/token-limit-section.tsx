@@ -16,25 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
 import { DraftNumberInput } from '@/components/draft-number-input'
-import {
-  Form,
-  FormControl,
-  FormDescription,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
+import { Form, FormField } from '@/components/ui/form'
 
-import { SettingsForm } from '../components/settings-form-layout'
+import {
+  SettingsFieldRow,
+  SettingsForm,
+} from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useResetForm } from '../hooks/use-reset-form'
+import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const tokenLimitSchema = z.object({
@@ -47,7 +41,6 @@ const tokenLimitSchema = z.object({
 })
 
 type TokenLimitFormValues = z.output<typeof tokenLimitSchema>
-type TokenLimitFormInput = z.input<typeof tokenLimitSchema>
 
 type NormalizedTokenLimitValues = {
   'token_setting.max_user_tokens': number
@@ -59,69 +52,58 @@ type TokenLimitSectionProps = {
 
 const buildFormDefaults = (
   defaults: TokenLimitSectionProps['defaultValues']
-): TokenLimitFormInput => ({
+): TokenLimitFormValues => ({
   token_setting: {
     max_user_tokens: defaults['token_setting.max_user_tokens'],
   },
 })
 
-const normalizeFormValues = (
-  values: TokenLimitFormValues
-): NormalizedTokenLimitValues => ({
-  'token_setting.max_user_tokens': values.token_setting.max_user_tokens,
-})
-
 export function TokenLimitSection({ defaultValues }: TokenLimitSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const form = useForm<TokenLimitFormInput, unknown, TokenLimitFormValues>({
-    resolver: zodResolver(tokenLimitSchema),
-    mode: 'onChange',
-    defaultValues: buildFormDefaults(defaultValues),
-  })
-
-  useResetForm(form, buildFormDefaults(defaultValues))
-
-  const onSubmit = async (values: TokenLimitFormValues) => {
-    const key = 'token_setting.max_user_tokens' as const
-    const normalized = normalizeFormValues(values)
-    const value = normalized[key]
-    await updateOption.saveOptions(
-      value === defaultValues[key] ? [] : [{ key, value }]
-    )
-  }
+  const { form, handleSubmit, isSubmitting } =
+    useSettingsForm<TokenLimitFormValues>({
+      resolver: zodResolver(tokenLimitSchema),
+      mode: 'onChange',
+      defaultValues: buildFormDefaults(defaultValues),
+      onSubmit: (values, _changedFields, onSaved) =>
+        updateOption.saveOptions(
+          [
+            {
+              key: 'token_setting.max_user_tokens',
+              value: values.token_setting.max_user_tokens,
+            },
+          ],
+          onSaved
+        ),
+    })
 
   return (
     <SettingsSection title={t('Token Limits')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={handleSubmit}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
-            saveLabel='Save token limits'
+            onSave={handleSubmit}
+            isSaving={isSubmitting}
           />
           <FormField
             control={form.control}
             name='token_setting.max_user_tokens'
             render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Maximum tokens per user')}</FormLabel>
-                <FormControl>
-                  <DraftNumberInput
-                    min={1}
-                    step={1}
-                    {...field}
-                    onEmpty={() => field.onChange('')}
-                    onValueChange={field.onChange}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Maximum number of tokens each user can create. Default 1000. Setting too large may affect performance.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
+              <SettingsFieldRow
+                label={t('Maximum tokens per user')}
+                description={t(
+                  'Maximum number of tokens each user can create. Default 1000. Setting too large may affect performance.'
+                )}
+              >
+                <DraftNumberInput
+                  min={1}
+                  step={1}
+                  {...field}
+                  onEmpty={() => field.onChange('')}
+                  onValueChange={field.onChange}
+                />
+              </SettingsFieldRow>
             )}
           />
         </SettingsForm>

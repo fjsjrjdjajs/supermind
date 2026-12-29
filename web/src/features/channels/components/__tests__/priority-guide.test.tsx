@@ -65,7 +65,7 @@ test('seeing the table guide does not hide the first card guide', async () => {
   await user.click(screen.getByRole('button', { name: 'Drag mode' }))
   const guide = within(await screen.findByRole('dialog'))
   expect(guide.getByRole('list', { name: 'Card view' })).toBeVisible()
-  await user.click(guide.getByRole('button', { name: 'Got it' }))
+  await user.click(guide.getByText('Close', { ignore: '.sr-only' }))
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   )
@@ -89,7 +89,7 @@ test('first activation shows the guide and remembers dismissal across visits', a
   })
   expect(within(guide).getByText('Join the same priority tier')).toBeVisible()
   expect(within(guide).getByText('Insert a new priority tier')).toBeVisible()
-  await user.click(within(guide).getByRole('button', { name: 'Got it' }))
+  await user.click(within(guide).getByText('Close', { ignore: '.sr-only' }))
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   )
@@ -129,7 +129,7 @@ test('an unavailable drag mode keeps help accessible without enabling reordering
   render(<Fixture reason='sort' />)
   expect(screen.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Drag mode help' }))
-  await user.click(screen.getByRole('button', { name: 'Got it' }))
+  await user.click(screen.getByText('Close', { ignore: '.sr-only' }))
   expect(screen.getByRole('button', { name: 'Drag mode' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Drag mode' })).toHaveAttribute(
     'aria-pressed',
@@ -147,7 +147,7 @@ test('unavailable browser storage does not block the guide or repeat it within t
   const user = userEvent.setup()
   render(<Fixture />)
   await user.click(screen.getByRole('button', { name: 'Drag mode' }))
-  await user.click(screen.getByRole('button', { name: 'Got it' }))
+  await user.click(screen.getByText('Close', { ignore: '.sr-only' }))
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   )
@@ -184,6 +184,15 @@ test.each(['table', 'card'] as const)(
     expect(guide.getByRole('status')).toHaveTextContent(
       'Release to join priority 80'
     )
+    const lifted = guide.getByText('Channel C').closest('li')
+    if (viewMode === 'card') {
+      expect(lifted?.querySelector('[data-slot=badge]')).toHaveClass(
+        '@max-[19rem]/demo:w-full',
+        '@max-[19rem]/demo:flex-col'
+      )
+    } else {
+      expect(lifted).toHaveClass('@max-[22rem]/demo:w-auto')
+    }
     act(() => vi.advanceTimersByTime(1400))
     expect(guide.getByRole('status')).toHaveTextContent('New priority: 80')
     act(() => vi.advanceTimersByTime(2199))
@@ -224,7 +233,7 @@ test.each(['table', 'card'] as const)(
     expect(guide.getByText('Channel C').closest('li')).toHaveTextContent(
       'Priority 0'
     )
-    fireEvent.click(guide.getByRole('button', { name: 'Got it' }))
+    fireEvent.click(guide.getByText('Close', { ignore: '.sr-only' }))
     act(() => vi.advanceTimersByTime(10000))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Drag mode help' }))
@@ -237,6 +246,46 @@ test.each(['table', 'card'] as const)(
     )
   }
 )
+
+test('rotating a phone moves the demo beside the controls without restarting it', () => {
+  const original = window.matchMedia
+  const orientation = new EventTarget()
+  let wide = false
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...original(query),
+    matches: wide && query.includes('max-height'),
+    addEventListener: orientation.addEventListener.bind(orientation),
+    removeEventListener: orientation.removeEventListener.bind(orientation),
+  }))
+  vi.useFakeTimers()
+  render(<Fixture viewMode='card' />)
+  fireEvent.click(screen.getByRole('button', { name: 'Drag mode help' }))
+  const dialog = screen.getByRole('dialog')
+  const guide = within(dialog)
+  expect(dialog).toHaveAccessibleDescription(
+    'Changes save on drop. You can undo the last move.'
+  )
+  const insert = guide.getByRole('tab', { name: 'Insert a new priority tier' })
+  fireEvent.click(insert)
+  act(() => vi.advanceTimersByTime(1600))
+  fireEvent.click(guide.getByRole('button', { name: 'Pause drag demo' }))
+  for (const landscape of [true, false]) {
+    wide = landscape
+    act(() => {
+      orientation.dispatchEvent(new Event('change'))
+      vi.advanceTimersByTime(5500)
+    })
+    const board = guide.getByRole('list', { name: 'Card view' })
+    expect(board).toHaveClass(landscape ? 'absolute' : 'relative')
+    expect(insert).toHaveAttribute('aria-selected', 'true')
+    expect(guide.getByRole('status')).toHaveTextContent(
+      'Release to insert a new priority tier'
+    )
+    expect(
+      guide.getByRole('button', { name: 'Resume drag demo' })
+    ).toBeVisible()
+  }
+})
 
 test('autoplay can pause, resume from the same point, and replay the complete sequence', () => {
   const original = window.matchMedia

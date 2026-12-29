@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useMemo, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -50,6 +50,12 @@ type FilterState = {
   rechargePrice?: boolean
 }
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    pricingFilters?: FilterState
+  }
+}
+
 const clearedFilters = {
   vendor: undefined,
   group: undefined,
@@ -69,19 +75,28 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/pricing/' })
   const search = useSearch({ from: '/_authenticated/pricing/' })
-  const [filterState, setFilterState] = useState<FilterState>(() => ({
-    sort: search.sort,
-    vendor: search.vendor,
-    group: search.group,
-    quotaType: search.quotaType,
-    endpointType: search.endpointType,
-    // Legacy links use "all" for no tag. An actual tag named "all" can
-    // still be selected in the catalog.
-    tag: search.tag === FILTER_ALL ? undefined : search.tag,
-    tokenUnit: search.tokenUnit,
-    view: search.view,
-    rechargePrice: search.rechargePrice,
-  }))
+  // Only this history entry owns the selected chips and display options.
+  // A new visit still takes its defaults from the link (including legacy names).
+  const restored = useLocation({
+    select: (location) => location.state.pricingFilters,
+  })
+  const filterState = useMemo<FilterState>(
+    () =>
+      restored ?? {
+        sort: search.sort,
+        vendor: search.vendor,
+        group: search.group,
+        quotaType: search.quotaType,
+        endpointType: search.endpointType,
+        // Legacy links use "all" for no tag. An actual tag named "all" can
+        // still be selected in the catalog.
+        tag: search.tag === FILTER_ALL ? undefined : search.tag,
+        tokenUnit: search.tokenUnit,
+        view: search.view,
+        rechargePrice: search.rechargePrice,
+      },
+    [restored, search]
+  )
 
   // Echo edits immediately. Waiting for navigation moves the caret to the
   // end of the field. Discard the draft once the URL changes, including Back.
@@ -114,14 +129,18 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
 
   const updateFilters = useCallback(
     (updates: FilterState, clearQuery = false) => {
-      setFilterState((previous) => ({ ...previous, ...updates }))
-
       // Links seed the filters. A chip can select one of several vendors
       // with the same name, so retire the old link value rather than writing
       // a numeric ID into a name filter.
       const keys = Object.keys(updates) as (keyof FilterState)[]
-      if (!clearQuery && !keys.some((key) => search[key] !== undefined)) return
       void navigate({
+        state: (previous) => ({
+          ...previous,
+          pricingFilters: {
+            ...(previous.pricingFilters ?? filterState),
+            ...updates,
+          },
+        }),
         search: (previous) => {
           const next = { ...previous }
           for (const key of keys) delete next[key]
@@ -132,7 +151,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
         resetScroll: false,
       })
     },
-    [navigate, search]
+    [navigate, filterState]
   )
 
   const setSearchInput = useCallback(
@@ -140,6 +159,7 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
       setDraft({ base: query, value: v })
       void navigate({
         search: (previous) => ({ ...previous, search: v || undefined }),
+        state: true,
         replace: true,
         resetScroll: false,
       })
@@ -250,6 +270,17 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
   }, [setSearchInput])
 
   return {
+    // A changed result set starts on page one. A refresh of the same
+    // request still clamps the page if the catalog shrank.
+    cardPageKey: JSON.stringify([
+      debouncedSearchInput.trim(),
+      sortBy,
+      filterState.vendor,
+      groupFilter,
+      quotaTypeFilter,
+      endpointTypeFilter,
+      tagFilter,
+    ]),
     searchInput,
     sortBy,
     vendorFilter,

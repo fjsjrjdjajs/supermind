@@ -298,6 +298,9 @@ export function UserBindingDialog(props: Props) {
                           variant='ghost'
                           size='sm'
                           className='text-destructive hover:text-destructive size-7 shrink-0 p-0'
+                          aria-label={t('Unbind {{provider}}', {
+                            provider: binding.label,
+                          })}
                           onClick={() =>
                             setUnbindTarget(
                               BUILTIN_BINDINGS.find(

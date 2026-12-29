@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -57,6 +58,7 @@ import {
   USD_PRICING_CURRENCY,
 } from '@/features/model-pricing/currency'
 import { PricingCurrencySelector } from '@/features/model-pricing/pricing-currency-selector'
+import { PricingDraftContext } from '@/features/model-pricing/pricing-draft'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 import { pluginExpressionsEqual } from '@/features/pricing/lib/plugin-pricing'
@@ -83,6 +85,7 @@ export type { ModelRatioData } from './model-pricing-core'
 
 type ModelPricingSheetProps = {
   open: boolean
+  returnFocus?: ComponentProps<typeof SheetContent>['finalFocus']
   onOpenChange: (open: boolean) => void
   editData?: ModelRatioData | null
   onSave?: () => void | Promise<void>
@@ -95,7 +98,7 @@ type ModelPricingSheetProps = {
 
 type ModelPricingEditorPanelProps = Omit<
   ModelPricingSheetProps,
-  'open' | 'onOpenChange'
+  'open' | 'onOpenChange' | 'returnFocus'
 > & {
   className?: string
   embedded?: boolean
@@ -114,6 +117,7 @@ export const ModelPricingSheet = forwardRef<
   {
     open,
     onOpenChange,
+    returnFocus,
     editData,
     onSave,
     isSaving,
@@ -132,6 +136,7 @@ export const ModelPricingSheet = forwardRef<
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side='right'
+        finalFocus={returnFocus}
         className={sideDrawerContentClassName('sm:max-w-2xl')}
       >
         <SheetHeader className='sr-only'>
@@ -173,6 +178,11 @@ export const ModelPricingEditorPanel = forwardRef<
 ) {
   const { t } = useTranslation()
   const formElementRef = useRef<HTMLFormElement>(null)
+  const [pendingInputs, setPendingInputs] = useState(0)
+  const registerPendingInput = useCallback(() => {
+    setPendingInputs((count) => count + 1)
+    return () => setPendingInputs((count) => count - 1)
+  }, [])
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const preference = usePricingPreferencesStore((state) => state.currency)
   const siteCurrency = useMemo(
@@ -259,13 +269,15 @@ export const ModelPricingEditorPanel = forwardRef<
 
   useEffect(() => {
     onDirtyChange?.(
-      form.formState.isDirty ||
+      pendingInputs > 0 ||
+        form.formState.isDirty ||
         billingExpr !== initialBillingExpr ||
         requestRuleExpr !== (editData?.requestRuleExpr ?? '') ||
         !pluginExpressionsEqual(pluginExpressions, editData?.pluginBillingExpr)
     )
   }, [
     onDirtyChange,
+    pendingInputs,
     form.formState.isDirty,
     billingExpr,
     requestRuleExpr,
@@ -434,21 +446,25 @@ export const ModelPricingEditorPanel = forwardRef<
 
                 <PricingCurrencySelector siteCurrency={siteCurrency} />
 
-                <TaskPluginPricingEditor
-                  key={`${editorReloadToken}:${watchedValues.name}`}
-                  variants={pluginVariants ?? []}
-                  expressions={pluginExpressions}
-                  onChange={setPluginExpressions}
-                  modelExpression={combineBillingExpr(
-                    resolvedBillingExpr,
-                    requestRuleExpr
-                  )}
-                  currency={currency}
-                  ordinaryPricing={!usesTaskPricing}
-                  onConfigureOrdinaryPricing={configureOrdinaryPricing}
-                >
-                  <FieldGroup className='gap-5'>{expressionEditor}</FieldGroup>
-                </TaskPluginPricingEditor>
+                <PricingDraftContext.Provider value={registerPendingInput}>
+                  <TaskPluginPricingEditor
+                    key={`${editorReloadToken}:${watchedValues.name}`}
+                    variants={pluginVariants ?? []}
+                    expressions={pluginExpressions}
+                    onChange={setPluginExpressions}
+                    modelExpression={combineBillingExpr(
+                      resolvedBillingExpr,
+                      requestRuleExpr
+                    )}
+                    currency={currency}
+                    ordinaryPricing={!usesTaskPricing}
+                    onConfigureOrdinaryPricing={configureOrdinaryPricing}
+                  >
+                    <FieldGroup className='gap-5'>
+                      {expressionEditor}
+                    </FieldGroup>
+                  </TaskPluginPricingEditor>
+                </PricingDraftContext.Provider>
               </FieldGroup>
 
               <aside
@@ -487,7 +503,7 @@ export const ModelPricingEditorPanel = forwardRef<
                     className='w-full sm:w-auto'
                   >
                     <FloppyDiskIcon data-icon='inline-start' />
-                    {isSaving ? t('Saving...') : t('Save model prices')}
+                    {isSaving ? t('Saving...') : t('Save')}
                   </Button>
                 )}
               </div>

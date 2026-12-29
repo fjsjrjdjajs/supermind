@@ -401,7 +401,7 @@ export function OllamaModelsDialog({
           <div className='flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between'>
             <div className='flex-1 space-y-2'>
               <Label htmlFor='ollama-pull'>{t('Pull model')}</Label>
-              <div className='flex gap-2'>
+              <div className='flex min-w-0 flex-col gap-2 sm:flex-row'>
                 <Input
                   id='ollama-pull'
                   placeholder={t('e.g. llama3.1:8b')}
@@ -450,7 +450,7 @@ export function OllamaModelsDialog({
               )}
             </div>
 
-            <div className='flex gap-2'>
+            <div className='flex flex-col gap-2 sm:flex-row'>
               <Button
                 variant='outline'
                 onClick={() => void fetchOllamaModels()}
@@ -487,11 +487,21 @@ export function OllamaModelsDialog({
               </div>
             </div>
 
-            <div className='flex flex-wrap gap-2'>
-              <Button variant='outline' size='sm' onClick={selectAllFiltered}>
+            <div className='grid grid-cols-1 gap-2 sm:flex sm:flex-wrap'>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={selectAllFiltered}
+                disabled={!filteredModels.length}
+              >
                 {t('Select all (filtered)')}
               </Button>
-              <Button variant='outline' size='sm' onClick={clearSelection}>
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={clearSelection}
+                disabled={!selected.length}
+              >
                 {t('Clear selection')}
               </Button>
               <Button
@@ -530,10 +540,12 @@ export function OllamaModelsDialog({
                             <Checkbox
                               checked={checked}
                               onCheckedChange={(v) => toggleSelected(m.id, !!v)}
-                              aria-label={`Select model ${m.id}`}
+                              aria-label={t('Select model {{model}}', {
+                                model: m.id,
+                              })}
                             />
                             <div className='min-w-0'>
-                              <div className='truncate font-mono text-sm'>
+                              <div className='font-mono text-sm wrap-anywhere'>
                                 {m.id}
                               </div>
                               <div className='text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs'>
@@ -553,6 +565,9 @@ export function OllamaModelsDialog({
                             variant='ghost'
                             size='sm'
                             className='text-destructive hover:text-destructive'
+                            aria-label={t('Delete model {{model}}', {
+                              model: m.id,
+                            })}
                             onClick={() => {
                               setDeleteTarget(m.id)
                               setDeleteOpen(true)

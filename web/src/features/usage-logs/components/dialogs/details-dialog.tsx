@@ -614,6 +614,12 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
+          {props.log.model_name &&
+            !other?.response_model &&
+            !(other?.is_model_mapped && other.upstream_model_name) && (
+              <DetailRow label={t('Model')} value={props.log.model_name} mono />
+            )}
+
           {props.isAdmin && props.log.channel > 0 && (
             <DetailRow
               label={t('Channel')}

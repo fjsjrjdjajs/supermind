@@ -31,6 +31,7 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { cn } from '@/lib/utils'
 
 import { ChannelPriorityDemo } from './channel-priority-demo'
 
@@ -44,6 +45,10 @@ export function ChannelPriorityGuide(props: {
   const [demo, setDemo] = useState<'same' | 'insert'>('same')
   const [playing, setPlaying] = useState(true)
   const reduced = useMediaQuery('(prefers-reduced-motion: reduce)')
+  // Keep the entire demonstration visible beside the controls on a short screen.
+  const sideBySide = useMediaQuery(
+    '(min-width: 35rem) and (min-height: 20rem) and (max-height: 30rem)'
+  )
   const nextDemo = useCallback(() => {
     setDemo((mode) => (mode === 'same' ? 'insert' : 'same'))
   }, [])
@@ -59,11 +64,18 @@ export function ChannelPriorityGuide(props: {
       open={props.open}
       onOpenChange={handleOpenChange}
       title={t('Drag to set channel priority')}
-      description={t(
-        'Move channels into a priority tier or between tiers. Priority values update automatically.'
-      )}
-      contentClassName='sm:max-w-lg'
-      headerClassName='pr-5'
+      description={t('Changes save on drop. You can undo the last move.')}
+      contentClassName={
+        sideBySide
+          ? 'min-h-[min(18rem,var(--dialog-available-height))] max-w-[min(44rem,100%-2rem)]! gap-2 px-3! py-2!'
+          : 'sm:max-w-lg'
+      }
+      headerClassName={
+        sideBySide ? 'min-h-8 flex-row items-center gap-3 pe-8' : 'pr-5'
+      }
+      titleClassName={sideBySide ? 'shrink-0 pe-0!' : undefined}
+      descriptionClassName={sideBySide ? 'text-xs leading-4' : undefined}
+      bodyClassName={sideBySide ? 'w-[calc(50%-0.125rem)]' : undefined}
       trigger={
         <Button
           type='button'
@@ -76,13 +88,19 @@ export function ChannelPriorityGuide(props: {
           <QuestionIcon className='size-4' aria-hidden />
         </Button>
       }
-      footerClassName='flex-row items-center justify-between sm:justify-between'
+      footerClassName={cn(
+        'flex-row items-center justify-between sm:justify-between',
+        sideBySide &&
+          'mx-0! mt-auto mb-0! w-[calc(50%-0.375rem)] rounded-none bg-transparent px-0! pt-2! pb-0!'
+      )}
       footer={
         <>
-          <div className='flex items-center gap-1'>
+          <div className='flex min-w-0 items-center gap-1'>
             <Button
               type='button'
               variant='ghost'
+              aria-label={t('Replay drag demo')}
+              className='min-w-0 shrink whitespace-normal max-sm:px-2'
               onClick={() => {
                 setDemo('same')
                 setPlaying(true)
@@ -90,7 +108,7 @@ export function ChannelPriorityGuide(props: {
               }}
             >
               <ArrowCounterClockwiseIcon className='size-4' aria-hidden />
-              {t('Replay drag demo')}
+              {t('Replay')}
             </Button>
             {!reduced && (
               <Button
@@ -112,7 +130,7 @@ export function ChannelPriorityGuide(props: {
             )}
           </div>
           <Button type='button' onClick={() => handleOpenChange(false)}>
-            {t('Got it')}
+            {t('Close')}
           </Button>
         </>
       }
@@ -122,11 +140,14 @@ export function ChannelPriorityGuide(props: {
         onValueChange={(value) => {
           if (value === 'same' || value === 'insert') setDemo(value)
         }}
-        className='gap-3'
+        className={sideBySide ? 'gap-2' : 'gap-3'}
       >
         <TabsList
           aria-label={t('Drag mode help')}
-          className='grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto'
+          className={cn(
+            'grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto',
+            sideBySide && '[&>button]:py-1 [&>button]:text-xs'
+          )}
         >
           <TabsTrigger
             value='same'
@@ -151,15 +172,13 @@ export function ChannelPriorityGuide(props: {
                 viewMode={props.viewMode}
                 mode={mode}
                 playing={playing}
+                sideBySide={sideBySide}
                 onComplete={nextDemo}
               />
             )}
           </TabsContent>
         ))}
       </Tabs>
-      <p className='text-muted-foreground mt-3 border-t pt-3 text-xs leading-5'>
-        {t('Changes save on drop. You can undo the last move.')}
-      </p>
     </Dialog>
   )
 }

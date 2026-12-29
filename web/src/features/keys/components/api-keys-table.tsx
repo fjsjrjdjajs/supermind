@@ -37,6 +37,7 @@ import {
   useDebouncedColumnFilter,
   useDataTable,
 } from '@/components/data-table'
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import {
   Empty,
@@ -168,7 +169,7 @@ function ApiKeysMobileList({
             key={row.id}
             data-state={row.getIsSelected() ? 'selected' : undefined}
             className={cn(
-              'border-border/60 bg-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4 data-[state=selected]:border-brand data-[state=selected]:bg-brand-subtle',
+              'border-border/60 bg-card @container/key-card min-w-0 space-y-2 rounded-xl border p-3.5 text-xs leading-4 data-[state=selected]:border-brand data-[state=selected]:bg-brand-subtle',
               isDisabledApiKeyRow(row) && DISABLED_ROW_MOBILE
             )}
           >
@@ -179,9 +180,13 @@ function ApiKeysMobileList({
                     selection.column.columnDef.cell,
                     selection.getContext()
                   )}
-                <div className='min-w-0 text-sm leading-5 font-semibold wrap-anywhere'>
+                <LongText
+                  lines={2}
+                  className='text-sm leading-5 font-semibold'
+                  contentClassName='wrap-anywhere'
+                >
                   {apiKey.name}
-                </div>
+                </LongText>
               </div>
               {statusConfig && (
                 <StatusBadge
@@ -194,7 +199,7 @@ function ApiKeysMobileList({
             </div>
 
             <div className='flex min-w-0 items-center justify-between gap-2'>
-              <div className='min-w-0 flex-1 [&_button:first-child]:max-w-full [&_button:first-child]:truncate [&_button:first-child]:px-0'>
+              <div className='min-w-0 flex-1'>
                 <ApiKeyCell apiKey={apiKey} />
               </div>
               <DataTableRowActions row={row} />
@@ -216,10 +221,10 @@ function ApiKeysMobileList({
               <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
             </div>
 
-            <div className='grid grid-cols-3 items-start gap-x-3 gap-y-1 border-t pt-2 [&>dl]:col-span-2 [&>dl]:row-span-2 [&>dl]:grid-rows-subgrid'>
+            <div className='grid grid-cols-3 items-start gap-x-3 gap-y-1 border-t pt-2 @max-[14rem]/key-card:grid-cols-2 @max-[14rem]/key-card:gap-y-1.5 @max-[14rem]/key-card:[&_dd]:text-end [&>dl]:col-span-2 [&>dl]:row-span-2 [&>dl]:grid-rows-subgrid [&>dl]:gap-x-3 @max-[14rem]/key-card:[&>dl]:grid-flow-row'>
               <ApiKeyActivityCell apiKey={apiKey} now={now} layout='columns' />
               <div className='text-muted-foreground'>{t('Expires')}</div>
-              <div className='min-w-0 [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal [&_time]:wrap-anywhere [&_time]:whitespace-normal'>
+              <div className='min-w-0 @max-[14rem]/key-card:justify-self-end @max-[14rem]/key-card:text-end [&_[data-slot=status-badge]]:text-xs [&_[data-slot=status-badge]]:font-normal [&_time]:wrap-anywhere [&_time]:whitespace-normal'>
                 {expiryCell &&
                   flexRender(
                     expiryCell.column.columnDef.cell,

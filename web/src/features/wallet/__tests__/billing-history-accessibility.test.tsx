@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -28,6 +28,8 @@ import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { formatUSD } from '@/lib/currency'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 const PAGE_SIZE = 10
 const TOTAL_RECORDS = 25
@@ -46,16 +48,17 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  useAuthStore.getState().auth.setUser(null)
 })
 
-function billingPage(page: number) {
+function billingPage(page: number, total = TOTAL_RECORDS) {
   const first = (page - 1) * PAGE_SIZE
-  const count = Math.min(PAGE_SIZE, TOTAL_RECORDS - first)
+  const count = Math.min(PAGE_SIZE, total - first)
   return {
     data: {
       success: true,
       data: {
-        total: TOTAL_RECORDS,
+        total,
         items: Array.from({ length: count }, (_, index) => ({
           id: first + index,
           status: 'success',
@@ -70,13 +73,70 @@ function billingPage(page: number) {
   }
 }
 
-function renderDialog() {
-  return render(
+function dialog(open: boolean) {
+  return (
     <I18nextProvider i18n={i18n}>
-      <BillingHistoryDialog open onOpenChange={vi.fn()} />
+      <BillingHistoryDialog open={open} onOpenChange={vi.fn()} />
     </I18nextProvider>
   )
 }
+
+function renderDialog() {
+  return render(dialog(true))
+}
+
+it('reads only when opened and distinguishes a failed history lookup from an empty history', async () => {
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Temporary failure' },
+    })
+    .mockResolvedValueOnce(billingPage(1))
+    .mockResolvedValueOnce(billingPage(1, 0))
+  const { rerender } = render(dialog(false))
+  expect(request).not.toHaveBeenCalled()
+  rerender(dialog(true))
+  expect(
+    await screen.findByText('Failed to load billing history')
+  ).toBeVisible()
+  expect(screen.queryByText('No billing records found')).toBeNull()
+  await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('order-0')).toBeVisible()
+  rerender(dialog(false))
+  rerender(dialog(true))
+  expect(await screen.findByText('No billing records found')).toBeVisible()
+  expect(request).toHaveBeenCalledTimes(3)
+  for (const [url] of request.mock.calls) {
+    expect(new URL(url, 'http://localhost').searchParams.get('p')).toBe('1')
+  }
+})
+
+it('does not expose administrator orders while personal history is loading', async () => {
+  const user = { id: 1, username: 'history' }
+  useAuthStore.getState().auth.setUser({ ...user, role: ROLE.ADMIN })
+  let resolveSelf!: (data: ReturnType<typeof billingPage>) => void
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce(billingPage(1))
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSelf = resolve
+      })
+    )
+  const { rerender } = renderDialog()
+  expect(await screen.findByText('order-0')).toBeVisible()
+  rerender(dialog(false))
+  act(() => useAuthStore.getState().auth.setUser({ ...user, role: ROLE.USER }))
+  rerender(dialog(true))
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/user\/topup\/self\?/)
+    )
+  )
+  expect(screen.queryByText('order-0')).toBeNull()
+  resolveSelf(billingPage(1, 0))
+  expect(await screen.findByText('No billing records found')).toBeVisible()
+})
 
 it('names the billing history filters and buttons', async () => {
   vi.spyOn(api, 'get').mockResolvedValue(billingPage(1))
@@ -133,6 +193,29 @@ it('names the billing history buttons in Russian', async () => {
       screen.getByRole('option', { name: `${size} на странице` })
     ).toBeVisible()
   }
+})
+
+it('returns to the last available page when older orders expire while the dialog is closed', async () => {
+  const request = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce(billingPage(1, 11))
+    .mockResolvedValueOnce(billingPage(2, 11))
+    .mockResolvedValueOnce(billingPage(2, 10))
+    .mockResolvedValueOnce(billingPage(1, 10))
+  const { rerender } = render(dialog(true))
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Go to next page' })
+  )
+  await screen.findByText('order-10')
+  rerender(dialog(false))
+  rerender(dialog(true))
+  expect(await screen.findByText('order-0')).toBeVisible()
+  expect(screen.queryByText('No billing records found')).toBeNull()
+  expect(
+    request.mock.calls.map(([url]) =>
+      new URL(url, 'http://localhost').searchParams.get('p')
+    )
+  ).toEqual(['1', '2', '2', '1'])
 })
 
 it('keeps keyboard focus on the page button while the next page loads', async () => {

@@ -87,7 +87,7 @@ import {
 import { ChannelPriorityDropHint } from './channel-priority-drop-hint'
 import { ChannelTypeLogo } from './channel-type-badge'
 import { useChannelsColumns } from './channels-columns'
-import { useChannels } from './channels-provider'
+import { ChannelNumberEditProvider, useChannels } from './channels-provider'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 
 const route = getRouteApi('/_authenticated/channels/')
@@ -123,6 +123,8 @@ export function ChannelsTable() {
     priorityActionContainer,
   } = useChannels()
   const isMobile = useIsMobile()
+  // An orientation change must not replace the page underneath an active edit.
+  const [defaultPageSize] = useState(isMobile ? 10 : DEFAULT_PAGE_SIZE)
 
   const idSort = sorting[0]?.id === 'id'
 
@@ -140,7 +142,7 @@ export function ChannelsTable() {
     navigate: route.useNavigate(),
     pagination: {
       defaultPage: 1,
-      defaultPageSize: isMobile ? 10 : DEFAULT_PAGE_SIZE,
+      defaultPageSize,
     },
     globalFilter: { enabled: true, key: 'filter' },
     columnFilters: [
@@ -504,7 +506,7 @@ export function ChannelsTable() {
     ),
   ]
 
-  return (
+  const content = (
     <ChannelPriorityContext.Provider value={dragControls}>
       {priorityActionContainer &&
         createPortal(
@@ -531,6 +533,7 @@ export function ChannelsTable() {
         <DataTablePage
           table={table}
           columns={columns}
+          tableClassName='channel-table'
           isLoading={isLoading}
           isError={isError}
           onRetry={() => void refetch()}
@@ -659,4 +662,5 @@ export function ChannelsTable() {
       </div>
     </ChannelPriorityContext.Provider>
   )
+  return <ChannelNumberEditProvider>{content}</ChannelNumberEditProvider>
 }

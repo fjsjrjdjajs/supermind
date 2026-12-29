@@ -49,7 +49,7 @@ import { shouldShowBillingSource } from '../lib/billing-source'
 import { useColumnsByCategory } from '../lib/columns'
 import { parseLogOther } from '../lib/format'
 import { getLogRowIds } from '../lib/row-ids'
-import { fetchLogsByCategory } from '../lib/utils'
+import { fetchLogsByCategory, isValidLogChannelId } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
@@ -174,7 +174,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
+  const isCommon = logCategory === 'common'
+  const invalidChannel =
+    isAdmin && !isValidLogChannelId(searchParams.channel, logCategory)
   const listQuery = useQuery({
+    enabled: !invalidChannel,
     // The table shows a failed load with a Retry action; keep the console
     // layout instead of switching to the full-page 500 screen.
     retry: 1,
@@ -183,6 +187,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       'logs',
       logCategory,
       viewAccess,
+      userId,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -207,8 +212,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     },
     placeholderData: (previousData, previousQuery) => {
       if (
+        !invalidChannel &&
         previousQuery?.queryKey[1] === logCategory &&
-        previousQuery.queryKey[2] === viewAccess
+        previousQuery.queryKey[2] === viewAccess &&
+        previousQuery.queryKey[3] === userId
       ) {
         return previousData
       }
@@ -252,18 +259,25 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ensurePageInRange,
   })
 
-  const isCommon = logCategory === 'common'
-  const emptyDescription = {
-    common: t(
-      'No usage logs available. Logs will appear here once API calls are made.'
-    ),
-    drawing: t(
-      'Only Midjourney image tasks submitted through MjProxy appear here.'
-    ),
-    task: t(
-      'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
-    ),
-  }[logCategory]
+  const emptyTitle = invalidChannel
+    ? t('Invalid channel ID')
+    : t('No Logs Found')
+  const invalidChannelHint = isCommon
+    ? t('Enter a positive integer')
+    : t('Enter a whole number, 0 or greater.')
+  const emptyDescription = invalidChannel
+    ? invalidChannelHint
+    : {
+        common: t(
+          'No usage logs available. Logs will appear here once API calls are made.'
+        ),
+        drawing: t(
+          'Only Midjourney image tasks submitted through MjProxy appear here.'
+        ),
+        task: t(
+          'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
+        ),
+      }[logCategory]
 
   return (
     <DataTablePage
@@ -274,7 +288,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       isError={isError}
       onRetry={() => void refetch()}
       isFetching={isFetching}
-      emptyTitle={t('No Logs Found')}
+      emptyTitle={emptyTitle}
       emptyDescription={emptyDescription}
       skeletonKeyPrefix='usage-log-skeleton'
       applyHeaderSize
@@ -287,6 +301,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           table={table}
           isLoading={isLoadingData}
           logCategory={logCategory}
+          emptyTitle={emptyTitle}
           emptyDescription={emptyDescription}
         />
       }

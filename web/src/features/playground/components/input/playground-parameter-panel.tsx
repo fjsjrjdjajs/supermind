@@ -107,6 +107,7 @@ function PlaygroundParameterContent({
         const enabled = parameterEnabled[control.key]
         const value = config[control.key]
         const controlId = `playground-${control.key}`
+        const ControlLabel = control.valueType === 'slider' ? 'span' : 'label'
 
         return (
           <div
@@ -122,12 +123,15 @@ function PlaygroundParameterContent({
             <div className='flex items-start justify-between gap-3'>
               <div className='flex min-w-0 flex-col gap-1'>
                 <div className='flex min-w-0 items-center gap-2'>
-                  <label
+                  <ControlLabel
                     className='truncate text-sm leading-5 font-medium'
-                    htmlFor={controlId}
+                    id={`${controlId}-label`}
+                    htmlFor={
+                      control.valueType === 'slider' ? undefined : controlId
+                    }
                   >
                     {t(control.labelKey)}
-                  </label>
+                  </ControlLabel>
                   <Badge
                     className='text-2xs max-w-24 shrink-0 font-mono'
                     appearance='outline'
@@ -157,7 +161,7 @@ function PlaygroundParameterContent({
               <Slider
                 className='py-1.5'
                 disabled={disabled || !enabled}
-                id={controlId}
+                aria-labelledby={`${controlId}-label`}
                 max={control.max}
                 min={control.min}
                 onValueChange={(nextValue) => {
@@ -221,7 +225,14 @@ export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
       variant='ghost'
     >
       <SlidersHorizontalIcon size={16} />
-      <span className='bg-primary text-primary-foreground text-2xs absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono leading-none font-semibold tabular-nums'>
+      <span
+        className={cn(
+          'text-2xs absolute top-0 right-0 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-mono leading-none font-semibold tabular-nums',
+          activeCount
+            ? 'bg-primary text-primary-foreground'
+            : 'bg-muted text-muted-foreground'
+        )}
+      >
         {activeCount}
       </span>
     </PromptInputButton>

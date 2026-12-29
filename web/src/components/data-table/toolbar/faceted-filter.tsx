@@ -55,6 +55,7 @@ type DataTableFacetedFilterProps<TData, TValue> = {
   }[]
   /** Enable single select mode (only one option can be selected at a time) */
   singleSelect?: boolean
+  inGrid?: boolean
 }
 
 // Not memoized: the column object stays the same while the table's filter
@@ -64,6 +65,7 @@ export function DataTableFacetedFilter<TData, TValue>({
   title,
   options,
   singleSelect = false,
+  inGrid = false,
 }: DataTableFacetedFilterProps<TData, TValue>) {
   const { t } = useTranslation()
   const facets = column?.getFacetedUniqueValues()
@@ -90,6 +92,7 @@ export function DataTableFacetedFilter<TData, TValue>({
             variant='outline'
             className={cn(
               'max-w-full gap-1.5 px-2.5',
+              inGrid && 'min-w-0 justify-start',
               selectedValues.size > 0
                 ? 'border-brand-border'
                 : 'text-muted-foreground'
@@ -97,21 +100,32 @@ export function DataTableFacetedFilter<TData, TValue>({
           />
         }
       >
-        <PlusCircledIcon className='size-4' />
+        {!selectedValues.size && <PlusCircledIcon className='size-4' />}
         {title}
         {selectedValues.size > 0 && (
           <>
             <Separator
               orientation='vertical'
-              className='h-4 data-vertical:self-center'
+              className={cn(
+                'h-4 data-vertical:self-center',
+                inGrid && 'ms-auto'
+              )}
             />
             <Badge
               tone='brand'
-              className='font-mono tabular-nums @3xl/toolbar:hidden'
+              className={cn(
+                'font-mono tabular-nums',
+                inGrid ? '@min-[67rem]/toolbar:hidden' : '@3xl/toolbar:hidden'
+              )}
             >
               {selectedValues.size}
             </Badge>
-            <div className='hidden min-w-0 gap-1 @3xl/toolbar:flex'>
+            <div
+              className={cn(
+                'hidden min-w-0 gap-1',
+                inGrid ? '@min-[67rem]/toolbar:flex' : '@3xl/toolbar:flex'
+              )}
+            >
               {selectedValues.size > 2 ? (
                 <Badge tone='brand'>
                   {selectedValues.size} {t('selected')}
@@ -125,7 +139,9 @@ export function DataTableFacetedFilter<TData, TValue>({
                       tone='brand'
                       className='min-w-0 shrink'
                     >
-                      <span className='truncate'>{t(option.label)}</span>
+                      <span className='truncate' title={t(option.label)}>
+                        {t(option.label)}
+                      </span>
                     </Badge>
                   ))
               )}

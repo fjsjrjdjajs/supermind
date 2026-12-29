@@ -162,7 +162,10 @@ export function findMissingModelsInMapping(
 /**
  * Validate model mapping JSON format
  */
-export function validateModelMappingJson(modelMapping: string): {
+export function validateModelMappingJson(
+  modelMapping: string,
+  options?: { requireModelNames?: boolean }
+): {
   valid: boolean
   error?: string
 } {
@@ -178,10 +181,15 @@ export function validateModelMappingJson(modelMapping: string): {
         error: 'Model mapping must be a valid JSON object',
       }
     }
-    if (Object.values(parsed).some((value) => typeof value !== 'string')) {
-      return {
-        valid: false,
-        error: 'Model mapping values must be strings',
+    for (const [source, target] of Object.entries(parsed)) {
+      if (typeof target !== 'string') {
+        return {
+          valid: false,
+          error: 'Model mapping values must be strings',
+        }
+      }
+      if (options?.requireModelNames && (!source.trim() || !target.trim())) {
+        return { valid: false, error: 'Model name cannot be empty' }
       }
     }
     return { valid: true }

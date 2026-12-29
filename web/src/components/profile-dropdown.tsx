@@ -58,6 +58,7 @@ import { useUserDisplay } from '@/hooks/use-user-display'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatWalletAmount } from '@/lib/format'
+import { getGroupLabel } from '@/lib/group-options'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -144,7 +145,7 @@ export function ProfileDropdown(props: ProfileDropdownProps) {
                   <>
                     <span className='text-muted-foreground text-xs'>·</span>
                     <span className='text-muted-foreground truncate text-xs'>
-                      {String(user.group)}
+                      {getGroupLabel(String(user.group), t)}
                     </span>
                   </>
                 )}
@@ -302,7 +303,7 @@ function SidebarAccountTrigger(props: {
               >
                 {/* If the label and amount need separate lines, keep the amount visible. */}
                 <span>{t('Balance')}</span>{' '}
-                <span className='max-w-full truncate font-mono tabular-nums'>
+                <span className='text-foreground max-w-full truncate font-mono font-medium tabular-nums'>
                   {balance}
                 </span>
               </span>

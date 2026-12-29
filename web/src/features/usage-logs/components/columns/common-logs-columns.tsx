@@ -325,7 +325,7 @@ export function useCommonLogsColumns(
                 size='sm'
                 showDot
                 copyable={false}
-                className='!text-xs [&_span]:!text-xs'
+                className='px-2 !text-xs [&_span]:!text-xs'
               />
             </div>
           )
@@ -350,12 +350,14 @@ export function useCommonLogsColumns(
 
           return (
             <div className='mx-auto flex w-fit max-w-52 min-w-28 flex-col items-center gap-0.5 text-center'>
-              <ModelBadge
-                modelName={modelInfo.name}
-                actualModel={modelInfo.actualModel}
-                responseModel={modelInfo.responseModel}
-                wrapText
-              />
+              {modelInfo.name && (
+                <ModelBadge
+                  modelName={modelInfo.name}
+                  actualModel={modelInfo.actualModel}
+                  responseModel={modelInfo.responseModel}
+                  wrapText
+                />
+              )}
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
               ) : null}
@@ -367,7 +369,8 @@ export function useCommonLogsColumns(
       {
         accessorKey: 'quota',
         header: t('Cost'),
-        cell: ({ row }) => {
+        cell: function CostCell({ row }) {
+          const { sensitiveVisible } = useUsageLogsContext()
           const log = row.original
           if (!isDisplayableLogType(log.type)) return null
 
@@ -375,13 +378,17 @@ export function useCommonLogsColumns(
           const other = parseLogOther(log.other)
           return (
             <div className='mx-auto flex w-fit flex-col items-center gap-1 text-center'>
-              <LogCostDisplay
-                quota={quota}
-                other={other}
-                showBillingSource={showBillingSource}
-              />
+              {sensitiveVisible ? (
+                <LogCostDisplay
+                  quota={quota}
+                  other={other}
+                  showBillingSource={showBillingSource}
+                />
+              ) : (
+                <span>••••</span>
+              )}
               <div data-slot='log-tokens'>
-                <LogTokensSummary log={log} locale={locale} />
+                <LogTokensSummary log={log} other={other} locale={locale} />
               </div>
             </div>
           )
@@ -442,10 +449,11 @@ export function useCommonLogsColumns(
             } = useUsageLogsContext()
             const log = row.original
 
-            if (!isDisplayableLogType(log.type)) return null
+            if (!isDisplayableLogType(log.type) || log.channel <= 0) return null
+            if (!sensitiveVisible) return <span>••••</span>
 
             const other = parseLogOther(log.other)
-            const adminInfo = sensitiveVisible ? other?.admin_info : undefined
+            const adminInfo = other?.admin_info
             const affinity = adminInfo?.channel_affinity
             const rawUseChannel = adminInfo?.use_channel ?? []
             const useChannel = Array.isArray(rawUseChannel)
@@ -459,7 +467,6 @@ export function useCommonLogsColumns(
               ? `${log.channel_name} #${log.channel}`
               : `#${log.channel}`
             const channelIdDisplay = `#${log.channel}`
-            const channelName = sensitiveVisible ? log.channel_name : '••••'
             const multiKeyIndex = adminInfo?.multi_key_index
             const showMultiKeyIndex =
               adminInfo?.is_multi_key === true &&
@@ -553,15 +560,13 @@ export function useCommonLogsColumns(
                     </div>
                     {log.channel_name && (
                       <span className='text-muted-foreground line-clamp-3 max-w-full [font-family:var(--font-body)] !text-xs leading-4 wrap-anywhere whitespace-normal'>
-                        {channelName}
+                        {log.channel_name}
                       </span>
                     )}
                   </TooltipTrigger>
                   <TooltipContent>
                     <div className='space-y-1'>
-                      <p className='wrap-anywhere'>
-                        {sensitiveVisible ? channelDisplay : channelIdDisplay}
-                      </p>
+                      <p className='wrap-anywhere'>{channelDisplay}</p>
                       {channelChain && (
                         <p className='text-muted-foreground text-xs'>
                           {t('Chain')}: {channelChain}
@@ -723,7 +728,11 @@ export function useCommonLogsColumns(
         } else if (primary?.danger) {
           primaryTextClass = 'text-destructive'
         }
-        let detailPreview = <span className='text-subtle-foreground'>—</span>
+        let detailPreview = (
+          <span className='text-signal group-hover:underline'>
+            {t('Details')}
+          </span>
+        )
         if (primary) {
           detailPreview = (
             <span

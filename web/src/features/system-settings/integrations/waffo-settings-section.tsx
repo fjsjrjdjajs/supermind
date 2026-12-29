@@ -28,10 +28,11 @@ import { toast } from 'sonner'
 
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
-import { Dialog } from '@/components/dialog'
+import { DraftDialog } from '@/components/draft-dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { DialogClose } from '@/components/ui/dialog'
 import { FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -40,6 +41,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { getCurrencyDisplay } from '@/lib/currency'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
+import { PaymentUrlInput } from './payment-url-input'
 
 export interface WaffoSettingsValues {
   WaffoEnabled: boolean
@@ -66,6 +68,13 @@ export interface PayMethod {
   payMethodName: string
 }
 
+const emptyMethod: PayMethod = {
+  name: '',
+  icon: '',
+  payMethodType: '',
+  payMethodName: '',
+}
+
 type WaffoFieldValues = Omit<WaffoSettingsValues, 'WaffoPayMethods'>
 
 interface Props {
@@ -87,27 +96,26 @@ export function WaffoSettingsSection({
   onPayMethodsChange,
 }: Props) {
   const { t } = useTranslation()
-  const minimumId = useId()
+  const id = useId()
+  const minimumId = `${id}-minimum`
   const minimumUnit =
     getCurrencyDisplay().meta.kind === 'tokens' ? t('tokens') : 'USD'
   const iconFileInputRef = useRef<HTMLInputElement | null>(null)
   const [methodDialogOpen, setMethodDialogOpen] = useState(false)
   const [editingIdx, setEditingIdx] = useState(-1)
-  const [methodForm, setMethodForm] = useState<PayMethod>({
-    name: '',
-    icon: '',
-    payMethodType: '',
-    payMethodName: '',
-  })
+  const [methodForm, setMethodForm] = useState<PayMethod>(emptyMethod)
 
+  const [originalMethod, setOriginalMethod] = useState(emptyMethod)
   const openAdd = () => {
     setEditingIdx(-1)
-    setMethodForm({ name: '', icon: '', payMethodType: '', payMethodName: '' })
+    setOriginalMethod(emptyMethod)
+    setMethodForm(emptyMethod)
     setMethodDialogOpen(true)
   }
 
   const openEdit = (idx: number) => {
     setEditingIdx(idx)
+    setOriginalMethod(payMethods[idx])
     setMethodForm({ ...payMethods[idx] })
     setMethodDialogOpen(true)
   }
@@ -154,11 +162,11 @@ export function WaffoSettingsSection({
 
   return (
     <>
-      <div className='space-y-4 pt-4'>
+      <div className='space-y-4'>
         <div>
-          <h3 className='text-title font-medium'>
+          <h2 className='text-title font-medium'>
             {t('Waffo Aggregator Gateway')}
-          </h3>
+          </h2>
           <p className='text-muted-foreground text-ui'>
             {t(
               'Payment aggregator mode — onboard with your own registered company (offshore entity). Built for Enterprise.'
@@ -173,7 +181,7 @@ export function WaffoSettingsSection({
           </AlertDescription>
         </Alert>
 
-        <div className='grid gap-4 sm:grid-cols-2'>
+        <div className='grid grid-cols-1 gap-4 @2xl/settings:grid-cols-2'>
           <SettingsSwitchField
             checked={values.WaffoEnabled}
             onCheckedChange={(v) => onValueChange('WaffoEnabled', v)}
@@ -188,10 +196,11 @@ export function WaffoSettingsSection({
           />
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
+        <div className='grid grid-cols-1 items-start gap-4 @3xl/settings:grid-cols-2'>
           <div className='grid gap-1.5'>
-            <Label>{t('API Key (Production)')}</Label>
+            <Label htmlFor={`${id}-api`}>{t('API Key (Production)')}</Label>
             <Input
+              id={`${id}-api`}
               type='password'
               value={values.WaffoApiKey}
               onChange={(event) =>
@@ -200,8 +209,11 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('API Key (Sandbox)')}</Label>
+            <Label htmlFor={`${id}-sandbox-api`}>
+              {t('API Key (Sandbox)')}
+            </Label>
             <Input
+              id={`${id}-sandbox-api`}
               type='password'
               value={values.WaffoSandboxApiKey}
               onChange={(event) =>
@@ -212,8 +224,9 @@ export function WaffoSettingsSection({
         </div>
 
         <div className='grid gap-1.5'>
-          <Label>{t('Merchant ID')}</Label>
+          <Label htmlFor={`${id}-merchant`}>{t('Merchant ID')}</Label>
           <Input
+            id={`${id}-merchant`}
             value={values.WaffoMerchantId}
             onChange={(event) =>
               onValueChange('WaffoMerchantId', event.target.value)
@@ -221,10 +234,13 @@ export function WaffoSettingsSection({
           />
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
+        <div className='grid grid-cols-1 items-start gap-4 @3xl/settings:grid-cols-2'>
           <div className='grid gap-1.5'>
-            <Label>{t('RSA Private Key (Production)')}</Label>
+            <Label htmlFor={`${id}-private`}>
+              {t('RSA Private Key (Production)')}
+            </Label>
             <Textarea
+              id={`${id}-private`}
               rows={3}
               value={values.WaffoPrivateKey}
               onChange={(event) =>
@@ -234,8 +250,11 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('RSA Private Key (Sandbox)')}</Label>
+            <Label htmlFor={`${id}-sandbox-private`}>
+              {t('RSA Private Key (Sandbox)')}
+            </Label>
             <Textarea
+              id={`${id}-sandbox-private`}
               rows={3}
               value={values.WaffoSandboxPrivateKey}
               onChange={(event) =>
@@ -246,10 +265,13 @@ export function WaffoSettingsSection({
           </div>
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
+        <div className='grid grid-cols-1 items-start gap-4 @3xl/settings:grid-cols-2'>
           <div className='grid gap-1.5'>
-            <Label>{t('Waffo Public Key (Production)')}</Label>
+            <Label htmlFor={`${id}-public`}>
+              {t('Waffo Public Key (Production)')}
+            </Label>
             <Textarea
+              id={`${id}-public`}
               rows={3}
               value={values.WaffoPublicCert}
               onChange={(event) =>
@@ -259,8 +281,11 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Waffo Public Key (Sandbox)')}</Label>
+            <Label htmlFor={`${id}-sandbox-public`}>
+              {t('Waffo Public Key (Sandbox)')}
+            </Label>
             <Textarea
+              id={`${id}-sandbox-public`}
               rows={3}
               value={values.WaffoSandboxPublicCert}
               onChange={(event) =>
@@ -271,14 +296,19 @@ export function WaffoSettingsSection({
           </div>
         </div>
 
-        <div className='grid grid-cols-3 gap-4'>
+        <div className='grid grid-cols-1 items-start gap-4 @4xl/settings:grid-cols-[1fr_1.5fr_2fr]'>
           <div className='grid gap-1.5'>
-            <Label>{t('Currency')}</Label>
-            <Input value={values.WaffoCurrency} disabled />
+            <Label htmlFor={`${id}-currency`}>{t('Currency')}</Label>
+            <Input
+              id={`${id}-currency`}
+              value={values.WaffoCurrency || 'USD'}
+              readOnly
+            />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Unit price (USD)')}</Label>
+            <Label htmlFor={`${id}-unit`}>{t('Unit price (USD)')}</Label>
             <DraftNumberInput
+              id={`${id}-unit`}
               step={0.1}
               min={0}
               value={values.WaffoUnitPrice}
@@ -304,33 +334,33 @@ export function WaffoSettingsSection({
           </div>
         </div>
 
-        <div className='grid grid-cols-2 gap-4'>
+        <div className='grid grid-cols-1 items-start gap-4 @3xl/settings:grid-cols-2'>
           <div className='grid gap-1.5'>
-            <Label>{t('Callback notification URL')}</Label>
-            <Input
+            <Label htmlFor={`${id}-notify`}>
+              {t('Callback notification URL')}
+            </Label>
+            <PaymentUrlInput
+              id={`${id}-notify`}
               placeholder='https://example.com/api/waffo/webhook'
               value={values.WaffoNotifyUrl}
-              onChange={(event) =>
-                onValueChange('WaffoNotifyUrl', event.target.value)
-              }
+              onValueChange={(value) => onValueChange('WaffoNotifyUrl', value)}
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Payment return URL')}</Label>
-            <Input
+            <Label htmlFor={`${id}-return`}>{t('Payment return URL')}</Label>
+            <PaymentUrlInput
+              id={`${id}-return`}
               placeholder='https://example.com/wallet'
               value={values.WaffoReturnUrl}
-              onChange={(event) =>
-                onValueChange('WaffoReturnUrl', event.target.value)
-              }
+              onValueChange={(value) => onValueChange('WaffoReturnUrl', value)}
             />
           </div>
         </div>
 
         <Separator />
 
-        <div className='flex items-center justify-between'>
-          <h4 className='text-ui font-semibold'>{t('Payment Methods')}</h4>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <h3 className='text-ui font-semibold'>{t('Payment Methods')}</h3>
           <Button type='button' variant='outline' size='sm' onClick={openAdd}>
             <PlusIcon className='mr-1 size-3' />
             {t('Add payment method')}
@@ -394,7 +424,8 @@ export function WaffoSettingsSection({
         />
       </div>
 
-      <Dialog
+      <DraftDialog
+        dirty={JSON.stringify(methodForm) !== JSON.stringify(originalMethod)}
         open={methodDialogOpen}
         onOpenChange={setMethodDialogOpen}
         title={
@@ -404,23 +435,22 @@ export function WaffoSettingsSection({
         bodyClassName='space-y-4'
         footer={
           <>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => setMethodDialogOpen(false)}
-            >
+            <DialogClose render={<Button type='button' variant='outline' />}>
               {t('Cancel')}
-            </Button>
+            </DialogClose>
             <Button type='button' onClick={saveMethod}>
-              {t('Confirm')}
+              {editingIdx === -1 ? t('Add') : t('Apply')}
             </Button>
           </>
         }
       >
         <div className='space-y-3'>
           <div className='grid gap-1.5'>
-            <Label required>{t('Display name')}</Label>
+            <Label required htmlFor={`${id}-name`}>
+              {t('Display name')}
+            </Label>
             <Input
+              id={`${id}-name`}
               value={methodForm.name}
               onChange={(e) =>
                 setMethodForm((p) => ({ ...p, name: e.target.value }))
@@ -428,8 +458,8 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-2'>
-            <Label>{t('Icon')}</Label>
-            <div className='flex items-center gap-3'>
+            <Label htmlFor={`${id}-icon`}>{t('Icon')}</Label>
+            <div className='flex flex-wrap items-center gap-3'>
               {methodForm.icon ? (
                 <img
                   src={methodForm.icon}
@@ -442,6 +472,7 @@ export function WaffoSettingsSection({
                 </div>
               )}
               <input
+                id={`${id}-icon`}
                 ref={iconFileInputRef}
                 type='file'
                 accept='image/png,image/jpeg,image/svg+xml,image/webp'
@@ -477,8 +508,11 @@ export function WaffoSettingsSection({
             </p>
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Payment method type')}</Label>
+            <Label htmlFor={`${id}-method-type`}>
+              {t('Payment method type')}
+            </Label>
             <Input
+              id={`${id}-method-type`}
               value={methodForm.payMethodType}
               onChange={(e) =>
                 setMethodForm((p) => ({
@@ -490,8 +524,11 @@ export function WaffoSettingsSection({
             />
           </div>
           <div className='grid gap-1.5'>
-            <Label>{t('Payment method name')}</Label>
+            <Label htmlFor={`${id}-method-name`}>
+              {t('Payment method name')}
+            </Label>
             <Input
+              id={`${id}-method-name`}
               value={methodForm.payMethodName}
               onChange={(e) =>
                 setMethodForm((p) => ({
@@ -502,7 +539,7 @@ export function WaffoSettingsSection({
             />
           </div>
         </div>
-      </Dialog>
+      </DraftDialog>
     </>
   )
 }

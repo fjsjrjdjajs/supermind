@@ -229,7 +229,7 @@ test.for(['models', 'users'])(
       await user.click(screen.getByRole('button', { name: 'Filter' }))
       await user.click(screen.getByRole('button', { name: '30 days' }))
       await user.click(screen.getAllByRole('button', { name: 'Clear' })[1])
-      await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+      await user.click(screen.getByRole('button', { name: 'Apply' }))
       expect(vi.mocked(api.get).mock.lastCall?.[1]?.params).toMatchObject({
         end_timestamp: Date.now() / 1000 + 3600,
       })
@@ -310,7 +310,7 @@ test('saving chart preferences changes only explicitly selected analytics filter
     target: { value: '01:12:34' },
   })
   await user.type(screen.getByLabelText('Username'), 'operator')
-  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   const reads = () =>
     vi.mocked(api.get).mock.calls.filter(([url]) => url === '/api/data')
   await waitFor(() =>
@@ -324,7 +324,7 @@ test('saving chart preferences changes only explicitly selected analytics filter
   await user.click(screen.getByRole('button', { name: 'Preferences' }))
   await user.click(screen.getByLabelText('Default spend chart'))
   await user.click(screen.getByRole('option', { name: 'Area Chart' }))
-  await user.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(getSavedChartPreferences().consumptionDistributionChart).toBe('area')
   expect(reads()).toHaveLength(filteredReads)
   await user.click(screen.getByRole('button', { name: 'Filter' }))
@@ -335,7 +335,7 @@ test('saving chart preferences changes only explicitly selected analytics filter
   await user.click(screen.getByRole('button', { name: 'Preferences' }))
   await user.click(screen.getByLabelText('Default range'))
   await user.click(screen.getByRole('option', { name: '14 days' }))
-  await user.click(screen.getByRole('button', { name: 'Save Preferences' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() =>
     expect(reads().at(-1)?.[1]?.params).toMatchObject({
       default_time: 'day',
@@ -355,7 +355,7 @@ test('saving chart preferences changes only explicitly selected analytics filter
   await user.click(screen.getByRole('button', { name: 'Filter' }))
   await user.click(screen.getByRole('button', { name: '30 days' }))
   await user.click(screen.getAllByRole('button', { name: 'Clear' })[0])
-  await user.click(screen.getByRole('button', { name: 'Apply Filters' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   await waitFor(() => {
     const end = now.getTime() / 1000
     expect(reads().at(-1)?.[1]?.params).toMatchObject({
@@ -521,10 +521,11 @@ test('phone flow opens the full route in place, masks the labels and keeps all f
   ).toBeVisible()
 })
 
-test('the flow user filter names the empty selection and the selected count', async () => {
+test('the flow user filter searches by name and shows the selected count', async () => {
   const user = userEvent.setup()
   await renderAnalytics('/dashboard/flow', ROLE.ADMIN, [
     {
+      user_id: 1,
       username: 'alice',
       model_name: 'demo',
       use_group: 'default',
@@ -534,7 +535,9 @@ test('the flow user filter names the empty selection and the selected count', as
     },
   ])
   expect(await screen.findByText('All users')).toBeVisible()
-  await user.click(screen.getByRole('combobox', { name: 'All users' }))
+  const filter = screen.getByRole('combobox', { name: 'All users' })
+  await user.click(filter)
+  await user.type(filter, 'ali')
   await user.click(await screen.findByRole('option', { name: /alice/ }))
   expect(screen.getByText('Selected users: 1')).toBeVisible()
 })

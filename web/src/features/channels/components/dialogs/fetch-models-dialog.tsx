@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import { useDialogRequest } from '@/hooks/use-dialog-request'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { fetchUpstreamModels, updateChannel } from '../../api'
@@ -72,6 +73,7 @@ export function FetchModelsDialog({
   const { t } = useTranslation()
   const { currentRow } = useChannels()
   const activeChannel = customFetcher ? null : currentRow
+  const beginRequest = useDialogRequest(open, activeChannel?.id)
   const queryClient = useQueryClient()
   const [isFetching, setIsFetching] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
@@ -99,7 +101,8 @@ export function FetchModelsDialog({
 
   useEffect(() => {
     if (open && (activeChannel || customFetcher)) {
-      handleFetchModels()
+      setIsSaving(false)
+      void handleFetchModels()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, activeChannel?.id, customFetcher])
@@ -107,34 +110,41 @@ export function FetchModelsDialog({
   const handleFetchModels = async () => {
     if (!activeChannel && !customFetcher) return
 
+    const isCurrent = beginRequest()
     setIsFetching(true)
+    setFetchedModels([])
+    setCandidateModels([])
+    setSelectedModels([])
     try {
+      let list: string[]
       if (customFetcher) {
-        const list = await customFetcher()
-        setFetchedModels(list)
-        setCandidateModels(existingModels)
-        setSelectedModels(existingModels)
-        toast.success(t('Fetched {{count}} models', { count: list.length }))
-      } else if (activeChannel) {
+        list = await customFetcher()
+      } else {
+        if (!activeChannel) return
         const response = await fetchUpstreamModels(activeChannel.id)
-        if (response.success) {
-          const list = Array.isArray(response.data) ? response.data : []
-          setFetchedModels(list)
-          setCandidateModels(existingModels)
-          setSelectedModels(existingModels)
-          toast.success(t('Fetched {{count}} models', { count: list.length }))
-        } else {
+        if (!isCurrent()) return
+        if (!response.success) {
           handleServerError(response, t('Failed to fetch models'))
-          setFetchedModels([])
+          return
         }
+        list = Array.isArray(response.data) ? response.data : []
       }
-    } catch (error: unknown) {
-      handleServerError(error, t('Failed to fetch models'))
-      setFetchedModels([])
+      if (!isCurrent()) return
+      setFetchedModels(list)
+      setCandidateModels(existingModels)
+      setSelectedModels(existingModels)
+      toast.success(t('Fetched {{count}} models', { count: list.length }))
+    } catch (error) {
+      if (isCurrent()) handleServerError(error, t('Failed to fetch models'))
     } finally {
-      setIsFetching(false)
+      if (isCurrent()) setIsFetching(false)
     }
   }
+
+  // A draft form can be cleared. A standalone channel update must keep
+  // a model, just like the channel editor. The API omits empty strings.
+  const emptySelection = !onModelsSelected && selectedModels.length === 0
+  const confirmLabel = onModelsSelected ? t('Apply') : t('Save')
 
   const handleSave = async () => {
     // If onModelsSelected callback is provided, use it (form filling mode)
@@ -146,7 +156,8 @@ export function FetchModelsDialog({
     }
 
     // Otherwise, directly save to API (standalone mode)
-    if (!activeChannel) return
+    if (!activeChannel || emptySelection || isSaving || isFetching) return
+    const isCurrent = beginRequest()
     setIsSaving(true)
     try {
       const modelsString = selectedModels.join(',')
@@ -154,16 +165,19 @@ export function FetchModelsDialog({
         models: modelsString,
       })
       if (response.success) {
+        void queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.lists(),
+        })
+        if (!isCurrent()) return
         toast.success(t('Models updated successfully'))
-        queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
         onOpenChange(false)
-      } else {
+      } else if (isCurrent()) {
         handleServerError(response, t('Failed to update models'))
       }
     } catch (error: unknown) {
-      handleServerError(error, t('Failed to update models'))
+      if (isCurrent()) handleServerError(error, t('Failed to update models'))
     } finally {
-      setIsSaving(false)
+      if (isCurrent()) setIsSaving(false)
     }
   }
 
@@ -183,13 +197,14 @@ export function FetchModelsDialog({
   if (activeChannel) {
     dialogDescription = (
       <>
-        {t('Channel:')} <strong>{activeChannel.name}</strong>
+        {t('Channel:')}{' '}
+        <strong className='wrap-anywhere'>{activeChannel.name}</strong>
       </>
     )
   } else if (channelName) {
     dialogDescription = (
       <>
-        {t('Channel:')} <strong>{channelName}</strong>
+        {t('Channel:')} <strong className='wrap-anywhere'>{channelName}</strong>
       </>
     )
   }
@@ -248,17 +263,22 @@ export function FetchModelsDialog({
             <Button variant='outline' onClick={handleClose} disabled={isSaving}>
               {t('Cancel')}
             </Button>
-            <Button onClick={handleSave} disabled={isSaving}>
+            <Button onClick={handleSave} disabled={isSaving || emptySelection}>
               {isSaving && (
                 <CircleNotchIcon className='mr-2 size-4 animate-spin' />
               )}
-              {isSaving ? t('Saving...') : t('Save Models')}
+              {isSaving ? t('Saving...') : confirmLabel}
             </Button>
           </>
         ) : null
       }
     >
       {dialogBody}
+      {showFooterActions && emptySelection && (
+        <p role='status' className='text-muted-foreground text-sm'>
+          {t('Pick at least one model')}
+        </p>
+      )}
     </Dialog>
   )
 }

@@ -53,6 +53,7 @@ export interface ModelCardProps {
   showRechargePrice?: boolean
   selectedGroup?: string
   perf?: ModelPerfBadgeData
+  perfLoading?: boolean
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -253,7 +254,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <CardHeader className='flex flex-row items-center gap-2.5'>
         <div
           aria-hidden
-          className='flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md'
+          className='bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md'
         >
           {modelIcon || (
             <span className='bg-muted text-muted-foreground flex size-full items-center justify-center font-mono text-sm font-semibold'>
@@ -319,7 +320,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         <div
           role='group'
           aria-label={t('Pricing')}
-          className='flex min-w-0 flex-col gap-2 border-t pt-3'
+          className='flex min-w-0 flex-col gap-2.5 border-t pt-3'
         >
           {showsBillingModeCaption && (
             <ModelBillingModeBadge model={props.model} appearance='caption' />
@@ -337,17 +338,15 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             {priceSummary}
           </div>
         </div>
-        {/* Each field takes the width it needs, and the endpoints move to
-            their own line when both do not fit, instead of two equal halves
-            that cut the endpoints to "open…" beside a short group name. */}
+        {/* Keep overflow counts with their values and give API formats room to wrap. */}
         {(groups.length > 0 || endpoints.length > 0) && (
-          <dl className='flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-xs'>
+          <dl className='flex min-w-0 flex-wrap gap-x-4 gap-y-1.5 text-xs'>
             {groups.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div className='flex w-full min-w-0 items-baseline justify-between gap-3'>
                 <dt className='text-muted-foreground shrink-0'>
                   {t('Groups')}
                 </dt>
-                <dd className='flex min-w-0 items-baseline gap-1'>
+                <dd className='text-foreground flex min-w-0 items-baseline gap-1 text-end font-medium'>
                   <span className='truncate' title={groups.join(', ')}>
                     {groups[0]}
                   </span>
@@ -363,11 +362,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               </div>
             )}
             {endpoints.length > 0 && (
-              <div className='flex min-w-0 items-baseline gap-1.5'>
+              <div className='flex w-full min-w-0 items-baseline justify-between gap-3'>
                 <dt className='text-muted-foreground shrink-0'>
                   {t('API formats')}
                 </dt>
-                <dd className='min-w-0 wrap-anywhere'>
+                <dd className='text-foreground min-w-0 text-end font-medium wrap-anywhere'>
                   {endpoints.join(', ')}
                 </dd>
               </div>
@@ -375,19 +374,25 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto py-3'>
-        <ModelPerfBadge perf={props.perf}>
+      <CardFooter className='mt-auto py-2'>
+        <ModelPerfBadge perf={props.perf} loading={props.perfLoading}>
           <Button
             variant='link'
             size='sm'
-            className='ml-auto px-0 has-data-[icon=inline-end]:pr-0'
+            aria-label={t('Details')}
+            title={t('Details')}
+            className='@max-[16.25rem]/perf:bg-brand-subtle @max-[16.25rem]/perf:hover:bg-brand/20 ml-auto shrink-0 px-0 has-data-[icon=inline-end]:pr-0 @max-[16.25rem]/perf:size-8 @max-[16.25rem]/perf:gap-0'
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true })
               props.onClick(props.model.model_name || '')
             }}
           >
-            {t('Details')}
-            <ArrowRightIcon aria-hidden data-icon='inline-end' />
+            <span className='@max-[16.25rem]/perf:sr-only'>{t('Details')}</span>
+            <ArrowRightIcon
+              className='@min-[16.25rem]/perf:@max-[19rem]/perf:hidden'
+              aria-hidden
+              data-icon='inline-end'
+            />
           </Button>
         </ModelPerfBadge>
       </CardFooter>

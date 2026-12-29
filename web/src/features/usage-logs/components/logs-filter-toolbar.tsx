@@ -34,12 +34,17 @@ import {
   Drawer,
   DrawerContent,
   DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
   DrawerTitle,
   DrawerTrigger,
 } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'
 
@@ -48,6 +53,7 @@ interface LogsFilterToolbarProps<TData> {
   primaryFilters: ReactNode
   advancedFilters?: ReactNode
   compactMobile?: boolean
+  insideSheet?: boolean
   mobilePinnedFilters?: ReactNode
   mobileFilters?: ReactNode
   mobileFilterCount?: number
@@ -58,6 +64,7 @@ interface LogsFilterToolbarProps<TData> {
   hasAdvancedActiveFilters?: boolean
   advancedFilterCount?: number
   searchLoading?: boolean
+  searchDisabled?: boolean
   onReset: () => void
   onSearch: () => void
   className?: string
@@ -75,8 +82,8 @@ export function LogsFilterField(props: LogsFilterFieldProps) {
       className={cn(
         'min-w-0 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger]]:text-sm [&_[data-slot=select-value]]:leading-5',
         props.wide
-          ? 'in-data-[slot=log-filter-row]:flex-[2_1_19.5rem] @max-3xl/toolbar:in-data-[slot=log-filter-row]:basis-full'
-          : 'in-data-[slot=log-filter-row]:flex-[1_1_7rem]',
+          ? '@max-[60rem]/toolbar:col-span-full in-data-[slot=log-filter-row]:flex-[2_1_19.5rem] @max-3xl/toolbar:in-data-[slot=log-filter-row]:basis-full'
+          : 'in-data-[slot=log-filter-row]:flex-[1_1_var(--log-filter-basis,7rem)]',
         props.className
       )}
     >
@@ -145,50 +152,103 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   ) : null
 
   if (isMobile && props.mobilePinnedFilters != null) {
+    // An access history sheet and its filter must share one modal stack.
+    // A standalone log page keeps its swipeable drawer.
+    const Root = props.insideSheet ? Sheet : Drawer
+    const Title = props.insideSheet ? SheetTitle : DrawerTitle
+    const Description = props.insideSheet ? SheetDescription : DrawerDescription
+    const trigger = (
+      <Button
+        type='button'
+        variant='ghost'
+        aria-label={t('Filter')}
+        className={cn(
+          'text-muted-foreground hover:text-foreground gap-1 px-2',
+          props.compactMobile &&
+            'min-h-9 gap-1.5 @max-[22rem]/toolbar:min-w-9 @max-[22rem]/toolbar:gap-0.5 @max-[22rem]/toolbar:px-1',
+          activeMobileFilterCount > 0 && 'text-signal hover:text-signal'
+        )}
+      >
+        <FunnelSimpleIcon className='hidden @max-[22rem]/toolbar:block' />
+        <span className='@max-[22rem]/toolbar:hidden'>{t('Filter')}</span>
+        {activeMobileFilterCount > 0 && (
+          <Badge
+            tone='brand'
+            className='size-5 p-0 font-mono @max-[22rem]/toolbar:size-4'
+          >
+            {activeMobileFilterCount}
+          </Badge>
+        )}
+      </Button>
+    )
+    const filters = (
+      <div className='mx-auto flex min-h-0 w-full max-w-md flex-auto flex-col overflow-hidden'>
+        <div className='border-border/70 flex flex-col gap-1 border-b px-4 py-3 text-center'>
+          <Title className='text-title font-medium'>{t('Filter')}</Title>
+          <Description className='text-muted-foreground text-ui'>
+            {t('Adjust filters, then search to refresh the logs.')}
+          </Description>
+        </div>
+        <div className='flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3'>
+          {props.mobileFilters ?? (
+            <>
+              {props.primaryFilters}
+              {props.advancedFilters}
+            </>
+          )}
+        </div>
+        <div className='border-border/70 grid grid-cols-2 gap-2 border-t px-4 py-3'>
+          <Button
+            type='button'
+            variant='outline'
+            onClick={handleMobileReset}
+            disabled={!props.hasActiveFilters}
+          >
+            {t('Reset')}
+          </Button>
+          <Button
+            type='button'
+            onClick={handleMobileSearch}
+            disabled={props.searchLoading || props.searchDisabled}
+          >
+            {props.searchLoading && (
+              <CircleNotchIcon className='animate-spin' />
+            )}
+            {t('Search')}
+          </Button>
+        </div>
+      </div>
+    )
     return (
-      <Drawer open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
+      <Root open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
         <DataTableMobileFilterPanel
           compact={props.compactMobile}
           className={props.className}
           actions={
             <>
               {props.actionStart}
-              <DrawerTrigger asChild>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  aria-label={t('Filter')}
-                  className={cn(
-                    'text-muted-foreground hover:text-foreground gap-1 px-2',
-                    props.compactMobile &&
-                      'min-h-9 gap-1.5 @max-[22rem]/toolbar:min-w-9 @max-[22rem]/toolbar:gap-0.5 @max-[22rem]/toolbar:px-1',
-                    activeMobileFilterCount > 0 &&
-                      'text-signal hover:text-signal'
-                  )}
-                >
-                  <FunnelSimpleIcon className='hidden @max-[22rem]/toolbar:block' />
-                  <span className='@max-[22rem]/toolbar:hidden'>
-                    {t('Filter')}
-                  </span>
-                  {activeMobileFilterCount > 0 && (
-                    <Badge
-                      tone='brand'
-                      className='size-5 p-0 font-mono @max-[22rem]/toolbar:size-4'
-                    >
-                      {activeMobileFilterCount}
-                    </Badge>
-                  )}
-                </Button>
-              </DrawerTrigger>
+              {props.insideSheet ? (
+                <SheetTrigger render={trigger} />
+              ) : (
+                <DrawerTrigger asChild>{trigger}</DrawerTrigger>
+              )}
               <Button
                 type='button'
                 onClick={props.onSearch}
-                disabled={props.searchLoading}
+                disabled={props.searchLoading || props.searchDisabled}
                 aria-busy={props.searchLoading}
-                className='@max-[22rem]/toolbar:px-1.5'
+                className={cn(
+                  '@max-[22rem]/toolbar:px-1.5',
+                  props.compactMobile && 'grow @max-[18rem]/toolbar:px-0.5'
+                )}
               >
                 {props.searchLoading && (
-                  <CircleNotchIcon className='animate-spin' />
+                  <CircleNotchIcon
+                    className={cn(
+                      'animate-spin',
+                      props.compactMobile && '@max-[20rem]/toolbar:hidden'
+                    )}
+                  />
                 )}
                 {t('Search')}
               </Button>
@@ -212,50 +272,28 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           )}
         </DataTableMobileFilterPanel>
 
-        <DrawerContent className='max-h-[85dvh] p-0'>
-          <div className='mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden'>
-            <DrawerHeader className='border-border/70 border-b px-4 py-3 text-left'>
-              <DrawerTitle>{t('Filter')}</DrawerTitle>
-              <DrawerDescription>
-                {t('Adjust filters, then search to refresh the logs.')}
-              </DrawerDescription>
-            </DrawerHeader>
-            <div className='flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-3'>
-              {props.mobileFilters ?? (
-                <>
-                  {props.primaryFilters}
-                  {props.advancedFilters}
-                </>
-              )}
-            </div>
-            <DrawerFooter className='border-border/70 grid grid-cols-2 gap-2 border-t px-4 py-3'>
-              <Button
-                type='button'
-                variant='outline'
-                onClick={handleMobileReset}
-                disabled={!props.hasActiveFilters}
-              >
-                {t('Reset')}
-              </Button>
-              <Button
-                type='button'
-                onClick={handleMobileSearch}
-                disabled={props.searchLoading}
-              >
-                {props.searchLoading && (
-                  <CircleNotchIcon className='animate-spin' />
-                )}
-                {t('Search')}
-              </Button>
-            </DrawerFooter>
-          </div>
-        </DrawerContent>
-      </Drawer>
+        {props.insideSheet ? (
+          <SheetContent
+            side='bottom'
+            className='max-h-[85dvh] gap-0 rounded-t-xl'
+          >
+            {filters}
+          </SheetContent>
+        ) : (
+          <DrawerContent className='max-h-[85dvh] p-0'>{filters}</DrawerContent>
+        )}
+      </Root>
     )
   }
 
   const actions = (
-    <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
+    <div
+      className={cn(
+        'ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2',
+        props.stats &&
+          '@max-[36rem]/toolbar:w-full @max-[36rem]/toolbar:[&>button]:min-h-9 @max-[36rem]/toolbar:[&>button]:flex-1'
+      )}
+    >
       {props.actionStart}
       <Button
         type='button'
@@ -268,7 +306,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
       <Button
         type='button'
         onClick={props.onSearch}
-        disabled={props.searchLoading}
+        disabled={props.searchLoading || props.searchDisabled}
       >
         {props.searchLoading && <CircleNotchIcon className='animate-spin' />}
         {t('Search')}
@@ -288,19 +326,24 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
     >
       <div
         data-slot='log-filter-row'
-        className='flex flex-wrap items-center gap-2'
+        className={cn(
+          'items-center gap-2',
+          props.stats
+            ? 'grid grid-cols-[minmax(0,1fr)_minmax(12rem,1.2fr)_minmax(0,1fr)_auto] @max-[36rem]/toolbar:grid-cols-2 @min-[60rem]/toolbar:grid-cols-[minmax(18rem,2fr)_minmax(0,1fr)_minmax(12rem,1.2fr)_minmax(0,1fr)_auto]'
+            : 'flex flex-wrap has-aria-invalid:items-start'
+        )}
       >
         {props.primaryFilters}
         {advancedToggle}
         {advancedOpen && props.advancedFilters && (
-          <div className='grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-2'>
+          <div className='col-span-full flex w-full flex-wrap gap-2 [--log-filter-basis:13rem]'>
             {props.advancedFilters}
           </div>
         )}
         {!props.stats && actions}
       </div>
       {props.stats && (
-        <div className='mt-2 flex flex-wrap items-center gap-2 border-t pt-2'>
+        <div className='mt-2 flex flex-wrap items-center gap-2 border-t pt-2 @max-[36rem]/toolbar:[&>dl]:grid @max-[36rem]/toolbar:[&>dl]:w-full @max-[36rem]/toolbar:[&>dl]:grid-cols-3 @max-[36rem]/toolbar:[&>dl]:text-center'>
           {props.stats}
           {actions}
         </div>

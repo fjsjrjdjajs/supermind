@@ -22,11 +22,12 @@ import {
   ArrowsClockwiseIcon,
   SlidersHorizontalIcon,
 } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useForm, type Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DraftNumberInput } from '@/components/draft-number-input'
 import {
   SideDrawerSection,
@@ -68,12 +69,11 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
-import { toIntlLocale } from '@/i18n/languages'
+import { useDialogRequest } from '@/hooks/use-dialog-request'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
 import { getGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 
 import {
   createPlan,
@@ -113,16 +113,18 @@ export function SubscriptionsMutateDrawer({
   onOpenChange,
   currentRow,
 }: Props) {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation()
   const isEdit = !!currentRow?.plan?.id
   const { triggerRefresh } = useSubscriptions()
   const { meta: currencyMeta } = getCurrencyDisplay()
   const tokensOnly = currencyMeta.kind === 'tokens'
   const currencyLabel = getCurrencyLabel()
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [pending, setPending] = useState<'plan' | 'product' | null>(null)
+  const [confirmClose, setConfirmClose] = useState(false)
+  const busy = pending !== null
+  const beginWrite = useDialogRequest(open, currentRow?.plan?.id)
+  const beginCatalog = useDialogRequest(open, currentRow?.plan?.id)
   const [groupNames, setGroupNames] = useState<string[]>([])
-  const [creatingPancakeProduct, setCreatingPancakeProduct] = useState(false)
   const [pancakeProducts, setPancakeProducts] = useState<
     { id: string; name: string; status: string }[]
   >([])
@@ -133,41 +135,48 @@ export function SubscriptionsMutateDrawer({
     defaultValues: PLAN_FORM_DEFAULTS,
   })
 
-  useEffect(() => {
-    if (open) {
-      if (currentRow?.plan) {
-        form.reset(planToFormValues(currentRow.plan))
-      } else {
-        form.reset(PLAN_FORM_DEFAULTS)
+  const loadProducts = useCallback(async () => {
+    const isCurrent = beginCatalog()
+    try {
+      const response = await listWaffoPancakeSubscriptionProductOptions()
+      if (!isCurrent()) return
+      if (
+        response.message === 'success' &&
+        Array.isArray(response.data?.products)
+      ) {
+        setPancakeProducts(response.data.products)
       }
-      getGroups()
-        .then((res) => {
-          if (res.success) {
-            setGroupNames((res.data ?? []).filter((group) => group !== ''))
-          } else {
-            handleServerError(res)
-          }
-        })
-        .catch(() => {})
-      // Best-effort — empty list still lets the operator use "+ Create".
-      listWaffoPancakeSubscriptionProductOptions()
-        .then((res) => {
-          if (
-            res.message === 'success' &&
-            typeof res.data === 'object' &&
-            res.data &&
-            Array.isArray((res.data as { products?: unknown }).products)
-          ) {
-            setPancakeProducts(
-              (res.data as { products: typeof pancakeProducts }).products
-            )
-          } else {
-            setPancakeProducts([])
-          }
-        })
-        .catch(() => setPancakeProducts([]))
+    } catch {
+      // The form can use the current product ID even when the catalog is unavailable.
     }
-  }, [open, currentRow, form])
+  }, [beginCatalog])
+
+  useEffect(() => {
+    if (!open) return
+    setPending(null)
+    setConfirmClose(false)
+    form.reset(
+      currentRow?.plan ? planToFormValues(currentRow.plan) : PLAN_FORM_DEFAULTS
+    )
+    setPancakeProducts([])
+    void loadProducts()
+    let active = true
+    getGroups()
+      .then((res) => {
+        if (!active) return
+        if (res.success) {
+          setGroupNames((res.data ?? []).filter((group) => group !== ''))
+        } else {
+          handleServerError(res)
+        }
+      })
+      .catch((error) => {
+        if (active) handleServerError(error)
+      })
+    return () => {
+      active = false
+    }
+  }, [open, currentRow, form, loadProducts])
 
   const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
@@ -181,7 +190,9 @@ export function SubscriptionsMutateDrawer({
     Number(productAmount) > 0
 
   const onSubmit = async (values: PlanFormValues) => {
-    setIsSubmitting(true)
+    if (busy) return
+    const isCurrent = beginWrite()
+    setPending('plan')
     try {
       const payload = formValuesToPlanPayload(
         values,
@@ -190,29 +201,24 @@ export function SubscriptionsMutateDrawer({
           ? currentRow?.plan.total_amount
           : undefined
       )
-      if (isEdit && currentRow?.plan?.id) {
-        const res = await updatePlan(currentRow.plan.id, payload)
-        if (res.success) {
-          toast.success(t('Update succeeded'))
-          onOpenChange(false)
-          triggerRefresh()
-        } else {
-          handleServerError(res)
-        }
-      } else {
-        const res = await createPlan(payload)
-        if (res.success) {
-          toast.success(t('Create succeeded'))
-          onOpenChange(false)
-          triggerRefresh()
-        } else {
-          handleServerError(res)
-        }
+      const res = currentRow?.plan?.id
+        ? await updatePlan(currentRow.plan.id, payload)
+        : await createPlan(payload)
+      if (res.success) triggerRefresh()
+      if (!isCurrent()) return
+      if (!res.success) {
+        handleServerError(res)
+        return
       }
+      toast.success(isEdit ? t('Update succeeded') : t('Create succeeded'))
+      onOpenChange(false)
     } catch (error) {
-      handleServerError(error, t('Request failed'))
+      if (isCurrent()) handleServerError(error, t('Request failed'))
     } finally {
-      setIsSubmitting(false)
+      if (isCurrent()) {
+        setPending(null)
+        setConfirmClose(false)
+      }
     }
   }
 
@@ -220,44 +226,22 @@ export function SubscriptionsMutateDrawer({
   // controller) using persisted creds + the form's title/price, then
   // pins the returned PROD_ ID into the form field.
   const handleCreatePancakeProduct = async () => {
-    if (!pancakeCreateReady || creatingPancakeProduct) return
-    setCreatingPancakeProduct(true)
+    if (!pancakeCreateReady || busy) return
+    const isCurrent = beginWrite()
+    setPending('product')
     try {
       const res = await createWaffoPancakeSubscriptionProduct({
         name: productName,
         amount: productAmount,
       })
-      if (
-        res.message === 'success' &&
-        typeof res.data === 'object' &&
-        res.data
-      ) {
-        const created = res.data as {
-          product_id: string
-          product_name: string
-        }
-        form.setValue('waffo_pancake_product_id', created.product_id, {
+      if (!isCurrent()) return
+      if (res.message === 'success' && res.data?.product_id) {
+        form.setValue('waffo_pancake_product_id', res.data.product_id, {
           shouldDirty: true,
         })
-        // Refetch from GraphQL so the dropdown reflects authoritative state.
-        try {
-          const refresh = await listWaffoPancakeSubscriptionProductOptions()
-          if (
-            refresh.message === 'success' &&
-            typeof refresh.data === 'object' &&
-            refresh.data &&
-            Array.isArray((refresh.data as { products?: unknown }).products)
-          ) {
-            setPancakeProducts(
-              (refresh.data as { products: typeof pancakeProducts }).products
-            )
-          }
-        } catch {
-          // Best-effort — form value already points at the new product;
-          // raw-ID fallback covers the missing label.
-        }
+        void loadProducts()
         toast.success(
-          `${t('Waffo Pancake product created')}: ${created.product_id}`
+          `${t('Waffo Pancake product created')}: ${res.data.product_id}`
         )
       } else {
         const reason =
@@ -270,30 +254,30 @@ export function SubscriptionsMutateDrawer({
         })
       }
     } catch (err) {
+      if (!isCurrent()) return
       handleServerError(
         err,
         `${t('Waffo Pancake product creation failed')}: ${err instanceof Error ? err.message : String(err)}`
       )
     } finally {
-      setCreatingPancakeProduct(false)
+      if (isCurrent()) {
+        setPending(null)
+        setConfirmClose(false)
+      }
     }
   }
 
+  const isDirty = form.formState.isDirty
   const durationUnitOpts = getDurationUnitOptions(t)
   const resetPeriodOpts = getResetPeriodOptions(t)
-
-  const submitLabel = isEdit
-    ? { idle: t('Save changes'), busy: t('Saving...') }
-    : { idle: t('Create Plan'), busy: t('Creating...') }
 
   return (
     <Sheet
       open={open}
-      onOpenChange={(v) => {
-        onOpenChange(v)
-        if (!v) {
-          form.reset()
-        }
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) return
+        if (busy || isDirty) setConfirmClose(true)
+        else onOpenChange(false)
       }}
     >
       <SheetContent className={sideDrawerContentClassName('sm:max-w-[600px]')}>
@@ -311,6 +295,8 @@ export function SubscriptionsMutateDrawer({
         </SheetHeader>
         <Form {...form}>
           <form
+            inert={busy}
+            aria-busy={busy}
             id='subscription-form'
             onSubmit={form.handleSubmit(onSubmit)}
             className={sideDrawerFormClassName()}
@@ -332,35 +318,26 @@ export function SubscriptionsMutateDrawer({
                   render={({ field }) => {
                     const value = field.value ?? ''
                     const text = name === 'title' ? value.trim() : value
-                    const count = [...text].length
-                    const limit = PLAN_TEXT_LIMITS[name]
-                    const overLimit =
-                      count > limit && text !== currentRow?.plan[name]
                     return (
-                      <FormItem>
-                        <div className='flex items-baseline justify-between gap-2'>
-                          <FormLabel>
-                            {name === 'title'
-                              ? t('Plan Title')
-                              : t('Plan Subtitle')}
-                          </FormLabel>
-                          <FormDescription
-                            className={cn(
-                              'font-mono tabular-nums',
-                              overLimit && 'text-destructive'
-                            )}
-                          >
-                            {formatNumber(count, locale)} /{' '}
-                            {formatNumber(limit, locale)}
-                          </FormDescription>
-                        </div>
+                      <FormItem
+                        textLimit={{
+                          value: text,
+                          max: PLAN_TEXT_LIMITS[name],
+                          original: isEdit ? currentRow?.plan[name] : undefined,
+                        }}
+                      >
+                        <FormLabel>
+                          {name === 'title'
+                            ? t('Plan Title')
+                            : t('Plan Subtitle')}
+                        </FormLabel>
                         <FormControl>
                           <Input
                             {...field}
                             placeholder={
                               name === 'title'
                                 ? t('e.g. Basic Plan')
-                                : t('e.g. Suitable for light usage')
+                                : t('e.g. For personal use')
                             }
                           />
                         </FormControl>
@@ -512,32 +489,34 @@ export function SubscriptionsMutateDrawer({
                     </FormItem>
                   )}
                 />
+
+                <FormField
+                  control={form.control}
+                  name='sort_order'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Sort Order')}</FormLabel>
+                      <FormControl>
+                        <DraftNumberInput
+                          {...field}
+                          keepInvalidDraftOnBlur
+                          onValueChange={field.onChange}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
               </div>
 
-              <FormField
-                control={form.control}
-                name='sort_order'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Sort Order')}</FormLabel>
-                    <FormControl>
-                      <DraftNumberInput
-                        {...field}
-                        keepInvalidDraftOnBlur
-                        onValueChange={field.onChange}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <div className='flex flex-col gap-3'>
+              <div className='flex flex-col divide-y border-y'>
                 <FormField
                   control={form.control}
                   name='enabled'
                   render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <FormItem
+                      className={sideDrawerSwitchItemClassName('border-y-0')}
+                    >
                       <FormLabel className='!mt-0'>
                         {t('Enabled Status')}
                       </FormLabel>
@@ -555,7 +534,9 @@ export function SubscriptionsMutateDrawer({
                   control={form.control}
                   name='allow_balance_pay'
                   render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <FormItem
+                      className={sideDrawerSwitchItemClassName('border-y-0')}
+                    >
                       <FormLabel className='!mt-0'>
                         {t('Allow balance redemption')}
                       </FormLabel>
@@ -573,7 +554,9 @@ export function SubscriptionsMutateDrawer({
                   control={form.control}
                   name='allow_wallet_overflow'
                   render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <FormItem
+                      className={sideDrawerSwitchItemClassName('border-y-0')}
+                    >
                       <FormLabel className='!mt-0'>
                         {t(
                           'Charge the wallet balance once the plan allowance is used up'
@@ -616,7 +599,7 @@ export function SubscriptionsMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className='w-full'>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -700,7 +683,7 @@ export function SubscriptionsMutateDrawer({
                         value={field.value}
                       >
                         <FormControl>
-                          <SelectTrigger>
+                          <SelectTrigger className='w-full'>
                             <SelectValue />
                           </SelectTrigger>
                         </FormControl>
@@ -754,7 +737,7 @@ export function SubscriptionsMutateDrawer({
                 name='stripe_price_id'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Stripe Price ID</FormLabel>
+                    <FormLabel>{t('Stripe Price ID')}</FormLabel>
                     <FormControl>
                       <Input {...field} placeholder='price_...' />
                     </FormControl>
@@ -768,7 +751,7 @@ export function SubscriptionsMutateDrawer({
                 name='creem_product_id'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Creem Product ID</FormLabel>
+                    <FormLabel>{t('Creem Product ID')}</FormLabel>
                     <FormControl>
                       <Input {...field} placeholder='prod_...' />
                     </FormControl>
@@ -794,35 +777,35 @@ export function SubscriptionsMutateDrawer({
                   }
                   return (
                     <FormItem>
-                      <FormLabel>Waffo Pancake Product ID</FormLabel>
-                      <div className='flex gap-2'>
-                        <Combobox
-                          popupClassName={planOptionsPopupClass}
-                          popupSide='top'
-                          options={items}
-                          value={field.value || ''}
-                          onValueChange={(v) => field.onChange(v)}
-                          disabled={items.length === 0}
-                          className='w-full flex-1'
-                          placeholder={t('Select a product')}
-                        />
+                      <FormLabel>{t('Waffo Pancake Product ID')}</FormLabel>
+                      <div className='flex flex-col gap-2 sm:flex-row'>
+                        <FormControl>
+                          <Combobox
+                            popupClassName={planOptionsPopupClass}
+                            popupSide='top'
+                            options={items}
+                            value={field.value || ''}
+                            onValueChange={(v) => field.onChange(v)}
+                            disabled={items.length === 0}
+                            className='w-full sm:flex-1'
+                            placeholder={t('Select a product')}
+                          />
+                        </FormControl>
                         <Button
                           type='button'
                           variant='outline'
                           onClick={handleCreatePancakeProduct}
-                          disabled={
-                            creatingPancakeProduct || !pancakeCreateReady
-                          }
+                          disabled={busy || !pancakeCreateReady}
                           className='shrink-0'
                         >
-                          {creatingPancakeProduct
+                          {pending === 'product'
                             ? t('Creating...')
-                            : `+ ${t('Create')}`}
+                            : t('Create product')}
                         </Button>
                       </div>
                       <FormDescription>
                         {t(
-                          'Creates a Pancake product in the saved store using this plan’s title and price. Requires Waffo Pancake to be fully configured in Payment settings first.'
+                          'Select an existing product. To add one to your store with this plan’s title and price, set up Waffo Pancake in Payment Gateway and click “Create product”.'
                         )}
                       </FormDescription>
                       <FormMessage />
@@ -835,16 +818,34 @@ export function SubscriptionsMutateDrawer({
         </Form>
         <SheetFooter className={sideDrawerFooterClassName()}>
           <SheetClose render={<Button variant='outline' />}>
-            {t('Close')}
+            {busy ? t('Close') : t('Cancel')}
           </SheetClose>
-          <Button
-            form='subscription-form'
-            type='submit'
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? submitLabel.busy : submitLabel.idle}
+          <Button form='subscription-form' type='submit' disabled={busy}>
+            {getRecordSubmitLabel(t, {
+              editing: isEdit,
+              pending: pending === 'plan',
+            })}
           </Button>
         </SheetFooter>
+        <ConfirmDialog
+          open={confirmClose && open}
+          onOpenChange={setConfirmClose}
+          title={
+            busy ? t('Close the plan editor?') : t('Discard unsaved changes?')
+          }
+          desc={
+            busy
+              ? t(
+                  'The request has already been sent. Closing the editor will not cancel it.'
+                )
+              : t('Your changes have not been saved.')
+          }
+          confirmText={busy ? t('Close') : t('Discard changes')}
+          handleConfirm={() => {
+            setConfirmClose(false)
+            onOpenChange(false)
+          }}
+        />
       </SheetContent>
     </Sheet>
   )

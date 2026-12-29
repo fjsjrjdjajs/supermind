@@ -129,7 +129,7 @@ it.each([200, 400])(
     })
     await user.clear(price)
     await user.type(price, '3')
-    const save = screen.getByRole('button', { name: 'Save model prices' })
+    const save = screen.getByRole('button', { name: 'Save' })
     await user.click(save)
     await waitFor(() =>
       expect(notify.mock.calls.map(([text]) => text)).toEqual([message])

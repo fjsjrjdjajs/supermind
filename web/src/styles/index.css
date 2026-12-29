@@ -33,6 +33,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
   }
 }
 
+@custom-variant short-viewport {
+  @media (max-height: 30rem) {
+    @slot;
+  }
+}
+
 @custom-variant landscape-phone {
   @media (pointer: coarse) and (max-width: 959px) and (max-height: 480px) {
     @slot;
@@ -343,6 +349,44 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
     border-block-end-width: 1px;
     border-inline-end-width: 1px;
     border-end-end-radius: inherit;
+  }
+}
+
+/* Base UI owns the placement and lifetime of floating layers. Small scale
+   changes leave menus anchored and keep large dialogs comfortable to read. */
+@utility popup-motion {
+  @media (prefers-reduced-motion: no-preference) {
+    &:not([data-instant], [data-align-trigger='true']) {
+      transition-property: opacity, scale;
+      transition-duration: var(--motion-feedback);
+      transition-timing-function: var(--ease-out-expo);
+
+      &[data-starting-style],
+      &[data-ending-style] {
+        opacity: 0;
+        scale: 0.985;
+      }
+
+      &[data-ending-style] {
+        transition-timing-function: ease-out;
+        transition-duration: var(--motion-exit);
+      }
+    }
+  }
+}
+
+@utility scrim-motion {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--motion-feedback) ease-out;
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      opacity: 0;
+    }
+
+    &[data-ending-style] {
+      transition-duration: var(--motion-exit);
+    }
   }
 }
 

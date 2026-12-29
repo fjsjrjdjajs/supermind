@@ -129,7 +129,7 @@ export function ModelPricingPanel(props: {
         scrollHeader={
           <>
             <div className='flex flex-wrap items-center justify-between gap-2'>
-              <div className='min-w-0 flex-1 break-words'>
+              <div className='min-w-0 flex-1 basis-52 wrap-anywhere'>
                 <p className='text-muted-foreground text-xs'>
                   {Object.keys(entry.configured).length
                     ? t('Stored configuration with effective defaults')
@@ -139,6 +139,7 @@ export function ModelPricingPanel(props: {
               <Button
                 variant='outline'
                 size='sm'
+                className='h-auto min-h-7 max-w-full py-1 whitespace-normal max-sm:w-full'
                 onClick={() => setResetOpen(true)}
                 disabled={save.isPending}
               >

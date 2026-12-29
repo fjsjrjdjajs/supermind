@@ -30,18 +30,16 @@ export const Route = createFileRoute('/_authenticated/errors/$error')({
 function RouteComponent() {
   const { error } = Route.useParams()
 
-  const errorMap: Record<string, React.ComponentType> = {
-    unauthorized: UnauthorisedError,
-    forbidden: ForbiddenError,
-    'not-found': NotFoundError,
-    'internal-server-error': GeneralError,
-    'maintenance-error': MaintenanceError,
+  switch (error) {
+    case 'unauthorized':
+      return <UnauthorisedError embedded />
+    case 'forbidden':
+      return <ForbiddenError embedded />
+    case 'internal-server-error':
+      return <GeneralError embedded httpStatus={500} />
+    case 'maintenance-error':
+      return <MaintenanceError embedded />
+    default:
+      return <NotFoundError embedded />
   }
-  const ErrorComponent = errorMap[error] || NotFoundError
-
-  return (
-    <div className='flex-1 [&>div]:h-full'>
-      <ErrorComponent />
-    </div>
-  )
 }

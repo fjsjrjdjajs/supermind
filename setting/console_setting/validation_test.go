@@ -1,6 +1,7 @@
 package console_setting
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -53,4 +54,10 @@ func TestConsoleLinksAcceptQueryOrFragmentAfterHost(t *testing.T) {
 	for _, invalid := range []string{"file:///path", "https://?region=eu", "https://user@example.com", "https://host:invalid?key=x", "https://host/%zz", "https://host/%zz/../v1", "https://host?region=eu#%zz"} {
 		assert.Error(t, ValidateConsoleSettings(`[{"url":"`+invalid+`","route":"EU","description":"Europe","color":"blue"}]`, "ApiInfo"))
 	}
+}
+
+func TestFAQCountsUnicodeCharactersLikeTheEditor(t *testing.T) {
+	question := strings.Repeat("🚀", 200)
+	require.NoError(t, ValidateConsoleSettings(`[{"question":"`+question+`","answer":"Yes"}]`, "FAQ"))
+	assert.Error(t, ValidateConsoleSettings(`[{"question":"`+question+`x","answer":"Yes"}]`, "FAQ"))
 }

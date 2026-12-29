@@ -163,7 +163,7 @@ export function PluginLoginDialog(props: PluginLoginDialogProps) {
   )
   if (step?.type === 'done') {
     footer = (
-      <Button onClick={() => props.onOpenChange(false)}>{t('Done')}</Button>
+      <Button onClick={() => props.onOpenChange(false)}>{t('Close')}</Button>
     )
   } else if (takesInput) {
     footer = (

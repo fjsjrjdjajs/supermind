@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -334,8 +333,8 @@ func AddToken(c *gin.Context) {
 		return
 	}
 	token := request.Token
-	if utf8.RuneCountInString(token.Name) > tokenNameMaxRunes {
-		common.ApiErrorT(c, "Token name is too long")
+	if err := common.ValidateTextLength(token.Name, tokenNameMaxRunes); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	params := tokenAuditParams(c)
@@ -443,8 +442,8 @@ func UpdateToken(c *gin.Context) {
 	if token.Id > 0 {
 		params["id"] = token.Id
 	}
-	if utf8.RuneCountInString(token.Name) > tokenNameMaxRunes {
-		common.ApiErrorT(c, "Token name is too long")
+	if err := common.ValidateTextLength(token.Name, tokenNameMaxRunes); err != nil {
+		common.ApiError(c, err)
 		return
 	}
 	if !request.PreserveQuota && !token.UnlimitedQuota {

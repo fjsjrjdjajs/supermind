@@ -109,16 +109,8 @@ const user = {
   telegram_id: 'telegram-user',
 }
 
-function findUnbindButton(provider: string): HTMLButtonElement {
-  let container = screen.getByText(provider, { selector: 'span' }).parentElement
-  while (container && !container.querySelector('button')) {
-    container = container.parentElement
-  }
-  const button = container?.querySelector<HTMLButtonElement>('button')
-  if (!button) {
-    throw new Error(`Expected unbind button for ${provider}`)
-  }
-  return button
+function findUnbindButton(provider: string) {
+  return screen.getByRole('button', { name: `Unbind ${provider}` })
 }
 
 beforeAll(() => {

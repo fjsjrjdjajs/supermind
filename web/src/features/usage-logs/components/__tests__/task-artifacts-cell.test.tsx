@@ -17,7 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
-import { describe, expect, test } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from 'vitest'
+
+import { api } from '@/lib/api'
 
 import type { TaskLog } from '../../types'
 import { TaskArtifactsCell } from '../task-artifacts'
@@ -57,6 +68,55 @@ function renderCell(log: TaskLog) {
 }
 
 describe('task artifacts cell', () => {
+  // The audio viewport checks for running animations. jsdom has none.
+  const animations = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'getAnimations'
+  )
+  beforeAll(() => {
+    Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+      configurable: true,
+      value: () => [],
+    })
+  })
+  afterAll(() => {
+    if (animations) {
+      Object.defineProperty(HTMLElement.prototype, 'getAnimations', animations)
+    } else Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  test('a failed audio preview offers a retry instead of an empty result', async () => {
+    vi.spyOn(api, 'get')
+      .mockResolvedValueOnce({
+        data: { success: false, message: 'Temporary error' },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: {
+            artifacts: [],
+            legacy_audio_clips: [
+              {
+                audio_url: 'https://example.invalid/preview.mp3',
+                title: 'Preview clip',
+              },
+            ],
+          },
+        },
+      })
+    renderCell(taskLog({ platform: 'suno', admin_info: undefined }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Click to preview audio' })
+    )
+    expect(await screen.findByText('Failed to load artifacts')).toBeVisible()
+    expect(screen.queryByText('None')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Preview clip')).toBeVisible()
+  })
+
   test('given a synchronous result the gateway did not retain, a hint replaces the artifacts button', () => {
     renderCell(taskLog({ result_discarded: true }))
 

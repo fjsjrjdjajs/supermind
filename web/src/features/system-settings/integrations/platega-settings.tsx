@@ -22,7 +22,7 @@ import {
   CheckCircleIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -31,7 +31,7 @@ import { PasswordInput } from '@/components/password-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { FieldError } from '@/components/ui/field'
+import { FieldDescription, FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -41,6 +41,7 @@ import { api } from '@/lib/api'
 import { formatNumber, formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { trimUnicodeSpace } from '@/lib/text-length'
 
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import {
@@ -62,14 +63,23 @@ type Settings = {
 
 const path = '/api/option/platega'
 const queryKey = ['platega-settings']
+const storeFieldClassName =
+  'grid min-w-0 gap-2 @xl/settings:row-span-2 @xl/settings:grid-rows-subgrid'
 
-export function PlategaSettings() {
+export function PlategaSettings(props: {
+  active: boolean
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const { t, i18n } = useTranslation()
   const client = useQueryClient()
   const [draft, setDraft] = useState<Partial<Settings>>({})
-  const [secret, setSecret] = useState('')
+  const [keyDraft, setKeyDraft] = useState<{
+    merchantId: string
+    value: string
+  } | null>(null)
   const query = useQuery<Settings>({
     queryKey,
+    enabled: props.active,
     refetchInterval: (query) => (query.state.data?.auto_rate ? 60000 : false),
     queryFn: async ({ signal }) =>
       requireServerSuccess(
@@ -78,6 +88,7 @@ export function PlategaSettings() {
   })
   const history = useQuery<RateHistory>({
     queryKey: ['platega-rate-history'],
+    enabled: props.active,
     staleTime: 60000,
     refetchInterval: (q) =>
       q.state.data?.rates?.length && !q.state.data.cached ? 300000 : 60000,
@@ -88,7 +99,33 @@ export function PlategaSettings() {
           .data
       ).data,
   })
-  const values = { ...query.data, ...draft }
+  const saved = query.data
+  useEffect(() => {
+    if (!saved) return
+    // Once a refresh confirms a field, later server edits should reach it.
+    setDraft((current) => {
+      const entries = Object.entries(current)
+      const pending = entries.filter(
+        ([key, value]) => value !== saved[key as keyof Settings]
+      )
+      return pending.length === entries.length
+        ? current
+        : Object.fromEntries(pending)
+    })
+  }, [saved])
+  const values = { ...saved, ...draft }
+  const merchantId = trimUnicodeSpace(values.merchant_id ?? '').toLowerCase()
+  const keyConflict = keyDraft !== null && keyDraft.merchantId !== merchantId
+  // A field changed back to its saved value must follow later server updates,
+  // even when a different field in this tab is still being edited.
+  function edit<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setDraft((previous) => {
+      const next = { ...previous }
+      if (value === query.data?.[key]) delete next[key]
+      else next[key] = value
+      return next
+    })
+  }
   const save = useMutation({
     mutationFn: async () =>
       requireServerSuccess(
@@ -96,16 +133,19 @@ export function PlategaSettings() {
           await api.post<{ data: Settings }>(path, {
             enabled: values.enabled,
             auto_rate: values.auto_rate ?? false,
-            merchant_id: values.merchant_id,
-            secret,
+            merchant_id: keyDraft?.merchantId ?? values.merchant_id,
+            secret: keyDraft?.value ?? '',
             rate: values.rate?.replace(',', '.'),
             minimum: values.minimum,
           })
         ).data
       ).data,
-    onSuccess: (settings) => {
+    onSuccess: async (settings) => {
+      // Reopening this tab can start a refresh while a save is in flight.
+      // Its older response must not overwrite the confirmed settings.
+      await client.cancelQueries({ queryKey, exact: true })
       client.setQueryData(queryKey, settings)
-      setSecret('')
+      setKeyDraft(null)
       setDraft({})
       void client.invalidateQueries({ queryKey: ['wallet-topup-info'] })
       toast.success(t('Platega settings saved'))
@@ -113,6 +153,19 @@ export function PlategaSettings() {
     onError: (err) =>
       handleServerError(err, t('Failed to save Platega settings')),
   })
+  const dirty =
+    keyDraft !== null ||
+    (Object.keys(draft) as (keyof Settings)[]).some(
+      (key) => draft[key] !== query.data?.[key]
+    )
+  const { onDirtyChange } = props
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+
+  // Keep the draft in this tab only. Unmount its fields and Save action while
+  // another gateway is visible so the key is masked again on return.
+  if (!props.active) return null
   if (!query.data) {
     return (
       <p role='status'>
@@ -120,6 +173,8 @@ export function PlategaSettings() {
       </p>
     )
   }
+  const hasSavedKey =
+    !keyConflict && values.configured && merchantId === query.data.merchant_id
   const reference =
     history.data?.rates?.at(-1)?.rate ||
     (values.cbr_valid ? values.cbr?.rate : undefined)
@@ -164,9 +219,8 @@ export function PlategaSettings() {
     <fieldset disabled={save.isPending} className='flex min-w-0 flex-col gap-5'>
       <SettingsPageFormActions
         onSave={() => save.mutate()}
-        isSaveDisabled={invalidMinimum}
+        isSaveDisabled={invalidMinimum || keyConflict}
         isSaving={save.isPending}
-        saveLabel='Save Platega settings'
       />
       <div className='grid min-w-0 gap-4 @4xl/settings:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
         <PlategaRates
@@ -188,10 +242,10 @@ export function PlategaSettings() {
         />
         <Card className='min-w-0 gap-4 px-5 py-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h3 className='text-title flex items-center gap-2 font-semibold'>
+            <h2 className='text-title flex items-center gap-2 font-semibold'>
               <PlugsConnectedIcon className='text-signal size-5' />
               {t('Store connection')}
-            </h3>
+            </h2>
             {values.enabled !== query.data.enabled && (
               <Badge tone='warning'>{t('Unsaved changes')}</Badge>
             )}
@@ -213,43 +267,76 @@ export function PlategaSettings() {
             <Switch
               id='platega-enable'
               checked={values.enabled}
-              onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
+              onCheckedChange={(enabled) => edit('enabled', enabled)}
             />
           </div>
-          <div className='grid gap-4 @xl/settings:grid-cols-2'>
-            <div className='flex flex-col gap-2'>
+          <div className='grid gap-4 @xl/settings:grid-cols-2 @xl/settings:gap-y-2'>
+            <div className={storeFieldClassName}>
               <Label htmlFor='platega-merchant'>{t('Merchant ID')}</Label>
               <Input
                 id='platega-merchant'
                 autoComplete='off'
                 placeholder='UUID'
                 value={values.merchant_id}
-                onChange={(e) =>
-                  setDraft({ ...draft, merchant_id: e.target.value })
-                }
+                onChange={(e) => {
+                  const value = e.target.value
+                  edit('merchant_id', value)
+                  // Either field may be entered first. Only an explicit edit
+                  // can change the merchant associated with a draft key.
+                  if (keyDraft && !keyConflict) {
+                    setKeyDraft({
+                      ...keyDraft,
+                      merchantId: trimUnicodeSpace(value).toLowerCase(),
+                    })
+                  }
+                }}
               />
             </div>
-            <div className='flex flex-col gap-2'>
+            <div className={storeFieldClassName}>
               <div className='flex flex-wrap items-center justify-between gap-1'>
                 <Label htmlFor='platega-key'>{t('Platega API key')}</Label>
-                {values.configured && (
+                {hasSavedKey && (
                   <span className='text-success flex items-center gap-1 text-xs'>
-                    <CheckCircleIcon />
+                    <CheckCircleIcon className='size-4 shrink-0' />
                     {t('Key saved')}
                   </span>
                 )}
               </div>
-              <PasswordInput
-                id='platega-key'
-                autoComplete='new-password'
-                placeholder={
-                  values.configured
-                    ? t('Leave blank to keep the current key')
-                    : 'X-Secret'
-                }
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-              />
+              <div className='flex min-w-0 flex-col gap-2'>
+                <PasswordInput
+                  id='platega-key'
+                  autoComplete='new-password'
+                  placeholder='X-Secret'
+                  aria-invalid={keyConflict}
+                  aria-describedby={
+                    keyConflict || hasSavedKey ? 'platega-key-hint' : undefined
+                  }
+                  value={keyDraft?.value ?? ''}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setKeyDraft(
+                      value
+                        ? {
+                            value,
+                            merchantId: keyDraft?.merchantId ?? merchantId,
+                          }
+                        : null
+                    )
+                  }}
+                />
+                {keyConflict && (
+                  <FieldError id='platega-key-hint'>
+                    {t(
+                      'The merchant ID changed. Restore the original ID or clear the field and enter the new API key.'
+                    )}
+                  </FieldError>
+                )}
+                {hasSavedKey && (
+                  <FieldDescription id='platega-key-hint'>
+                    {t('Leave blank to keep the current key')}
+                  </FieldDescription>
+                )}
+              </div>
             </div>
           </div>
           <div className='flex flex-col gap-2'>
@@ -286,10 +373,10 @@ export function PlategaSettings() {
         </Card>
         <Card className='min-w-0 gap-4 px-5 py-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
-            <h3 className='text-title flex items-center gap-2 font-semibold'>
+            <h2 className='text-title flex items-center gap-2 font-semibold'>
               <SlidersHorizontalIcon className='text-signal size-5' />
               {t('Pricing and limits')}
-            </h3>
+            </h2>
             <Badge tone={values.auto_rate ? 'brand' : 'neutral'}>
               {values.auto_rate ? t('Automatic rate') : t('Manual rate')}
             </Badge>
@@ -301,7 +388,7 @@ export function PlategaSettings() {
             <Switch
               id='platega-auto'
               checked={values.auto_rate ?? false}
-              onCheckedChange={(auto_rate) => setDraft({ ...draft, auto_rate })}
+              onCheckedChange={(enabled) => edit('auto_rate', enabled)}
             />
           </div>
           <div className='flex flex-col gap-4'>
@@ -329,15 +416,15 @@ export function PlategaSettings() {
                     value={values.rate}
                     placeholder={reference || '0.00'}
                     aria-invalid={Boolean(manual && !validRate)}
-                    onChange={(e) =>
-                      setDraft({ ...draft, rate: e.target.value })
-                    }
+                    onChange={(e) => edit('rate', e.target.value)}
                   />
                   <Button
                     variant='outline'
                     disabled={!reference}
                     type='button'
-                    onClick={() => setDraft({ ...draft, rate: reference })}
+                    onClick={() => {
+                      if (reference) edit('rate', reference)
+                    }}
                   >
                     {t('Use current rate')}
                   </Button>
@@ -357,9 +444,7 @@ export function PlategaSettings() {
                 }
                 step={1}
                 value={values.minimum || ''}
-                onChange={(e) =>
-                  setDraft({ ...draft, minimum: Number(e.target.value) })
-                }
+                onChange={(e) => edit('minimum', Number(e.target.value))}
               />
               {invalidMinimum && (
                 <FieldError id='platega-min-error'>

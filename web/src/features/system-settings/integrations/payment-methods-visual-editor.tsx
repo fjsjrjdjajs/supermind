@@ -15,12 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import {
-  PencilSimpleIcon,
-  PlusIcon,
-  MagnifyingGlassIcon,
-  TrashIcon,
-} from '@phosphor-icons/react'
+import { PlusIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useState, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -289,39 +284,20 @@ export function PaymentMethodsVisualEditor({
 
               return (
                 <div key={methodKey} className='p-4'>
-                  <div className='mb-3 flex items-start justify-between'>
-                    <div className='flex-1'>
+                  <div className='mb-3 flex items-start justify-between gap-2'>
+                    <div className='min-w-0 flex-1 wrap-anywhere'>
                       <div className='mb-1 font-medium'>{method.name}</div>
                       <code className='bg-muted rounded px-1.5 py-0.5 text-xs'>
                         {method.type}
                       </code>
                     </div>
-                    <div className='flex gap-1'>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='sm'
-                        onClick={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          handleEdit(method)
-                        }}
-                      >
-                        <PencilSimpleIcon className='size-4' />
-                      </Button>
-                      <Button
-                        type='button'
-                        variant='ghost'
-                        size='sm'
-                        onClick={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          handleDelete(method)
-                        }}
-                      >
-                        <TrashIcon className='size-4' />
-                      </Button>
-                    </div>
+                    <StaticRowActions
+                      editLabel={t('Edit')}
+                      deleteLabel={t('Delete')}
+                      menuLabel={t('Open menu')}
+                      onEdit={() => handleEdit(method)}
+                      onDelete={() => handleDelete(method)}
+                    />
                   </div>
                   <div className='space-y-2 text-sm'>
                     <div className='flex items-center gap-2'>

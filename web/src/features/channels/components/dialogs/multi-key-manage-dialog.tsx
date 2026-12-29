@@ -17,21 +17,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import {
   CircleNotchIcon,
+  DotsThreeIcon,
   ArrowsClockwiseIcon,
   TrashIcon,
   PowerIcon,
   ProhibitIcon,
 } from '@phosphor-icons/react'
-import { useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useMutationState,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { StaticDataTable } from '@/components/data-table'
+import {
+  CompactPagination,
+  DataTableRowActionMenu,
+  StaticDataTable,
+} from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import {
   Select,
   SelectContent,
@@ -40,19 +52,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
+import { useDialogRequest } from '@/hooks/use-dialog-request'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
   hasPermission,
 } from '@/lib/admin-permissions'
+import { captureRequestSession } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   getServerMessage,
   translateServerText,
 } from '@/lib/server-error-message'
-import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
@@ -76,7 +90,11 @@ import {
   isDestructiveAction,
 } from '../../lib'
 import { formatChannelBalanceSummary } from '../../lib/channel-balance'
-import type { KeyStatus, MultiKeyConfirmAction } from '../../types'
+import type {
+  KeyStatus,
+  MultiKeyConfirmAction,
+  MultiKeyStatusResponse,
+} from '../../types'
 import { ChannelBalanceDetails } from '../channel-balance-details'
 import { useChannels } from '../channels-provider'
 import { StatisticsCard } from './multi-key-statistics-card'
@@ -87,12 +105,23 @@ type MultiKeyManageDialogProps = {
   onOpenChange: (open: boolean) => void
 }
 
+type KeyUpdate = MultiKeyConfirmAction & {
+  channelId: number
+  session: ReturnType<typeof captureRequestSession>
+}
+
+const keyUpdateMutation = [...channelsQueryKeys.all, 'multi-key-update']
+
 export function MultiKeyManageDialog({
   open,
   onOpenChange,
 }: MultiKeyManageDialogProps) {
   const { t, i18n } = useTranslation()
   const { currentRow } = useChannels()
+  const beginStatusRead = useDialogRequest(open, currentRow?.id)
+  const beginKeyUpdate = useDialogRequest(open, currentRow?.id)
+  const mobile = useIsMobile()
+  const compact = useMediaQuery('(max-width: 1023px)')
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   // A plugin channel queries the balance of each key.
   const keyBalances =
@@ -109,24 +138,63 @@ export function MultiKeyManageDialog({
 
   // Data state
   const [isLoading, setIsLoading] = useState(false)
-  const [keys, setKeys] = useState<KeyStatus[]>([])
+  const [data, setData] = useState<MultiKeyStatusResponse['data']>()
+  const [failed, setFailed] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
-  const [total, setTotal] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
-  const [enabledCount, setEnabledCount] = useState(0)
-  const [manualDisabledCount, setManualDisabledCount] = useState(0)
-  const [autoDisabledCount, setAutoDisabledCount] = useState(0)
+  const requestedView = useRef({
+    page: 1,
+    size: 10,
+    status: null as number | null,
+  })
+  const pageSize = data?.page_size ?? 10
+  const keys = data?.keys ?? []
+  const totalPages = data?.total_pages ?? 0
+  const enabledCount = data?.enabled_count ?? 0
+  const manualDisabledCount = data?.manual_disabled_count ?? 0
+  const autoDisabledCount = data?.auto_disabled_count ?? 0
+  // The API's total is the filtered result count. The three status
+  // counters always describe the entire channel.
+  const total = enabledCount + manualDisabledCount + autoDisabledCount
+  let deleteDisabledReason: string | undefined
+  if (!canEditSensitive) {
+    deleteDisabledReason = t('No permission to perform this action')
+  } else if (total <= 1) {
+    deleteDisabledReason = t('Cannot delete the last key')
+  }
 
   // UI state
   const [statusFilter, setStatusFilter] = useState<number | null>(null)
   const [confirmAction, setConfirmAction] =
     useState<MultiKeyConfirmAction | null>(null)
   const [isPerformingAction, setIsPerformingAction] = useState(false)
+  // Deletion renumbers the remaining keys. A new dialog for this channel
+  // must wait for the write even if its original owner has unmounted.
+  const pendingChannels = useMutationState({
+    filters: { mutationKey: keyUpdateMutation, status: 'pending', exact: true },
+    select: (mutation) => (mutation.state.variables as KeyUpdate).channelId,
+  })
+  const hasPendingWrite =
+    !!currentRow && pendingChannels.includes(currentRow.id)
+  const { mutateAsync: updateKeys } = useMutation({
+    mutationKey: keyUpdateMutation,
+    networkMode: 'always',
+    meta: { errorToast: false },
+    mutationFn: async ({ channelId, type, keyIndex, session }: KeyUpdate) => {
+      session.checkSession()
+      if (type === 'enable-all') return enableAllMultiKeys(channelId)
+      if (type === 'disable-all') return disableAllMultiKeys(channelId)
+      if (type === 'delete-disabled') return deleteDisabledMultiKeys(channelId)
+      if (keyIndex === undefined) return
+      if (type === 'enable') return enableMultiKey(channelId, keyIndex)
+      if (type === 'disable') return disableMultiKey(channelId, keyIndex)
+      if (type === 'delete') return deleteMultiKey(channelId, keyIndex)
+    },
+  })
   // A confirmed action reloads the table, which can remove the button that
   // asked for it. Focus then comes back into this dialog rather than to
   // whatever opened the dialog, so the next Escape closes only this dialog.
   const confirmOpenerRef = useRef<HTMLElement | null>(null)
+  const actionsTrigger = useRef<HTMLButtonElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
   const openConfirm = (action: MultiKeyConfirmAction) => {
@@ -139,18 +207,29 @@ export function MultiKeyManageDialog({
     const opener = confirmOpenerRef.current
     return opener && bodyRef.current?.contains(opener)
       ? opener
-      : bodyRef.current
+      : (actionsTrigger.current ?? bodyRef.current)
   }
 
-  // Reset and load data when dialog opens
+  const needsInitialRead = useRef(false)
   useEffect(() => {
-    if (open && currentRow) {
-      setCurrentPage(1)
-      setStatusFilter(null)
-      loadKeyStatus(1, pageSize, null)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    needsInitialRead.current = open && currentRow?.id !== undefined
+    if (!needsInitialRead.current) return
+    setCurrentPage(1)
+    setStatusFilter(null)
+    setData(undefined)
+    setFailed(false)
+    setConfirmAction(null)
+    setIsPerformingAction(false)
+    setIsLoading(true)
   }, [open, currentRow?.id])
+
+  useEffect(() => {
+    // Writes started in this dialog already refresh its current filter and page.
+    if (!needsInitialRead.current || hasPendingWrite) return
+    needsInitialRead.current = false
+    void loadKeyStatus(1, 10, null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, currentRow?.id, hasPendingWrite])
 
   const loadKeyStatus = async (
     page: number = currentPage,
@@ -159,7 +238,11 @@ export function MultiKeyManageDialog({
   ) => {
     if (!currentRow) return
 
+    const isCurrent = beginStatusRead()
+    const view = { page, size, status }
+    requestedView.current = view
     setIsLoading(true)
+    setFailed(false)
     try {
       const response = await getMultiKeyStatus(
         currentRow.id,
@@ -168,22 +251,21 @@ export function MultiKeyManageDialog({
         status === null ? undefined : status
       )
 
+      if (!isCurrent()) return
       if (response.success && response.data) {
-        setKeys(response.data.keys || [])
-        setTotal(response.data.total || 0)
-        setCurrentPage(response.data.page || 1)
-        setPageSize(response.data.page_size || 10)
-        setTotalPages(response.data.total_pages || 0)
-        setEnabledCount(response.data.enabled_count || 0)
-        setManualDisabledCount(response.data.manual_disabled_count || 0)
-        setAutoDisabledCount(response.data.auto_disabled_count || 0)
-      } else {
-        handleServerError(response, t('Failed to load key status'))
+        setData(response.data)
+        view.page = response.data.page || 1
+        setCurrentPage(view.page)
+        return
       }
-    } catch (error: unknown) {
-      handleServerError(error, t('Failed to load key status'))
+      setData(undefined)
+      setFailed(true)
+    } catch {
+      if (!isCurrent()) return
+      setData(undefined)
+      setFailed(true)
     } finally {
-      setIsLoading(false)
+      if (isCurrent()) setIsLoading(false)
     }
   }
 
@@ -200,35 +282,35 @@ export function MultiKeyManageDialog({
   }
 
   const performAction = async () => {
-    if (!confirmAction || !currentRow) return
     if (
-      !canEditSensitive &&
-      (confirmAction.type === 'delete' ||
-        confirmAction.type === 'delete-disabled')
+      !confirmAction ||
+      !currentRow ||
+      isPerformingAction ||
+      isLoading ||
+      !data
+    ) {
+      return
+    }
+    if (
+      (confirmAction.type === 'delete' && deleteDisabledReason) ||
+      (confirmAction.type === 'delete-disabled' && !canEditSensitive)
     ) {
       setConfirmAction(null)
       return
     }
 
+    const isCurrent = beginKeyUpdate()
+    const originalView = requestedView.current
+    let reload = false
     setIsPerformingAction(true)
     try {
-      const { type, keyIndex } = confirmAction
-      let response
-
-      // Execute the appropriate action
-      if (type === 'enable' && keyIndex !== undefined) {
-        response = await enableMultiKey(currentRow.id, keyIndex)
-      } else if (type === 'disable' && keyIndex !== undefined) {
-        response = await disableMultiKey(currentRow.id, keyIndex)
-      } else if (type === 'delete' && keyIndex !== undefined) {
-        response = await deleteMultiKey(currentRow.id, keyIndex)
-      } else if (type === 'enable-all') {
-        response = await enableAllMultiKeys(currentRow.id)
-      } else if (type === 'disable-all') {
-        response = await disableAllMultiKeys(currentRow.id)
-      } else if (type === 'delete-disabled') {
-        response = await deleteDisabledMultiKeys(currentRow.id)
-      }
+      const session = captureRequestSession()
+      const response = await updateKeys({
+        ...confirmAction,
+        channelId: currentRow.id,
+        session,
+      })
+      session.checkSession()
 
       if (response?.success) {
         toast.success(getServerMessage(response) || t('Operation successful'))
@@ -238,22 +320,24 @@ export function MultiKeyManageDialog({
           queryKey: channelsQueryKeys.pluginCredentials(currentRow.id),
         })
 
-        // Reload data - reset to page 1 for bulk actions
-        const isBulkAction = type.includes('all') || type === 'delete-disabled'
-        if (isBulkAction) {
-          setCurrentPage(1)
-          loadKeyStatus(1, pageSize)
-        } else {
-          loadKeyStatus(currentPage, pageSize)
-        }
-      } else {
+        reload = true
+      } else if (isCurrent()) {
         handleServerError(response, t('Operation failed'))
       }
     } catch (error: unknown) {
-      handleServerError(error, t('Operation failed'))
+      if (isCurrent()) handleServerError(error, t('Operation failed'))
     } finally {
-      setIsPerformingAction(false)
-      setConfirmAction(null)
+      if (isCurrent()) {
+        setIsPerformingAction(false)
+        setConfirmAction(null)
+        if (reload) {
+          // Escape can return to the table while the write is pending.
+          const view = requestedView.current
+          const resetPage =
+            confirmAction.keyIndex === undefined && view === originalView
+          void loadKeyStatus(resetPage ? 1 : view.page, view.size, view.status)
+        }
+      }
     }
   }
 
@@ -276,72 +360,80 @@ export function MultiKeyManageDialog({
 
   if (!currentRow) return null
 
+  const bulkActions = [
+    {
+      type: 'enable-all',
+      label: t('Enable All'),
+      icon: PowerIcon,
+      available: manualDisabledCount + autoDisabledCount > 0,
+    },
+    {
+      type: 'disable-all',
+      label: t('Disable All'),
+      icon: ProhibitIcon,
+      available: enabledCount > 0,
+    },
+    {
+      type: 'delete-disabled',
+      label: t('Delete Auto-Disabled'),
+      icon: TrashIcon,
+      available: autoDisabledCount > 0,
+    },
+  ] as const
+  const visibleActions = bulkActions.filter((action) => action.available)
+  const mode = currentRow.channel_info?.multi_key_mode
+
   return (
     <>
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        title={
-          <>
-            {t('Multi-Key Management')}
-            <StatusBadge
-              label={currentRow.name}
-              variant='neutral'
-              copyable={false}
-            />
-            {currentRow.channel_info?.multi_key_mode && (
+        title={mobile ? t('Manage Keys') : t('Multi-Key Management')}
+        description={
+          <span className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+            <span className='min-w-0 wrap-anywhere'>{currentRow.name}</span>
+            {mode && (
               <StatusBadge
-                label={
-                  currentRow.channel_info.multi_key_mode === 'random'
-                    ? t('Random')
-                    : t('Polling')
-                }
+                label={mode === 'random' ? t('Random') : t('Polling')}
                 variant='neutral'
                 copyable={false}
               />
             )}
-          </>
+          </span>
         }
-        description={t(
-          'Manage multi-key status and configuration for this channel'
-        )}
-        // Key balances add a column, which needs the wider dialog.
-        contentClassName={cn(
-          'flex max-h-[min(90dvh,var(--dialog-available-height))] max-w-5xl flex-col',
-          keyBalances && 'sm:max-w-5xl'
-        )}
-        titleClassName='flex items-center gap-2'
-        contentHeight='min(72vh, 720px)'
+        contentClassName='flex max-h-[min(90dvh,var(--dialog-available-height))] flex-col sm:max-w-[min(64rem,calc(100%-2rem))]'
+        titleClassName='pe-6'
         bodyClassName='space-y-4'
       >
         <div
           ref={bodyRef}
-          className='flex min-h-0 flex-1 flex-col space-y-4 overflow-hidden'
+          className='flex min-h-0 min-w-0 flex-1 flex-col gap-3'
         >
           {/* Statistics */}
-          <div className='grid shrink-0 grid-cols-3 gap-3'>
-            <StatisticsCard
-              label={t('Enabled')}
-              count={enabledCount}
-              total={total}
-            />
-            <StatisticsCard
-              label={t('Manual Disabled')}
-              count={manualDisabledCount}
-              total={total}
-            />
-            <StatisticsCard
-              label={t('Auto Disabled')}
-              count={autoDisabledCount}
-              total={total}
-            />
-          </div>
-
-          <Separator className='shrink-0' />
+          {data && (
+            <div className='grid shrink-0 divide-y rounded-md border sm:grid-cols-3 sm:divide-x sm:divide-y-0'>
+              <StatisticsCard
+                label={t('Enabled')}
+                count={enabledCount}
+                total={total}
+              />
+              <StatisticsCard
+                label={t('Manual Disabled')}
+                count={manualDisabledCount}
+                total={total}
+              />
+              <StatisticsCard
+                label={t('Auto Disabled')}
+                count={autoDisabledCount}
+                total={total}
+              />
+            </div>
+          )}
 
           {/* Toolbar */}
-          <div className='flex shrink-0 items-center justify-between'>
+          <div className='flex min-w-0 shrink-0 items-center justify-between gap-2'>
             <Select
+              disabled={isLoading && !data}
               items={MULTI_KEY_FILTER_OPTIONS.map((option) => ({
                 value: option.value,
                 label: t(option.label),
@@ -349,7 +441,10 @@ export function MultiKeyManageDialog({
               value={statusFilter === null ? 'all' : statusFilter.toString()}
               onValueChange={(v) => v !== null && handleStatusFilterChange(v)}
             >
-              <SelectTrigger className='w-40'>
+              <SelectTrigger
+                className='min-w-0 flex-1 lg:max-w-56'
+                aria-label={t('Status')}
+              >
                 <SelectValue placeholder={t('All Status')} />
               </SelectTrigger>
               <SelectContent alignItemWithTrigger={false}>
@@ -363,57 +458,68 @@ export function MultiKeyManageDialog({
               </SelectContent>
             </Select>
 
-            <div className='flex items-center gap-2'>
+            <div className='flex shrink-0 items-center gap-2'>
               <Button
                 variant='outline'
-                size='sm'
+                size='icon-sm'
+                aria-label={t('Refresh')}
                 onClick={() => loadKeyStatus()}
-                disabled={isLoading}
+                disabled={isLoading || isPerformingAction}
               >
-                <ArrowsClockwiseIcon className='size-4' />
+                {isLoading ? (
+                  <CircleNotchIcon className='size-4 animate-spin' />
+                ) : (
+                  <ArrowsClockwiseIcon className='size-4' />
+                )}
               </Button>
-
-              {manualDisabledCount + autoDisabledCount > 0 && (
-                <Button
-                  variant='default'
-                  size='sm'
-                  onClick={() => openConfirm({ type: 'enable-all' })}
-                >
-                  <PowerIcon className='mr-2 size-4' />
-                  {t('Enable All')}
-                </Button>
-              )}
-
-              {enabledCount > 0 && (
-                <Button
-                  variant='destructive'
-                  size='sm'
-                  onClick={() => openConfirm({ type: 'disable-all' })}
-                >
-                  <ProhibitIcon className='mr-2 size-4' />
-                  {t('Disable All')}
-                </Button>
-              )}
-
-              {autoDisabledCount > 0 && (
-                <Button
-                  variant='destructive'
-                  size='sm'
-                  onClick={() => {
-                    if (!canEditSensitive) return
-                    openConfirm({ type: 'delete-disabled' })
-                  }}
-                  disabled={!canEditSensitive}
-                  title={
-                    canEditSensitive
-                      ? undefined
-                      : t('No permission to perform this action')
+              {compact && visibleActions.length > 0 && (
+                <DataTableRowActionMenu
+                  ariaLabel={t('Actions')}
+                  trigger={
+                    <Button
+                      ref={actionsTrigger}
+                      variant='outline'
+                      size='icon-sm'
+                      disabled={isLoading || isPerformingAction}
+                    >
+                      <DotsThreeIcon />
+                    </Button>
                   }
+                  contentClassName='w-72 max-w-[calc(100vw-2rem)]'
                 >
-                  <TrashIcon className='mr-2 size-4' />
-                  {t('Delete Auto-Disabled')}
-                </Button>
+                  {visibleActions.map(({ type, label, icon: Icon }) => (
+                    <DropdownMenuItem
+                      key={type}
+                      variant={
+                        type === 'enable-all' ? 'default' : 'destructive'
+                      }
+                      disabled={type === 'delete-disabled' && !canEditSensitive}
+                      onClick={() => openConfirm({ type })}
+                      className='whitespace-normal'
+                    >
+                      <Icon />
+                      {label}
+                    </DropdownMenuItem>
+                  ))}
+                </DataTableRowActionMenu>
               )}
+              {!compact &&
+                visibleActions.map(({ type, label, icon: Icon }) => (
+                  <Button
+                    key={type}
+                    variant={type === 'enable-all' ? 'default' : 'destructive'}
+                    size='sm'
+                    onClick={() => openConfirm({ type })}
+                    disabled={
+                      isLoading ||
+                      isPerformingAction ||
+                      (type === 'delete-disabled' && !canEditSensitive)
+                    }
+                  >
+                    <Icon data-icon='inline-start' />
+                    {label}
+                  </Button>
+                ))}
             </div>
           </div>
           {!canEditSensitive && (
@@ -423,35 +529,49 @@ export function MultiKeyManageDialog({
           )}
 
           {/* Table */}
-          <div className='min-h-0 flex-1 overflow-auto rounded-md border'>
-            {isLoading && (
+          <div
+            aria-busy={isLoading}
+            className='min-h-0 flex-1 overflow-auto rounded-md border'
+          >
+            {isLoading && !data && (
               <div className='flex items-center justify-center py-12'>
                 <CircleNotchIcon className='text-muted-foreground size-8 animate-spin' />
               </div>
             )}
-            {!isLoading && keys.length === 0 && (
+            {failed && (
+              <ErrorState
+                className='min-h-40'
+                title={t('Failed to load key status')}
+                onRetry={() => loadKeyStatus()}
+              />
+            )}
+            {data && keys.length === 0 && (
               <div className='text-muted-foreground py-12 text-center'>
                 {t('No keys found')}
               </div>
             )}
-            {!isLoading && !(keys.length === 0) && (
+            {keys.length > 0 && (
               <StaticDataTable
-                className='rounded-none border-0'
-                tableClassName='min-w-[800px]'
+                className='@container/records rounded-none border-0'
                 data={keys}
                 getRowKey={(key) => key.index}
                 columns={[
                   {
                     id: 'index',
+                    mobileHalf: true,
                     header: t('Index'),
                     className: 'w-20',
-                    cellClassName: 'font-mono text-sm',
+                    cellClassName:
+                      'font-mono text-sm @max-[36rem]/records:col-span-2! tablet-record:col-span-1!',
                     cell: (key) => `#${key.index + 1}`,
                   },
                   {
                     id: 'status',
+                    mobileHalf: true,
                     header: t('Status'),
                     className: 'w-32',
+                    cellClassName:
+                      '@max-[36rem]/records:col-span-4! tablet-record:col-span-2!',
                     cell: (key) => renderStatusBadge(key.status),
                   },
                   ...(keyBalances
@@ -489,28 +609,47 @@ export function MultiKeyManageDialog({
                     id: 'reason',
                     header: t('Disabled Reason'),
                     className: 'min-w-[200px]',
-                    cellClassName: 'max-w-xs truncate text-sm',
-                    cell: (key) =>
-                      key.reason ? translateServerText(t, key.reason) : '-',
+                    cellClassName: (key) =>
+                      key.reason
+                        ? 'max-w-xs text-sm tablet-record:col-span-3!'
+                        : '@max-[60rem]/records:hidden!',
+                    cell: (key) => {
+                      if (!key.reason) return '-'
+                      const reason = translateServerText(t, key.reason)
+                      return mobile ? (
+                        reason
+                      ) : (
+                        <LongText lines={2} contentClassName='wrap-anywhere'>
+                          {reason}
+                        </LongText>
+                      )
+                    },
                   },
                   {
                     id: 'disabled-time',
                     header: t('Disabled Time'),
                     className: 'w-44',
-                    cellClassName: 'text-muted-foreground text-sm',
+                    cellClassName: (key) =>
+                      key.disabled_time
+                        ? 'text-muted-foreground text-sm tablet-record:col-span-3!'
+                        : 'text-muted-foreground text-sm @max-[60rem]/records:hidden!',
                     cell: (key) => formatKeyTimestamp(key.disabled_time),
                   },
                   {
                     id: 'actions',
                     header: t('Actions'),
                     className: 'text-right',
+                    cellClassName:
+                      'tablet-record:col-[4/-1]! tablet-record:row-start-1 tablet-record:self-center!',
                     cell: (key) => (
-                      <MultiKeyTableRowActions
-                        keyIndex={key.index}
-                        status={key.status}
-                        canDelete={canEditSensitive}
-                        onAction={openConfirm}
-                      />
+                      <fieldset disabled={isLoading || isPerformingAction}>
+                        <MultiKeyTableRowActions
+                          keyIndex={key.index}
+                          status={key.status}
+                          deleteDisabledReason={deleteDisabledReason}
+                          onAction={openConfirm}
+                        />
+                      </fieldset>
                     ),
                   },
                 ]}
@@ -520,32 +659,14 @@ export function MultiKeyManageDialog({
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className='flex shrink-0 items-center justify-between'>
-              <div className='text-muted-foreground text-sm'>
-                {t('Page {{current}} of {{total}}', {
-                  current: currentPage,
-                  total: totalPages,
-                })}
-              </div>
-              <div className='flex gap-2'>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => handlePageChange(currentPage - 1)}
-                  disabled={currentPage === 1 || isLoading}
-                >
-                  {t('Previous')}
-                </Button>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => handlePageChange(currentPage + 1)}
-                  disabled={currentPage >= totalPages || isLoading}
-                >
-                  {t('Next')}
-                </Button>
-              </div>
-            </div>
+            <CompactPagination
+              totalRows={data?.total}
+              pageIndex={(data?.page || currentPage) - 1}
+              totalPages={totalPages}
+              canPrevious={!isLoading && currentPage > 1}
+              canNext={!isLoading && currentPage < totalPages}
+              onPageChange={(index) => handlePageChange(index + 1)}
+            />
           )}
         </div>
       </Dialog>

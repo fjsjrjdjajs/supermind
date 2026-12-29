@@ -25,7 +25,6 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -130,7 +129,7 @@ export function AccessTokenEditDialog(props: AccessTokenEditDialogProps) {
             form='access-token-edit-form'
             disabled={props.pending}
           >
-            {t('Save')}
+            {props.pending ? t('Saving...') : t('Save')}
           </Button>
         </>
       }
@@ -145,15 +144,13 @@ export function AccessTokenEditDialog(props: AccessTokenEditDialogProps) {
             control={form.control}
             name='name'
             render={({ field }) => (
-              <FormItem>
-                <div className='flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1'>
-                  <FormLabel>{t('Token name')}</FormLabel>
-                  <FormDescription>
-                    {t('Enter at most {{count}} characters', {
-                      count: ACCESS_TOKEN_NAME_MAX_LENGTH,
-                    })}
-                  </FormDescription>
-                </div>
+              <FormItem
+                textLimit={{
+                  value: field.value.trim(),
+                  max: ACCESS_TOKEN_NAME_MAX_LENGTH,
+                }}
+              >
+                <FormLabel>{t('Token name')}</FormLabel>
                 <FormControl>
                   <Input {...field} autoComplete='off' />
                 </FormControl>

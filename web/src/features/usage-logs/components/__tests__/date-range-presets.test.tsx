@@ -39,6 +39,13 @@ it.each([
     render(<CompactDateTimeRangePicker onChange={onChange} />)
 
     await user.click(screen.getByRole('button', { name: 'Date Range' }))
+    fireEvent.change(screen.getByLabelText('Start Time'), {
+      target: { value: '2026-12-10T12:00' },
+    })
+    fireEvent.change(screen.getByLabelText('End Time'), {
+      target: { value: '2026-12-09T12:00' },
+    })
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name }))
 
     expect(onChange).toHaveBeenCalledWith({
@@ -51,6 +58,8 @@ it.each([
 it.each([
   ['America/New_York', '2026-11-01T05:20:00.321Z', '2026-11-01T05:40:00.654Z'],
   ['America/New_York', '2026-11-01T06:20:00.321Z', '2026-11-01T06:40:00.654Z'],
+  ['America/New_York', '2026-11-01T05:30:15Z', '2026-11-01T06:45:59Z'],
+  ['America/New_York', '2026-11-01T05:45:00Z', '2026-11-01T06:15:00Z'],
   ['America/New_York', '2026-11-01T04:00:00Z', '2026-11-02T04:59:59.999Z'],
   ['UTC', '2026-11-01T06:20:00.321Z', '2026-11-01T06:40:00.654Z'],
 ])(
@@ -69,12 +78,25 @@ it.each([
           onChange={onChange}
         />
       )
-      const trigger = screen.getByRole('button', { name: /^2026/ })
+      const trigger = screen.getByRole('button', { description: /^2026/ })
+      if (from === '2026-11-01T05:30:15Z') {
+        const exact =
+          '2026-11-01 01:30:15 UTC-04:00 ~ 2026-11-01 01:45:59 UTC-05:00'
+        expect(trigger).toHaveAccessibleDescription(exact)
+        expect(trigger).toHaveAttribute('title', exact)
+        expect(trigger).toHaveAccessibleName('Nov 1, 2026 · 1h 15m')
+      }
+      if (from === '2026-11-01T05:45:00Z') {
+        expect(trigger).toHaveAccessibleName('Nov 1, 2026 · 30m')
+        expect(trigger).toHaveAccessibleDescription(
+          '2026-11-01 01:45:00 UTC-04:00 ~ 2026-11-01 01:15:00 UTC-05:00'
+        )
+      }
       await user.click(trigger)
-      await user.click(screen.getByRole('button', { name: 'Confirm' }))
+      await user.click(screen.getByRole('button', { name: 'Apply' }))
       expect(onChange).toHaveBeenLastCalledWith({ start, end })
       if (zone === 'America/New_York' && from.includes('06:20')) {
-        expect(trigger).toHaveAccessibleName(/UTC-05:00/)
+        expect(trigger).toHaveAccessibleDescription(/UTC-05:00/)
         await user.click(trigger)
         fireEvent.change(screen.getByLabelText('Start Time'), {
           target: { value: '2026-11-01T01:25:00' },
@@ -87,7 +109,7 @@ it.each([
           offset,
           String(Date.parse('2026-11-01T05:25:00Z'))
         )
-        await user.click(screen.getByRole('button', { name: 'Confirm' }))
+        await user.click(screen.getByRole('button', { name: 'Apply' }))
         expect(onChange).toHaveBeenLastCalledWith({
           start: new Date('2026-11-01T05:25:00Z'),
           end,
@@ -98,3 +120,34 @@ it.each([
     }
   }
 )
+
+it('validates repeated local times by UTC offset and accepts a missing end', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  try {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const start = new Date('2026-11-01T06:20:00Z')
+    render(
+      <CompactDateTimeRangePicker
+        start={start}
+        end={new Date('2026-11-01T05:40:00Z')}
+        onChange={onChange}
+      />
+    )
+    await user.click(screen.getByRole('button'))
+    const confirm = screen.getByRole('button', { name: 'Apply' })
+    expect(confirm).toBeDisabled()
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'End time UTC offset' }),
+      String(Date.parse('2026-11-01T06:40:00Z'))
+    )
+    expect(confirm).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('End Time'), {
+      target: { value: '' },
+    })
+    await user.click(confirm)
+    expect(onChange).toHaveBeenCalledWith({ start, end: undefined })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})

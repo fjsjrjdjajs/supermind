@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { GroupBadge } from '@/components/group-badge'
 import { StatusBadgeTypeContext } from '@/components/status-badge'
+import { cn } from '@/lib/utils'
 
 import { isTagAggregateRow, parseGroupsList } from '../lib'
 import type { Channel } from '../types'
@@ -103,18 +104,29 @@ function ChannelCardComponent({
         </div>
 
         <StatusBadgeTypeContext.Provider value='text'>
-          {/* The name keeps at least 8rem beside the spinners; on a narrower
-            card the spinners move together onto the next line. */}
-          <div className='flex flex-1 flex-wrap content-start items-start gap-3'>
-            <div className='text-title flex min-w-32 flex-1 flex-col gap-1 overflow-hidden'>
+          {/* 8rem for the name, a 0.75rem gap and 15rem for the pair.
+            Wrap both fields together, independent of the number of digits. */}
+          <div className='flex flex-1 flex-wrap content-between items-start gap-3 @max-[23.75rem]/channel:content-end'>
+            <div
+              className={cn(
+                'text-title flex min-w-32 flex-1 flex-col gap-1 overflow-hidden',
+                !isTagRow &&
+                  '@max-[23.75rem]/channel:flex-row @max-[23.75rem]/channel:flex-wrap @max-[23.75rem]/channel:items-center @max-[23.75rem]/channel:gap-x-2'
+              )}
+            >
               {!isTagRow && (
-                <div className='text-muted-foreground text-2xs font-mono tabular-nums select-none'>
+                <div className='text-muted-foreground text-2xs shrink-0 font-mono tabular-nums select-none'>
                   #{sensitiveVisible ? row.original.id : SENSITIVE_MASK}
                 </div>
               )}
               {nameCell}
             </div>
-            <div className='flex gap-3'>
+            <div
+              className={cn(
+                'grid grid-cols-2 gap-3 @max-[23.75rem]/channel:w-full',
+                isTagRow && '@max-[29rem]/channel:w-full'
+              )}
+            >
               <div data-column-id='priority' className='flex flex-col gap-1'>
                 <span className={labelClass}>{t('Priority')}</span>
                 {priorityCell}
@@ -129,7 +141,9 @@ function ChannelCardComponent({
             its own column instead of running into the next one. */}
           <dl className='grid grid-cols-3 gap-x-2 gap-y-1 border-t pt-3 tabular-nums @xs/channel:gap-x-3'>
             <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
-              <dt className={labelClass}>{t('Used / Remaining')}</dt>
+              <dt className={labelClass}>
+                {isTagRow ? t('Used') : t('Used / Remaining')}
+              </dt>
               <dd className='min-w-0 font-mono text-xs [&_[data-slot=status-badge]]:!ml-0 [&_button]:max-w-full [&>div]:ml-0 [&>div]:flex-col [&>div]:items-start [&>div]:gap-0.5'>
                 {balanceCell ?? (
                   <span className='text-muted-foreground'>-</span>

@@ -42,6 +42,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from '@/components/ui/input-group'
+import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
 type MappingField = 'from' | 'to'
@@ -207,6 +208,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   }
 
   const syncExternalValue = useEffectEvent(() => {
+    // Keep an unfinished row when the parent echoes its empty mapping.
+    if (!props.value && !lastEmittedRef.current) return
     lastEmittedRef.current = props.value
     setJsonValue(props.value)
     parseJsonToRows(props.value)
@@ -275,16 +278,13 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   }, [props.draftRequest])
 
   const convertRowsToJson = (updatedRows: MappingRow[]): string => {
-    if (updatedRows.length === 0) {
-      return ''
-    }
-    const obj: Record<string, string> = {}
-    updatedRows.forEach((row) => {
-      if (row.from.trim()) {
-        obj[row.from.trim()] = row.to.trim()
-      }
-    })
-    return JSON.stringify(obj, null, 2)
+    const entries = updatedRows
+      .filter(({ from }) => from.trim())
+      .map(({ from, to }) => [from.trim(), to.trim()])
+    // In a tag edit, an explicit {} clears mappings on every channel.
+    return entries.length
+      ? JSON.stringify(Object.fromEntries(entries), null, 2)
+      : ''
   }
 
   const syncRows = (updatedRows: MappingRow[]) => {
@@ -381,7 +381,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
 
   return (
     <div
-      className='space-y-2'
+      className='@container/mapping min-w-0 space-y-2'
       onKeyDown={(event) => {
         if (event.key === 'Enter') commit()
       }}
@@ -401,7 +401,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
               {t('JSON')}
             </TabsTrigger>
           </TabsList>
-          <div className='flex items-center gap-3'>
+          <div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2'>
             {props.onBatchAdd && (
               <Button
                 type='button'
@@ -474,49 +474,65 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                   )}
                 </div>
               )}
-              <div className='grid grid-cols-[1fr_1fr_auto] gap-2 text-sm font-medium'>
+              <div className='text-ui hidden grid-cols-[1fr_1fr_auto] items-center gap-2 font-medium @xl/mapping:grid'>
                 <div>{t('Request Model Name')}</div>
                 <div>{t('Upstream Model Name')}</div>
-                <div className='w-10' />
+                <div className='w-8' />
               </div>
               {visibleRows.map((row) => (
                 <div
                   key={row.id}
-                  className='grid grid-cols-[1fr_1fr_auto] gap-2'
+                  className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @max-xl/mapping:border-b @max-xl/mapping:pb-3 @xl/mapping:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]'
                 >
-                  <ComboboxInput
-                    id={rowInputId(row.id, 'from')}
-                    options={sourceOptions}
-                    value={row.from}
-                    onValueChange={(value) =>
-                      handleRowChange(row.id, 'from', value)
-                    }
-                    placeholder='gpt-3.5-turbo'
-                    emptyText='No matching items'
-                    allowCustomValue
-                    disabled={props.disabled}
-                    aria-label={t('Request Model Name')}
-                  />
-                  <ComboboxInput
-                    id={rowInputId(row.id, 'to')}
-                    options={targetOptions}
-                    value={row.to}
-                    onValueChange={(value) =>
-                      handleRowChange(row.id, 'to', value)
-                    }
-                    placeholder='gpt-3.5-turbo-0125'
-                    emptyText='No matching items'
-                    allowCustomValue
-                    disabled={props.disabled}
-                    aria-label={t('Upstream Model Name')}
-                  />
+                  <div className='min-w-0 space-y-1.5 @max-xl/mapping:col-start-1'>
+                    <Label
+                      className='@xl/mapping:hidden'
+                      htmlFor={rowInputId(row.id, 'from')}
+                    >
+                      {t('Request Model Name')}
+                    </Label>
+                    <ComboboxInput
+                      id={rowInputId(row.id, 'from')}
+                      options={sourceOptions}
+                      value={row.from}
+                      onValueChange={(value) =>
+                        handleRowChange(row.id, 'from', value)
+                      }
+                      placeholder='gpt-3.5-turbo'
+                      emptyText={t('No matching items')}
+                      allowCustomValue
+                      disabled={props.disabled}
+                      aria-label={t('Request Model Name')}
+                    />
+                  </div>
+                  <div className='min-w-0 space-y-1.5 @max-xl/mapping:col-start-1'>
+                    <Label
+                      className='@xl/mapping:hidden'
+                      htmlFor={rowInputId(row.id, 'to')}
+                    >
+                      {t('Upstream Model Name')}
+                    </Label>
+                    <ComboboxInput
+                      id={rowInputId(row.id, 'to')}
+                      options={targetOptions}
+                      value={row.to}
+                      onValueChange={(value) =>
+                        handleRowChange(row.id, 'to', value)
+                      }
+                      placeholder='gpt-3.5-turbo-0125'
+                      emptyText={t('No matching items')}
+                      allowCustomValue
+                      disabled={props.disabled}
+                      aria-label={t('Upstream Model Name')}
+                    />
+                  </div>
                   <Button
                     type='button'
                     variant='ghost'
                     size='icon'
                     onClick={() => handleDeleteRow(row.id)}
                     disabled={props.disabled}
-                    className='size-10'
+                    className='@max-xl/mapping:col-start-2 @max-xl/mapping:row-span-2 @max-xl/mapping:row-start-1'
                     aria-label={t('Delete mapping')}
                   >
                     <TrashIcon className='size-4' aria-hidden='true' />

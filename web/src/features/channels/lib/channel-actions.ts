@@ -236,14 +236,14 @@ export async function handleUpdateTagField(
   tag: string,
   fieldName: 'priority' | 'weight',
   value: number,
-  queryClient?: QueryClient,
-  onSuccess?: () => void
+  queryClient: QueryClient,
+  onSuccess: (message: string) => void
 ): Promise<void> {
   try {
     const params = { tag, [fieldName]: value }
     const response = await editTagChannels(params)
     if (response.success) {
-      toast.success(
+      onSuccess(
         fieldName === 'priority'
           ? i18next.t('Priority updated to {{value}} for tag {{tag}}', {
               value,
@@ -255,7 +255,6 @@ export async function handleUpdateTagField(
             })
       )
       refreshChannelsAfterTagChange(queryClient)
-      onSuccess?.()
     } else {
       handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
     }

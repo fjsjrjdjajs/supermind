@@ -31,6 +31,7 @@ import {
   within,
   fireEvent,
   cleanup,
+  act,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
@@ -42,7 +43,11 @@ import { api } from '@/lib/api'
 
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
-import { LogsFilterToolbar } from '../logs-filter-toolbar'
+import {
+  LogsFilterField,
+  LogsFilterInput,
+  LogsFilterToolbar,
+} from '../logs-filter-toolbar'
 import { TaskLogsFilterBar } from '../task-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
@@ -135,17 +140,29 @@ afterEach(async () => {
   await i18next.changeLanguage('en')
 })
 
-it('applies the selected mobile date range directly and resets pagination while retaining filters', async () => {
+it('rejects reversed mobile dates, then applies the corrected range and resets pagination while retaining filters', async () => {
   const router = await renderMobileFilter()
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
+  await user.click(screen.getByRole('button', { description: /^\d{4}-\d{2}/ }))
   fireEvent.change(screen.getByLabelText('Start Time'), {
     target: { value: '2026-09-07T09:30' },
   })
+  const endField = screen.getByLabelText('End Time')
+  fireEvent.change(endField, { target: { value: '2026-09-06T17:45' } })
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'End time cannot be earlier than start time'
+  )
+  expect(endField).toHaveAccessibleDescription(
+    'End time cannot be earlier than start time'
+  )
+  const confirm = screen.getByRole('button', { name: 'Apply' })
+  expect(confirm).toBeDisabled()
+  await user.click(confirm)
+  expect(router.state.location.search).not.toHaveProperty('startTime')
   fireEvent.change(screen.getByLabelText('End Time'), {
     target: { value: '2026-09-08T17:45' },
   })
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({
       page: 1,
@@ -167,8 +184,8 @@ it.each(['common', 'task', 'drawing'] as const)(
       category
     )
     expect(
-      screen.getByRole('button', { name: /2026-10-29 09:30:00/ })
-    ).toHaveAccessibleName(/2026-11-04 17:45:00/)
+      screen.getByRole('button', { description: /2026-10-29 09:30:00/ })
+    ).toHaveAccessibleDescription(/2026-11-04 17:45:00/)
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Filter' }))
     const reset = screen.getByRole('button', { name: 'Reset' })
@@ -208,6 +225,21 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
   )
 })
 
+it('updates the live rate counters when switching language and tolerates invalid locale tags', async () => {
+  i18next.addResourceBundle('ru', 'translation', ru.translation, true, true)
+  await renderMobileFilter()
+  const metrics = (await screen.findByText('Spend')).closest('dl')
+  expect(metrics).toHaveTextContent('12,345')
+  await act(async () => {
+    await i18next.changeLanguage('ru')
+  })
+  expect(metrics).toHaveTextContent('12 345')
+  await act(async () => {
+    await i18next.changeLanguage('zhCN')
+  })
+  expect(metrics).toHaveTextContent(new Intl.NumberFormat().format(12345))
+})
+
 it('keeps all quick actions visible without opening a menu', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
@@ -217,7 +249,7 @@ it('keeps all quick actions visible without opening a menu', async () => {
     'grid-cols-3',
     '@max-sm/toolbar:grid-cols-[auto_auto_auto]'
   )
-  expect(metrics).toHaveTextContent('12345')
+  expect(metrics).toHaveTextContent('12,345')
   expect(metrics).toHaveTextContent('RPM')
   expect(metrics).toHaveTextContent('TPM')
   for (const name of ['Hide', 'Filter', 'Search', 'Export', 'Columns']) {
@@ -299,20 +331,54 @@ it('places the end action between Search and View on desktop', () => {
   expect(names.slice(-4)).toEqual(['Reset', 'Search', 'Export', 'Columns'])
 })
 
+it('keeps the active advanced filters on a full row in a narrow statistics toolbar', async () => {
+  function DesktopFixture() {
+    const table = useReactTable({
+      data: [],
+      columns: [],
+      getCoreRowModel: getCoreRowModel(),
+    })
+    return (
+      <LogsFilterToolbar
+        table={table}
+        primaryFilters={<span>Request group</span>}
+        advancedFilters={
+          <LogsFilterField>
+            <LogsFilterInput aria-label='Username' />
+          </LogsFilterField>
+        }
+        advancedFilterCount={1}
+        stats={<span>RPM</span>}
+        hasActiveFilters
+        onReset={() => {}}
+        onSearch={() => {}}
+      />
+    )
+  }
+  render(<DesktopFixture />)
+  const toggle = screen.getByRole('button', { name: /Expand.*1/ })
+  await userEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const username = screen.getByRole('textbox', { name: 'Username' })
+  expect(username.parentElement?.parentElement).toHaveClass(
+    'col-span-full',
+    'flex-wrap',
+    '[--log-filter-basis:13rem]'
+  )
+  expect(toggle.parentElement).toHaveClass('@max-[36rem]/toolbar:grid-cols-2')
+})
+
 it('collapses only date and statistics while keeping the right-hand quick actions visible', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
-  const date =
-    screen
-      .getByRole('button', { name: /^\d{4}-\d{2}/ })
-      .getAttribute('aria-label') ?? ''
+  const date = { description: /^\d{4}-\d{2}/ }
   expect(await screen.findByText('Spend')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Collapse' }))
   expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
     'aria-expanded',
     'false'
   )
-  expect(screen.queryByRole('button', { name: date })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', date)).not.toBeInTheDocument()
   expect(screen.queryByText('Spend')).not.toBeInTheDocument()
   const actions = screen.getByRole('group', { name: 'Actions' })
   for (const name of ['Hide', 'Filter', 'Search', 'Export', 'Columns']) {
@@ -326,7 +392,7 @@ it('collapses only date and statistics while keeping the right-hand quick action
     'aria-expanded',
     'true'
   )
-  expect(screen.getByRole('button', { name: date })).toBeVisible()
+  expect(screen.getByRole('button', date)).toBeVisible()
   expect(await screen.findByText('Spend')).toBeVisible()
 })
 
@@ -346,8 +412,9 @@ it.each([{ language: 'ru', resources: ru.translation }])(
         onChange={onChange}
       />
     )
-    await user.click(screen.getByRole('button', { name: /^2026/ }))
-    const preset = screen.getByRole('button', { name: 'Текущий месяц' })
+    await user.click(screen.getByRole('button', { description: /^2026/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Диапазон дат' })
+    const preset = within(dialog).getByRole('button', { name: 'Текущий месяц' })
     expect(preset).toBeVisible()
     await user.click(preset)
     expect(onChange).toHaveBeenCalledWith({
@@ -366,10 +433,10 @@ it('keeps both dates and confirmation reachable on narrow, short screens', async
       onChange={vi.fn()}
     />
   )
-  const trigger = screen.getByRole('button', { name: /^2026/ })
+  const trigger = screen.getByRole('button', { description: /^2026/ })
   await user.click(trigger)
-  const confirm = screen.getByRole('button', { name: 'Confirm' })
-  const popup = confirm.closest('[data-slot=popover-content]')
+  const popup = screen.getByRole('dialog', { name: 'Date Range' })
+  expect(within(popup).getByRole('button', { name: 'Apply' })).toBeVisible()
   expect(popup).toHaveClass('max-h-(--available-height)', 'overflow-y-auto')
   for (const label of ['Start Time', 'End Time']) {
     const field = screen.getByLabelText(label)
@@ -390,25 +457,53 @@ it('keeps the seconds of the current range when it is confirmed again', async ()
       onChange={onChange}
     />
   )
-  await user.click(screen.getByRole('button', { name: /^2026/ }))
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  await user.click(screen.getByRole('button', { description: /^2026/ }))
+  await user.click(screen.getByRole('button', { name: 'Apply' }))
   expect(onChange).toHaveBeenCalledWith({
     start: new Date(2026, 8, 7, 9, 30, 15),
     end: new Date(2026, 8, 8, 17, 45, 59),
   })
 })
 
-it('shows the seconds of the selected range on the trigger', () => {
+it('localizes a single date range and exposes exact times in the title and accessible description', async () => {
+  i18next.addResourceBundle('ru', 'translation', ru.translation, true, true)
   render(
     <CompactDateTimeRangePicker
       start={new Date(2026, 8, 7, 9, 30, 15)}
       end={new Date(2026, 8, 8, 17, 45, 59)}
-      onChange={() => undefined}
+      onChange={vi.fn()}
     />
   )
-  expect(
-    screen.getByRole('button', {
-      name: '2026-09-07 09:30:15 ~ 2026-09-08 17:45:59',
-    })
-  ).toBeVisible()
+  const exact = '2026-09-07 09:30:15 ~ 2026-09-08 17:45:59'
+  const trigger = screen.getByRole('button', { name: /^Sep 7\s*–\s*8, 2026$/ })
+  expect(trigger).toHaveAccessibleDescription(exact)
+  expect(trigger).toHaveAttribute('title', exact)
+  expect(trigger).toHaveTextContent(/^Sep 7\s*–\s*8, 2026$/)
+  await act(() => i18next.changeLanguage('ru'))
+  expect(trigger).toHaveAccessibleName(/^7–8 сент\. 2026\sг\.$/)
+  await act(() => i18next.changeLanguage('zhCN'))
+  const fallback = new Intl.DateTimeFormat(undefined, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
+  expect(trigger.textContent).toBe(
+    fallback.formatRange(new Date(2026, 8, 7), new Date(2026, 8, 8))
+  )
+})
+
+it.each([
+  [new Date(2026, 8, 7), new Date(2026, 8, 7, 23, 59, 59), 'Sep 7, 2026'],
+  [
+    new Date(2026, 8, 7, 9, 30, 15),
+    new Date(2026, 8, 7, 17, 45, 59),
+    'Sep 7, 2026 · 09:30–17:45',
+  ],
+  [new Date(2026, 8, 7), undefined, 'From Sep 7, 2026'],
+  [undefined, new Date(2026, 8, 7), 'Until Sep 7, 2026'],
+])('summarizes %s to %s as %s', (start, end, expected) => {
+  render(
+    <CompactDateTimeRangePicker start={start} end={end} onChange={vi.fn()} />
+  )
+  expect(screen.getByRole('button').textContent).toBe(expected)
 })

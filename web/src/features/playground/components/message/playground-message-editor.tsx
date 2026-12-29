@@ -30,7 +30,10 @@ import { Button } from '@/components/ui/button'
 
 import { getMessageEditorState } from '../../lib'
 import type { Message } from '../../types'
-import { MessageLengthFeedback } from '../input/message-length-feedback'
+import {
+  ConfirmCurrentText,
+  MessageLengthFeedback,
+} from '../input/message-length-feedback'
 import { useMessageLimit } from '../input/use-message-limit'
 
 type PlaygroundMessageEditorProps = {
@@ -57,13 +60,19 @@ export function PlaygroundMessageEditor({
   const { t } = useTranslation()
   const editorFocus = useRef<HTMLElement>(null)
   const [showLeaveDialog, setShowLeaveDialog] = useState(false)
-  const {
-    canSave: valid,
-    hasChanged,
-    showSaveAndSubmit,
-  } = getMessageEditorState(message, editText, originalText)
+  const [confirmAction, setConfirmAction] = useState<'save' | 'submit' | null>(
+    null
+  )
+  const { canSave, hasChanged, showSaveAndSubmit } = getMessageEditorState(
+    message,
+    editText,
+    originalText
+  )
   const limit = useMessageLimit(showSaveAndSubmit ? editText : '')
-  const canSave = valid && (!showSaveAndSubmit || !limit.rejected)
+  const save = (action: 'save' | 'submit') => {
+    if (action === 'submit') onSaveEditAndSubmit?.(editText)
+    else onSaveEdit?.(editText)
+  }
 
   useEffect(() => {
     if (!hasChanged) return
@@ -106,13 +115,8 @@ export function PlaygroundMessageEditor({
 
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
-      if (!canSave) return
-
-      if (showSaveAndSubmit) {
-        onSaveEditAndSubmit?.(editText)
-      } else {
-        onSaveEdit?.(editText)
-      }
+      if (!canSave || (showSaveAndSubmit && limit.rejected)) return
+      save(showSaveAndSubmit ? 'submit' : 'save')
     }
   }
 
@@ -122,7 +126,9 @@ export function PlaygroundMessageEditor({
         <Button
           aria-label={t('Save & Submit')}
           disabled={!canSave || !onSaveEditAndSubmit}
-          onClick={() => onSaveEditAndSubmit?.(editText)}
+          onClick={() =>
+            limit.rejected ? setConfirmAction('submit') : save('submit')
+          }
           size='icon-sm'
           type='button'
         >
@@ -133,7 +139,11 @@ export function PlaygroundMessageEditor({
       <Button
         aria-label={t('Save')}
         disabled={!canSave}
-        onClick={() => onSaveEdit?.(editText)}
+        onClick={() =>
+          showSaveAndSubmit && limit.rejected
+            ? setConfirmAction('save')
+            : save('save')
+        }
         size='icon-sm'
         type='button'
         variant={showSaveAndSubmit ? 'ghost' : 'default'}
@@ -145,7 +155,7 @@ export function PlaygroundMessageEditor({
         <Button
           aria-label={t('Reset')}
           onClick={() => {
-            limit.dismiss()
+            limit.resetRejection()
             onEditTextChange(originalText)
           }}
           size='icon-sm'
@@ -201,12 +211,20 @@ export function PlaygroundMessageEditor({
           text={editText}
           rejected={limit.rejected}
           tooLong={limit.tooLong}
-          onDismiss={() => {
-            limit.dismiss()
-            editorFocus.current?.focus()
-          }}
         />
       )}
+      <ConfirmCurrentText
+        open={confirmAction !== null}
+        action={confirmAction === 'submit' ? t('Save & Submit') : t('Save')}
+        disabled={
+          !canSave || (confirmAction === 'submit' && !onSaveEditAndSubmit)
+        }
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          if (confirmAction) save(confirmAction)
+          setConfirmAction(null)
+        }}
+      />
       <ConfirmDialog
         cancelBtnText={t('Stay')}
         confirmText={t('Leave')}

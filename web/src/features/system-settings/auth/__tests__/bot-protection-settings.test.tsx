@@ -99,7 +99,7 @@ describe('Bot Protection settings saves', () => {
     )
     await user.type(screen.getByLabelText('Secret Key'), 'secret-key')
     await user.click(screen.getByRole('switch', { name: 'Enable Turnstile' }))
-    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(put).toHaveBeenCalledTimes(3))
     await waitFor(() =>

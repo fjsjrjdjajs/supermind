@@ -84,12 +84,7 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
           />
         }
       >
-        <StatusBadge
-          label={t('Cross-group')}
-          variant='info'
-          copyable={false}
-          className='px-0'
-        />
+        <StatusBadge label={t('Cross-group')} variant='info' copyable={false} />
         <GroupRatioBadge
           ratio={props.ratio}
           isAuto

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { CircleNotchIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -89,7 +89,6 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
   const { t } = useTranslation()
   const security = useAccountSecurity()
   const hasPassword = props.hasPassword !== false
-  const [showPasswords, setShowPasswords] = useState(false)
   const form = useForm<PasswordChangeValues>({
     resolver: zodResolver(passwordChangeSchema(hasPassword)),
     defaultValues: emptyPasswordForm,
@@ -209,6 +208,7 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
       >
         <Form {...form}>
           <form
+            key={`${security.sessionKey}:${hasPassword}:${props.open}`}
             id='change-password-form'
             onSubmit={form.handleSubmit(submit)}
             className='space-y-4'
@@ -225,8 +225,6 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
                         {...field}
                         autoComplete='current-password'
                         disabled={security.pending}
-                        visible={showPasswords}
-                        onVisibleChange={setShowPasswords}
                       />
                     </FormControl>
                     <FormMessage />
@@ -245,8 +243,6 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
                       {...field}
                       autoComplete='new-password'
                       disabled={security.pending}
-                      visible={showPasswords}
-                      onVisibleChange={setShowPasswords}
                     />
                   </FormControl>
                   <PasswordStrength
@@ -268,8 +264,6 @@ export function ChangePasswordDialog(props: ChangePasswordDialogProps) {
                       {...field}
                       autoComplete='new-password'
                       disabled={security.pending}
-                      visible={showPasswords}
-                      onVisibleChange={setShowPasswords}
                     />
                   </FormControl>
                   <PasswordConfirmationStatus

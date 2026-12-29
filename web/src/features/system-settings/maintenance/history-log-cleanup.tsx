@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DateTimePicker } from '@/components/datetime-picker'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -87,6 +88,7 @@ export function HistoryLogCleanup() {
     null
   )
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
+  const [conflictingTask, setConflictingTask] = useState<string | null>(null)
   // Each task's outcome is announced once, even when its polling restarts.
   const notifiedLogCleanupTaskIdRef = useRef<string | null>(null)
 
@@ -97,7 +99,8 @@ export function HistoryLogCleanup() {
       try {
         const res = await getCurrentLogCleanupTask()
         if (!cancelled && res.success && res.data) {
-          setLogCleanupTask(res.data)
+          // A task confirmed while this lookup was in flight takes precedence.
+          setLogCleanupTask((current) => current ?? res.data ?? null)
         }
       } catch {
         /* ignore */
@@ -130,6 +133,7 @@ export function HistoryLogCleanup() {
   const logCleanupProcessed = logCleanupState?.processed ?? 0
   const logCleanupTotal = logCleanupState?.total ?? 0
   const logCleanupTaskId = logCleanupTask?.task_id
+  const actualCutoff = logCleanupTask?.payload?.target_timestamp
 
   useEffect(() => {
     if (!logCleanupTaskId || !logCleanupActive) return
@@ -203,6 +207,13 @@ export function HistoryLogCleanup() {
       }
       setLogCleanupTask(res.data)
       setShowConfirmDialog(false)
+      // The server returns the active task if another administrator got there first.
+      const cutoff = res.data.payload?.target_timestamp
+      if (cutoff != null && cutoff !== purgeTimestamp) {
+        setConflictingTask(res.data.task_id)
+        return
+      }
+      setConflictingTask(null)
       toast.success(t('Log cleanup task started.'))
     } catch (error) {
       const message =
@@ -217,38 +228,40 @@ export function HistoryLogCleanup() {
     <div
       role='group'
       aria-labelledby={titleId}
-      className='flex min-w-0 flex-col gap-4'
+      className='@container/cleanup flex min-w-0 flex-col gap-4'
     >
       <div>
-        <h4 id={titleId} className='text-ui font-semibold'>
+        <h2 id={titleId} className='text-ui font-semibold'>
           {t('Clean history logs')}
-        </h4>
+        </h2>
         <p className='text-muted-foreground mt-1 text-xs'>
           {t('Remove all log entries created before the selected timestamp.')}
         </p>
       </div>
-      <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
-      <div className='flex flex-wrap gap-3'>
-        {quickSelectOptions.map((option) => (
+      <div className='grid min-w-0 items-center gap-3 @min-[60rem]/cleanup:grid-cols-[minmax(24rem,1fr)_auto]'>
+        <DateTimePicker value={purgeDate} onChange={setPurgeDate} />
+        <div className='grid grid-cols-2 gap-2 @min-[35rem]/cleanup:grid-cols-4 @min-[60rem]/cleanup:flex @max-[35rem]/cleanup:[&>button]:h-auto @max-[35rem]/cleanup:[&>button]:min-h-9 @max-[35rem]/cleanup:[&>button]:whitespace-normal'>
+          {quickSelectOptions.map((option) => (
+            <Button
+              key={option.label}
+              type='button'
+              variant='outline'
+              onClick={() => setPurgeDate(option.getValue())}
+            >
+              {t(option.label)}
+            </Button>
+          ))}
           <Button
-            key={option.label}
             type='button'
-            variant='outline'
-            onClick={() => setPurgeDate(option.getValue())}
+            variant='destructive'
+            onClick={handleRequestCleanLogs}
+            disabled={!purgeDate || isStartingLogCleanup || logCleanupActive}
           >
-            {t(option.label)}
+            {isStartingLogCleanup || logCleanupActive
+              ? t('Cleaning...')
+              : t('Clean logs')}
           </Button>
-        ))}
-        <Button
-          type='button'
-          variant='destructive'
-          onClick={handleRequestCleanLogs}
-          disabled={isStartingLogCleanup || logCleanupActive}
-        >
-          {isStartingLogCleanup || logCleanupActive
-            ? t('Cleaning...')
-            : t('Clean logs')}
-        </Button>
+        </div>
       </div>
       {logCleanupTask && (
         <div className='rounded-md border p-3'>
@@ -258,6 +271,22 @@ export function HistoryLogCleanup() {
               {logCleanupProgress}%
             </span>
           </div>
+          {actualCutoff != null && (
+            <p className='text-muted-foreground mb-2 text-xs'>
+              {t('Log entries before {{date}}.', {
+                date: formatTimestampToDate(actualCutoff),
+              })}
+            </p>
+          )}
+          {conflictingTask === logCleanupTaskId && (
+            <Alert tone='warning' className='mb-3'>
+              <AlertDescription>
+                {t(
+                  'Another cleanup was already in progress. No new cleanup was started.'
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
           <Progress value={logCleanupProgress} />
           <div className='text-muted-foreground mt-2 text-xs'>
             {t('{{processed}} of {{total}} log entries processed.', {

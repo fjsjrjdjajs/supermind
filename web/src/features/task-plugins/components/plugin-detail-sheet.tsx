@@ -265,7 +265,8 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
             variant='line'
             value={tab}
             onValueChange={selectTab}
-            listClassName='min-w-max justify-start gap-4 group-data-horizontal/tabs:h-11'
+            listClassName='grid w-full auto-cols-fr grid-flow-col items-stretch group-data-horizontal/tabs:h-auto'
+            tabClassName='h-auto min-h-9 min-w-0 wrap-anywhere whitespace-normal'
             options={[
               { value: 'overview', label: t('Overview') },
               ...(parts.task

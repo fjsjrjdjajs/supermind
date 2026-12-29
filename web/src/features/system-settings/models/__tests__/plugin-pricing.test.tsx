@@ -179,7 +179,7 @@ it('keeps provider drafts across tabs and saves nested expressions with the mode
   const ordinaryPrice = screen.getByRole('textbox', { name: 'Input price' })
   await user.clear(ordinaryPrice)
   await user.type(ordinaryPrice, '2')
-  const saveButton = screen.getByRole('button', { name: 'Save model prices' })
+  const saveButton = screen.getByRole('button', { name: 'Save' })
   await user.click(saveButton)
   await waitFor(() => expect(save).toHaveBeenCalledOnce())
   expect(saveButton).toBeDisabled()

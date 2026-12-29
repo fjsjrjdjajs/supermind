@@ -75,14 +75,10 @@ export function useChannelModelFetchable(
   return !canBind || plugin?.provider === true
 }
 
-/**
- * Whether a channel's balance can be queried: always for a built-in channel
- * type, which the server answers for, and for a plugin channel only when its
- * plugin can query one. Without the bind permission the plugin's abilities
- * are unknown, so the action stays and the server answers.
- */
+// Built-in multi-key channels have no balance endpoint. Plugin providers
+// can report balances per key; without bind access let the server decide.
 export function useChannelBalanceQueryable(
-  channel: Pick<Channel, 'type' | 'setting'>
+  channel: Pick<Channel, 'type' | 'setting' | 'channel_info'>
 ) {
   const canBind = useCanBindTaskPlugins()
   const pluginKey =
@@ -90,9 +86,8 @@ export function useChannelBalanceQueryable(
       ? parseChannelSettings(channel.setting)?.task_plugin_key
       : undefined
   const plugin = useTaskPluginOption(pluginKey)
-  return (
-    channel.type !== CHANNEL_TYPE_TASK_PLUGIN ||
-    !canBind ||
-    plugin?.balance === true
-  )
+  if (channel.type !== CHANNEL_TYPE_TASK_PLUGIN) {
+    return !channel.channel_info?.is_multi_key
+  }
+  return !canBind || plugin?.balance === true
 }

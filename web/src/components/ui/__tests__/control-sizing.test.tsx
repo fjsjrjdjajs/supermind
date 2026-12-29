@@ -16,9 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 
 import { Button } from '../button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../dropdown-menu'
 import { Input } from '../input'
 import { InputGroup, InputGroupInput } from '../input-group'
 import { NativeSelect, NativeSelectOption } from '../native-select'
@@ -28,6 +35,25 @@ import { Toggle } from '../toggle'
 // Controls that sit on one row must share a height, or toolbars and form rows
 // go ragged. 32px is the default, 28px the compact size.
 describe('control sizing', () => {
+  test('a menu measures its primary button at full width even during a press', async () => {
+    const user = userEvent.setup()
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button />}>Add Rule</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Blank Rule</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    )
+
+    const trigger = screen.getByRole('button', { name: 'Add Rule' })
+    expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+    expect(trigger).not.toHaveClass(/^active:scale-/)
+    await user.click(trigger)
+    expect(screen.getByRole('menu')).toHaveClass('w-(--anchor-width)')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  })
+
   test('default controls share the 32px height', () => {
     render(
       <>

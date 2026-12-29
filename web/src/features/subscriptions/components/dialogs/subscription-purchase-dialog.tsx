@@ -370,11 +370,14 @@ export function SubscriptionPurchaseDialog(props: Props) {
 
         {hasAnyPayment && (
           <div className='space-y-3'>
-            <p className='text-muted-foreground text-xs'>
+            <p
+              id='subscription-payment-method'
+              className='text-muted-foreground text-xs'
+            >
               {t('Select payment method')}
             </p>
             {(hasStripe || hasCreem || hasWaffoPancake) && (
-              <div className='grid grid-cols-2 gap-2 sm:flex'>
+              <div className='grid grid-cols-1 gap-2 sm:flex sm:flex-wrap'>
                 {hasStripe && (
                   <Button
                     variant='outline'
@@ -408,8 +411,9 @@ export function SubscriptionPurchaseDialog(props: Props) {
               </div>
             )}
             {hasEpay && (
-              <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
+              <div className='grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]'>
                 <Combobox
+                  aria-labelledby='subscription-payment-method'
                   options={(props.epayMethods || []).map((m) => ({
                     value: m.type,
                     label: m.name || m.type,

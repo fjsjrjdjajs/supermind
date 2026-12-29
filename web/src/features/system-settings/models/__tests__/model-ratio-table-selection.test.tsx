@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -146,14 +147,87 @@ it('opens and selects distinct models from the phone price list', async () => {
   expect(selected).toBeChecked()
   const other = within(list).getAllByRole('listitem')[1]
   expect(within(other).getByRole('checkbox')).not.toBeChecked()
-  await user.click(within(other).getByRole('button', { name: 'Edit' }))
+  const edit = within(other).getByRole('button', { name: 'Edit' })
+  await user.click(edit)
   const drawer = await screen.findByRole('dialog', {
     name: 'Edit model pricing',
   })
   expect(within(drawer).getByLabelText('Model name')).toHaveValue(
     'claude-sonnet'
   )
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(drawer).not.toBeInTheDocument())
+  await waitFor(() => expect(edit).toHaveFocus())
 })
+
+it('returns to the corresponding price action if a rotation replaces the list with a table', async () => {
+  const media = window.matchMedia.bind(window)
+  const changes = new EventTarget()
+  let phone = true
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    const initial = media(query)
+    if (![PHONE_LAYOUT_QUERY, '(max-width: 1279px)'].includes(query)) {
+      return initial
+    }
+    return {
+      ...initial,
+      matches: phone,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  const user = userEvent.setup()
+  await renderEditor()
+  const item = screen.getByText('gpt-4.1-mini').closest('li')
+  if (!item) throw new Error('Missing mobile price row')
+  await user.click(within(item).getByRole('button', { name: 'Edit' }))
+  const sheet = await screen.findByRole('dialog', {
+    name: 'Edit model pricing',
+  })
+  act(() => {
+    phone = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(sheet).not.toBeInTheDocument())
+  const row = await screen.findByRole('row', { name: /gpt-4\.1-mini/ })
+  await waitFor(() =>
+    expect(within(row).getByRole('button', { name: 'Edit' })).toHaveFocus()
+  )
+})
+
+it.each(['timezone', 'amount'] as const)(
+  'protects an incomplete %s that is only present in the input',
+  async (kind) => {
+    await renderEditor({
+      billingExpr: JSON.stringify({
+        'gpt-4.1-mini':
+          kind === 'timezone'
+            ? 'weekday("Asia/Shanghai") >= 1 ? tier("peak", p * 3) : tier("off", p * 1.5)'
+            : 'tier("base", p * 1 + c * 2)',
+      }),
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByText('gpt-4.1-mini'))
+    const input =
+      kind === 'timezone'
+        ? (await screen.findAllByRole('combobox', { name: 'Timezone' }))[0]
+        : await screen.findByRole('textbox', { name: 'Input price' })
+    const original = kind === 'timezone' ? 'Asia/Shanghai' : '1'
+    const draft = kind === 'timezone' ? 'Asia/' : '1.'
+    fireEvent.change(input, { target: { value: draft } })
+    expect(input).toHaveValue(draft)
+    await user.click(screen.getByText('claude-sonnet'))
+    await user.click(await screen.findByRole('button', { name: 'Stay' }))
+    expect(input).toHaveValue(draft)
+    fireEvent.change(input, { target: { value: original } })
+    await user.click(screen.getByText('claude-sonnet'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Model name')).toHaveValue('claude-sonnet')
+    )
+  }
+)
 
 // A drag-select ends with mousedown/mouseup inside the row and the browser
 // then fires `click` on the row. Only that final `click` is dispatched here so

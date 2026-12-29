@@ -81,7 +81,10 @@ export function PerformanceHealthPanel() {
             <MetricCell
               icon={HeartbeatIcon}
               label={t('Success rate')}
-              value={formatUptimePct(summary?.success_rate ?? Number.NaN)}
+              value={formatUptimePct(
+                summary?.success_rate ?? Number.NaN,
+                locale
+              )}
               loading={loading}
               valueClassName={getSuccessRateTextClass(
                 summary?.success_rate ?? Number.NaN
@@ -147,7 +150,7 @@ export function PerformanceHealthPanel() {
                             getSuccessRateTextClass(model.success_rate)
                           )}
                         >
-                          {formatUptimePct(model.success_rate)}
+                          {formatUptimePct(model.success_rate, locale)}
                         </span>
                       </span>
                     </div>

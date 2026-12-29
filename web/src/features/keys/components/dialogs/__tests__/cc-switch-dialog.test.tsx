@@ -18,7 +18,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 
 import { CCSwitchDialog } from '../cc-switch-dialog'
 
@@ -47,6 +51,41 @@ function renderDialog(models = ['gpt-5.4', 'claude-sonnet-4-6']) {
 }
 
 describe('CC Switch model selection', () => {
+  it.each([403, 500])(
+    'recovers in place after HTTP %i loading models',
+    async (status) => {
+      const redirect = vi.fn()
+      const notify = vi.spyOn(toast, 'error')
+      queryClient = createAppQueryClient(redirect)
+      const get = vi
+        .spyOn(api, 'get')
+        .mockRejectedValueOnce({ response: { status } })
+        .mockResolvedValueOnce({
+          data: { success: true, data: ['test-model'] },
+        })
+      render(
+        <QueryClientProvider client={queryClient}>
+          <CCSwitchDialog open onOpenChange={vi.fn()} tokenKey='test-only' />
+        </QueryClientProvider>
+      )
+      const user = userEvent.setup()
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(redirect).not.toHaveBeenCalled()
+      expect(notify).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('button', { name: 'Open CC Switch' })
+      ).toBeDisabled()
+      await user.click(retry)
+      await waitFor(() => expect(retry).not.toBeInTheDocument())
+      await user.click(screen.getByRole('combobox', { name: 'Primary Model' }))
+      expect(
+        await screen.findByRole('option', { name: 'test-model' })
+      ).toBeVisible()
+      expect(get).toHaveBeenCalledTimes(2)
+    }
+  )
+
   it.each(['Claude', 'Codex', 'Gemini'])(
     'opens %s models outside the clipping dialog and keeps the dialog open after selection',
     async (app) => {
@@ -110,6 +149,31 @@ describe('CC Switch model selection', () => {
     })
     await user.click(await screen.findByRole('option', { name: 'gpt-5.4' }))
     await waitFor(() => expect(input).toHaveValue('gpt-5.4'))
+  })
+
+  it('offers only known models and prevents importing a name past its visible limit', async () => {
+    renderDialog()
+    const user = userEvent.setup()
+    const field = screen.getByRole('combobox', { name: 'Primary Model' })
+    const open = screen.getByRole('button', { name: 'Open CC Switch' })
+    expect(field).toHaveAttribute('placeholder', 'Search models')
+    await user.click(field)
+    await user.type(field, 'unknown-name')
+    await user.keyboard('{Enter}')
+    expect(open).toBeDisabled()
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'gpt-5.4' }))
+    expect(open).toBeEnabled()
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    await user.clear(name)
+    await user.paste('🚀'.repeat(65))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Maximum 64 characters. Entered 65 (1 over).'
+    )
+    expect(open).toBeDisabled()
+    await user.clear(name)
+    await user.paste('🚀'.repeat(64))
+    expect(open).toBeEnabled()
   })
 
   it('lets users edit the provider name without opening a model dropdown', async () => {

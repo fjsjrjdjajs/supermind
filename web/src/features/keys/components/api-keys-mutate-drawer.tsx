@@ -45,7 +45,9 @@ import {
   sideDrawerHeaderClassName,
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
+import { ErrorState } from '@/components/error-state'
 import { MultiSelect } from '@/components/multi-select'
+import { Alert, AlertAction, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -79,6 +81,7 @@ import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { getGroupLabel } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
+import { getRecordSubmitLabel } from '@/lib/record-submit-label'
 import {
   requireServerSuccess,
   translateServerText,
@@ -109,6 +112,11 @@ import {
 import { useApiKeys } from './api-keys-provider'
 import { AutoGroupOrderEditor } from './auto-group-order-editor'
 
+const settingsQueryOptions = {
+  retry: false,
+  meta: { errorToast: false, redirectOn500: false },
+}
+
 type ApiKeyMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -134,30 +142,30 @@ export function ApiKeysMutateDrawer({
   const defaultUseAutoGroup = status?.default_use_auto_group === true
 
   // Fetch models
-  const { data: modelsData } = useQuery({
+  const {
+    data: modelsData,
+    isError: modelsError,
+    isFetching: modelsFetching,
+    refetch: refetchModels,
+  } = useQuery({
+    ...settingsQueryOptions,
     queryKey: ['user-models'],
     queryFn: async () => requireServerSuccess(await getUserModels()),
-    enabled: open,
+    enabled: open && advancedOpen,
     staleTime: 0,
   })
 
   // Fetch groups
-  const {
-    data: groupsData,
-    isFetched: groupsFetched,
-    isFetching: groupsFetching,
-  } = useQuery({
+  const groupsQuery = useQuery({
+    ...settingsQueryOptions,
     queryKey: ['user-groups'],
     queryFn: async () => requireServerSuccess(await getUserGroups()),
     enabled: open,
     staleTime: 0,
   })
 
-  const {
-    data: apiKeyData,
-    isFetched: apiKeyFetched,
-    isFetching: apiKeyFetching,
-  } = useQuery({
+  const apiKeyQuery = useQuery({
+    ...settingsQueryOptions,
     queryKey: ['api-key', currentRowId],
     queryFn: async () =>
       requireServerSuccess(await getApiKey(currentRowId ?? 0)),
@@ -165,17 +173,27 @@ export function ApiKeysMutateDrawer({
     staleTime: 0,
   })
 
-  const {
-    data: autoGroupsData,
-    isFetched: autoGroupsFetched,
-    isFetching: autoGroupsFetching,
-  } = useQuery({
+  const autoGroupsQuery = useQuery({
+    ...settingsQueryOptions,
     queryKey: ['token-auto-groups'],
     queryFn: async () => requireServerSuccess(await getTokenAutoGroups()),
     enabled: open,
     staleTime: 0,
   })
 
+  const groupsData = groupsQuery.data
+  const autoGroupsData = autoGroupsQuery.data
+  const apiKeyData = apiKeyQuery.data
+  const requiredQueries = isUpdate
+    ? [groupsQuery, autoGroupsQuery, apiKeyQuery]
+    : [groupsQuery, autoGroupsQuery]
+  const waitingForSettings = requiredQueries.some(
+    (query) => !query.isFetched || query.isFetching
+  )
+  const failedSettings = requiredQueries.filter(
+    (query) => query.isError || (query.isSuccess && query.data?.data == null)
+  )
+  const settingsUnavailable = failedSettings.length > 0
   const models = modelsData?.data || []
   const groups = useMemo<ApiKeyGroupOption[]>(
     () =>
@@ -245,15 +263,7 @@ export function ApiKeysMutateDrawer({
       setInitializedTarget(null)
       return
     }
-    if (
-      !groupsFetched ||
-      groupsFetching ||
-      !autoGroupsFetched ||
-      autoGroupsFetching
-    ) {
-      return
-    }
-    if (isUpdate && (!apiKeyFetched || apiKeyFetching)) return
+    if (waitingForSettings || settingsUnavailable) return
     if (!isUpdate && statusLoading) return
 
     const target = isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
@@ -283,13 +293,9 @@ export function ApiKeysMutateDrawer({
     defaultUseAutoGroup,
     statusLoading,
     backendHasAuto,
-    groupsFetched,
-    groupsFetching,
-    autoGroupsFetched,
-    autoGroupsFetching,
+    waitingForSettings,
+    settingsUnavailable,
     apiKeyData,
-    apiKeyFetched,
-    apiKeyFetching,
     availableAutoGroupNames,
     maxAutoGroups,
     initializedTarget,
@@ -298,6 +304,8 @@ export function ApiKeysMutateDrawer({
   const formTarget =
     isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
   const isFormInitialized = initializedTarget === formTarget
+  const showLoadError =
+    !isFormInitialized && !waitingForSettings && settingsUnavailable
   const selectedGroup = form.watch('group')
   // An existing pin must remain reversible until the user saves the draft.
   const onlyMainGroup = groups.length === 1 && groups[0]?.value === 'default'
@@ -447,9 +455,6 @@ export function ApiKeysMutateDrawer({
   const quotaPlaceholder = tokensOnly
     ? t('Enter an amount in tokens')
     : t('Enter an amount in {{currency}}', { currency: currencyLabel })
-  const submitLabel = isUpdate
-    ? { idle: t('Save changes'), busy: t('Saving...') }
-    : { idle: t('Create API Key'), busy: t('Creating...') }
   const keyCount = form.watch('tokenCount') ?? 1
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
@@ -473,13 +478,25 @@ export function ApiKeysMutateDrawer({
               : t('Add a new API key by providing necessary info.')}
           </SheetDescription>
         </SheetHeader>
+        {showLoadError && (
+          <div className={sideDrawerFormClassName()} role='alert'>
+            <ErrorState
+              title={t('Failed to load API key settings')}
+              onRetry={() => {
+                for (const query of failedSettings) void query.refetch()
+              }}
+            />
+          </div>
+        )}
         <Form {...form}>
           <form
             id='api-key-form'
             onSubmit={handleSubmit}
-            aria-busy={!isFormInitialized}
+            aria-busy={!isFormInitialized && !showLoadError}
             inert={!isFormInitialized || isSubmitting ? true : undefined}
-            className={sideDrawerFormClassName('gap-5')}
+            className={sideDrawerFormClassName(
+              showLoadError ? 'hidden' : 'gap-5'
+            )}
           >
             <SideDrawerSection>
               <SideDrawerSectionHeader
@@ -491,10 +508,24 @@ export function ApiKeysMutateDrawer({
                 control={form.control}
                 name='name'
                 render={({ field }) => (
-                  <FormItem>
+                  <FormItem
+                    textLimit={{
+                      value: field.value,
+                      max: apiKeyNameLimit(keyCount),
+                    }}
+                  >
                     <FormLabel>{t('Name')}</FormLabel>
                     <FormControl>
-                      <Input {...field} placeholder={t('Enter a name')} />
+                      <Input
+                        {...field}
+                        placeholder={t('Enter a name')}
+                        onChange={(event) =>
+                          form.setValue('name', event.target.value, {
+                            shouldDirty: true,
+                            shouldValidate: true,
+                          })
+                        }
+                      />
                     </FormControl>
                     {keyCount > 1 && (
                       <FormDescription>
@@ -569,7 +600,7 @@ export function ApiKeysMutateDrawer({
                   control={form.control}
                   name='auto_groups'
                   render={({ field }) => (
-                    <FormItem>
+                    <FormItem className='min-w-0 grid-cols-1'>
                       <FormLabel>{t('Auto group order')}</FormLabel>
                       <FormDescription>
                         {t(
@@ -697,6 +728,27 @@ export function ApiKeysMutateDrawer({
                 description={t('How much this key may spend')}
                 icon={<CardholderIcon className='size-4' />}
               />
+              <FormField
+                control={form.control}
+                name='unlimited_quota'
+                render={({ field }) => (
+                  <FormItem className={sideDrawerSwitchItemClassName()}>
+                    <div className='flex flex-col gap-0.5'>
+                      <FormLabel>{t('No limit')}</FormLabel>
+                      <FormDescription>
+                        {t('Only your balance or subscription limits this key')}
+                      </FormDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
               {!unlimitedQuota && (
                 <FormField
                   control={form.control}
@@ -727,27 +779,6 @@ export function ApiKeysMutateDrawer({
                   )}
                 />
               )}
-
-              <FormField
-                control={form.control}
-                name='unlimited_quota'
-                render={({ field }) => (
-                  <FormItem className={sideDrawerSwitchItemClassName()}>
-                    <div className='flex flex-col gap-0.5'>
-                      <FormLabel>{t('No limit')}</FormLabel>
-                      <FormDescription>
-                        {t('Only your balance or subscription limits this key')}
-                      </FormDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
             </SideDrawerSection>
 
             <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
@@ -794,7 +825,12 @@ export function ApiKeysMutateDrawer({
                                 min='1'
                                 placeholder={t('Number of keys to create')}
                                 emptyValue={1}
-                                onValueChange={field.onChange}
+                                onValueChange={(count) => {
+                                  field.onChange(count)
+                                  if (form.getValues('name')) {
+                                    void form.trigger('name')
+                                  }
+                                }}
                               />
                             </FormControl>
                             <FormDescription>
@@ -813,8 +849,29 @@ export function ApiKeysMutateDrawer({
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>{t('Model Limits')}</FormLabel>
+                          {modelsError && (
+                            <Alert tone='danger'>
+                              <AlertTitle>
+                                {t('Failed to load models')}
+                              </AlertTitle>
+                              <AlertAction>
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='sm'
+                                  disabled={modelsFetching}
+                                  onClick={() => void refetchModels()}
+                                >
+                                  {t('Retry')}
+                                </Button>
+                              </AlertAction>
+                            </Alert>
+                          )}
                           <FormControl>
                             <MultiSelect
+                              disabled={
+                                !modelsData && (modelsFetching || modelsError)
+                              }
                               options={models.map((m) => ({
                                 label: m,
                                 value: m,
@@ -896,7 +953,7 @@ export function ApiKeysMutateDrawer({
           <SheetClose
             render={<Button variant='outline' className='w-full sm:w-auto' />}
           >
-            {t('Close')}
+            {isSubmitting ? t('Close') : t('Cancel')}
           </SheetClose>
           <Button
             type='button'
@@ -904,7 +961,10 @@ export function ApiKeysMutateDrawer({
             disabled={!isFormInitialized || isSubmitting}
             className='w-full sm:w-auto'
           >
-            {isSubmitting ? submitLabel.busy : submitLabel.idle}
+            {getRecordSubmitLabel(t, {
+              editing: isUpdate,
+              pending: isSubmitting,
+            })}
           </Button>
         </SheetFooter>
       </SheetContent>

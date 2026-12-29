@@ -24,6 +24,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -72,6 +73,8 @@ async function renderUsers(
     used_quota: 0,
     request_count: 0,
     group: 'premium',
+    created_at: 1704067200,
+    last_login_at: 1735689600,
     active_subscriptions: [
       { id: 10, plan_id: 3, title: 'Team monthly' },
       { id: 11, plan_id: 4, title: '' },
@@ -207,7 +210,7 @@ it('can return a user to default without offering Auto as an account group', asy
   expect(await screen.findByRole('option', { name: 'premium' })).toBeVisible()
   expect(screen.queryByRole('option', { name: 'auto' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('option', { name: 'Main group' }))
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   expect(put.mock.calls[0][1]).toMatchObject({
     group: 'default',
@@ -233,7 +236,7 @@ it('retains a retired group during a profile edit without making it assignable',
     screen.getByPlaceholderText('Admin notes (only visible to admins)'),
     'Updated'
   )
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   expect(put.mock.calls[0][1]).toMatchObject({
     group: 'premium',
@@ -341,10 +344,79 @@ it('restores page and sorting together from the URL and reports changes to scree
   expect(router.state.location.search).not.toHaveProperty('page', 2)
 })
 
+it('keeps group and time reachable beside row actions in a narrow desktop pane', async () => {
+  const user = userEvent.setup()
+  let resize = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element) {
+        if (target.matches('[data-slot=data-table-page]')) {
+          resize = this.callback
+        }
+      }
+      disconnect() {}
+      unobserve() {}
+    }
+  )
+  try {
+    const { router } = await renderUsers()
+    const frame = screen
+      .getByRole('table')
+      .closest('[data-slot=data-table-page]')
+    let width = 470
+    Object.defineProperty(frame, 'clientWidth', { get: () => width })
+    act(resize)
+    for (const name of ['Group', 'Time']) {
+      expect(screen.queryByRole('columnheader', { name })).toBeNull()
+    }
+    const row = screen.getByRole('row', { name: /premium-user/ })
+    await user.click(within(row).getByRole('checkbox'))
+    await user.click(
+      within(row).getByRole('button', { name: /Details for row/ })
+    )
+    const details = screen.getByRole('row', { name: /Group premium/ })
+    expect(
+      within(details)
+        .getAllByRole('time')
+        .map((time) => time.getAttribute('datetime'))
+    ).toEqual(['2024-01-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'])
+    const sortButton = screen.getByRole('button', { name: /^Sort:/ })
+    expect(sortButton).toHaveClass('h-8', 'w-9')
+    await user.click(sortButton)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Group' }))
+    await waitFor(() =>
+      expect(router.state.location.search.sort_by).toBe('group')
+    )
+    await user.keyboard('{Escape}')
+    width = 546
+    act(resize)
+    expect(screen.queryByRole('columnheader', { name: 'Time' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Sort: Group/ })).toBeVisible()
+    expect(screen.getByRole('columnheader', { name: 'Group' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    )
+    await user.click(screen.getByRole('button', { name: 'Columns' }))
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Group' }))
+    await user.keyboard('{Escape}')
+
+    width = 1250
+    act(resize)
+    expect(screen.queryByRole('button', { name: /^Sort:/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Time' })).toBeVisible()
+    expect(screen.queryByRole('columnheader', { name: 'Group' })).toBeNull()
+    expect(within(row).getByRole('checkbox')).toBeChecked()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('preserves a new user draft when dismissal is cancelled and clears it after discard', async () => {
   await renderUsers()
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Add User' }))
+  await user.click(screen.getByRole('button', { name: 'Create User' }))
   await user.type(
     await screen.findByRole('textbox', { name: 'Username' }),
     'draft-user'
@@ -362,7 +434,7 @@ it('preserves a new user draft when dismissal is cancelled and clears it after d
   await waitFor(() =>
     expect(screen.queryByDisplayValue('draft-user')).toBeNull()
   )
-  await user.click(screen.getByRole('button', { name: 'Add User' }))
+  await user.click(screen.getByRole('button', { name: 'Create User' }))
   expect(await screen.findByRole('textbox', { name: 'Username' })).toHaveValue(
     ''
   )

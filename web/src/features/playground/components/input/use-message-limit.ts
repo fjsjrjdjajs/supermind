@@ -104,6 +104,7 @@ export function useMessageLimit(
         : undefined
     if (
       field &&
+      (!paste || !data.types?.includes('text/plain')) &&
       (data.files?.length ||
         [...(data.items ?? [])].some((item) => item.kind === 'file'))
     ) {
@@ -122,7 +123,7 @@ export function useMessageLimit(
     acceptChange,
     rejected,
     tooLong,
-    dismiss: () => setRejected(false),
+    resetRejection: () => setRejected(false),
     onPasteCapture: checkTransfer,
     onDropCapture: checkTransfer,
   }

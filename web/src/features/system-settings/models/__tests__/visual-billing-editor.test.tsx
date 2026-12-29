@@ -1187,6 +1187,33 @@ test('changes logical groups, negation and branch removal through the visual con
   expect(onBillingExprChange).toHaveBeenLastCalledWith('tier("off", p * 2)')
 })
 
+test('explains the hour bounds and allows the exclusive end of the day', async () => {
+  const change = vi.fn()
+  const user = userEvent.setup()
+  render(
+    <TieredPricingEditor
+      billingExpr='hour("UTC") >= 8 ? tier("day", p * 1) : tier("night", p * 2)'
+      requestRuleExpr=''
+      onBillingExprChange={change}
+      onRequestRuleExprChange={vi.fn()}
+    />
+  )
+  const input = screen.getByRole('textbox', { name: 'Condition value' })
+  fireEvent.change(input, { target: { value: '24' } })
+  expect(screen.getByText('Enter a whole number from 0 to 23.')).toBeVisible()
+  expect(input).toHaveAccessibleDescription(
+    'Enter a whole number from 0 to 23.'
+  )
+  expect(change).not.toHaveBeenCalled()
+  await user.click(
+    screen.getByRole('combobox', { name: 'Comparison operator' })
+  )
+  await user.click(screen.getByRole('option', { name: '<' }))
+  expect(input).not.toHaveAttribute('aria-invalid')
+  expect(input).not.toHaveAttribute('aria-describedby')
+  expect(change.mock.lastCall?.[0]).toContain('hour("UTC") < 24')
+})
+
 test('keeps an invalid timezone local until it is corrected', () => {
   const onBillingExprChange = vi.fn()
   render(
@@ -1201,6 +1228,7 @@ test('keeps an invalid timezone local until it is corrected', () => {
   fireEvent.change(timezone, { target: { value: 'Asia/' } })
   expect(timezone).toHaveAttribute('aria-invalid', 'true')
   expect(screen.getByText('Choose a valid IANA timezone.')).toBeVisible()
+  expect(timezone).toHaveAccessibleDescription('Choose a valid IANA timezone.')
   expect(onBillingExprChange).not.toHaveBeenCalled()
   fireEvent.change(timezone, { target: { value: 'Asia/Tokyo' } })
   expect(timezone).not.toHaveAttribute('aria-invalid')

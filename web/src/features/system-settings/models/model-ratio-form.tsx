@@ -62,6 +62,7 @@ type ModelRatioFormProps = {
   isSaving: boolean
   isResetting: boolean
   variant?: 'default' | 'unset'
+  onDraftChange?: (dirty: boolean) => void
 }
 
 export const ModelRatioForm = memo(function ModelRatioForm({
@@ -72,6 +73,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   isSaving,
   isResetting,
   variant = 'default',
+  onDraftChange,
 }: ModelRatioFormProps) {
   const { t } = useTranslation()
   const isUnsetVariant = variant === 'unset'
@@ -89,6 +91,9 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   )
   // The open editor commits its edits into the draft when saving.
   const hasChanges = changeRows.length > 0 || editorDirty
+  useEffect(() => {
+    onDraftChange?.(hasChanges)
+  }, [hasChanges, onDraftChange])
 
   const enabledModelsQuery = useQuery({
     queryKey: ['enabled-models'],
@@ -118,11 +123,20 @@ export const ModelRatioForm = memo(function ModelRatioForm({
   ])
 
   const handleFieldChange = useCallback(
-    (field: keyof ModelFormValues, value: string) => {
-      form.setValue(field, value, {
-        shouldValidate: true,
-        shouldDirty: true,
-      })
+    (field: string, value: string) => {
+      const fieldMap: Record<string, keyof ModelFormValues> = {
+        'billing_setting.billing_mode': 'BillingMode',
+        'billing_setting.billing_expr': 'BillingExpr',
+        'billing_setting.plugin_billing_expr': 'PluginBillingExpr',
+      }
+      form.setValue(
+        fieldMap[field] || (field as keyof ModelFormValues),
+        value,
+        {
+          shouldValidate: true,
+          shouldDirty: true,
+        }
+      )
     },
     [form]
   )
@@ -163,7 +177,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
       <div className='flex min-h-0 flex-1 flex-col gap-6'>
         {!isUnsetVariant && (
           // Page actions sit in the title row, as on the other settings pages.
-          <SettingsPageActionsPortal>
+          <SettingsPageActionsPortal className='max-sm:grid max-sm:w-full max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-stretch'>
             <FormDirtyIndicator
               isDirty={hasChanges}
               message={
@@ -179,7 +193,12 @@ export const ModelRatioForm = memo(function ModelRatioForm({
               <DataTableRowActionMenu
                 ariaLabel={t('More actions')}
                 trigger={
-                  <Button type='button' variant='outline' size='icon-sm'>
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='icon-sm'
+                    className='max-sm:size-9'
+                  >
                     <DotsThreeIcon aria-hidden='true' />
                   </Button>
                 }
@@ -228,13 +247,17 @@ export const ModelRatioForm = memo(function ModelRatioForm({
             <Button
               type='button'
               size='sm'
+              className='max-sm:h-auto max-sm:min-h-9 max-sm:whitespace-normal'
               onClick={handleSave}
               disabled={isSaving || !hasChanges}
             >
               <FloppyDiskIcon data-icon='inline-start' />
-              {isSaving ? t('Saving...') : t('Save model prices')}
+              {isSaving ? t('Saving...') : t('Save')}
               {changeRows.length > 0 && (
-                <span className='bg-primary-foreground/20 ml-0.5 rounded-full px-1.5 text-xs tabular-nums'>
+                <span
+                  aria-hidden='true'
+                  className='bg-primary-foreground/20 ml-0.5 rounded-full px-1.5 text-xs tabular-nums'
+                >
                   {changeRows.length}
                 </span>
               )}
@@ -261,16 +284,7 @@ export const ModelRatioForm = memo(function ModelRatioForm({
             onSave={handleSave}
             isSaving={isSaving}
             onEditorDirtyChange={setEditorDirty}
-            onChange={(field, value) => {
-              const fieldMap: Record<string, keyof ModelFormValues> = {
-                'billing_setting.billing_mode': 'BillingMode',
-                'billing_setting.billing_expr': 'BillingExpr',
-                'billing_setting.plugin_billing_expr': 'PluginBillingExpr',
-              }
-              const formField =
-                fieldMap[field] || (field as keyof ModelFormValues)
-              handleFieldChange(formField, value)
-            }}
+            onChange={handleFieldChange}
           />
         </div>
       </div>

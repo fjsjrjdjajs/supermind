@@ -188,6 +188,21 @@ async function renderBell(notice?: string) {
   return { user, bell, setNotice, setTimeline }
 }
 
+test('the first open shows the timeline when it is the only content', async () => {
+  const { user, bell } = await renderBell('')
+  expect(bell).toHaveTextContent('1')
+  await user.click(bell)
+  expect(
+    screen.getByRole('tab', { name: 'Timeline', selected: true })
+  ).toBeVisible()
+  expect(await screen.findByText('Update 1')).toBeVisible()
+  expect(bell).not.toHaveTextContent(/\d/)
+  await user.click(screen.getByRole('tab', { name: 'Notice' }))
+  expect(
+    screen.getByRole('tab', { name: 'Notice', selected: true })
+  ).toBeVisible()
+})
+
 test('reading the timeline clears its badge without reloading', async () => {
   const { user, bell, setTimeline } = await renderBell('First notice')
   expect(bell).toHaveTextContent('2')

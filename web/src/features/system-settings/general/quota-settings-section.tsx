@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import { isHttpUrl } from '@/lib/content-format'
 import { formatQuota, getWalletOperationQuotaLimit } from '@/lib/format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -55,7 +56,12 @@ const quotaSchema = z.object({
   QuotaForInviter: z.coerce.number(),
   QuotaForInvitee: z.coerce.number(),
   general_setting: z.object({ show_wallet_referrals: z.boolean() }),
-  TopUpLink: z.string(),
+  TopUpLink: z
+    .string()
+    .trim()
+    .refine((value) => !value || isHttpUrl(value), {
+      error: () => i18next.t('URL must start with http:// or https://'),
+    }),
   quota_setting: z.object({
     enable_free_model_pre_consume: z.boolean(),
     trust_quota_usd: z.preprocess(
@@ -369,7 +375,7 @@ export function QuotaSettingsSection({
               control={form.control}
               name='TopUpLink'
               render={({ field }) => (
-                <FormItem>
+                <FormItem data-settings-form-span='full'>
                   <FormLabel>{t('Top-Up Link')}</FormLabel>
                   <FormControl>
                     <Input
@@ -378,7 +384,9 @@ export function QuotaSettingsSection({
                     />
                   </FormControl>
                   <FormDescription>
-                    {t('External link where users top up their balance')}
+                    {t(
+                      'Shown in the wallet as an external top-up link. Leave blank to hide it.'
+                    )}
                   </FormDescription>
                   <FormMessage />
                 </FormItem>

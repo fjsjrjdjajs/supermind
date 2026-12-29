@@ -28,13 +28,11 @@ import type { ModelHistorySeries, RankingPeriod } from '../types'
 import { formatTokens, rankingDateFormatter } from './format'
 import { rankingPeriodChart } from './ranking-period-chart'
 
-/** The server's name for the models past the top ten, added together. */
-const TOP_MODELS = 10
-
 type ChartPoint = {
   ts: string
   label: string
   model: string
+  remainder?: true
   tokens: number
 }
 
@@ -43,7 +41,7 @@ type ChartPoint = {
  * period, stacked with the largest model at the bottom. It ranks models, so
  * it follows the dashboard's accent scheme (web/AGENTS.md §3.10): the
  * leader takes the accent, the rest step down through the neutral, the
- * remainder past the top ten is the faintest.
+ * remainder beyond the leaderboard is the faintest.
  */
 export function buildModelHistorySpec(options: {
   history: ModelHistorySeries
@@ -56,12 +54,10 @@ export function buildModelHistorySpec(options: {
   const { history, colors, t } = options
   if (history.points.length === 0) return null
 
-  const remainder =
-    history.models.find((row) => row.remainder)?.name ??
-    history.models[TOP_MODELS]?.name
+  const remainder = history.models.find((row) => row.remainder)?.name
   const dates = rankingDateFormatter(options.period, options.locale)
   const otherLabel = uniqueSeriesLabel(
-    t('Other'),
+    t('Other models'),
     new Set(history.models.map((model) => model.name))
   )
   const displayName = (model: string) =>
@@ -81,6 +77,7 @@ export function buildModelHistorySpec(options: {
       ts: point.ts,
       label: dates.format(new Date(point.ts)),
       model: displayName(point.model),
+      ...(point.model === remainder && { remainder: true as const }),
       tokens: point.tokens,
     }))
     .sort(
@@ -92,7 +89,7 @@ export function buildModelHistorySpec(options: {
 
   const color = look.colorFor(ranked, remainder ? otherLabel : undefined)
   if (color.range && ranked.length > 5) {
-    // The full top ten needs more than the four standard context shades.
+    // The full leaderboard needs more than the four standard context shades.
     color.range = ranked.map((_, index) => {
       if (index === 0) return colors.series[0]
       const tier = Math.floor((index - 1) / 3)
@@ -120,7 +117,7 @@ export function buildModelHistorySpec(options: {
         if (ranked.length <= 5 || name === otherLabel || rank < 4) {
           return undefined
         }
-        return rank < 7 ? 'circle' : 'vertical-line'
+        return Math.floor((rank - 1) / 3) % 2 === 1 ? 'circle' : 'vertical-line'
       },
     }),
     axes: [

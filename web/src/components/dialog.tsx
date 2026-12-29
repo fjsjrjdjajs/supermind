@@ -42,11 +42,10 @@ type DialogProps = React.ComponentProps<typeof DialogRoot> & {
   bodyClassName?: string
   footerClassName?: string
   initialFocus?: boolean
+  focusTitle?: boolean
+  bodyKey?: React.Key
   showCloseButton?: boolean
 }
-
-const dialogContentMotionClassName =
-  'data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 duration-100'
 
 export function Dialog({
   title,
@@ -62,19 +61,21 @@ export function Dialog({
   bodyClassName,
   footerClassName,
   initialFocus,
+  focusTitle,
+  bodyKey,
   showCloseButton,
   ...dialogProps
 }: DialogProps) {
+  const heading = React.useRef<HTMLHeadingElement>(null)
   return (
     <DialogRoot {...dialogProps}>
       {trigger ? <DialogTrigger render={trigger} /> : null}
       <DialogContent
         className={cn(
           'flex w-full flex-col gap-4 overflow-x-hidden overflow-y-auto p-4 sm:max-w-2xl sm:p-6',
-          contentClassName,
-          dialogContentMotionClassName
+          contentClassName
         )}
-        initialFocus={initialFocus}
+        initialFocus={focusTitle ? heading : initialFocus}
         showCloseButton={showCloseButton}
         style={
           {
@@ -85,7 +86,13 @@ export function Dialog({
         <DialogHeader
           className={cn('flex-shrink-0 text-start', headerClassName)}
         >
-          <DialogTitle className={titleClassName}>{title}</DialogTitle>
+          <DialogTitle
+            ref={heading}
+            tabIndex={focusTitle ? -1 : undefined}
+            className={titleClassName}
+          >
+            {title}
+          </DialogTitle>
           {description ? (
             <DialogDescription className={descriptionClassName}>
               {description}
@@ -94,6 +101,7 @@ export function Dialog({
         </DialogHeader>
 
         <div
+          key={bodyKey}
           className={cn(
             '-mx-1 min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain',
             'h-[var(--dialog-content-height)]'

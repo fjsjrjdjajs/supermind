@@ -16,8 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -29,7 +30,8 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import type { TaskPluginOption } from '../../api'
 import { channelSchema, type ChannelBalanceDetail } from '../../types'
 import { BalanceCell } from '../channels-columns'
-import { ChannelsProvider } from '../channels-provider'
+import { ChannelsProvider, useChannels } from '../channels-provider'
+import { BalanceQueryDialog } from '../dialogs/balance-query-dialog'
 
 const originalAuth = useAuthStore.getState().auth
 const originalConfig = useSystemConfigStore.getState().config
@@ -180,6 +182,44 @@ test('an unlimited balance says so', async () => {
   expect(await screen.findByText('Unlimited')).toBeInTheDocument()
 })
 
+test('a keyboard user can open the account dialog from the inline balance action', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: { success: true, upstream_status: 200, data: { plan_type: 'plus' } },
+  })
+  renderCell({ ...pluginChannel('with-balance'), type: 57 })
+
+  const account = screen.getByRole('button', { name: 'Account Info' })
+  expect(account).toHaveAttribute('aria-haspopup', 'dialog')
+  expect(account).toHaveTextContent(/^Account$/)
+  await user.tab()
+  expect(account).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(
+    await screen.findByRole('dialog', { name: 'Codex Account & Usage' })
+  ).toBeVisible()
+  expect(api.get).toHaveBeenCalledExactlyOnceWith(
+    '/api/channel/5/codex/usage',
+    expect.anything()
+  )
+})
+
+test('space refreshes a supported balance without opening an account dialog', async () => {
+  const user = userEvent.setup()
+  renderCell({ ...pluginChannel('with-balance'), type: 1 })
+
+  const update = screen.getByRole('button')
+  expect(update).not.toHaveAttribute('aria-haspopup')
+  await user.tab()
+  expect(update).toHaveFocus()
+  await user.keyboard(' ')
+  expect(api.get).toHaveBeenCalledExactlyOnceWith(
+    '/api/channel/update_balance/5',
+    expect.anything()
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
 test('a balance of limits only shows its fullest limit, and the hover lists every limit, the update time and the last error', async () => {
   const user = userEvent.setup()
   renderCell(
@@ -226,3 +266,79 @@ test('a plugin channel whose plugin cannot query a balance shows none and offers
   await user.click(badge)
   expect(api.get).not.toHaveBeenCalledWith('/api/channel/update_balance/5')
 })
+
+function BalanceProbe({ id }: { id: number }) {
+  const { currentRow, setCurrentRow } = useChannels()
+  useEffect(() => {
+    setCurrentRow({
+      ...pluginChannel('with-balance'),
+      type: 1,
+      id,
+      name: `Channel ${id}`,
+    })
+  }, [id, setCurrentRow])
+  return (
+    <>
+      <output>{currentRow?.name}</output>
+      <BalanceQueryDialog open={id === 1} onOpenChange={vi.fn()} />
+    </>
+  )
+}
+
+test('a late balance response cannot switch the channel being edited', async () => {
+  const user = userEvent.setup()
+  let release!: () => void
+  const pause = new Promise<void>((done) => {
+    release = done
+  })
+  vi.mocked(api.get).mockImplementationOnce(async () => {
+    await pause
+    return { data: { success: true, balance: 17 } }
+  })
+  const view = (id: number) => (
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <BalanceProbe id={id} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  const { rerender } = render(view(1))
+  await user.click(
+    await screen.findByRole('button', { name: 'Update Balance' })
+  )
+  expect(api.get).toHaveBeenCalledWith(
+    '/api/channel/update_balance/1',
+    expect.anything()
+  )
+  rerender(view(2))
+  expect(
+    screen.getByText('Channel 2', { selector: 'output' })
+  ).toBeInTheDocument()
+  await act(async () => release())
+  expect(
+    screen.getByText('Channel 2', { selector: 'output' })
+  ).toBeInTheDocument()
+})
+
+test.each([1, 57])(
+  'does not offer an unsupported balance request on multi-key channel type %i',
+  async (type) => {
+    const user = userEvent.setup()
+    const channel = pluginChannel('with-balance')
+    renderCell({
+      ...channel,
+      type,
+      channel_info: { ...channel.channel_info, is_multi_key: true },
+    })
+    const badge = await screen.findByText('-')
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    await user.hover(badge)
+    expect(
+      await screen.findByText(
+        'Multi-key channels do not support balance queries'
+      )
+    ).toBeVisible()
+    await user.click(badge)
+    expect(api.get).not.toHaveBeenCalled()
+  }
+)

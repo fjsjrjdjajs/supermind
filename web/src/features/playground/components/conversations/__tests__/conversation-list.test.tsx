@@ -188,7 +188,7 @@ describe('ConversationList', () => {
     expect(onDelete).not.toHaveBeenCalled()
 
     // An answer in the active conversation doesn't block deleting another.
-    rerenderList({ disabled: true })
+    rerenderList({ isGenerating: true })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     expect(onDelete).toHaveBeenCalledWith(YESTERDAY.id)
     // The deleted row's button goes away; focus lands on the search.
@@ -212,7 +212,7 @@ describe('ConversationList', () => {
     const cancel = dialog.getByRole('button', { name: 'Cancel' })
     expect(confirm).toBeEnabled()
 
-    rerenderList({ disabled: true })
+    rerenderList({ isGenerating: true })
     expect(confirm).toBeDisabled()
     expect(cancel).toBeEnabled()
     await user.click(confirm)
@@ -227,11 +227,12 @@ describe('ConversationList', () => {
     expect(onDelete).toHaveBeenCalledExactlyOnceWith(TODAY.id)
   })
 
-  test('keeps the chat on its conversation while an answer arrives', () => {
-    renderList({ disabled: true })
+  test('a reply blocks deletion of that chat while other chats and New chat remain available', () => {
+    renderList({ isGenerating: true })
 
-    expect(openButton(YESTERDAY.title)).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
+    expect(openButton(YESTERDAY.title)).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeEnabled()
+    expect(openButton(TODAY.title)).toHaveTextContent('Generating response…')
     // The open conversation stays reachable, but cannot be deleted mid-answer.
     expect(openButton(TODAY.title)).toBeEnabled()
     expect(

@@ -65,7 +65,7 @@ async function nextTask(): Promise<void> {
 it('does not leave an unhandled rejection when Save fails after the error was shown', async () => {
   render(<SettingsPage />)
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
   await nextTask()
 
   expect(unhandled).not.toHaveBeenCalled()

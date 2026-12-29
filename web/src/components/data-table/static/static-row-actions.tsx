@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react'
+import type { Ref } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -27,6 +28,7 @@ import { DataTableRowActionMenu } from '../core/row-action-menu'
 
 type StaticRowActionsProps = {
   editLabel: string
+  editRef?: Ref<HTMLButtonElement>
   deleteLabel: string
   menuLabel: string
   onEdit: () => void
@@ -40,6 +42,7 @@ export function StaticRowActions(props: StaticRowActionsProps) {
   return (
     <div className='flex justify-end gap-1'>
       <Button
+        ref={props.editRef}
         variant='ghost'
         size='icon-sm'
         onClick={props.onEdit}

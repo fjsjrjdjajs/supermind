@@ -116,15 +116,8 @@ export const ENDPOINT_TEMPLATES: Record<
 }
 
 // ============================================================================
-// Sync Locale Options
+// Sync Source Options
 // ============================================================================
-
-export function getSyncLocaleOptions(t: TFunction) {
-  return [
-    { label: t('English'), value: 'en' },
-    { label: t('Japanese'), value: 'ja' },
-  ] as const
-}
 
 export function getSyncSourceOptions(t: TFunction) {
   return [

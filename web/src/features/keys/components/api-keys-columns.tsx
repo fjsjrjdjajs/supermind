@@ -16,11 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useQuery } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
+import type { Column, ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableSelectAllCheckbox } from '@/components/data-table'
+import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useMediaQuery } from '@/hooks'
@@ -48,8 +49,16 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 const EMPTY_GROUP_RATIOS: Record<string, number | string> = {}
 
+function columnTime(column: Column<ApiKey, unknown>): number {
+  const asOfMs = column.columnDef.meta?.asOfMs
+  if (asOfMs === undefined) throw new Error('Missing API key table time')
+  return asOfMs
+}
+
 function useGroupRatios(): Record<string, number | string> {
   const { data } = useQuery({
+    retry: false,
+    meta: { errorToast: false, redirectOn500: false },
     queryKey: ['user-groups'],
     queryFn: async () => requireServerSuccess(await getUserGroups()),
     staleTime: 0,
@@ -77,7 +86,7 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const justNowLabel = t('Just now')
-  return useMemo<ColumnDef<ApiKey>[]>(
+  const columns = useMemo<ColumnDef<ApiKey>[]>(
     () => [
       {
         id: 'select',
@@ -103,12 +112,13 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         accessorKey: 'name',
         header: t('Name'),
         cell: ({ row }) => (
-          <span
-            className='line-clamp-2 max-w-36 min-w-20 wrap-anywhere @max-[32rem]/table:min-w-14'
-            title={row.getValue('name')}
+          <LongText
+            lines={2}
+            className='max-w-36 min-w-20 @max-[32rem]/table:min-w-14'
+            contentClassName='wrap-anywhere'
           >
             {row.getValue('name')}
-          </span>
+          </LongText>
         ),
         size: 180,
         meta: { mobileTitle: true },
@@ -117,7 +127,6 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         // The status the key has for the server now, so the badge, the
         // filter and the dimmed row agree with what a request would meet.
         id: 'status',
-        accessorFn: (apiKey) => getEffectiveApiKeyStatus(apiKey, now),
         header: t('Status'),
         cell: ({ row }) => {
           const statusConfig = API_KEY_STATUSES[row.getValue<number>('status')]
@@ -145,7 +154,9 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         id: 'quota',
         accessorKey: 'remain_quota',
         header: `${t('Key limit')} (${quotaUnit})`,
-        cell: ({ row }) => <ApiKeyQuotaCell apiKey={row.original} now={now} />,
+        cell: ({ row, column }) => (
+          <ApiKeyQuotaCell apiKey={row.original} now={columnTime(column)} />
+        ),
         size: 260,
         minSize: 260,
         meta: { detailsBelow: 624 },
@@ -190,8 +201,8 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         id: 'activity_time',
         accessorKey: 'created_time',
         header: t('Time'),
-        cell: ({ row }) => (
-          <ApiKeyActivityCell apiKey={row.original} now={now} />
+        cell: ({ row, column }) => (
+          <ApiKeyActivityCell apiKey={row.original} now={columnTime(column)} />
         ),
         size: 220,
         meta: { mobileHidden: true, detailsBelow: 992 },
@@ -199,7 +210,8 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
       {
         accessorKey: 'expired_time',
         header: t('Expires'),
-        cell: ({ row }) => {
+        cell: ({ row, column }) => {
+          const now = columnTime(column)
           const expiredTime = row.getValue('expired_time') as number
           if (expiredTime === -1) {
             return (
@@ -234,6 +246,21 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         meta: { pinned: 'right' as const },
       },
     ],
-    [t, quotaUnit, now, groupRatios, shouldReduceMotion, locale, justNowLabel]
+    [t, quotaUnit, groupRatios, shouldReduceMotion, locale, justNowLabel]
+  )
+
+  // Update the clock without creating new React components for the cells.
+  // Remounting a cell would close its menu or drop focus every 30 seconds.
+  return useMemo(
+    () =>
+      columns.map((column) =>
+        column.id === 'status'
+          ? {
+              ...column,
+              accessorFn: (key: ApiKey) => getEffectiveApiKeyStatus(key, now),
+            }
+          : { ...column, meta: { ...column.meta, asOfMs: now } }
+      ),
+    [columns, now]
   )
 }

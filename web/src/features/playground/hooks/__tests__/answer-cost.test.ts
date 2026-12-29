@@ -63,13 +63,10 @@ const api = vi.hoisted(() => ({
 }))
 
 vi.mock('../use-stream-request', () => ({
-  useStreamRequest: () => ({
-    sendStreamRequest: (_payload: unknown, callbacks: StreamCallbacks) => {
-      stream.callbacks = callbacks
-    },
-    stopStream: () => undefined,
-    isStreaming: false,
-  }),
+  sendStreamRequest: (_payload: unknown, callbacks: StreamCallbacks) => {
+    stream.callbacks = callbacks
+    return () => undefined
+  },
 }))
 
 vi.mock('../../api', () => ({

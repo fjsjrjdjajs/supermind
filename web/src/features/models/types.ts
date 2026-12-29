@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { z } from 'zod'
 
+import { textLengthState, trimUnicodeSpace } from '@/lib/text-length'
+
 // ============================================================================
 // Model Types
 // ============================================================================
@@ -304,18 +306,50 @@ export const vendorFormSchema = z.object({
 
 export type VendorFormValues = z.infer<typeof vendorFormSchema>
 
-/**
- * Prefill group form schema
- */
-export const prefillGroupFormSchema = z.object({
-  id: z.number().optional(),
-  name: z.string().min(1, 'Group name is required'),
-  description: z.string().optional(),
-  type: z.enum(['model', 'tag', 'endpoint']),
-  items: z.union([z.string(), z.array(z.string())]),
-})
+// Preserve unchanged fields exactly. Older groups can differ only by a
+// leading space, and removing that space is itself an explicit rename.
+export function normalizePrefillGroupText(value = '', original?: string) {
+  return value === original ? value : trimUnicodeSpace(value.trim())
+}
 
-export type PrefillGroupFormValues = z.infer<typeof prefillGroupFormSchema>
+export function getPrefillGroupFormSchema(
+  original?: Pick<PrefillGroup, 'name' | 'description'> | null
+) {
+  return z.object({
+    id: z.number().optional(),
+    name: z
+      .string()
+      .transform((value) => normalizePrefillGroupText(value, original?.name))
+      .refine((value) => value.length > 0, 'Group name is required')
+      .refine(
+        (value) =>
+          !textLengthState({ value, max: 64, original: original?.name })
+            .overLimit,
+        'Name must be 64 characters or fewer'
+      ),
+    description: z
+      .string()
+      .transform((value) =>
+        normalizePrefillGroupText(value, original?.description)
+      )
+      .refine(
+        (value) =>
+          !textLengthState({
+            value,
+            max: 255,
+            original: original?.description,
+          }).overLimit,
+        'Description must be 255 characters or fewer'
+      )
+      .optional(),
+    type: z.enum(['model', 'tag', 'endpoint']),
+    items: z.union([z.string(), z.array(z.string())]),
+  })
+}
+
+export type PrefillGroupFormValues = z.infer<
+  ReturnType<typeof getPrefillGroupFormSchema>
+>
 
 // ============================================================================
 // Utility Types

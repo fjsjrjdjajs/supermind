@@ -239,6 +239,10 @@ describe('PluginIcon image rendering', () => {
     )
     expect(container.querySelector('img')).toBeNull()
     expect(container.textContent).toBe('SU')
+    expect(container.firstElementChild).toHaveClass(
+      'shrink-0',
+      'whitespace-nowrap'
+    )
     rerender(<PluginIcon plugin={{ key: 'sora', icon: 'Sora.Color' }} />)
     expect(getByTestId('lobe-icon')).toBeTruthy()
   })

@@ -84,6 +84,7 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
         handleConfirm={handleRegenerate}
       />
       <Dialog
+        focusTitle
         open={props.open && backupCodes.length > 0}
         onOpenChange={handleOpenChange}
         title={t('Regenerate Backup Codes')}
@@ -92,7 +93,7 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
         contentHeight='auto'
         bodyClassName='space-y-4'
         footer={
-          <Button onClick={() => handleOpenChange(false)}>{t('Done')}</Button>
+          <Button onClick={() => handleOpenChange(false)}>{t('Close')}</Button>
         }
       >
         <Alert>
@@ -106,7 +107,7 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
           {backupCodes.map((code) => (
             <div
               key={code}
-              className='bg-muted rounded-md p-2 text-center font-mono text-sm'
+              className='bg-muted rounded-md p-2 text-center font-mono text-sm break-all'
             >
               {code}
             </div>

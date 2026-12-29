@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router'
-import { useCallback, useMemo, useRef } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
@@ -33,7 +33,12 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
-import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
+import {
+  CATALOG_CONTROLS_WIDTH,
+  EXCLUDED_GROUPS,
+  VIEW_MODES,
+} from './constants'
+import { scrollToCatalogStart } from './hooks/use-catalog-page-anchor'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
 
@@ -64,6 +69,7 @@ export function Pricing() {
 
   const {
     searchInput,
+    cardPageKey,
     sortBy,
     vendorFilter,
     groupFilter,
@@ -91,6 +97,15 @@ export function Pricing() {
     clearAll,
     clearSearch,
   } = useFilters(models, vendors)
+
+  // The search field is fixed above the scrollable results. A new search or
+  // filter starts at the top, but closing a model keeps the user's place.
+  const previousResults = useRef(cardPageKey)
+  useLayoutEffect(() => {
+    if (previousResults.current === cardPageKey) return
+    previousResults.current = cardPageKey
+    scrollToCatalogStart(catalog.current)
+  }, [cardPageKey])
 
   const handleModelClick = useCallback(
     (modelName: string) => {
@@ -141,6 +156,7 @@ export function Pricing() {
     if (viewMode === VIEW_MODES.CARD) {
       return (
         <ModelCardGrid
+          key={cardPageKey}
           models={filteredModels}
           onModelClick={handleModelClick}
           priceRate={priceRate}
@@ -166,8 +182,21 @@ export function Pricing() {
   }
 
   return (
-    <SectionPageLayout>
+    <SectionPageLayout stackActionsOnMobile>
       <SectionPageLayout.Title>{t('Models')}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        {!isLoading && !catalogUnavailable && (
+          <SearchBar
+            value={searchInput}
+            onChange={setSearchInput}
+            onClear={clearSearch}
+            placeholder={t(
+              'Search by model name, provider, API format, or tag'
+            )}
+            className={`${CATALOG_CONTROLS_WIDTH} landscape-phone:w-[50vw] max-sm:w-screen`}
+          />
+        )}
+      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         {isLoading && <LoadingSkeleton viewMode={viewMode} />}
         {/* With no model at all there is nothing to search or filter, and a
@@ -183,29 +212,6 @@ export function Pricing() {
           ))}
         {!isLoading && !catalogUnavailable && (
           <div className='flex flex-col gap-4'>
-            <div className='hidden max-w-3xl md:block'>
-              <p className='text-foreground text-sm font-medium'>
-                {t('This site currently has {{count}} models enabled', {
-                  count: models?.length || 0,
-                })}
-              </p>
-              <p className='text-muted-foreground mt-1 text-sm'>
-                {t(
-                  'Discover curated AI models, compare pricing and capabilities, and choose the right model for every scenario.'
-                )}
-              </p>
-            </div>
-
-            <SearchBar
-              value={searchInput}
-              onChange={setSearchInput}
-              onClear={clearSearch}
-              placeholder={t(
-                'Search by model name, provider, API format, or tag'
-              )}
-              className='max-w-xl'
-            />
-
             <div className='grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'>
               <PricingSidebar
                 quotaTypeFilter={quotaTypeFilter}
@@ -228,6 +234,7 @@ export function Pricing() {
               />
 
               <div ref={catalog} className='flex min-w-0 flex-col gap-4'>
+                <h2 className='sr-only'>{t('Model List')}</h2>
                 <PricingToolbar
                   filteredCount={filteredModels.length}
                   totalCount={models?.length}

@@ -71,6 +71,16 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
+it('protects edited user details on Escape even without a password change', async () => {
+  const user = userEvent.setup()
+  renderDrawer(target)
+  const name = await screen.findByDisplayValue('Managed user')
+  await user.type(name, ' draft{Escape}')
+  await user.click(await screen.findByRole('button', { name: 'Stay' }))
+  expect(name).toHaveValue('Managed user draft')
+  expect(screen.getByLabelText('Password')).toHaveValue('')
+})
+
 it('editing a user shows password strength only after a new password is typed', async () => {
   const user = userEvent.setup()
   renderDrawer(target)
@@ -105,7 +115,7 @@ it('creating a user reports the missing name and password on the first submit', 
   const post = vi.spyOn(api, 'post')
   const user = userEvent.setup()
   renderDrawer()
-  await user.click(screen.getByRole('button', { name: 'Create User' }))
+  await user.click(screen.getByRole('button', { name: 'Create' }))
 
   expect(
     await screen.findByText(
@@ -126,7 +136,7 @@ it('editing a user without a new password keeps the current one', async () => {
   const user = userEvent.setup()
   renderDrawer(target)
   await screen.findByDisplayValue('managed-user')
-  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
 
   await vi.waitFor(() => expect(put).toHaveBeenCalled())
   expect(

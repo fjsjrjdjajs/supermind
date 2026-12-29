@@ -19,18 +19,21 @@ import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatLogQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatLogQuota, formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getLogStats, getUserLogStats } from '../api'
 import { DEFAULT_LOG_STATS } from '../constants'
-import { buildApiParams } from '../lib/utils'
+import { buildApiParams, isValidLogChannelId } from '../lib/utils'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 
-function UsageMetric(props: { label: string; value: string | number }) {
+function UsageMetric(props: { label: string; value: string }) {
   return (
     <div className='flex min-w-0 flex-col gap-0.5 px-1.5 @lg/toolbar:px-4'>
       <dt className='text-muted-foreground text-xs'>{props.label}</dt>
@@ -42,13 +45,23 @@ function UsageMetric(props: { label: string; value: string | number }) {
 }
 
 export function CommonLogsStats() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { isAdminView: isAdmin } = useLogsViewScope()
   const searchParams = route.useSearch()
+  const userId = useAuthStore((state) => state.auth.user?.id)
   const { sensitiveVisible } = useUsageLogsContext()
 
-  const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+  const invalidChannel = isAdmin && !isValidLogChannelId(searchParams.channel)
+  const {
+    data: stats,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    enabled: !invalidChannel,
+    meta: { redirectOn500: false },
+    queryKey: ['usage-logs-stats', isAdmin, userId, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -66,9 +79,32 @@ export function CommonLogsStats() {
         ? result.data || DEFAULT_LOG_STATS
         : DEFAULT_LOG_STATS
     },
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === isAdmin &&
+      previousQuery.queryKey[2] === userId
+        ? previousData
+        : undefined,
   })
 
+  if (invalidChannel) return null
+  if (isError) {
+    return (
+      <div
+        role='alert'
+        className='text-muted-foreground flex min-h-9 flex-wrap items-center gap-2 text-xs'
+      >
+        {t('Statistics unavailable')}
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => void refetch()}
+        >
+          {t('Retry')}
+        </Button>
+      </div>
+    )
+  }
   if (isLoading) {
     return (
       <div className='grid w-full grid-cols-3 gap-3 @lg/toolbar:max-w-xs'>
@@ -85,8 +121,14 @@ export function CommonLogsStats() {
         label={t('Spend')}
         value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}
       />
-      <UsageMetric label={t('RPM')} value={stats?.rpm || 0} />
-      <UsageMetric label={t('TPM')} value={stats?.tpm || 0} />
+      <UsageMetric
+        label={t('RPM')}
+        value={formatNumber(stats?.rpm || 0, locale)}
+      />
+      <UsageMetric
+        label={t('TPM')}
+        value={formatNumber(stats?.tpm || 0, locale)}
+      />
     </dl>
   )
 }
