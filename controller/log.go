@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/SuperMind/supermind/common"
@@ -36,14 +37,22 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 }
 
 // Only the all-users endpoints and self/stat allow a channel filter.
-// Zero is the legacy "all" value. A malformed ID must never fall back to it.
+// A single zero is the legacy "all" value. A second channel makes the
+// filter ambiguous even when the first value is empty or zero.
 func readLogChannelFilter(c *gin.Context, filter *model.LogFilter) bool {
-	raw := c.Query("channel")
-	if raw == "" {
+	// Gin drops malformed pairs from its query cache. A partial result can
+	// silently turn a channel-specific search into an unfiltered export.
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return false
+	}
+	values := query["channel"]
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
 		return true
 	}
-	id, err := strconv.ParseUint(raw, 10, strconv.IntSize-1)
-	if err != nil {
+	id, err := strconv.ParseUint(values[0], 10, strconv.IntSize-1)
+	if len(values) != 1 || err != nil {
 		common.ApiErrorT(c, "Invalid channel ID")
 		return false
 	}
