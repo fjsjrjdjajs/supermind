@@ -20,6 +20,12 @@ import type {
   SavedConversation,
   SavedConversationInput,
 } from '../../types'
+import {
+  isAssistantMessagePending,
+  sanitizeMessagesOnLoad,
+  settleArrivingMessages,
+} from '../message/message-streaming-utils'
+import { hasMessageContent } from '../message/message-utils'
 import { prepareMessagesForStorage } from '../storage/storage'
 import { getSaveIssue, type SaveIssue } from './conversation-errors'
 import { getConversationTitle } from './saved-conversation-utils'
@@ -45,12 +51,15 @@ export interface ConversationSaverOptions {
   onSaved: (conversation: SavedConversation) => void
   /** With the reason a save failed, then with null once one succeeds. */
   onIssue: (issue: SaveIssue | null) => void
+  /** The last write settled and no more text is expected. */
+  onIdle?: () => void
   delayMs?: number
 }
 
 export interface ConversationSaver {
-  /** Saves the messages after a short quiet period. */
+  /** Debounces edits and checkpoints a reply until it completes. */
   schedule: (messages: Message[]) => void
+  isArriving: () => boolean
   /** Saves the last scheduled messages now; resolves once they are sent. */
   flush: () => Promise<void>
   /** Saves again after a full or failed save, without a new change. */
@@ -88,6 +97,10 @@ export function createConversationSaver(
   let waitForChange = false
   let closed = false
   let discarded = false
+  let arriving: Message[] | null = null
+  let checkpointAt = 0
+  let checkpointTimer: ReturnType<typeof setTimeout> | null = null
+  let full = false
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -112,11 +125,13 @@ export function createConversationSaver(
       if (discarded) return
       id = saved.id
       revision = saved.revision
+      full = false
       options.onIssue(null)
       options.onSaved(saved)
     } catch (error) {
       if (discarded) return
       const issue = getSaveIssue(error)
+      full = issue.kind === 'full'
       // A change scheduled while this save was on its way is still sent.
       const changedSince = unsaved !== null
       unsaved ??= messages
@@ -128,6 +143,7 @@ export function createConversationSaver(
       options.onIssue(issue)
     } finally {
       saving = false
+      if (!discarded && !arriving && !unsaved) options.onIdle?.()
     }
   }
 
@@ -137,18 +153,61 @@ export function createConversationSaver(
     return queue
   }
 
-  return {
-    schedule(messages) {
-      if (closed) return
-      lastScheduled = messages
-      unsaved = messages
-      waitForChange = false
-      if (waitForUser) return
-      clearTimer()
+  const queueSave = (messages: Message[], immediate: boolean) => {
+    lastScheduled = messages
+    unsaved = messages
+    waitForChange = false
+    if (waitForUser) return
+    clearTimer()
+    if (immediate) {
+      void flush()
+    } else {
       timer = setTimeout(() => {
         timer = null
         void flush()
       }, options.delayMs ?? CONVERSATION_SAVE_DELAY_MS)
+    }
+  }
+
+  const cancelCheckpoint = () => {
+    if (checkpointTimer !== null) clearTimeout(checkpointTimer)
+    checkpointTimer = null
+  }
+
+  const checkpoint = () => {
+    cancelCheckpoint()
+    checkpointAt = Date.now() + ARRIVING_ANSWER_SAVE_INTERVAL_MS
+    // If history is full, wait until the answer ends to try again.
+    if (arriving && !full) queueSave(settleArrivingMessages(arriving), true)
+  }
+
+  return {
+    isArriving: () => arriving !== null,
+    schedule(messages) {
+      if (closed) return
+      const pending = messages.find(isAssistantMessagePending)
+      if (!pending) {
+        const ended = arriving !== null
+        arriving = null
+        cancelCheckpoint()
+        queueSave(messages, ended)
+        return
+      }
+
+      // Save the question and its first visible text immediately. The timer
+      // also saves a partial reply if the stream subsequently stalls.
+      const previous = arriving?.find(isAssistantMessagePending)
+      arriving = messages
+      const wait = checkpointAt - Date.now()
+      if (
+        !previous ||
+        (!hasMessageContent(previous) && hasMessageContent(pending)) ||
+        wait <= 0
+      ) {
+        checkpoint()
+      } else {
+        checkpointTimer ??= setTimeout(checkpoint, wait)
+      }
     },
     flush,
     retry() {
@@ -169,11 +228,18 @@ export function createConversationSaver(
     dispose() {
       if (closed) return
       closed = true
+      cancelCheckpoint()
+      if (arriving) {
+        queueSave(sanitizeMessagesOnLoad(arriving), true)
+        arriving = null
+      }
       if (timer !== null) void flush()
     },
     discard() {
       closed = true
       discarded = true
+      cancelCheckpoint()
+      arriving = null
       clearTimer()
       unsaved = null
     },

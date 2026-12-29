@@ -289,11 +289,13 @@ export const usePromptInputAttachments = () => {
 
 export type PromptInputAttachmentProps = HTMLAttributes<HTMLDivElement> & {
   data: FileUIPart & { id: string }
+  compact?: boolean
   className?: string
 }
 
 export function PromptInputAttachment({
   data,
+  compact = false,
   className,
   ...props
 }: PromptInputAttachmentProps) {
@@ -305,6 +307,7 @@ export function PromptInputAttachment({
   const mediaType =
     data.mediaType?.startsWith('image/') && data.url ? 'image' : 'file'
   const isImage = mediaType === 'image'
+  const thumbnailOnly = compact && isImage && attachments.files.length > 1
 
   const attachmentLabel = filename || (isImage ? t('Image') : t('Attachment'))
 
@@ -323,7 +326,9 @@ export function PromptInputAttachment({
               type='button'
               variant='ghost'
               size='sm'
-              className='max-w-48 min-w-0 shrink px-1.5'
+              className={
+                thumbnailOnly ? 'size-8 p-0' : 'max-w-48 min-w-0 shrink px-1.5'
+              }
               aria-label={attachmentLabel}
             />
           }
@@ -337,7 +342,9 @@ export function PromptInputAttachment({
           ) : (
             <PaperclipIcon className='size-4 shrink-0' />
           )}
-          <span className='truncate'>{attachmentLabel}</span>
+          {!thumbnailOnly && (
+            <span className='truncate'>{attachmentLabel}</span>
+          )}
         </PopoverTrigger>
         <PopoverContent
           align='start'
@@ -361,7 +368,8 @@ export function PromptInputAttachment({
       <Button
         aria-label={t('Remove attachment')}
         title={attachmentLabel}
-        size='icon'
+        aria-description={attachmentLabel}
+        size={thumbnailOnly ? 'icon-sm' : 'icon'}
         className='shrink-0'
         onClick={() => attachments.remove(data.id)}
         type='button'

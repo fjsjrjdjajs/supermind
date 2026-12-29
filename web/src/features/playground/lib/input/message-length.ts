@@ -15,13 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-export const MAX_USER_MESSAGE_CHARACTERS = 20_000
+import { countCharacters as countMessageCharacters } from '@/lib/text-length'
 
-export function countMessageCharacters(text: string): number {
-  let count = 0
-  for (const _ of text) count++
-  return count
-}
+export { countMessageCharacters }
+
+export const MAX_USER_MESSAGE_CHARACTERS = 20_000
 
 // The server counts Unicode code points. A code point occupies at most two
 // UTF-16 units, so huge clipboard strings never need scanning.

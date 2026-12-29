@@ -153,35 +153,54 @@ describe('PlaygroundMessageEditor message length', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('20,000')
   })
 
-  test('keeps the previous edit after an oversized paste and blocks Ctrl+Enter and both Save actions', () => {
-    const onEditTextChange = vi.fn()
-    const onSaveEditAndSubmit = vi.fn()
-    render(
-      <PlaygroundMessageEditor
-        editText='changed'
-        message={userMessage}
-        onEditTextChange={onEditTextChange}
-        onSaveEditAndSubmit={onSaveEditAndSubmit}
-        originalText='original'
-      />
-    )
-    const editor = within(
-      screen.getByRole('textbox', { name: 'Edit' })
-    ).getByRole('textbox')
-    fireEvent.paste(editor, {
-      clipboardData: { getData: () => 'x'.repeat(19_994) },
-    })
-    expect(onEditTextChange).not.toHaveBeenCalled()
-    expect(editor).toHaveTextContent(/^changed$/)
-    expect(screen.getByRole('alert')).toHaveTextContent('20,000')
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Save & Submit' })).toBeDisabled()
-    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
-    expect(onSaveEditAndSubmit).not.toHaveBeenCalled()
-    fireEvent.paste(editor, { clipboardData: { getData: () => 'y' } })
-    expect(onEditTextChange).toHaveBeenCalledWith('ychanged')
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  })
+  test.each(['Save', 'Save & Submit'])(
+    'keeps the previous edit after an oversized paste and requires confirmation for %s',
+    async (action) => {
+      const user = userEvent.setup()
+      const onEditTextChange = vi.fn()
+      const onSaveEditAndSubmit = vi.fn()
+      const onSaveEdit = vi.fn()
+      render(
+        <PlaygroundMessageEditor
+          editText='changed'
+          message={userMessage}
+          onEditTextChange={onEditTextChange}
+          onSaveEdit={onSaveEdit}
+          onSaveEditAndSubmit={onSaveEditAndSubmit}
+          originalText='original'
+        />
+      )
+      const editor = within(
+        screen.getByRole('textbox', { name: 'Edit' })
+      ).getByRole('textbox')
+      fireEvent.paste(editor, {
+        clipboardData: { getData: () => 'x'.repeat(19_994) },
+      })
+      expect(onEditTextChange).not.toHaveBeenCalled()
+      expect(editor).toHaveTextContent(/^changed$/)
+      expect(screen.getByText('7 / 20,000 characters')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+      expect(screen.getByRole('alert')).toHaveTextContent('20,000')
+      fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+      expect(onSaveEditAndSubmit).not.toHaveBeenCalled()
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      await user.click(screen.getByRole('button', { name: action }))
+      const confirmation = await screen.findByRole('alertdialog')
+      expect(onSaveEdit).not.toHaveBeenCalled()
+      expect(onSaveEditAndSubmit).not.toHaveBeenCalled()
+      await user.click(
+        within(confirmation).getByRole('button', { name: action })
+      )
+      const saved = action === 'Save' ? onSaveEdit : onSaveEditAndSubmit
+      const other = action === 'Save' ? onSaveEditAndSubmit : onSaveEdit
+      expect(saved).toHaveBeenCalledTimes(1)
+      expect(saved).toHaveBeenCalledWith('changed')
+      expect(other).not.toHaveBeenCalled()
+      fireEvent.paste(editor, { clipboardData: { getData: () => 'y' } })
+      expect(onEditTextChange).toHaveBeenCalledWith('ychanged')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    }
+  )
 
   test('an old prompt can shrink by one character even when its UTF-16 length grows', () => {
     const rest = 'я'.repeat(20_000)

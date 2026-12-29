@@ -244,6 +244,7 @@ export function PlaygroundChat({
   return (
     <Conversation
       targetScrollTop={(bottom, { scrollElement }) => {
+        if (visibleMessages.length === 0) return 0
         // Keep the focused editor's actions visible when the keyboard opens
         // or a validation message makes the conversation taller.
         const editor = editorRow.current
@@ -255,8 +256,14 @@ export function PlaygroundChat({
       }}
     >
       {/* Remove outer padding; apply padding to inner centered container to align with input */}
-      <ConversationContent className='p-0'>
-        <div className='mx-auto w-full max-w-4xl px-4 py-4'>
+      <ConversationContent
+        className={
+          visibleMessages.length === 0
+            ? 'flex min-h-full flex-col justify-center p-0'
+            : 'p-0'
+        }
+      >
+        <div className='short-viewport:py-2 mx-auto w-full max-w-4xl px-4 py-4'>
           {!isLoadingMessages && visibleMessageOffset > 0 && (
             <div className='flex justify-center pb-2'>
               <Button
@@ -277,7 +284,7 @@ export function PlaygroundChat({
           {chatContent}
         </div>
       </ConversationContent>
-      <ConversationScrollButton />
+      {visibleMessages.length > 0 && <ConversationScrollButton />}
     </Conversation>
   )
 }

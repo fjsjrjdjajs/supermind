@@ -61,7 +61,11 @@ export function PlaygroundInputTools({
   const attachments = usePromptInputAttachments()
   return (
     <PromptInputTools>
-      {leadingTools}
+      {leadingTools && (
+        <PromptInputTools className='max-[28rem]:me-auto @4xl/playground:hidden'>
+          {leadingTools}
+        </PromptInputTools>
+      )}
       <Tooltip>
         <TooltipTrigger
           render={

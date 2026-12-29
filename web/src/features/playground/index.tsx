@@ -27,6 +27,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { chatModelsKey, type ChatModelList } from './api'
@@ -65,11 +66,17 @@ function RuntimeOwner() {
   const queryClient = useQueryClient()
   const userId = useAuthStore((s) => s.auth.user?.id)
   const chat = useChatHandler({
+    conversationKey: state.conversations.composerKey,
+    trackAnswerCharge: state.conversations.trackAnswerCharge,
     config: state.config,
     parameterEnabled: state.parameterEnabled,
-    onMessageUpdate: state.updateMessages,
+    onMessageUpdate(updater) {
+      if (!state.conversations.updateBackgroundAnswer(updater)) {
+        state.updateMessages(updater)
+      }
+    },
     onModelUnavailable(group, model) {
-      state.updateConfig('keepRejectedModel', true)
+      state.markModelUnavailable(group, model)
       // The request can finish after the user has left the chat. Keep its
       // exact selection pending until the server checks alternate channels.
       const queryKey = chatModelsKey(userId, group)
@@ -116,6 +123,40 @@ function RuntimeOwner() {
 function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   const { t } = useTranslation()
   const [hasDraft, setHasDraft] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+  const [shortScreen, setShortScreen] = useState(false)
+  const chatPane = useRef<HTMLDivElement>(null)
+
+  // Some phone browsers shrink the visual viewport, others resize the page.
+  // Leave the browser in charge when the user has zoomed in.
+  useLayoutEffect(() => {
+    const pane = chatPane.current
+    if (!pane) return
+    const viewport = window.visualViewport
+    const fit = () => {
+      const narrow = window.innerWidth < 960
+      const overlay =
+        narrow &&
+        viewport &&
+        viewport.scale === 1 &&
+        viewport.height < window.innerHeight
+      const height = overlay ? viewport.height : window.innerHeight
+      const top = pane.getBoundingClientRect().top
+      pane.style.maxHeight = overlay
+        ? `${Math.max(0, height - top + viewport.offsetTop)}px`
+        : ''
+      setShortScreen(narrow && height <= 540)
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    viewport?.addEventListener('resize', fit)
+    viewport?.addEventListener('scroll', fit)
+    return () => {
+      window.removeEventListener('resize', fit)
+      viewport?.removeEventListener('resize', fit)
+      viewport?.removeEventListener('scroll', fit)
+    }
+  }, [])
   const [dirtyEditor, setDirtyEditor] =
     useState<RefObject<HTMLElement | null> | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
@@ -172,7 +213,7 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     currentGroup: config.group,
     currentModel: config.model,
     keepRejectedModel: config.keepRejectedModel,
-    isGenerating,
+    selectionInUse: runtime.selectionInUse,
     setGroups,
     updateConfig,
   })
@@ -232,7 +273,17 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
     !isLoadingMessages && !conversations.issue && !conversations.isDeleting
   const canStartAnswer = canRetry && !isGenerating
 
+  const listBusy = isLoadingMessages || conversations.isDeleting
+  const canResumeLocal = (id: number) =>
+    !listBusy &&
+    conversations.activeId !== null &&
+    conversations.activity.get(id)?.hasLocalChanges === true
+
+  const canSwitch = (id: number | null) =>
+    !listBusy && (!conversations.issue || (id !== null && canResumeLocal(id)))
+
   const switchConversation = (id: number | null) => {
+    if (!canSwitch(id)) return
     handleEditOpenChange(false)
     if (id === null) void conversations.startNewConversation()
     else void conversations.openConversation(id)
@@ -284,7 +335,14 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
   let title = t('Unsaved changes')
   let confirmText = t('Leave')
   let warning = t('You have unsaved changes. Are you sure you want to leave?')
-  if (submittingEdit && confirmingFork) {
+  const leavingChat = !pendingAction || pendingAction.kind === 'switch'
+  if (leavingChat && hasDraft && !dirtyEditor && !savingEdit) {
+    title = t('Unsent message')
+    warning = t('Your draft and any attachments will be lost.')
+    confirmText = t('Discard draft')
+  } else if (leavingChat && hasDraft && dirtyEditor) {
+    warning = t('Unsaved edits and drafts in this chat will be lost.')
+  } else if (submittingEdit && confirmingFork) {
     title = t('Send the edited question in a new chat?')
     confirmText = t('Send')
     warning = t('The unsent draft in the message field will be lost.')
@@ -303,17 +361,18 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
 
   // Opening and deleting the same conversation must never overlap. Deleting
   // a different conversation can still run while the open one gets an answer.
-  const listBusy = isLoadingMessages || conversations.isDeleting
   const conversationListProps = {
-    conversations: conversations.conversationsQuery.data,
+    conversations: conversations.conversationList,
     isLoading: conversations.conversationsQuery.isPending,
     isError: conversations.conversationsQuery.isError,
     onRetry: () => void conversations.conversationsQuery.refetch(),
     activeId: conversations.activeId,
-    // The chat stays on its conversation while an answer arrives or while
-    // the alert waits for a decision about its unsaved changes.
-    disabled: isGenerating || listBusy || conversations.issue !== null,
+    activity: conversations.activity,
+    isGenerating,
+    disabled: listBusy || conversations.issue !== null,
+    canResumeLocal: conversations.issue ? canResumeLocal : undefined,
     deleteDisabled: listBusy,
+    onStop: runtime.stopConversation,
     onSelect: requestSwitch,
     onNew: () => requestSwitch(null),
     onDelete: (id: number) => void conversations.deleteConversation(id),
@@ -327,9 +386,18 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
       >
         <ConversationList {...conversationListProps} className='flex-1' />
       </aside>
-      <div className='relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden'>
-        {/* Full-width scroll container: scrolling works even over side whitespace */}
-        <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
+      <div
+        ref={chatPane}
+        className='relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden'
+      >
+        {/* Keep the conversation mounted when the editor fills the pane. */}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col overflow-hidden',
+            expanded && 'invisible'
+          )}
+          inert={expanded}
+        >
           <PlaygroundChat
             messages={messages}
             isLoadingMessages={isLoadingMessages}
@@ -358,8 +426,14 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
           />
         </div>
 
-        {/* Keep part of the chat visible even with an unsaved draft and attachments. */}
-        <div className='visible-scrollbar mx-auto max-h-[calc(100%-4rem)] min-h-0 w-full max-w-4xl overflow-y-auto overscroll-contain'>
+        <div
+          className={cn(
+            'visible-scrollbar mx-auto min-h-0 w-full max-w-4xl overflow-y-auto overscroll-contain',
+            expanded
+              ? 'flex h-full shrink-0 flex-col'
+              : 'max-h-[calc(100%-4rem)]'
+          )}
+        >
           {/* An empty chat shows the notice in place of its prompts. */}
           {noModelsNotice && messages.length > 0 && !isLoadingMessages && (
             <div className='px-4 pb-2'>{noModelsNotice}</div>
@@ -386,6 +460,8 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
             config={config}
             disabled={isGenerating || isLoadingMessages || awaitingDecision}
             onDraftChange={setHasDraft}
+            shortScreen={shortScreen}
+            onExpandedChange={setExpanded}
             groups={groups}
             groupValue={config.group}
             isGenerating={isGenerating}
@@ -408,7 +484,13 @@ function PlaygroundSession({ runtime }: { runtime: ChatRuntime }) {
       </div>
       <ConfirmDialog
         open={awaitingDecision}
-        disabled={pendingAction !== null && (isGenerating || isLoadingMessages)}
+        disabled={
+          pendingAction !== null &&
+          (isLoadingMessages ||
+            (pendingAction.kind === 'switch'
+              ? !canSwitch(pendingAction.conversationId)
+              : isGenerating))
+        }
         finalFocus={dirtyEditor ?? undefined}
         onOpenChange={(open) => {
           if (!open) {

@@ -15,7 +15,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { SSE } from 'sse.js'
 
 import { getFreshAuthHeaders } from '@/lib/api'
@@ -72,7 +71,7 @@ interface StreamRequestControllerRuntime {
     payload: ChatCompletionRequest,
     headers: Record<string, string>
   ) => StreamEventSource
-  setStreaming: (streaming: boolean) => void
+  setStreaming?: (streaming: boolean) => void
 }
 
 export function createStreamRequestController(
@@ -85,7 +84,7 @@ export function createStreamRequestController(
     target.close()
     if (source === target) {
       source = null
-      runtime.setStreaming(false)
+      runtime.setStreaming?.(false)
     }
   }
 
@@ -98,7 +97,7 @@ export function createStreamRequestController(
     const previousSource = source
     source = null
     previousSource?.close()
-    runtime.setStreaming(false)
+    runtime.setStreaming?.(false)
 
     let headers: Record<string, string>
     try {
@@ -122,7 +121,7 @@ export function createStreamRequestController(
       return
     }
     source = nextSource
-    runtime.setStreaming(true)
+    runtime.setStreaming?.(true)
     let completed = false
     let receivedText = false
     let retryAt: number | undefined
@@ -231,7 +230,7 @@ export function createStreamRequestController(
     const activeSource = source
     source = null
     activeSource?.close()
-    if (notify) runtime.setStreaming(false)
+    if (notify) runtime.setStreaming?.(false)
   }
 
   const stop = () => cancel(true)
@@ -240,48 +239,21 @@ export function createStreamRequestController(
   return { send, stop, dispose }
 }
 
-/**
- * Hook for handling streaming chat completion requests
- */
-export function useStreamRequest() {
-  const [isStreaming, setIsStreaming] = useState(false)
-  const controllerRef = useRef<ReturnType<
-    typeof createStreamRequestController
-  > | null>(null)
-  if (!controllerRef.current) {
-    controllerRef.current = createStreamRequestController({
-      getHeaders: getFreshAuthHeaders,
-      createSource: (payload, headers) =>
-        new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
-          start: false,
-          headers,
-          method: 'POST',
-          payload: JSON.stringify(payload),
-        }) as StreamEventSource,
-      setStreaming: setIsStreaming,
-    })
-  }
-
-  const sendStreamRequest = useCallback(
-    (payload: ChatCompletionRequest, callbacks: StreamRequestCallbacks) =>
-      controllerRef.current?.send(payload, callbacks),
-    []
-  )
-
-  const stopStream = useCallback(() => {
-    controllerRef.current?.stop()
-  }, [])
-
-  useEffect(
-    () => () => {
-      controllerRef.current?.dispose()
-    },
-    []
-  )
-
-  return {
-    sendStreamRequest,
-    stopStream,
-    isStreaming,
-  }
+/** A stream belongs to one reply, including the wait for fresh headers. */
+export function sendStreamRequest(
+  payload: ChatCompletionRequest,
+  callbacks: StreamRequestCallbacks
+): () => void {
+  const controller = createStreamRequestController({
+    getHeaders: getFreshAuthHeaders,
+    createSource: (body, headers) =>
+      new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
+        start: false,
+        headers,
+        method: 'POST',
+        payload: JSON.stringify(body),
+      }) as StreamEventSource,
+  })
+  void controller.send(payload, callbacks)
+  return controller.dispose
 }

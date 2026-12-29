@@ -35,7 +35,7 @@ type UsePlaygroundOptionsParams = {
   currentGroup: string
   currentModel: string
   keepRejectedModel?: boolean
-  isGenerating: boolean
+  selectionInUse: boolean
   setGroups: (groups: GroupOption[]) => void
   updateConfig: <K extends keyof PlaygroundConfig>(
     key: K,
@@ -47,7 +47,7 @@ export function usePlaygroundOptions({
   currentGroup,
   currentModel,
   keepRejectedModel,
-  isGenerating,
+  selectionInUse,
   setGroups,
   updateConfig,
 }: UsePlaygroundOptionsParams) {
@@ -122,9 +122,9 @@ export function usePlaygroundOptions({
   }, [isGroupsError, groupsError, t])
 
   useEffect(() => {
-    // A refresh can arrive before the active request's rejection.
-    // Keep that request's selection until its outcome is known.
-    if (isGenerating || !modelsData || awaitingModel) return
+    // A catalog refresh can remove the model before a background request
+    // reports its rejection. Keep the selection until its outcome is known.
+    if (selectionInUse || !modelsData || awaitingModel) return
     // A disabled or deleted channel can disappear from both lists. Only
     // release the original selection once the same ID is usable again.
     if (keepRejectedModel) {
@@ -149,7 +149,7 @@ export function usePlaygroundOptions({
     currentModel,
     awaitingModel,
     keepRejectedModel,
-    isGenerating,
+    selectionInUse,
     updateConfig,
   ])
 
@@ -157,13 +157,13 @@ export function usePlaygroundOptions({
     if (!groupsData) return
 
     setGroups(groupsData)
-    if (isGenerating) return
+    if (selectionInUse) return
     const fallback = getGroupFallback(groupsData, currentGroup)
 
     if (fallback) {
       updateConfig('group', fallback)
     }
-  }, [groupsData, currentGroup, isGenerating, setGroups, updateConfig])
+  }, [groupsData, currentGroup, selectionInUse, setGroups, updateConfig])
 
   const hasModelsInOtherGroups =
     hasOtherGroups &&

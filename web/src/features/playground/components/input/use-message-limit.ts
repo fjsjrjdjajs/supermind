@@ -122,7 +122,7 @@ export function useMessageLimit(
     acceptChange,
     rejected,
     tooLong,
-    dismiss: () => setRejected(false),
+    resetRejection: () => setRejected(false),
     onPasteCapture: checkTransfer,
     onDropCapture: checkTransfer,
   }

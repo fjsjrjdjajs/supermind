@@ -18,7 +18,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import {
   MagnifyingGlassIcon,
   NotePencilIcon,
+  SquareIcon,
   TrashIcon,
+  WarningIcon,
 } from '@phosphor-icons/react'
 import { useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,10 +34,12 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Spinner } from '@/components/ui/spinner'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatTimestampRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import type { ConversationActivity } from '../../hooks/use-saved-conversations'
 import {
   filterConversations,
   groupConversations,
@@ -49,9 +53,13 @@ export interface ConversationListProps {
   isError: boolean
   onRetry: () => void
   activeId: number | null
-  /** While an answer arrives, the chat stays on its conversation. */
+  activity?: ReadonlyMap<number, ConversationActivity>
+  isGenerating?: boolean
+  /** While switching, deleting or resolving a failed save. */
   disabled?: boolean
+  canResumeLocal?: (id: number) => boolean
   deleteDisabled?: boolean
+  onStop?: (conversationKey: number) => void
   onSelect: (id: number) => void
   onNew: () => void
   onDelete: (id: number) => void
@@ -97,8 +105,21 @@ export function ConversationList(props: ConversationListProps) {
     [props.conversations, query]
   )
 
+  function activityFor(id: number) {
+    if (id === props.activeId && props.isGenerating) return 'generating'
+    return props.activity?.get(id)?.status
+  }
+
+  function cannotDelete(id: number) {
+    return (
+      props.deleteDisabled ||
+      Boolean(activityFor(id)) ||
+      (props.disabled && id === props.activeId)
+    )
+  }
+
   const renderBody = () => {
-    if (props.isLoading) {
+    if (props.isLoading && !props.conversations?.length) {
       return (
         <div className='grid gap-2 px-2 pt-2' aria-hidden='true'>
           <Skeleton className='h-9' />
@@ -107,15 +128,7 @@ export function ConversationList(props: ConversationListProps) {
         </div>
       )
     }
-    if (props.isError) {
-      return (
-        <ErrorState
-          className='min-h-0 py-6'
-          title={t('Could not load conversations')}
-          onRetry={props.onRetry}
-        />
-      )
-    }
+    if (props.isError && !props.conversations?.length) return null
     if (groups.length === 0) {
       return (
         <p className='text-muted-foreground text-ui px-2 py-6 text-center text-balance'>
@@ -141,20 +154,33 @@ export function ConversationList(props: ConversationListProps) {
         <ul className='grid grid-cols-1 gap-0.5'>
           {group.conversations.map((conversation) => {
             const active = conversation.id === props.activeId
+            const activity = activityFor(conversation.id)
+            const generatingKey = props.activity?.get(
+              conversation.id
+            )?.generatingKey
             const title = conversation.title || defaultTitle
             const suffix = duplicateTitles.has(title)
               ? `#${conversation.id}`
               : ''
             const label = suffix ? `${title} ${suffix}` : title
             return (
-              <li key={conversation.id} className='group relative'>
+              <li
+                key={conversation.id}
+                tabIndex={-1}
+                className='group focus-ring relative rounded-md'
+              >
                 <button
                   type='button'
                   aria-current={active ? 'true' : undefined}
-                  disabled={props.disabled && !active}
+                  disabled={
+                    props.disabled &&
+                    !active &&
+                    !props.canResumeLocal?.(conversation.id)
+                  }
                   onClick={() => props.onSelect(conversation.id)}
                   className={cn(
                     'focus-ring relative grid w-full min-w-0 gap-0.5 rounded-md py-2 ps-3 pe-8 text-start transition-colors duration-(--motion-feedback) disabled:cursor-not-allowed disabled:text-muted-foreground/50',
+                    generatingKey !== undefined && 'pe-10',
                     active
                       ? 'bg-brand-subtle text-foreground font-medium'
                       : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -177,29 +203,69 @@ export function ConversationList(props: ConversationListProps) {
                       </span>
                     )}
                   </span>{' '}
-                  <span className='text-subtle-foreground text-2xs font-mono font-normal tabular-nums'>
-                    {formatTimestampRelative(
-                      conversation.updated_at,
-                      'seconds',
-                      locale,
-                      'short'
+                  <span
+                    className={cn(
+                      'text-subtle-foreground text-2xs flex min-w-0 items-center gap-1.5 font-normal',
+                      !activity && 'font-mono tabular-nums',
+                      activity === 'generating' && 'text-signal',
+                      activity === 'unsaved' && 'text-warning-text'
                     )}
+                  >
+                    {activity === 'unsaved' && (
+                      <WarningIcon className='size-3 shrink-0' />
+                    )}
+                    {(activity === 'generating' || activity === 'saving') && (
+                      <Spinner className='size-3 shrink-0' aria-hidden='true' />
+                    )}
+                    {activity === 'generating' && t('Generating response…')}
+                    {activity === 'saving' && t('Saving...')}
+                    {activity === 'unsaved' && t('Unsaved changes')}
+                    {!activity &&
+                      formatTimestampRelative(
+                        conversation.updated_at,
+                        'seconds',
+                        locale,
+                        'short'
+                      )}
                   </span>
                 </button>
-                <Button
-                  variant='ghost'
-                  size='icon-xs'
-                  aria-label={t('Delete conversation: {{title}}', {
-                    title: label,
-                  })}
-                  disabled={props.deleteDisabled || (props.disabled && active)}
-                  onClick={() =>
-                    setPendingDelete({ ...conversation, title: label })
-                  }
-                  className='text-muted-foreground hover:text-destructive absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100'
-                >
-                  <TrashIcon />
-                </Button>
+                {generatingKey !== undefined && props.onStop ? (
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    size='icon'
+                    className='text-signal absolute end-1 top-1/2 -translate-y-1/2'
+                    aria-label={t('Stop response in {{title}}', {
+                      title: label,
+                    })}
+                    title={t('Stop')}
+                    onClick={(event) => {
+                      // The stop button disappears. Keep keyboard focus in
+                      // this row even when its conversation cannot be opened.
+                      event.currentTarget
+                        .closest('li')
+                        ?.focus({ preventScroll: true })
+                      props.onStop?.(generatingKey)
+                    }}
+                  >
+                    <SquareIcon weight='fill' />
+                  </Button>
+                ) : (
+                  <Button
+                    variant='ghost'
+                    size='icon-xs'
+                    aria-label={t('Delete conversation: {{title}}', {
+                      title: label,
+                    })}
+                    disabled={cannotDelete(conversation.id)}
+                    onClick={() =>
+                      setPendingDelete({ ...conversation, title: label })
+                    }
+                    className='text-muted-foreground hover:text-destructive absolute end-1 top-1/2 -translate-y-1/2 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100'
+                  >
+                    <TrashIcon />
+                  </Button>
+                )}
               </li>
             )
           })}
@@ -236,14 +302,18 @@ export function ConversationList(props: ConversationListProps) {
       </div>
       <div className='min-h-0 flex-1 overflow-y-auto px-2 pb-3'>
         {renderBody()}
+        {props.isError && (
+          <ErrorState
+            className='min-h-0 py-6'
+            title={t('Could not load conversations')}
+            onRetry={props.onRetry}
+          />
+        )}
       </div>
 
       <ConfirmDialog
         destructive
-        disabled={
-          props.deleteDisabled ||
-          (props.disabled && pendingDelete?.id === props.activeId)
-        }
+        disabled={pendingDelete !== null && cannotDelete(pendingDelete.id)}
         open={pendingDelete !== null}
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null)
