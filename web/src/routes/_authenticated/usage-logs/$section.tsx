@@ -69,7 +69,18 @@ export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
         params: { section: USAGE_LOGS_DEFAULT_SECTION },
       })
     }
-    if (params.section === 'common') return
+    if (params.section === 'common') {
+      // Only the common log API treats channel zero as the unfiltered list.
+      if (search.channel === '0') {
+        throw redirect({
+          to: '/usage-logs/$section',
+          params: { section: 'common' },
+          search: { ...search, channel: undefined },
+          replace: true,
+        })
+      }
+      return
+    }
 
     const config = await fetchSidebarModules(context.queryClient)
     const destination = getTaskLogRedirect(

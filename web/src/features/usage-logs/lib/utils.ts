@@ -160,11 +160,17 @@ export function buildBaseParams(config: {
 }
 
 // Empty means all channels. Do not coerce invalid input to that same filter.
-export function isValidLogChannelId(value: unknown): boolean {
-  const text = String(value ?? '').trim()
-  if (!text) return true
+export function isValidLogChannelId(
+  value: unknown,
+  logCategory: LogCategory = 'common'
+): boolean {
+  if (value == null || value === '') return true
+  const text = String(value).trim()
+  if (!/^\d+$/.test(text)) return false
+  // Task and drawing logs pass the ID to the API as decimal text, including zero.
   return (
-    /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0
+    logCategory !== 'common' ||
+    (Number.isSafeInteger(Number(text)) && Number(text) > 0)
   )
 }
 

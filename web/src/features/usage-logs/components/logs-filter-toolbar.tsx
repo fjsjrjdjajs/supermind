@@ -330,7 +330,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           'items-center gap-2',
           props.stats
             ? 'grid grid-cols-[minmax(0,1fr)_minmax(12rem,1.2fr)_minmax(0,1fr)_auto] @max-[36rem]/toolbar:grid-cols-2 @min-[60rem]/toolbar:grid-cols-[minmax(18rem,2fr)_minmax(0,1fr)_minmax(12rem,1.2fr)_minmax(0,1fr)_auto]'
-            : 'flex flex-wrap'
+            : 'flex flex-wrap has-aria-invalid:items-start'
         )}
       >
         {props.primaryFilters}

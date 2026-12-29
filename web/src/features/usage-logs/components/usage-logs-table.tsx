@@ -176,7 +176,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
 
   const isCommon = logCategory === 'common'
   const invalidChannel =
-    isCommon && isAdmin && !isValidLogChannelId(searchParams.channel)
+    isAdmin && !isValidLogChannelId(searchParams.channel, logCategory)
   const listQuery = useQuery({
     enabled: !invalidChannel,
     // The table shows a failed load with a Retry action; keep the console
@@ -262,19 +262,22 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const emptyTitle = invalidChannel
     ? t('Invalid channel ID')
     : t('No Logs Found')
-  const emptyDescription = {
-    common: invalidChannel
-      ? t('Enter a positive integer')
-      : t(
+  const invalidChannelHint = isCommon
+    ? t('Enter a positive integer')
+    : t('Enter a whole number, 0 or greater.')
+  const emptyDescription = invalidChannel
+    ? invalidChannelHint
+    : {
+        common: t(
           'No usage logs available. Logs will appear here once API calls are made.'
         ),
-    drawing: t(
-      'Only Midjourney image tasks submitted through MjProxy appear here.'
-    ),
-    task: t(
-      'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
-    ),
-  }[logCategory]
+        drawing: t(
+          'Only Midjourney image tasks submitted through MjProxy appear here.'
+        ),
+        task: t(
+          'Only asynchronous generation tasks (video, music, task plugins) appear here. Chat and model test calls are in the common usage logs.'
+        ),
+      }[logCategory]
 
   return (
     <DataTablePage

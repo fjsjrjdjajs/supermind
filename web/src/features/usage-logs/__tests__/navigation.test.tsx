@@ -138,12 +138,23 @@ test('links to channels and users keep multiple group selections', () => {
   expect(parseConsoleSearch(query.toString()).group).toEqual(group)
 })
 
-test.each(['12', '%2212%22'])(
-  'a direct channel link (%s) scopes the list and statistics',
-  async (channel) => {
-    await renderLogs(`/usage-logs/common?channel=${channel}`, {}, ROLE.ADMIN)
+test.each([
+  ['12', '12'],
+  ['%2212%22', '12'],
+  ['0', null],
+  ['%220%22', null],
+])(
+  'a channel link (%s) scopes both the list and statistics, with legacy zero meaning all channels',
+  async (channel, expected) => {
+    await renderLogs(
+      `/usage-logs/common?channel=${channel}&model=qa-lake`,
+      {},
+      ROLE.ADMIN
+    )
     await userEvent.click(await screen.findByRole('button', { name: /Expand/ }))
-    expect(screen.getByPlaceholderText('Channel ID')).toHaveValue('12')
+    expect(screen.getByPlaceholderText('Channel ID')).toHaveValue(
+      expected ?? ''
+    )
     await waitFor(() => {
       const calls = vi
         .mocked(api.get)
@@ -153,17 +164,75 @@ test.each(['12', '%2212%22'])(
         new Set(['/api/log', '/api/log/stat'])
       )
       for (const { searchParams } of calls) {
-        expect(searchParams.get('channel')).toBe('12')
+        expect(searchParams.get('channel')).toBe(expected)
+        expect(searchParams.get('model_name')).toBe('qa-lake')
       }
     })
   }
 )
 
-test.each(['1.5', '12x', '[]', '1e2', '1&channel=2'])(
+test.each(['task', 'drawing'])(
+  'a %s link keeps the literal channel_id 0',
+  async (section) => {
+    const { requests } = await renderLogs(
+      `/usage-logs/${section}?channel=0`,
+      { task: true, midjourney: true },
+      ROLE.ADMIN
+    )
+    await waitFor(() => expect(requests[0]).toContain('channel_id=0'))
+  }
+)
+
+test.each(['task', 'drawing'])(
+  'an invalid %s channel waits for correction and reset restores all channels',
+  async (section) => {
+    const { requests } = await renderLogs(
+      `/usage-logs/${section}?channel=wrong`,
+      { task: true, midjourney: true },
+      ROLE.ADMIN
+    )
+    const field = await screen.findByRole('textbox', { name: 'Channel ID' })
+    const search = screen.getByRole('button', { name: 'Search' })
+    await waitFor(() => expect(field).toBeInvalid())
+    expect(field).toHaveAccessibleDescription(
+      'Enter a whole number, 0 or greater.'
+    )
+    expect(field.closest('[data-slot="log-filter-row"]')).toHaveClass(
+      'has-aria-invalid:items-start'
+    )
+    expect(requests).toEqual([])
+    expect(search).toBeDisabled()
+    const user = userEvent.setup()
+    await user.clear(field)
+    await user.type(field, '9007199254740993{Enter}')
+    await waitFor(() =>
+      expect(requests.at(-1)).toContain('channel_id=9007199254740993')
+    )
+    const count = requests.length
+    await user.type(field, 'x{Enter}')
+    expect(search).toBeDisabled()
+    expect(requests).toHaveLength(count)
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => expect(field).toHaveValue(''))
+    await waitFor(() => expect(requests.at(-1)).not.toContain('channel_id='))
+  }
+)
+
+test.each([
+  '1.5',
+  '12x',
+  '[]',
+  '0.0',
+  '1e2',
+  '%20',
+  '1&channel=2',
+  '0&channel=9',
+])(
   'an invalid channel link (%s) cannot silently show all records',
   async (channel) => {
     await renderLogs(`/usage-logs/common?channel=${channel}`, {}, ROLE.ADMIN)
     expect(await screen.findByText('Invalid channel ID')).toBeVisible()
+    expect(screen.getByText('Enter a positive integer')).toBeVisible()
     await userEvent.click(await screen.findByRole('button', { name: /Expand/ }))
     expect(screen.getByPlaceholderText('Channel ID')).toBeInvalid()
     expect(
