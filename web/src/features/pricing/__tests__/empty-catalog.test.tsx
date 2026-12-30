@@ -134,6 +134,18 @@ function renderCatalog(options: {
   return router
 }
 
+async function openFilter(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  container = screen.getByRole('complementary')
+) {
+  const trigger = within(container).getByRole('button', { name })
+  if (trigger.getAttribute('aria-expanded') !== 'true') {
+    await user.click(trigger)
+  }
+  return within(await screen.findByRole('dialog', { name }))
+}
+
 test('an empty catalog tells a client that no model is available yet and offers nothing to filter', async () => {
   renderCatalog({ role: ROLE.USER, pricing: { data: [], vendors: [] } })
 
@@ -293,6 +305,8 @@ test('Back restores the selected vendor ID and table view without changing other
       ],
     },
   })
+  await screen.findByRole('complementary')
+  await openFilter(user, 'Model vendors')
   await user.click(
     await screen.findByRole('button', { name: /^Common #8\s*2$/ })
   )
@@ -311,6 +325,7 @@ test('Back restores the selected vendor ID and table view without changing other
     'aria-pressed',
     'true'
   )
+  await openFilter(user, 'Model vendors')
   expect(
     screen.getByRole('button', { name: /^Common #8\s*2$/ })
   ).toHaveAttribute('aria-pressed', 'true')
@@ -591,12 +606,18 @@ test('a long ID wraps inside the model column and still opens the exact model', 
     },
   })
   const model = await screen.findByRole('button', { name })
-  expect(model.parentElement).toHaveClass('max-w-64')
+  // A fixed layout bounds names to the remaining column width, including
+  // with the sidebar expanded. The text must wrap without clipping the ID.
+  expect(model.closest('table')).toHaveClass('table-fixed')
+  expect(model.parentElement).toHaveClass('w-full', 'min-w-0')
   expect(model).toHaveClass('shrink', 'h-auto', 'whitespace-normal')
   expect(within(model).getByText(name)).toHaveClass('wrap-anywhere')
-  await user.click(model)
+  model.focus()
+  await user.keyboard('{Enter}')
   expect(await screen.findByRole('dialog')).toBeVisible()
   expect(router.state.location.search).toMatchObject({ detail: name })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(model).toHaveFocus())
 })
 
 test('changing page or search resets only the catalog content, leaving search in view', async () => {
@@ -735,6 +756,44 @@ test('a catalog without a vendor named all keeps its models and filters on legac
   expect(screen.queryByText('No models available')).toBeNull()
 })
 
+test.each([
+  ['tag=retired-tag', 'Model Tags', 'retired-tag'],
+  ['vendor=Retired', 'Model vendors', 'Retired'],
+  ['group=retired-group', 'Groups', 'retired-group'],
+])(
+  'keeps an unavailable linked %s visible and removable',
+  async (query, category, value) => {
+    const user = userEvent.setup()
+    renderCatalog({
+      role: ROLE.USER,
+      initialEntry: `/pricing/?${query}`,
+      pricing: {
+        data: [
+          {
+            id: 1,
+            model_name: 'atlas',
+            vendor_id: 7,
+            tags: 'chat',
+            enable_groups: ['default'],
+          },
+        ],
+        vendors: [{ id: 7, name: 'Current' }],
+      },
+    })
+    const rail = await screen.findByRole('complementary')
+    const trigger = within(rail).getByRole('button', { name: category })
+    expect(trigger).toHaveTextContent(value)
+    expect(screen.queryByText('atlas')).toBeNull()
+    const menu = await openFilter(user, category)
+    const unavailable = menu.getByRole('button', { pressed: true })
+    expect(unavailable).toHaveTextContent(value)
+    expect(unavailable).toHaveTextContent(/0$/)
+    await user.click(unavailable)
+    expect(await screen.findByText('atlas')).toBeVisible()
+    expect(within(rail).getByRole('button', { name: 'Reset' })).toBeDisabled()
+  }
+)
+
 test('a vendor named all stays selected after loading, clears, and can be selected again', async () => {
   const user = userEvent.setup()
   let release!: () => void
@@ -760,6 +819,8 @@ test('a vendor named all stays selected after loading, clears, and can be select
   expect(screen.queryByRole('complementary')).toBeNull()
   release()
 
+  await screen.findByRole('complementary')
+  await openFilter(user, 'Model vendors')
   const vendor = await screen.findByRole('button', { name: /^all\s*1$/ })
   expect(vendor).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText('custom-model')).toBeVisible()
@@ -767,8 +828,10 @@ test('a vendor named all stays selected after loading, clears, and can be select
   await user.click(screen.getByRole('button', { name: /^All Vendors\s*2$/ }))
   expect(screen.getByText('gpt-model')).toBeVisible()
   expect(screen.getByText('custom-model')).toBeVisible()
-  await user.click(vendor)
+  const choices = await openFilter(user, 'Model vendors')
+  await user.click(choices.getByRole('button', { name: /^all\s*1$/ }))
   expect(screen.queryByText('gpt-model')).toBeNull()
+  await openFilter(user, 'Model vendors')
   await user.click(screen.getByRole('button', { name: /^OpenAI\s*1$/ }))
   expect(screen.getByText('gpt-model')).toBeVisible()
   expect(screen.queryByText('custom-model')).toBeNull()
@@ -792,6 +855,11 @@ test('legacy vendor links match both namesakes while individual buttons count an
       ],
     },
   })
+  const filters = await screen.findByRole('complementary')
+  const vendors = within(filters).getByRole('button', { name: 'Model vendors' })
+  expect(vendors).toHaveTextContent('Legacy #8')
+  expect(vendors).toHaveTextContent('Legacy #5')
+  await openFilter(user, 'Model vendors')
   const first = await screen.findByRole('button', { name: /^Legacy #5\s*1$/ })
   const second = screen.getByRole('button', { name: /^Legacy #8\s*2$/ })
   const vendorOptions = () =>
@@ -803,12 +871,18 @@ test('legacy vendor links match both namesakes while individual buttons count an
   await user.click(first)
   expect(screen.getByText('first')).toBeVisible()
   expect(screen.queryByText('second')).toBeNull()
-  expect(second).toHaveAttribute('aria-pressed', 'false')
-  expect(vendorOptions()).toEqual([second, first])
+  expect(vendors).toHaveTextContent('Legacy #5')
+  const current = await openFilter(user, 'Model vendors')
+  const alternative = current.getByRole('button', { name: /^Legacy #8\s*2$/ })
+  expect(alternative).toHaveAttribute('aria-pressed', 'false')
+  expect(vendorOptions()).toEqual([
+    alternative,
+    current.getByRole('button', { name: /^Legacy #5\s*1$/ }),
+  ])
   await waitFor(() =>
     expect(router.state.location.search).toEqual({ tokenUnit: 'K' })
   )
-  await user.click(second)
+  await user.click(alternative)
   expect(screen.queryByText('first')).toBeNull()
   expect(screen.getByText('second')).toBeVisible()
   expect(screen.getByText('third')).toBeVisible()
@@ -838,6 +912,8 @@ test('pricing filters account for the whole catalog across cards, table and rese
       vendors: [],
     },
   })
+  await screen.findByRole('complementary')
+  await openFilter(user, 'Pricing Type')
   expect(
     await screen.findByRole('button', { name: /^All Models\s*47$/ })
   ).toBeVisible()
@@ -847,23 +923,27 @@ test('pricing filters account for the whole catalog across cards, table and rese
   await user.click(screen.getByRole('button', { name: /^Unset price\s*1$/ }))
   expect(screen.getByText('no-price')).toBeVisible()
   expect(screen.queryByText('zero-price')).toBeNull()
+  await openFilter(user, 'Pricing Type')
   const selected = screen.getByRole('button', {
     name: /^Unset price\s*1$/,
     pressed: true,
   })
   expect(selected).toHaveClass('aria-pressed:text-signal')
   await user.click(selected)
+  await openFilter(user, 'Pricing Type')
   expect(
     screen.getByRole('button', { name: /^All Models\s*47$/ })
   ).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByText('Filters active')).toBeNull()
-  await user.click(selected)
+  await user.click(screen.getByRole('button', { name: /^Unset price\s*1$/ }))
   await user.click(screen.getByRole('button', { name: 'Table view' }))
+  await openFilter(user, 'Pricing Type')
   await user.click(screen.getByRole('button', { name: /^Free of charge\s*1$/ }))
   expect(screen.getByText('zero-price')).toBeVisible()
   expect(screen.queryByText('no-price')).toBeNull()
   expect(screen.getByText('Filters active')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Reset' }))
+  await openFilter(user, 'Pricing Type')
   expect(
     screen.getByRole('button', { name: /^All Models\s*47$/ })
   ).toHaveAttribute('aria-pressed', 'true')
@@ -899,8 +979,79 @@ test('model search matches an API format by name or by its wire ID', async () =>
   }
 })
 
+test('a short desktop opens all filters in a sheet without taking focus from search', async () => {
+  const media = window.matchMedia.bind(window)
+  const changes = new EventTarget()
+  let short = true
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    if (!query.includes('(height < 35rem)')) return media(query)
+    return {
+      ...media(query),
+      matches: short,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: 'atlas',
+          tags: 'chat',
+          vendor_id: 1,
+          supported_endpoint_types: ['openai'],
+          enable_groups: ['default'],
+        },
+      ],
+      vendors: [{ id: 1, name: 'Atlas' }],
+    },
+  })
+  const search = await screen.findByRole('textbox', { name: 'Search models' })
+  expect(screen.queryByRole('complementary')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Filter' })
+  for (const name of [
+    'Groups',
+    'Model vendors',
+    'Model Tags',
+    'Pricing Type',
+    'API formats',
+  ]) {
+    expect(within(sheet).getByRole('button', { name })).toBeVisible()
+  }
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(search)
+  act(() => {
+    short = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  const rail = screen.getByRole('complementary')
+  expect(rail).toBeVisible()
+  // The keyboard outline must fit the scrollable rail, including its last row.
+  expect(within(rail).getByRole('button', { name: 'API formats' })).toHaveClass(
+    'focus-visible:-outline-offset-2'
+  )
+  expect(search).toHaveFocus()
+})
+
 test('counts possible replacements and blocks empty combinations across both filter panels', async () => {
   const user = userEvent.setup()
+  const media = window.matchMedia.bind(window)
+  const changes = new EventTarget()
+  let compact = false
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    if (!query.includes('(width < 80rem)')) return media(query)
+    return {
+      ...media(query),
+      matches: compact,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
   const token = {
     billing_mode: 'tiered_expr',
     billing_expr: 'tier("base", p * 1)',
@@ -946,48 +1097,90 @@ test('counts possible replacements and blocks empty combinations across both fil
       ],
     },
   })
-  const panel = within(await screen.findByRole('complementary'))
-  const chip = (name: RegExp) => panel.getByRole('button', { name })
-  await user.click(chip(/^all\s*1$/))
+  let rail = await screen.findByRole('complementary')
+  const choose = async (group: string, label: RegExp, container = rail) => {
+    const menu = await openFilter(user, group, container)
+    await user.click(menu.getByRole('button', { name: label }))
+  }
+  const checkChoices = async (
+    group: string,
+    choices: [RegExp, boolean][],
+    container = rail
+  ) => {
+    const menu = await openFilter(user, group, container)
+    for (const [name, available] of choices) {
+      const option = menu.getByRole('button', { name })
+      if (available) expect(option).toBeEnabled()
+      else expect(option).toBeDisabled()
+    }
+    await user.keyboard('{Escape}')
+  }
+
+  await choose('Model Tags', /^all\s*1$/)
   expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
-  await user.click(chip(/^All Tags\s*4$/))
-  await user.click(chip(/^Unset price\s*2$/))
-  expect(chip(/^All Vendors\s*2$/)).toBeEnabled()
-  expect(chip(/^DeepSeek\s*2$/)).toBeEnabled()
-  expect(chip(/^OpenAI\s*0$/)).toBeDisabled()
-  expect(chip(/^OpenAI Responses\s*0$/)).toBeDisabled()
-  expect(chip(/^vision\s*0$/)).toBeDisabled()
-  expect(chip(/^Token-based\s*2$/)).toBeEnabled()
-  expect(chip(/^All Models\s*4$/)).toBeEnabled()
-  await user.click(chip(/^chat\s*1$/i))
-  expect(chip(/^DeepSeek\s*1$/)).toBeEnabled()
-  expect(chip(/^Anthropic Messages\s*1$/)).toBeEnabled()
-  expect(chip(/^fast\s*1$/)).toBeEnabled()
-  expect(chip(/^Token-based\s*0$/)).toBeDisabled()
+  await choose('Model Tags', /^All Tags\s*4$/)
+  await choose('Pricing Type', /^Unset price\s*2$/)
+  await checkChoices('Model vendors', [
+    [/^All Vendors\s*2$/, true],
+    [/^DeepSeek\s*2$/, true],
+    [/^OpenAI\s*0$/, false],
+  ])
+  await checkChoices('API formats', [[/^OpenAI Responses\s*0$/, false]])
+  await checkChoices('Model Tags', [[/^vision\s*0$/, false]])
+  await checkChoices('Pricing Type', [
+    [/^Token-based\s*2$/, true],
+    [/^All Models\s*4$/, true],
+  ])
+  await choose('Model Tags', /^chat\s*1$/i)
+  await checkChoices('Model vendors', [[/^DeepSeek\s*1$/, true]])
+  await checkChoices('API formats', [[/^Anthropic Messages\s*1$/, true]])
+  await checkChoices('Model Tags', [[/^fast\s*1$/, true]])
+  await checkChoices('Pricing Type', [[/^Token-based\s*0$/, false]])
   expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
-  await user.click(chip(/^Reset$/))
-  await user.click(chip(/^OpenAI\s*1$/))
-  expect(chip(/^Unset price\s*0$/)).toBeDisabled()
-  expect(chip(/^Token-based\s*1$/)).toBeEnabled()
-  expect(chip(/^DeepSeek\s*3$/)).toBeEnabled()
-  await user.click(screen.getByRole('button', { name: /^Filter\s*1$/ }))
-  const mobile = within(await screen.findByRole('dialog', { name: 'Filter' }))
-  expect(
-    mobile.getByRole('button', { name: /^Unset price\s*0$/ })
-  ).toBeDisabled()
-  await user.click(mobile.getByRole('button', { name: /^DeepSeek\s*3$/ }))
-  expect(
-    mobile.getByRole('button', { name: /^Unset price\s*2$/ })
-  ).toBeEnabled()
-  await user.keyboard('{Escape}')
+  await user.click(within(rail).getByRole('button', { name: 'Reset' }))
+  await choose('Model vendors', /^OpenAI\s*1$/)
+  await checkChoices('Pricing Type', [
+    [/^Unset price\s*0$/, false],
+    [/^Token-based\s*1$/, true],
+  ])
+  await checkChoices('Model vendors', [[/^DeepSeek\s*3$/, true]])
+  await openFilter(user, 'Model vendors')
+  act(() => {
+    compact = true
+    changes.dispatchEvent(new Event('change'))
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(rail).not.toBeInTheDocument()
+  const filters = screen.getByRole('button', { name: /^Filter\s*1$/ })
+  expect(filters).toHaveFocus()
+  await user.click(filters)
+  const mobile = await screen.findByRole('dialog', { name: 'Filter' })
+  await checkChoices('Pricing Type', [[/^Unset price\s*0$/, false]], mobile)
+  await choose('Model vendors', /^DeepSeek\s*3$/, mobile)
+  await checkChoices('Pricing Type', [[/^Unset price\s*2$/, true]], mobile)
+  await openFilter(user, 'Pricing Type', mobile)
+  act(() => {
+    compact = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  rail = await screen.findByRole('complementary')
+  expect(rail).toContainElement(document.activeElement as HTMLElement)
   await user.type(
     screen.getByRole('textbox', { name: 'Search models' }),
     'flash-a'
   )
-  await waitFor(() => expect(chip(/^All Models\s*1$/)).toBeEnabled())
-  expect(chip(/^Unset price\s*1$/)).toBeEnabled()
-  expect(chip(/^Token-based\s*0$/)).toBeDisabled()
-  expect(chip(/^OpenAI\s*0$/)).toBeDisabled()
+  await waitFor(() =>
+    expect(
+      within(rail).getByRole('button', { name: 'Pricing Type' })
+    ).toHaveTextContent(/All Models\s*1$/)
+  )
+  await checkChoices('Pricing Type', [
+    [/^All Models\s*1$/, true],
+    [/^Unset price\s*1$/, true],
+    [/^Token-based\s*0$/, false],
+  ])
+  await checkChoices('Model vendors', [[/^OpenAI\s*0$/, false]])
   expect(screen.getByText('flash-a')).toBeVisible()
 })
 

@@ -78,8 +78,6 @@ import type { PaymentMethod, TopupInfo } from '../types'
 
 const EMPTY_PLANS: PlanRecord[] = []
 const EMPTY_SUBSCRIPTIONS: UserSubscriptionRecord[] = []
-const subscriptionListClass =
-  'focus-ring visible-scrollbar max-h-[clamp(16rem,48dvh,24rem)] divide-y overflow-y-auto focus-visible:-outline-offset-2 xl:max-h-66'
 
 interface SubscriptionPlansCardProps {
   topupInfo: TopupInfo | null
@@ -194,6 +192,19 @@ export function SubscriptionPlansCard({
     allSubscriptions.length - activeSubscriptions.length - cancelledCount
   const hasActive = activeSubscriptions.length > 0
   const hasAny = allSubscriptions.length > 0
+  // Reserve the same preview for both tabs so switching doesn't move the
+  // funding form. A single list can shrink to its natural height.
+  const previewRows =
+    hasAny && plans.length > 0
+      ? Math.max(allSubscriptions.length, plans.length)
+      : 0
+  const subscriptionListClass = cn(
+    'focus-ring visible-scrollbar divide-y overflow-y-auto focus-visible:-outline-offset-2 max-xl:max-h-[clamp(16rem,48dvh,24rem)] xl:min-h-full',
+    previewRows === 0 && 'xl:max-h-66',
+    previewRows === 1 && 'xl:h-32',
+    previewRows === 2 && 'xl:h-56',
+    previewRows >= 3 && 'xl:h-66'
+  )
   let visibleSection = section
   if (!hasAny) visibleSection = 'plans'
   else if (!plans.length) visibleSection = 'history'
@@ -397,7 +408,7 @@ export function SubscriptionPlansCard({
           onValueChange={(value) =>
             setSection(value === 'plans' ? 'plans' : 'history')
           }
-          className='gap-0'
+          className='gap-0 xl:grow'
         >
           <TabsList
             aria-label={t('Subscription Plans')}

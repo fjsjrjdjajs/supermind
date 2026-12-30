@@ -27,7 +27,11 @@ import {
 export const noDetailColumns: ReadonlySet<string> = new Set()
 export const DetailColumnsContext = createContext(noDetailColumns)
 
-export function useDetailColumns<TData>(table: Table<TData>, enabled: boolean) {
+export function useDetailColumns<TData>(
+  table: Table<TData>,
+  enabled: boolean,
+  unit: 'px' | 'rem' = 'px'
+) {
   const frame = useRef<HTMLDivElement>(null)
   const columns = table.getVisibleLeafColumns()
   const responsive =
@@ -40,14 +44,23 @@ export function useDetailColumns<TData>(table: Table<TData>, enabled: boolean) {
     const pane = frame.current
     if (!responsive || !pane) return
     const measure = () => {
-      if (pane.clientWidth) setWidth(pane.clientWidth)
+      const pixels = pane.clientWidth
+      if (!pixels) return
+      // Match the units used to size columns, including a larger browser font.
+      const unitSize =
+        unit === 'rem'
+          ? Number.parseFloat(
+              getComputedStyle(pane.ownerDocument.documentElement).fontSize
+            ) || 16
+          : 1
+      setWidth(pixels / unitSize)
     }
     measure()
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(measure)
     observer.observe(pane)
     return () => observer.disconnect()
-  }, [responsive])
+  }, [responsive, unit])
 
   const details = useMemo(() => {
     if (!responsive) return noDetailColumns

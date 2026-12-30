@@ -21,15 +21,10 @@ import {
   FunnelIcon,
   SlidersHorizontalIcon,
 } from '@phosphor-icons/react'
-import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { DataTableViewModeToggle } from '@/components/data-table'
-import {
-  sideDrawerContentClassName,
-  sideDrawerFormClassName,
-  sideDrawerHeaderClassName,
-} from '@/components/drawer-layout'
+import { sideDrawerContentClassName } from '@/components/drawer-layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -46,12 +41,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
@@ -65,11 +55,14 @@ import {
   type SortOption,
   type ViewMode,
 } from '../constants'
-import type { PricingFilterCounts } from '../lib/filters'
-import type { PricingVendor, TokenUnit } from '../types'
-import { PricingSidebar } from './pricing-sidebar'
+import type { TokenUnit } from '../types'
+import { PricingSidebar, type PricingSidebarProps } from './pricing-sidebar'
 
-export interface PricingToolbarProps {
+export interface PricingToolbarProps extends Omit<
+  PricingSidebarProps,
+  'className' | 'embedded'
+> {
+  filtersInSheet: boolean
   filteredCount: number
   totalCount?: number
   sortBy: string
@@ -80,29 +73,12 @@ export interface PricingToolbarProps {
   onRechargePriceChange: (value: boolean) => void
   viewMode: ViewMode
   onViewModeChange: (value: ViewMode) => void
-  quotaTypeFilter: string
-  endpointTypeFilter: string
-  vendorFilter: readonly number[] | undefined
-  groupFilter: string
-  tagFilter: string
-  onQuotaTypeChange: (value: string) => void
-  onEndpointTypeChange: (value: string) => void
-  onVendorChange: (id: number | undefined) => void
-  onGroupChange: (value: string) => void
-  onTagChange: (value: string) => void
-  vendors: PricingVendor[]
-  groups: string[]
-  groupRatios?: Record<string, number>
-  filterCounts: PricingFilterCounts
-  hasActiveFilters: boolean
   activeFilterCount: number
-  onClearFilters: () => void
 }
 
 export function PricingToolbar(props: PricingToolbarProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false)
   const mobile = useIsMobile()
   const sortLabels = getSortLabels(t)
   const compactSortLabels = getSortLabels(t, true)
@@ -156,21 +132,35 @@ export function PricingToolbar(props: PricingToolbarProps) {
     <div className='border-b pb-3'>
       <div className='flex flex-wrap items-center justify-between gap-3 max-md:gap-2'>
         <div className='flex items-center gap-2 max-md:contents'>
-          <Button
-            type='button'
-            variant='outline'
-            size='sm'
-            onClick={() => setMobileFiltersOpen(true)}
-            className='h-8 gap-1.5 max-lg:px-2 max-md:order-1 xl:hidden'
-          >
-            <FunnelIcon className='size-4' />
-            <span className='max-lg:sr-only'>{t('Filter')}</span>
-            {props.activeFilterCount > 0 && (
-              <Badge className='text-2xs ml-0.5 size-5 justify-center p-0'>
-                {props.activeFilterCount}
-              </Badge>
-            )}
-          </Button>
+          {props.filtersInSheet && (
+            <Sheet>
+              <SheetTrigger
+                ref={props.filterAnchor}
+                render={
+                  <Button
+                    type='button'
+                    variant='outline'
+                    size='sm'
+                    className='h-8 gap-1.5 max-lg:px-2 max-md:order-1'
+                  >
+                    <FunnelIcon className='size-4' />
+                    <span className='max-lg:sr-only'>{t('Filter')}</span>
+                    {props.activeFilterCount > 0 && (
+                      <Badge className='text-2xs ml-0.5 size-5 justify-center p-0'>
+                        {props.activeFilterCount}
+                      </Badge>
+                    )}
+                  </Button>
+                }
+              />
+              <SheetContent
+                side='left'
+                className={sideDrawerContentClassName('sm:max-w-md')}
+              >
+                <PricingSidebar {...props} embedded />
+              </SheetContent>
+            </Sheet>
+          )}
 
           <div
             role='status'
@@ -315,38 +305,6 @@ export function PricingToolbar(props: PricingToolbarProps) {
           />
         </div>
       </div>
-
-      <Sheet open={mobileFiltersOpen} onOpenChange={setMobileFiltersOpen}>
-        <SheetContent
-          side='left'
-          className={sideDrawerContentClassName('sm:max-w-md')}
-        >
-          <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle>{t('Filter')}</SheetTitle>
-          </SheetHeader>
-          <div className={sideDrawerFormClassName('gap-0')}>
-            <PricingSidebar
-              embedded
-              quotaTypeFilter={props.quotaTypeFilter}
-              endpointTypeFilter={props.endpointTypeFilter}
-              vendorFilter={props.vendorFilter}
-              groupFilter={props.groupFilter}
-              tagFilter={props.tagFilter}
-              onQuotaTypeChange={props.onQuotaTypeChange}
-              onEndpointTypeChange={props.onEndpointTypeChange}
-              onVendorChange={props.onVendorChange}
-              onGroupChange={props.onGroupChange}
-              onTagChange={props.onTagChange}
-              vendors={props.vendors}
-              groups={props.groups}
-              groupRatios={props.groupRatios}
-              filterCounts={props.filterCounts}
-              hasActiveFilters={props.hasActiveFilters}
-              onClearFilters={props.onClearFilters}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
     </div>
   )
 }

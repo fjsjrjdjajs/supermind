@@ -396,7 +396,11 @@ test('plans are rows of one list inside a single panel, next to the add-funds co
   // The funding column gives up its half only while a plans panel sits beside it.
   const funds = document.querySelector('#wallet-add-funds')?.parentElement
   expect(funds).toHaveClass('xl:only:col-span-2')
-  expect(funds?.parentElement).toHaveClass('xl:grid-cols-2')
+  expect(funds?.parentElement).toHaveClass('xl:grid-cols-2', 'xl:items-stretch')
+  expect(document.querySelector('#wallet-add-funds')).toHaveClass(
+    'xl:grid',
+    'xl:grow'
+  )
   expect(funds?.nextElementSibling).toBe(panel)
 })
 
@@ -442,9 +446,19 @@ test('subscription history and the full plan catalog share one panel', async () 
   )
   const history = await screen.findByRole('tab', { name: /My Subscriptions/ })
   expect(history).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('list', { name: 'My Subscriptions' })).toHaveClass(
+    'overflow-y-auto',
+    'xl:min-h-full',
+    'xl:h-66'
+  )
   expect(screen.getByText('Subscription #20')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Subscribe Now' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: /Available plans.*2/ }))
+  expect(screen.getByRole('list', { name: 'Subscription Plans' })).toHaveClass(
+    'overflow-y-auto',
+    'xl:min-h-full',
+    'xl:h-66'
+  )
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(screen.queryByText('Recommended')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Limit Reached' })).toBeDisabled()

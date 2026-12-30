@@ -21,6 +21,8 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { cn } from '@/lib/utils'
 
 import {
   CatalogEmptyState,
@@ -46,6 +48,28 @@ export function Pricing() {
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/pricing/' })
   const router = useRouter()
+  // The five filter rows plus the page header and footer need 35rem.
+  const filtersInSheet = useMediaQuery('(width < 80rem), (height < 35rem)')
+  const restoreFilters = useRef(false)
+  const filterAnchor = useCallback((element: HTMLElement | null) => {
+    if (!element) return
+    if (restoreFilters.current) {
+      restoreFilters.current = false
+      const target =
+        element instanceof HTMLButtonElement
+          ? element
+          : element.querySelector<HTMLButtonElement>('button[aria-expanded]')
+      // The toolbar may be above the viewport after leaving the sticky rail.
+      target?.focus()
+    }
+    return () => {
+      // Open sheets and popovers hold focus outside the rail in a portal.
+      restoreFilters.current =
+        element.contains(document.activeElement) ||
+        element.matches('[aria-expanded="true"]') ||
+        !!element.querySelector('[aria-expanded="true"]')
+    }
+  }, [])
   const selectedModelName = useSearch({
     from: '/_authenticated/pricing/',
     select: (search) => search.detail,
@@ -154,6 +178,26 @@ export function Pricing() {
     [usableGroup]
   )
 
+  const filterProps = {
+    filterAnchor,
+    quotaTypeFilter,
+    endpointTypeFilter,
+    vendorFilter,
+    groupFilter,
+    tagFilter,
+    onQuotaTypeChange: setQuotaTypeFilter,
+    onEndpointTypeChange: setEndpointTypeFilter,
+    onVendorChange: setVendorFilter,
+    onGroupChange: setGroupFilter,
+    onTagChange: setTagFilter,
+    vendors: sortedVendors,
+    groups: availableGroups,
+    groupRatios: groupRatio,
+    filterCounts,
+    hasActiveFilters,
+    onClearFilters: clearFilters,
+  }
+
   const catalogUnavailable = !isLoading && (models?.length ?? 0) === 0
 
   const renderPricingContent = () => {
@@ -225,31 +269,24 @@ export function Pricing() {
             <CatalogEmptyState />
           ))}
         {!isLoading && !catalogUnavailable && (
-          <div className='flex flex-col gap-4'>
-            <div className='grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'>
-              <PricingSidebar
-                quotaTypeFilter={quotaTypeFilter}
-                endpointTypeFilter={endpointTypeFilter}
-                vendorFilter={vendorFilter}
-                groupFilter={groupFilter}
-                tagFilter={tagFilter}
-                onQuotaTypeChange={setQuotaTypeFilter}
-                onEndpointTypeChange={setEndpointTypeFilter}
-                onVendorChange={setVendorFilter}
-                onGroupChange={setGroupFilter}
-                onTagChange={setTagFilter}
-                vendors={sortedVendors}
-                groups={availableGroups}
-                groupRatios={groupRatio}
-                filterCounts={filterCounts}
-                hasActiveFilters={hasActiveFilters}
-                onClearFilters={clearFilters}
-                className='hover-scrollbar sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto border-e pe-6 xl:block'
-              />
+          <div className='flex flex-col gap-4 xl:[container-type:size] xl:h-full'>
+            <div
+              className={cn(
+                'grid gap-6',
+                !filtersInSheet && 'grid-cols-[260px_minmax(0,1fr)]'
+              )}
+            >
+              {!filtersInSheet && (
+                <PricingSidebar
+                  {...filterProps}
+                  className='hover-scrollbar sticky top-0 max-h-[100cqh] self-start overflow-y-auto overscroll-contain border-e pe-6'
+                />
+              )}
 
               <div ref={catalog} className='flex min-w-0 flex-col gap-4'>
                 <h2 className='sr-only'>{t('Model List')}</h2>
                 <PricingToolbar
+                  filtersInSheet={filtersInSheet}
                   filteredCount={filteredModels.length}
                   totalCount={models?.length}
                   sortBy={sortBy}
@@ -260,23 +297,8 @@ export function Pricing() {
                   onRechargePriceChange={setShowRechargePrice}
                   viewMode={viewMode}
                   onViewModeChange={setViewMode}
-                  quotaTypeFilter={quotaTypeFilter}
-                  endpointTypeFilter={endpointTypeFilter}
-                  vendorFilter={vendorFilter}
-                  groupFilter={groupFilter}
-                  tagFilter={tagFilter}
-                  onQuotaTypeChange={setQuotaTypeFilter}
-                  onEndpointTypeChange={setEndpointTypeFilter}
-                  onVendorChange={setVendorFilter}
-                  onGroupChange={setGroupFilter}
-                  onTagChange={setTagFilter}
-                  vendors={sortedVendors}
-                  groups={availableGroups}
-                  groupRatios={groupRatio}
-                  filterCounts={filterCounts}
-                  hasActiveFilters={hasActiveFilters}
+                  {...filterProps}
                   activeFilterCount={activeFilterCount}
-                  onClearFilters={clearFilters}
                 />
 
                 {renderPricingContent()}
@@ -292,7 +314,7 @@ export function Pricing() {
                   // A breakpoint change replaces the model's list item with a table row or vice versa.
                   return (
                     catalog.current?.querySelector<HTMLButtonElement>(
-                      `[data-pricing-model="${CSS.escape(selectedModel.model_name)}"] button`
+                      `[data-pricing-model="${CSS.escape(selectedModel.model_name)}"] [data-model-opener]`
                     ) ?? null
                   )
                 }}

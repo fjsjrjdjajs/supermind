@@ -34,8 +34,16 @@ import { SearchBar } from '../components/search-bar'
 import { filterPricingCatalog, indexPricingModels } from '../lib/filters'
 import type { PricingModel } from '../types'
 
+async function openFilter(name: string) {
+  const trigger = screen.getByRole('button', { name, expanded: false })
+  await userEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  return within(screen.getByRole('dialog', { name }))
+}
+
 function toolbarProps(): PricingToolbarProps {
   return {
+    filtersInSheet: true,
     filteredCount: 2,
     totalCount: 2,
     sortBy: 'name',
@@ -309,7 +317,7 @@ describe('pricing controls', () => {
     },
   ])(
     'keeps filter results and sidebar counts consistent for $name',
-    ({ pricing, matches }) => {
+    async ({ pricing, matches }) => {
       const model: PricingModel = {
         id: 1,
         model_name: 'pricing-model',
@@ -324,6 +332,7 @@ describe('pricing controls', () => {
         />
       )
 
+      if (matches.length > 0) await openFilter('Pricing Type')
       for (const [quotaType, label] of [
         ['token', 'Token-based'],
         ['request', 'Per Request'],
@@ -364,7 +373,7 @@ describe('pricing controls', () => {
     }
   )
 
-  it('counts each model once per filter and updates counts when the catalog changes', () => {
+  it('counts each model once per filter and updates counts when the catalog changes', async () => {
     const props = toolbarProps()
     const base: PricingModel = {
       id: 1,
@@ -412,33 +421,41 @@ describe('pricing controls', () => {
       />
     )
 
+    const formats = await openFilter('API formats')
+    for (const name of [
+      /^custom-api\s*1$/,
+      /^Anthropic Messages\s*1$/,
+      /^OpenAI Chat Completions\s*1$/,
+    ]) {
+      expect(formats.getByRole('button', { name })).toBeVisible()
+    }
+    await userEvent.keyboard('{Escape}')
+    // The trigger names the category. Its summary shows the selection and count.
     expect(
-      screen.getByRole('button', { name: /^custom-api\s*1$/ })
-    ).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: /^Anthropic Messages\s*1$/ })
-    ).toBeVisible()
-    // The section is named once; only its first chip says "All Vendors".
-    expect(screen.getByRole('button', { name: 'Model vendors' })).toBeVisible()
+      screen.getByRole('button', { name: 'Model vendors' })
+    ).toHaveTextContent(/All Vendors\s*3/)
     expect(screen.queryByRole('button', { name: 'All Vendors' })).toBeNull()
-    expect(
-      screen.getByRole('button', { name: /^All Vendors\s*3$/ })
-    ).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Vendor A\s*2$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Vendor B\s*1$/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: /^chat\s*2$/i })).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: /^OpenAI Chat Completions\s*1$/ })
-    ).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: /^Token-based\s*1$/ })
-    ).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: /^Per Request\s*1$/ })
-    ).toBeVisible()
-    expect(
-      screen.getByRole('button', { name: /^Task billing\s*1$/ })
-    ).toBeVisible()
+    const vendors = await openFilter('Model vendors')
+    for (const name of [
+      /^All Vendors\s*3$/,
+      /^Vendor A\s*2$/,
+      /^Vendor B\s*1$/,
+    ]) {
+      expect(vendors.getByRole('button', { name })).toBeVisible()
+    }
+    await userEvent.keyboard('{Escape}')
+    const tags = await openFilter('Model Tags')
+    expect(tags.getByRole('button', { name: /^chat\s*2$/i })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    const types = await openFilter('Pricing Type')
+    for (const name of [
+      /^Token-based\s*1$/,
+      /^Per Request\s*1$/,
+      /^Task billing\s*1$/,
+    ]) {
+      expect(types.getByRole('button', { name })).toBeVisible()
+    }
+    await userEvent.keyboard('{Escape}')
 
     rerender(
       <PricingSidebar
@@ -448,22 +465,44 @@ describe('pricing controls', () => {
         }
       />
     )
+    const updatedVendors = await openFilter('Model vendors')
     expect(
-      screen.getByRole('button', { name: /^All Vendors\s*1$/ })
+      updatedVendors.getByRole('button', { name: /^All Vendors\s*1$/ })
     ).toBeVisible()
-    expect(screen.getByRole('button', { name: /^Vendor A\s*1$/ })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^Vendor B/ })).toBeNull()
+    expect(
+      updatedVendors.getByRole('button', { name: /^Vendor A\s*1$/ })
+    ).toBeVisible()
+    expect(
+      updatedVendors.queryByRole('button', { name: /^Vendor B/ })
+    ).toBeNull()
+    await userEvent.keyboard('{Escape}')
     // The tag "chat" still has the image model; the Chat endpoint has none.
-    expect(screen.getByRole('button', { name: /^chat\s*1$/i })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^chat\s*0$/i })).toBeNull()
+    const updatedTags = await openFilter('Model Tags')
     expect(
-      screen.getByRole('button', { name: /^Per Request\s*1$/ })
+      updatedTags.getByRole('button', { name: /^chat\s*1$/i })
     ).toBeVisible()
-    expect(screen.queryByRole('button', { name: /^Token-based/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Task billing/ })).toBeNull()
+    expect(
+      updatedTags.queryByRole('button', { name: /^chat\s*0$/i })
+    ).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    const updatedFormats = await openFilter('API formats')
+    expect(
+      updatedFormats.queryByRole('button', { name: /^OpenAI Chat Completions/ })
+    ).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    const updatedTypes = await openFilter('Pricing Type')
+    expect(
+      updatedTypes.getByRole('button', { name: /^Per Request\s*1$/ })
+    ).toBeVisible()
+    expect(
+      updatedTypes.queryByRole('button', { name: /^Token-based/ })
+    ).toBeNull()
+    expect(
+      updatedTypes.queryByRole('button', { name: /^Task billing/ })
+    ).toBeNull()
   })
 
-  it('offers only the filter options some model has and drops a section left with "All" alone', () => {
+  it('offers only the filter options some model has and drops a section left with "All" alone', async () => {
     const model: PricingModel = {
       id: 1,
       model_name: 'chat-model',
@@ -480,20 +519,26 @@ describe('pricing controls', () => {
       />
     )
 
-    const endpointSection = screen
-      .getByRole('button', { name: 'API formats' })
-      .closest('[data-slot="collapsible"]') as HTMLElement
+    const endpointSection = await openFilter('API formats')
     expect(
-      within(endpointSection)
+      endpointSection.getByText(
+        'A model can accept requests in several API formats.'
+      )
+    ).toBeVisible()
+    expect(
+      endpointSection
         .getAllByRole('button')
         .filter((button) => button.hasAttribute('aria-pressed'))
         .map((button) => button.textContent)
     ).toEqual(['All formats1', 'OpenAI Chat Completions1'])
+    await userEvent.keyboard('{Escape}')
+    await openFilter('Groups')
     expect(
       screen.getByRole('button', { name: /^Main group\s*x1$/ })
     ).toBeVisible()
     // No model is enabled in the premium group.
     expect(screen.queryByRole('button', { name: /^premium/ })).toBeNull()
+    await userEvent.keyboard('{Escape}')
     // No vendor and no tag: those sections would offer "All" alone.
     expect(screen.queryByRole('button', { name: 'Model vendors' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Model Tags' })).toBeNull()
@@ -524,12 +569,15 @@ describe('pricing controls', () => {
         ]}
       />
     )
+    await openFilter('Groups')
     expect(
       screen.getByRole('button', { name: /^premium\s*x3$/ })
     ).toBeDisabled()
     expect(
       screen.getByRole('button', { name: /^Main group\s*x1$/ })
     ).toBeEnabled()
+    await userEvent.keyboard('{Escape}')
+    await openFilter('Model vendors')
     expect(screen.getByRole('button', { name: /^OpenAI\s*1$/ })).toBeEnabled()
   })
 
@@ -559,14 +607,19 @@ describe('pricing controls', () => {
       />
     )
 
-    const gemini = screen.getByRole('button', { name: /^Gemini\s*0$/ })
-    expect(gemini).toHaveAttribute('aria-pressed', 'true')
+    await openFilter('Groups')
     expect(
       screen.getByRole('button', { name: /^premium\s*x3$/ })
     ).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.keyboard('{Escape}')
+    await openFilter('Model vendors')
     expect(
       screen.getByRole('button', { name: /^Vendor A\s*0$/ })
     ).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.keyboard('{Escape}')
+    await openFilter('API formats')
+    const gemini = screen.getByRole('button', { name: /^Gemini\s*0$/ })
+    expect(gemini).toHaveAttribute('aria-pressed', 'true')
     // The other endpoint types without models stay hidden.
     expect(screen.queryByRole('button', { name: /^Rerank/ })).toBeNull()
 
@@ -597,6 +650,7 @@ describe('pricing controls', () => {
       />
     )
 
+    await openFilter('Model vendors')
     // The logo loads after the first render, with an SVG title of its own.
     const vendor = () =>
       screen.getByRole('button', { pressed: true, name: /OpenAI/ })
@@ -685,12 +739,14 @@ describe('pricing controls', () => {
     ).toHaveLength(1)
     expect(within(dialog).queryByText(/provider, group, type/)).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Reset' })).toBeDisabled()
-    await user.click(
-      within(dialog).getByRole('button', { name: /^Unset price\s*1$/ })
-    )
+    const types = await openFilter('Pricing Type')
+    await user.click(types.getByRole('button', { name: /^Unset price\s*1$/ }))
     expect(props.onQuotaTypeChange).toHaveBeenCalledWith('unset')
-    await user.click(within(dialog).getByRole('button', { name: /premium/ }))
+    expect(screen.queryByRole('dialog', { name: 'Pricing Type' })).toBeNull()
+    const groups = await openFilter('Groups')
+    await user.click(groups.getByRole('button', { name: /premium/ }))
     expect(props.onGroupChange).toHaveBeenCalledWith('premium')
+    expect(screen.queryByRole('dialog', { name: 'Groups' })).toBeNull()
     rerender(
       <PricingToolbar
         {...props}
@@ -699,9 +755,16 @@ describe('pricing controls', () => {
         activeFilterCount={1}
       />
     )
+    const groupTrigger = within(dialog).getByRole('button', { name: 'Groups' })
+    expect(groupTrigger).toHaveTextContent('premium')
+    const updatedGroups = await openFilter('Groups')
     expect(
-      within(dialog).getByRole('button', { name: /premium/ })
+      updatedGroups.getByRole('button', { name: /premium/ })
     ).toHaveAttribute('aria-pressed', 'true')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'Groups' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Filter' })).toBeVisible()
+    await waitFor(() => expect(groupTrigger).toHaveFocus())
     await user.click(within(dialog).getByRole('button', { name: 'Reset' }))
     expect(props.onClearFilters).toHaveBeenCalledOnce()
     await user.keyboard('{Escape}')
