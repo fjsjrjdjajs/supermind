@@ -24,7 +24,7 @@ import { PricingTable } from '../components/pricing-table'
 it('opens secondary fields on a narrow catalog without navigating away from the table', async () => {
   const width = vi
     .spyOn(Element.prototype, 'clientWidth', 'get')
-    .mockReturnValue(800)
+    .mockReturnValue(698)
   try {
     const onModelClick = vi.fn()
     const model = {
@@ -48,6 +48,10 @@ it('opens secondary fields on a narrow catalog without navigating away from the 
     expect(disclosure).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('team-8')).toBeVisible()
     expect(screen.getByText('vision')).toBeVisible()
+    // At laptop width, four fields must form two pairs, not three plus one.
+    const fields = screen.getAllByRole('term')
+    expect(fields).toHaveLength(4)
+    expect(fields[0].closest('dl')).toHaveClass(/:grid-cols-2$/)
     expect(onModelClick).not.toHaveBeenCalled()
     await user.click(disclosure)
     expect(screen.queryByText('team-8')).toBeNull()
@@ -58,6 +62,36 @@ it('opens secondary fields on a narrow catalog without navigating away from the 
     expect(
       within(row).getByRole('button', { name: model.model_name })
     ).toHaveFocus()
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('gives formats and groups a shared second line when the cache moves into details', async () => {
+  const width = vi
+    .spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockReturnValue(607)
+  try {
+    const model = {
+      id: 8,
+      model_name: 'provider/model-8',
+      enable_groups: ['team-8'],
+      supported_endpoint_types: ['openai', 'openai-response', 'anthropic'],
+    }
+    const user = userEvent.setup()
+    render(<PricingTable models={[model]} />)
+    await user.click(screen.getByRole('button', { name: 'Details for row 1' }))
+    const fields = screen.getAllByRole('term')
+    expect(fields).toHaveLength(5)
+    expect(fields[0].closest('dl')).toHaveClass('flex-wrap')
+    expect(fields[3]).toHaveTextContent('API formats')
+    expect(fields[4]).toHaveTextContent('Groups')
+    const more = screen.getByRole('button', { name: 'API formats' })
+    await user.click(more)
+    const formats = await screen.findByRole('dialog', { name: 'API formats' })
+    expect(within(formats).getByText('Anthropic Messages')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(more).toHaveFocus()
   } finally {
     width.mockRestore()
   }
@@ -190,6 +224,10 @@ it('reserves the same decorative icon slot for models with and without a configu
   render(<PricingTable models={models} onModelClick={vi.fn()} />)
   for (const model of models) {
     const opener = screen.getByRole('button', { name: model.model_name })
+    expect(within(opener).getByText(model.model_name)).toHaveClass(
+      'text-balance',
+      'wrap-anywhere'
+    )
     expect(opener.previousElementSibling).toHaveAttribute('aria-hidden', 'true')
     expect(opener.parentElement).toHaveClass('grid')
     expect(opener).toHaveClass(

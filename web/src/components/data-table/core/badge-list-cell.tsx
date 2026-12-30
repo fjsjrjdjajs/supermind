@@ -42,6 +42,7 @@ interface BadgeListCellProps {
   tooltipClassName?: string
   expandable?: boolean
   expandLabel?: string
+  multiline?: boolean
 }
 
 /**
@@ -54,6 +55,7 @@ export function BadgeListCell({
   tooltipClassName,
   expandable = false,
   expandLabel,
+  multiline = false,
 }: BadgeListCellProps) {
   const { t } = useTranslation()
   if (items.length === 0) {
@@ -67,6 +69,7 @@ export function BadgeListCell({
     return (
       <div className='flex min-w-0 items-center gap-1'>
         <StatusBadgeList
+          className={multiline ? 'grid justify-items-center' : undefined}
           items={items.slice(0, max)}
           max={max}
           renderItem={(item) => item}
@@ -75,8 +78,8 @@ export function BadgeListCell({
           <PopoverTrigger
             render={
               <Button
-                variant='ghost'
-                size='sm'
+                variant={multiline ? 'secondary' : 'ghost'}
+                size={multiline ? 'xs' : 'sm'}
                 className='h-6 shrink-0 px-1'
                 aria-label={label}
               />
@@ -108,6 +111,7 @@ export function BadgeListCell({
           }
         >
           <StatusBadgeList
+            className={multiline ? 'flex-wrap justify-center' : undefined}
             items={items}
             max={max}
             renderItem={(item) => item}

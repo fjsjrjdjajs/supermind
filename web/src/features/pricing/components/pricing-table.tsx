@@ -30,6 +30,7 @@ import { multilineBadgeLabels } from '@/components/data-table/core/badge-list-ce
 import { useDetailColumns } from '@/components/data-table/core/detail-columns'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { cn } from '@/lib/utils'
 
 import {
   DEFAULT_PRICING_PAGE_SIZE,
@@ -113,6 +114,12 @@ export function PricingTable(props: PricingTableProps) {
     !mobile && !isLoading,
     'rem'
   )
+  // Keep four fields in pairs when the full row is tight. With five fields
+  // the two longer lists (API formats and groups) share the second row.
+  const detailListClassName = cn(
+    details.size === 4 && '@max-[46rem]/table:grid-cols-2',
+    details.size === 5 && 'flex flex-wrap [&>div]:flex-[1_1_10rem]'
+  )
 
   const handleRowClick = useCallback(
     (model: PricingModel) => {
@@ -146,7 +153,7 @@ export function PricingTable(props: PricingTableProps) {
                     handleRowClick(model)
                   }}
                 >
-                  <span className='min-w-0 font-mono wrap-anywhere'>
+                  <span className='min-w-0 font-mono text-balance wrap-anywhere'>
                     {model.model_name}
                   </span>
                   <CaretRightIcon
@@ -182,7 +189,7 @@ export function PricingTable(props: PricingTableProps) {
           skeletonKeyPrefix='pricing-skeleton'
           containerProps={{ ref: frame }}
           detailColumns={details}
-          tableClassName={`table-fixed [&_[data-column-id]]:px-2 [&_.flex:has(>[data-slot=status-badge])]:flex-wrap [&_.flex:has(>[data-slot=status-badge])]:justify-center ${multilineBadgeLabels}`}
+          tableClassName={`table-fixed [&_[data-column-id]]:px-2 ${multilineBadgeLabels}`}
           getColumnClassName={(columnId, kind) =>
             kind === 'header' ? headerWidths[columnId] : undefined
           }
@@ -190,6 +197,7 @@ export function PricingTable(props: PricingTableProps) {
             <DataTableRow
               key={row.id}
               row={row}
+              detailListClassName={detailListClassName}
               cellRenderColumns={columns}
               data-pricing-model={row.original.model_name}
               className='hover:bg-muted/30 cursor-pointer transition-colors'

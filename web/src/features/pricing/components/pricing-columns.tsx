@@ -110,10 +110,12 @@ function buildPricingColumns(
                   options.onModelClick?.(model.model_name)
                 }}
               >
-                <span className='wrap-anywhere'>{model.model_name}</span>
+                <span className='text-balance wrap-anywhere'>
+                  {model.model_name}
+                </span>
               </Button>
             ) : (
-              <span className='font-mono text-sm font-medium wrap-anywhere'>
+              <span className='font-mono text-sm font-medium text-balance wrap-anywhere'>
                 {model.model_name}
               </span>
             )}
@@ -202,6 +204,7 @@ function buildPricingColumns(
         return (
           <BadgeListCell
             expandable
+            multiline
             items={tags.map((tag) => (
               <StatusBadge
                 key={tag}
@@ -227,6 +230,7 @@ function buildPricingColumns(
         return (
           <BadgeListCell
             expandable
+            multiline
             expandLabel={t('API formats')}
             items={endpoints.map((ep) => (
               <StatusBadge
@@ -253,6 +257,7 @@ function buildPricingColumns(
         return (
           <BadgeListCell
             expandable
+            multiline
             expandLabel={t('Groups')}
             items={groups.map((group) => (
               <GroupBadge key={group} group={group} size='sm' />

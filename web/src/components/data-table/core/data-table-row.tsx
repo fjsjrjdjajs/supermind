@@ -37,6 +37,7 @@ import type { DataTableColumnClassName } from './types'
 type DataTableRowProps<TData> = {
   row: Row<TData>
   className?: string
+  detailListClassName?: string
   getColumnClassName?: DataTableColumnClassName
   recordLayout?: boolean
   cellRenderColumns?: TanstackTable<TData>['options']['columns']
@@ -68,6 +69,7 @@ function DataTableRowInner<TData>({
   row,
   isSelected,
   className,
+  detailListClassName,
   getColumnClassName,
   cellRenderColumns,
   visibleColumnIds,
@@ -154,7 +156,12 @@ function DataTableRowInner<TData>({
       {expanded && (
         <TableRow id={detailId} className='bg-muted/40'>
           <TableCell colSpan={cells.length - details.size + 1}>
-            <dl className='grid grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] gap-3 px-2 py-1'>
+            <dl
+              className={cn(
+                'grid grid-cols-[repeat(auto-fit,minmax(min(10rem,100%),1fr))] gap-3 px-2 py-1',
+                detailListClassName
+              )}
+            >
               {cells
                 .filter((cell) => details.has(cell.column.id))
                 .map((cell) => (
@@ -192,6 +199,7 @@ const MemoizedDataTableRow = React.memo(DataTableRowInner, (prev, next) => {
   return (
     prev.row === next.row &&
     prev.className === next.className &&
+    prev.detailListClassName === next.detailListClassName &&
     prev.recordLayout === next.recordLayout &&
     prev.isSelected === next.isSelected &&
     prev.visibleColumnIds === next.visibleColumnIds &&
