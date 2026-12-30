@@ -76,6 +76,8 @@ export type StaticDataTableColumn<TData = unknown> = {
   mobileLabel?: string
   /** Two adjacent short fields may share one line on a phone. */
   mobileHalf?: boolean
+  /** For complete datasets, omit this field when every standard row lacks a value. */
+  hasContent?: (row: TData) => boolean
   className?: string
   cellClassName?: string | ((row: TData, index: number) => string | undefined)
   cell?: (row: TData, index: number) => React.ReactNode
@@ -141,12 +143,18 @@ function StaticDataTableWithColumns<TData>({
 }: StaticDataTableDataProps<TData>) {
   const { t } = useTranslation()
   const isEmpty = empty ?? (data !== undefined && data.length === 0)
+  const visibleColumns =
+    isEmpty || renderRow || data.length === 0
+      ? columns
+      : columns.filter(
+          (column) => !column.hasContent || data.some(column.hasContent)
+        )
   const bodyRows = data.map((row, index) => (
     <StaticDataTableRow
       key={getRowKey?.(row, index) ?? index}
       row={row}
       index={index}
-      columns={columns}
+      columns={visibleColumns}
       getRowClassName={getRowClassName}
       renderRow={renderRow}
     />
@@ -156,7 +164,7 @@ function StaticDataTableWithColumns<TData>({
     <>
       <TableHeader>
         <TableRow className={headerRowClassName}>
-          {columns.map((column) => {
+          {visibleColumns.map((column) => {
             const selectAll =
               column.id === 'select' && React.isValidElement(column.header)
             return (
@@ -176,7 +184,7 @@ function StaticDataTableWithColumns<TData>({
       <TableBody>
         {isEmpty ? (
           <StaticDataTableEmptyRow
-            colSpan={columns.length}
+            colSpan={visibleColumns.length}
             className={emptyClassName}
           >
             {emptyContent}
