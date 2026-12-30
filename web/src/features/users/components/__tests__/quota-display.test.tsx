@@ -591,6 +591,163 @@ it.each([
   }
 )
 
+function renderBalanceAdjustment(currentQuota: number, language = i18n) {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <I18nextProvider i18n={language}>
+      <UserQuotaDialog
+        open
+        userId={2}
+        currentQuota={currentQuota}
+        onOpenChange={vi.fn()}
+        onSuccess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+  return { amount: screen.getByRole('spinbutton'), post }
+}
+
+it('explains the required change and both target limits for an existing large balance', async () => {
+  const russian = createInstance()
+  await russian.init({ lng: 'ru', resources: { ru } })
+  const { amount, post } = renderBalanceAdjustment(50_000_994_654, russian)
+  const confirm = screen.getByRole('button', { name: 'Подтверждение' })
+  const limit = /10\s000\s*\$/
+  for (const name of ['Добавить', 'Вычесть']) {
+    const operation = screen.getByRole('button', { name })
+    await userEvent.click(operation)
+    expect(operation).toHaveAttribute('aria-pressed', 'true')
+    expect(amount).toHaveAccessibleDescription(limit)
+    fireEvent.change(amount, { target: { value: '100000' } })
+    expect(screen.getByRole('alert')).toHaveTextContent(limit)
+    expect(screen.getByRole('alert')).toHaveTextContent(/90\s000\s*\$/)
+    expect(confirm).toBeDisabled()
+    fireEvent.keyDown(amount, { key: 'Enter' })
+    expect(post).not.toHaveBeenCalled()
+    fireEvent.change(amount, { target: { value: '10000' } })
+    await userEvent.click(operation)
+    expect(amount).toHaveValue(10000)
+    expect(confirm).toBeEnabled()
+  }
+
+  await userEvent.click(screen.getByRole('button', { name: 'Задать' }))
+  expect(amount).toHaveAccessibleName('Новый баланс (USD)')
+  expect(amount).toHaveValue(null)
+  const range = /90\s001,989308\s*\$.*110\s001,989308\s*\$/
+  expect(amount).toHaveAccessibleDescription(range)
+  for (const [value, reason] of [
+    ['100', /списать 99\s901,989308\s*\$/],
+    ['90001.989306', /списать 10\s000,000002\s*\$/],
+    ['110001.98931', /добавить 10\s000,000002\s*\$/],
+  ] as const) {
+    fireEvent.change(amount, { target: { value } })
+    expect(amount).toHaveAccessibleDescription(range)
+    expect(screen.getByRole('alert')).toHaveTextContent(reason)
+    expect(screen.getByRole('alert')).toHaveTextContent(limit)
+    expect(confirm).toBeDisabled()
+    fireEvent.keyDown(amount, { key: 'Enter' })
+  }
+  expect(post).not.toHaveBeenCalled()
+  for (const value of ['110001.989308', '90001.989308']) {
+    fireEvent.change(amount, { target: { value } })
+    expect(confirm).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }
+  await userEvent.click(confirm)
+  expect(post).toHaveBeenCalledWith('/api/user/manage', {
+    id: 2,
+    action: 'add_quota',
+    mode: 'override',
+    value: 45_000_994_654,
+  })
+})
+
+it('updates the target range when the language changes and tolerates an invalid locale', async () => {
+  const language = createInstance()
+  await language.init({ lng: 'ru', resources: { ru }, fallbackLng: false })
+  const { amount } = renderBalanceAdjustment(5_500_000_000, language)
+  await userEvent.click(screen.getByRole('button', { name: 'Задать' }))
+  expect(amount).toHaveAccessibleDescription(/1\s000\s*\$.*21\s000\s*\$/)
+  for (const locale of ['en', 'invalid_locale']) {
+    await act(async () => {
+      await language.changeLanguage(locale)
+    })
+    expect(amount).toHaveAccessibleDescription(/\$1,000.*\$21,000/)
+  }
+})
+
+it('uses a single row for the mode selector and for actions in short viewports', () => {
+  renderBalanceAdjustment(0)
+  const modes = screen.getByRole('group', { name: 'Mode' })
+  expect(
+    within(modes).getByRole('button', { name: 'Add' }).parentElement
+  ).toHaveClass('grid-cols-3')
+  expect(
+    screen.getByRole('button', { name: 'Confirm' }).parentElement
+  ).toHaveClass('short-viewport:flex-row')
+})
+
+it('only suggests balance targets that can be entered in the display currency', async () => {
+  const { amount: field } = renderBalanceAdjustment(Number.MAX_SAFE_INTEGER)
+  await userEvent.click(screen.getByRole('button', { name: 'Override' }))
+  // The maximum balance rounds up to an unsafe wallet unit in a USD input.
+  expect(field).toHaveAccessibleDescription(
+    /maximum amount per operation.*\$10,000/
+  )
+  fireEvent.change(field, { target: { value: '18014398509.481983' } })
+  expect(field).toBeInvalid()
+  fireEvent.change(field, { target: { value: '18014398509' } })
+  expect(field).toBeValid()
+})
+
+it('accepts the displayed remaining wallet capacity in a custom currency', async () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencyExchangeRate: 64.07,
+    },
+  })
+  const { amount: field, post } = renderBalanceAdjustment(
+    Number.MAX_SAFE_INTEGER - 4
+  )
+  expect(field).toHaveAccessibleDescription(/0\.000513/)
+  fireEvent.change(field, { target: { value: '0.000641' } })
+  expect(field).toBeInvalid()
+  fireEvent.change(field, { target: { value: '0.000513' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/manage',
+    expect.objectContaining({ mode: 'add', value: 4 })
+  )
+})
+
+it.each([
+  ['Add', Number.MAX_SAFE_INTEGER],
+  ['Subtract', Number.MIN_SAFE_INTEGER],
+] as const)(
+  'blocks %s past the supported wallet balance',
+  async (mode, balance) => {
+    useSystemConfigStore.getState().setConfig({
+      currency: { ...DEFAULT_CURRENCY_CONFIG, quotaDisplayType: 'TOKENS' },
+    })
+    const { amount, post } = renderBalanceAdjustment(balance)
+    await userEvent.click(screen.getByRole('button', { name: mode }))
+    fireEvent.change(amount, { target: { value: '1' } })
+    expect(amount).toBeInvalid()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    fireEvent.keyDown(amount, { key: 'Enter' })
+    expect(post).not.toHaveBeenCalled()
+    const reverse = mode === 'Add' ? 'Subtract' : 'Add'
+    await userEvent.click(screen.getByRole('button', { name: reverse }))
+    fireEvent.change(amount, { target: { value: '1' } })
+    expect(amount).toBeValid()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
+  }
+)
+
 it('never changes the sign or rounds a fractional token to a transfer', async () => {
   const post = vi
     .spyOn(api, 'post')

@@ -191,8 +191,8 @@ export function UsersMutateDrawer({
   }, [open, userId, reload, form, t])
 
   const { meta: currencyMeta } = getCurrencyDisplay()
-  const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
+  const currencyLabel = tokensOnly ? t('Tokens') : getCurrencyLabel()
 
   const currentQuota = form.watch('quota') ?? 0
   const balanceValue = tokensOnly
@@ -284,9 +284,14 @@ export function UsersMutateDrawer({
     }
   }
 
+  const reloadBalance = () => {
+    setBalanceState('loading')
+    setReload((count) => count + 1)
+  }
+
   const refreshUserData = () => {
     triggerRefresh()
-    setReload((count) => count + 1)
+    reloadBalance()
   }
 
   const isDirty = form.formState.isDirty
@@ -507,7 +512,7 @@ export function UsersMutateDrawer({
                             <Button
                               type='button'
                               variant='outline'
-                              onClick={() => setReload((count) => count + 1)}
+                              onClick={reloadBalance}
                             >
                               {t('Retry')}
                             </Button>
@@ -678,6 +683,7 @@ export function UsersMutateDrawer({
           onOpenChange={setQuotaDialogOpen}
           userId={currentRow.id}
           currentQuota={currentQuota}
+          balanceRefresh={{ state: balanceState, reload: reloadBalance }}
           onSuccess={refreshUserData}
         />
       )}

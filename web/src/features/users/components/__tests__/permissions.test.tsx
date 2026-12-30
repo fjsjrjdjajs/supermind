@@ -322,6 +322,38 @@ it('refreshes only the balance while the administrator edits a profile', async (
   expect(payload).not.toHaveProperty('quota')
 })
 
+it('rechecks the balance after a limit rejection without resubmitting or losing drafts', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: false,
+      message_key: 'The maximum amount per operation is {{amount}}.',
+      message_quotas: { amount: 5_000_000_000 },
+    },
+  })
+  const get = renderPermissions(100, false)
+  const name = await screen.findByDisplayValue('Managed admin')
+  await userEvent.type(name, ' draft')
+  await userEvent.click(screen.getByRole('button', { name: 'Adjust Balance' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Override' }))
+  const amount = screen.getByRole('spinbutton')
+  await userEvent.type(amount, '10000')
+  get.mockResolvedValueOnce({ data: { success: false } })
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(amount).toBeDisabled()
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { ...target, quota: -500_000 } },
+  })
+  await userEvent.click(retry)
+  await waitFor(() => expect(amount).toBeEnabled())
+  expect(amount).toHaveValue(10000)
+  expect(amount).toHaveAccessibleDescription(/add \$10,001.*\$9,999/)
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+  expect(post).toHaveBeenCalledOnce()
+  await userEvent.keyboard('{Escape}')
+  expect(name).toHaveValue('Managed admin draft')
+})
+
 it('retries only the balance read if the adjustment succeeded but its refresh failed', async () => {
   const post = vi
     .spyOn(api, 'post')
