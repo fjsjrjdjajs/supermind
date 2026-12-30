@@ -182,7 +182,14 @@ describe('server performance summaries', () => {
         '@min-[76rem]/performance:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'
       )
       expect(cells).toContainElement(screen.getByText('Average latency'))
-      expect(cells).toContainElement(screen.getByText('Throughput'))
+      const throughput = screen.getByText('Throughput')
+      expect(cells).toContainElement(throughput)
+      // Enlarged text on a narrow phone needs the whole line for the value.
+      const metric = throughput.closest('.grid')
+      expect(metric).toHaveClass('@max-[17rem]/performance:grid-cols-1')
+      expect(metric?.querySelector('.tabular-nums')).toHaveClass(
+        '@max-[17rem]/performance:text-start'
+      )
     }
   )
 

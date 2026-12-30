@@ -64,7 +64,9 @@ export function PerformanceHealthPanel(props: {
         <IconBadge tone='neutral' size='sm'>
           <HeartbeatIcon />
         </IconBadge>
-        <h2 className='text-ui font-semibold'>{t('Performance health')}</h2>
+        <h2 className='text-ui min-w-0 font-semibold wrap-anywhere max-sm:flex-1'>
+          {t('Performance health')}
+        </h2>
         <span className='text-muted-foreground basis-full text-xs text-pretty sm:ml-auto sm:basis-auto'>
           {t('Performance metrics for the last 24 hours')}
         </span>
@@ -171,7 +173,7 @@ function MetricCell(props: {
 }) {
   const Icon = props.icon
   return (
-    <div className='bg-muted/35 grid min-h-12 min-w-0 grid-cols-[minmax(min-content,1fr)_auto] items-center gap-2 rounded-lg px-3 py-2.5 @min-[40rem]/performance:grid-cols-1 @min-[40rem]/performance:content-center'>
+    <div className='bg-muted/35 grid min-h-12 min-w-0 grid-cols-[minmax(min-content,1fr)_auto] content-center items-center gap-2 rounded-lg px-3 py-2.5 @max-[17rem]/performance:grid-cols-1 @max-[17rem]/performance:gap-1 @min-[40rem]/performance:grid-cols-1'>
       <div className='text-muted-foreground text-2xs flex items-center gap-1.5 font-medium'>
         <IconBadge tone={props.tone} size='xs'>
           <Icon />
@@ -183,7 +185,7 @@ function MetricCell(props: {
       ) : (
         <div
           className={cn(
-            'min-w-0 text-end font-mono text-sm tracking-tight font-semibold tabular-nums @min-[40rem]/performance:text-start @min-[45rem]/metrics:text-lg',
+            'min-w-0 text-end font-mono text-sm tracking-tight font-semibold tabular-nums @max-[17rem]/performance:text-start @min-[40rem]/performance:text-start @min-[45rem]/metrics:text-lg',
             props.valueClassName
           )}
         >
