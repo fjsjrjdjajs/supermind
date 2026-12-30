@@ -962,6 +962,9 @@ it('keeps Waffo draft fields on cancelled dismissal and staged methods on cancel
   expect(name).toHaveValue('Test method')
   await user.click(screen.getByRole('button', { name: 'Add' }))
   expect(await screen.findByRole('cell', { name: 'Test method' })).toBeVisible()
+  for (const header of ['Icon', 'Payment method type', 'Payment method name']) {
+    expect(screen.queryByRole('columnheader', { name: header })).toBeNull()
+  }
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 
   act(() => router.history.push('/overview'))

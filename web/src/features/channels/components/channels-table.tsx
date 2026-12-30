@@ -551,6 +551,9 @@ export function ChannelsTable() {
             <ChannelCard
               row={row}
               isSelected={isSelected}
+              showLastTest={
+                table.getColumn('test_time')?.getIsVisible() ?? true
+              }
               reorderEnabled={reorderActive}
             />
           )}

@@ -959,6 +959,9 @@ it.each([
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent('100,000')
     )
+    expect(!!screen.queryByRole('columnheader', { name: 'Scope' })).toBe(
+      isolated
+    )
     expect(clear).toBeDisabled()
     await userEvent.keyboard('{Tab}')
     act(() => clear.parentElement?.focus())

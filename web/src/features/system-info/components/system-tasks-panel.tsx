@@ -41,15 +41,15 @@ export function SystemTasksPanel() {
       if (!res.success || !Array.isArray(res.data)) {
         throw createServerError(res, t('We could not load system tasks.'))
       }
-      return res.data
+      return { tasks: res.data, total: res.total }
     },
     staleTime: 30 * 1000,
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.length ? ACTIVE_POLL_INTERVAL_MS : false,
+      query.state.data?.tasks.length ? ACTIVE_POLL_INTERVAL_MS : false,
   })
 
-  const activeTasks = tasksQuery.data ?? []
+  const activeTasks = tasksQuery.data?.tasks ?? []
   const loading = tasksQuery.isLoading
   const refreshing = tasksQuery.isFetching && !loading
   const hasActiveTasks = activeTasks.length > 0
@@ -139,7 +139,10 @@ export function SystemTasksPanel() {
                 <Badge appearance='outline'>{activeTasks.length}</Badge>
               </div>
               {activeTasks.length > 0 ? (
-                <SystemTasksTable tasks={activeTasks} />
+                <SystemTasksTable
+                  tasks={activeTasks}
+                  total={tasksQuery.data?.total}
+                />
               ) : (
                 <div className='text-muted-foreground rounded-md border border-dashed px-4 py-6 text-center text-sm'>
                   {t('No active system tasks.')}

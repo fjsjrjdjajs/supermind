@@ -301,6 +301,7 @@ test('a status refresh keeps focus on a surviving code and closes the menu of a 
   await renderCodePage(client, '/redemption-codes/?filter=code-11')
   const button = screen.getByRole('button', { name: 'Delete Invalid' })
   await screen.findByText('code-11')
+  expect(screen.queryByRole('columnheader', { name: 'Redeemed By' })).toBeNull()
   await waitFor(() => expect(button).toBeEnabled())
 
   const copy = { name: 'Copy redemption code' }

@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -30,4 +30,28 @@ it('starts without templates and allows entering a custom payment method', async
   expect(screen.getByLabelText('Name')).toHaveValue('')
   await userEvent.type(screen.getByLabelText('Name'), 'My payment')
   expect(screen.getByLabelText('Name')).toHaveValue('My payment')
+})
+
+it('keeps a built-in icon and zero minimum until filtering to methods without either', async () => {
+  render(
+    <PaymentMethodsVisualEditor
+      value={JSON.stringify([
+        { name: 'Wire', type: 'custom' },
+        { name: 'Card', type: 'stripe', min_topup: '0' },
+      ])}
+      onChange={vi.fn()}
+    />
+  )
+  const table = within(screen.getByRole('table'))
+  expect(table.getByRole('cell', { name: /SiStripe/ })).toBeVisible()
+  expect(table.getByRole('cell', { name: '0' })).toBeVisible()
+  await userEvent.type(
+    screen.getByPlaceholderText('Search payment methods'),
+    'Wire'
+  )
+  expect(table.getByRole('cell', { name: 'Wire' })).toBeVisible()
+  expect(table.queryByRole('columnheader', { name: 'Icon' })).toBeNull()
+  expect(table.queryByRole('columnheader', { name: 'Min Top-up' })).toBeNull()
+  expect(screen.queryByText('Icon')).toBeNull()
+  expect(table.getByRole('button', { name: 'Edit' })).toBeEnabled()
 })

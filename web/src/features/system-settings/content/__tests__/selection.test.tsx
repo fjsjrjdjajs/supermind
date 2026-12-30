@@ -354,3 +354,22 @@ test('editing an API shortcut preserves its saved custom color until a named col
   await user.click(nextEdit.getByRole('button', { name: 'Apply' }))
   expect(await screen.findByText('Violet')).toBeVisible()
 })
+
+test('hides Extra after the last announcement with a note is deleted', async () => {
+  const base = { type: 'default', publishDate: '2026-01-01' }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnnouncementsSection
+        enabled
+        data={JSON.stringify([
+          { ...base, id: 1, content: 'Alpha', extra: '  ' },
+          { ...base, id: 2, content: 'Beta', extra: 'Release notes' },
+        ])}
+      />
+    </QueryClientProvider>
+  )
+  expect(screen.getByRole('columnheader', { name: 'Extra' })).toBeVisible()
+  expect(screen.getByRole('cell', { name: 'Release notes' })).toBeVisible()
+  await deleteFromRow('Beta')
+  expect(screen.queryByRole('columnheader', { name: 'Extra' })).toBeNull()
+})

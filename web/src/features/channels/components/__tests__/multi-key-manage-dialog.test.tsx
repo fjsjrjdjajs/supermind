@@ -213,6 +213,33 @@ test('after a key is deleted, Escape closes Manage Keys and not the dialog that 
   expect(screen.getByRole('dialog', { name: 'Edit Channel' })).toBeVisible()
 })
 
+test('omits the balance column when none of the filtered keys has a balance record', async () => {
+  vi.spyOn(api, 'post').mockResolvedValue(
+    keyStatusResponse([{ index: 0, status: 1 }])
+  )
+  const channel = channelSchema.parse({
+    ...multiKeyChannel,
+    balance_detail: {
+      amount: null,
+      currency: 'USD',
+      unlimited: false,
+      windows: [],
+      keys: {
+        '1': { amount: 0, currency: 'USD', unlimited: false, windows: [] },
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChannelsProvider>
+        <OpenDialog channel={channel} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('#1')).toBeVisible()
+  expect(screen.queryByRole('columnheader', { name: 'Balance' })).toBeNull()
+})
+
 test('a plugin channel shows each key its own balance', async () => {
   vi.spyOn(api, 'post').mockResolvedValue(
     keyStatusResponse([
@@ -258,6 +285,12 @@ test('a plugin channel shows each key its own balance', async () => {
   expect(
     within(second).getByText('Last error: Key rejected by upstream')
   ).toBeInTheDocument()
+  expect(
+    screen.queryByRole('columnheader', { name: 'Disabled Reason' })
+  ).toBeNull()
+  expect(
+    screen.queryByRole('columnheader', { name: 'Disabled Time' })
+  ).toBeNull()
   const balanceColumn = screen
     .getAllByRole('columnheader')
     .findIndex((header) => header.textContent === 'Balance')
@@ -444,6 +477,9 @@ test('finishing a key update refreshes the current filter and page after Escape'
   await user.click(screen.getByRole('combobox', { name: 'Status' }))
   await user.click(await screen.findByRole('option', { name: 'Auto-disabled' }))
   await screen.findByText('Filtered first page')
+  expect(
+    screen.getByRole('columnheader', { name: 'Disabled Time' })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Go to next page' }))
   const second = await screen.findByRole('row', {
     name: /Filtered second page/,

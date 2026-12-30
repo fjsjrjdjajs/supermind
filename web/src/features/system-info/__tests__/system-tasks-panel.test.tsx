@@ -120,6 +120,26 @@ it('filters history on the server and resets pagination without hiding active ta
   client.clear()
 })
 
+it('omits empty executor fields in a complete table but not on a partial history page', async () => {
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => ({
+      data: {
+        success: true,
+        data: [{ ...task, locked_by: '', state: { progress: 0 } }],
+        total: config?.params?.scope === 'history' ? 21 : 1,
+      },
+    })
+  )
+  const client = renderPanel()
+  await waitFor(() => expect(screen.getAllByRole('table')).toHaveLength(2))
+  const [active, history] = screen.getAllByRole('table')
+  const executor = { name: 'Executor' }
+  expect(within(active).queryByRole('columnheader', executor)).toBeNull()
+  expect(within(history).getByRole('columnheader', executor)).toBeVisible()
+  expect(within(active).getByText('0%')).toBeVisible()
+  client.clear()
+})
+
 it('keeps filters available and disables cleanup when history is empty', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: [], total: 0 },

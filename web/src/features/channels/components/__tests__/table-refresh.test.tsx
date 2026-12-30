@@ -145,6 +145,15 @@ async function renderChannelsPage(searchGate: () => Promise<void>) {
   return { get, client }
 }
 
+it('omits empty test dates while keeping the channel status and response', async () => {
+  await renderChannelsPage(async () => {})
+  await userEvent.click(screen.getByRole('button', { name: 'Table view' }))
+  expect(screen.getByRole('columnheader', { name: /^Response/ })).toBeVisible()
+  expect(
+    screen.queryByRole('columnheader', { name: /^Last Tested/ })
+  ).toBeNull()
+})
+
 it('can filter by default when only vip is configured and hides the group names on demand', async () => {
   const user = userEvent.setup()
   const { get } = await renderChannelsPage(() => Promise.resolve())

@@ -328,6 +328,13 @@ function getTestTableColumnClass(columnId: string) {
   }
 }
 
+function hasTestResult(result?: TestResult) {
+  return (
+    result?.status === 'error' ||
+    (result?.status === 'success' && typeof result.responseTime === 'number')
+  )
+}
+
 export function ChannelTestDialog({
   open,
   onOpenChange,
@@ -907,9 +914,6 @@ function ChannelTestDialogContent({
           const model = row.original.model
           const isDefault = defaultTestModel === model
           const result = testResults[model]
-          const hasResult =
-            result?.status === 'error' ||
-            (result?.status === 'success' && result.responseTime !== undefined)
 
           return (
             <div className='grid min-w-0 justify-items-center gap-1'>
@@ -930,7 +934,7 @@ function ChannelTestDialogContent({
                 )}
               </div>
               {compact && <TestStatusCell result={result} />}
-              {compact && hasResult && (
+              {compact && hasTestResult(result) && (
                 <TestResultCell
                   result={result}
                   model={model}
@@ -954,6 +958,12 @@ function ChannelTestDialogContent({
       {
         id: 'result',
         header: t('Result'),
+        meta: {
+          hasContent: ({ model }) => {
+            const result = testResults[model]
+            return result?.status === 'testing' || hasTestResult(result)
+          },
+        },
         cell: ({ row }) => {
           const model = row.original.model
           const result = testResults[model]
@@ -1018,7 +1028,7 @@ function ChannelTestDialogContent({
   const { table } = useDataTable({
     data: tableData,
     columns,
-    columnVisibility: { status: !compact, result: !compact },
+    columnVisibility: compact ? { status: false, result: false } : undefined,
     rowSelection,
     pagination,
     enableRowSelection: true,

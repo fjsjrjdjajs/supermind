@@ -368,6 +368,8 @@ export function AnnouncementsSection({
             {
               id: 'extra',
               header: t('Extra'),
+              hasContent: (announcement) =>
+                Boolean(String(announcement.extra ?? '').trim()),
               cellClassName: 'text-muted-foreground max-w-xs truncate',
               cell: (announcement) => announcement.extra || '-',
             },

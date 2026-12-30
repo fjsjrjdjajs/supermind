@@ -222,7 +222,12 @@ function buildRedemptionColumns(
     {
       accessorKey: 'used_user_id',
       header: t('Redeemed By'),
-      meta: { mobileDetail: true, mobileFullWidth: true, detailsBelow: 1120 },
+      meta: {
+        mobileDetail: true,
+        mobileFullWidth: true,
+        detailsBelow: 1120,
+        hasContent: (code) => code.used_user_id > 0,
+      },
       cell: ({ row }) => {
         const userId = row.getValue('used_user_id') as number
         const redemption = row.original
