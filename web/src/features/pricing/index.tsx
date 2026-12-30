@@ -132,6 +132,20 @@ export function Pricing() {
     [models, selectedModelName]
   )
 
+  // Keep the same order while the search and other filters change the counts.
+  const sortedVendors = useMemo(() => {
+    const totals = new Map<number, number>()
+    for (const { vendor_id: id } of models) {
+      if (id != null) totals.set(id, (totals.get(id) ?? 0) + 1)
+    }
+    return [...vendors].sort(
+      (a, b) =>
+        (totals.get(b.id) ?? 0) - (totals.get(a.id) ?? 0) ||
+        a.name.localeCompare(b.name) ||
+        a.id - b.id
+    )
+  }, [models, vendors])
+
   const availableGroups = useMemo(
     () =>
       Object.keys(usableGroup || {}).filter(
@@ -224,7 +238,7 @@ export function Pricing() {
                 onVendorChange={setVendorFilter}
                 onGroupChange={setGroupFilter}
                 onTagChange={setTagFilter}
-                vendors={vendors || []}
+                vendors={sortedVendors}
                 groups={availableGroups}
                 groupRatios={groupRatio}
                 filterCounts={filterCounts}
@@ -256,7 +270,7 @@ export function Pricing() {
                   onVendorChange={setVendorFilter}
                   onGroupChange={setGroupFilter}
                   onTagChange={setTagFilter}
-                  vendors={vendors || []}
+                  vendors={sortedVendors}
                   groups={availableGroups}
                   groupRatios={groupRatio}
                   filterCounts={filterCounts}
