@@ -39,6 +39,7 @@ const TOP_MODEL_LIMIT = 6
 
 export function PerformanceHealthPanel(props: {
   query: UseQueryResult<PerfSummaryAllData | null>
+  emptyMessage?: string
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -55,23 +56,24 @@ export function PerformanceHealthPanel(props: {
 
   return (
     <section
+      aria-label={t('Performance health')}
       aria-busy={loading}
-      className='bg-card h-full overflow-hidden rounded-lg border'
+      className='bg-card @container/performance h-full overflow-hidden rounded-lg border'
     >
       <div className='flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-5'>
         <IconBadge tone='neutral' size='sm'>
           <HeartbeatIcon />
         </IconBadge>
         <h2 className='text-ui font-semibold'>{t('Performance health')}</h2>
-        <span className='text-muted-foreground basis-full text-xs sm:ml-auto sm:basis-auto'>
+        <span className='text-muted-foreground basis-full text-xs text-pretty sm:ml-auto sm:basis-auto'>
           {t('Performance metrics for the last 24 hours')}
         </span>
       </div>
 
       <ModelMetricsWarning query={metricsQuery} />
       {(!hasMetricsError(metricsQuery) || metrics) && (
-        <div className='grid gap-5 p-4 sm:p-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'>
-          <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
+        <div className='grid gap-5 p-4 sm:p-5 @min-[76rem]/performance:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'>
+          <div className='@container/metrics grid auto-rows-fr grid-cols-1 gap-2 @min-[40rem]/performance:grid-cols-3'>
             <MetricCell
               icon={HeartbeatIcon}
               label={t('Success rate')}
@@ -100,12 +102,12 @@ export function PerformanceHealthPanel(props: {
               tone='neutral'
             />
           </div>
-          {!loading && !hasData && (
+          {!loading && !hasData && !summary && (
             <p
               role='status'
               className='text-muted-foreground self-center py-2 text-sm'
             >
-              {t('No performance data available')}
+              {props.emptyMessage ?? t('No performance data available')}
             </p>
           )}
 
@@ -118,16 +120,16 @@ export function PerformanceHealthPanel(props: {
           ) : (
             hasData && (
               <div>
-                <span className='text-muted-foreground text-2xs mb-1 block font-medium'>
-                  {t('Top models by traffic')}
+                <span className='text-muted-foreground text-2xs mb-1 block font-medium text-balance'>
+                  {t('Success rates for the most-used models')}
                 </span>
-                <div className='grid grid-cols-1 gap-x-4 sm:grid-cols-2'>
+                <div className='grid grid-cols-1 gap-x-4 @min-[40rem]/performance:grid-cols-2'>
                   {topModels.map((model) => (
                     <div
                       key={model.model_name}
-                      className='flex items-center justify-between gap-2 rounded px-1.5 py-1'
+                      className='flex min-w-0 items-baseline justify-between gap-2 rounded px-1.5 py-1'
                     >
-                      <span className='text-2xs min-w-0 flex-1 truncate font-mono'>
+                      <span className='text-2xs min-w-0 flex-1 font-mono wrap-anywhere'>
                         {model.model_name}
                       </span>
                       <span className='inline-flex shrink-0 items-center gap-1'>
@@ -169,7 +171,7 @@ function MetricCell(props: {
 }) {
   const Icon = props.icon
   return (
-    <div className='bg-muted/35 flex min-w-0 items-center justify-between gap-2 rounded-lg px-3 py-2.5 sm:flex-col sm:items-start sm:justify-center'>
+    <div className='bg-muted/35 grid min-h-12 min-w-0 grid-cols-[minmax(min-content,1fr)_auto] items-center gap-2 rounded-lg px-3 py-2.5 @min-[40rem]/performance:grid-cols-1 @min-[40rem]/performance:content-center'>
       <div className='text-muted-foreground text-2xs flex items-center gap-1.5 font-medium'>
         <IconBadge tone={props.tone} size='xs'>
           <Icon />
@@ -177,11 +179,11 @@ function MetricCell(props: {
         <span>{props.label}</span>
       </div>
       {props.loading ? (
-        <Skeleton className='mt-1.5 h-5 w-16' />
+        <Skeleton className='h-5 w-16' />
       ) : (
         <div
           className={cn(
-            'font-mono text-lg tracking-tight font-semibold tabular-nums',
+            'min-w-0 text-end font-mono text-sm tracking-tight font-semibold tabular-nums @min-[40rem]/performance:text-start @min-[45rem]/metrics:text-lg',
             props.valueClassName
           )}
         >

@@ -167,6 +167,22 @@ describe('server performance summaries', () => {
       })
       expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
       expect(screen.getByText('1.01s')).toBeVisible()
+      expect(
+        screen.getByRole('heading', { name: 'Performance health', level: 2 })
+      ).toBeVisible()
+      expect(
+        screen.getByText('Success rates for the most-used models')
+      ).toBeVisible()
+      const cells = screen.getByText('Success rate').closest('.grid-cols-1')
+      expect(cells).toHaveClass(
+        'grid-cols-1',
+        '@min-[40rem]/performance:grid-cols-3'
+      )
+      expect(cells?.parentElement).toHaveClass(
+        '@min-[76rem]/performance:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'
+      )
+      expect(cells).toContainElement(screen.getByText('Average latency'))
+      expect(cells).toContainElement(screen.getByText('Throughput'))
     }
   )
 
