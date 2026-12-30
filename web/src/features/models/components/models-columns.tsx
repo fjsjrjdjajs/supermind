@@ -127,11 +127,14 @@ export function useModelsColumns(
             (automatic ? model.display_vendor?.icon : vendor?.icon) ||
             model.model_name[0]
           return (
-            <div className='flex max-w-80 min-w-0 items-start gap-2.5 py-1 in-data-[slot=table-cell]:w-fit @max-[75rem]/table:in-data-[slot=table-cell]:max-w-60 @max-[54rem]/table:in-data-[slot=table-cell]:max-w-48'>
-              <span className='mt-1 flex size-6 shrink-0 items-center justify-center'>
+            <div className='grid w-full max-w-80 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5 py-1 @max-[75rem]/table:in-data-[slot=table-cell]:max-w-60 @max-[54rem]/table:in-data-[slot=table-cell]:max-w-48'>
+              <span
+                aria-hidden='true'
+                className='grid size-6 place-items-center'
+              >
                 {getLobeIcon(iconKey, 24)}
               </span>
-              <div className='min-w-0 flex-1'>
+              <div className='min-w-0'>
                 <div className='flex min-w-0 items-center gap-1'>
                   <Button
                     variant='link'

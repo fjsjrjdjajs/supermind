@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useTranslation } from 'react-i18next'
 
+import { ModelIcon } from '@/components/model-icon'
 import { toIntlLocale } from '@/i18n/languages'
-import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import { formatTokens } from '../lib/format'
@@ -95,9 +95,11 @@ function ModelList(props: {
           >
             {row.rank}
           </span>
-          <span className='shrink-0'>
-            {getLobeIcon(row.vendor_icon, compact ? 20 : 22)}
-          </span>
+          <ModelIcon
+            name={row.model_name}
+            vendorIcon={row.vendor_icon}
+            size={compact ? 20 : 22}
+          />
           <div className='min-w-0 flex-1'>
             <ModelLink
               period={props.period}

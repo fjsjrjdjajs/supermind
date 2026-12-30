@@ -423,6 +423,8 @@ test('the overview distinguishes tiny positive shares from zero and a near-total
   )
   expect(await panel.findByText('<0.01%')).toBeVisible()
   expect(panel.getByText('>99.99%')).toBeVisible()
+  // A chart next to this panel can be much taller than two rows.
+  expect(panel.getByRole('list')).not.toHaveClass('justify-between')
 })
 
 test('with the analytics hidden from the sidebar the spend chart offers no analytics', async () => {

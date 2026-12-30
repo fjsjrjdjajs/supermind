@@ -48,6 +48,8 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { hasMetricsError } from '@/features/performance-metrics/api'
+import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
   formatThroughput,
@@ -113,7 +115,6 @@ import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
-import { ModelMetricsWarning } from './model-perf-badge'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -272,7 +273,7 @@ function OverviewSummaryGrid(props: { model: PricingModel }) {
 
   const summary = metricsQuery.data?.data?.summary
   const warning = <ModelMetricsWarning query={metricsQuery} />
-  if (metricsQuery.isError && !summary) return warning
+  if (hasMetricsError(metricsQuery) && !summary) return warning
   const successRate = summary?.success_rate ?? Number.NaN
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0

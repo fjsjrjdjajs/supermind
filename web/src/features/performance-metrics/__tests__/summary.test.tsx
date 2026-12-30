@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query'
 import {
   act,
   fireEvent,
@@ -30,6 +34,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PerformanceOverview } from '@/features/dashboard/components/models/performance-overview'
 import { PerformanceHealthPanel } from '@/features/dashboard/components/overview/performance-health-panel'
+import { performanceSummaryQueryOptions } from '@/features/dashboard/lib/overview-queries'
+import { performanceQueryOptions } from '@/features/performance-metrics/api'
 import { ModelDetailsPerformance } from '@/features/pricing/components/model-details-performance'
 import { UptimeSparkline } from '@/features/pricing/components/model-details-uptime-sparkline'
 import ru from '@/i18n/locales/ru.json'
@@ -94,6 +100,11 @@ const groups = [
   },
 ]
 
+function OverviewMetrics() {
+  const query = useQuery(performanceSummaryQueryOptions)
+  return <PerformanceHealthPanel query={query} />
+}
+
 function renderModelDetails() {
   client.setQueryData(['perf-metrics', 'test-model'], {
     success: true,
@@ -128,7 +139,7 @@ function renderModelDetails() {
 }
 
 describe('server performance summaries', () => {
-  it.each([PerformanceHealthPanel, PerformanceOverview])(
+  it.each([OverviewMetrics, PerformanceOverview])(
     'shows the site-wide weighted summary on the administrator dashboard',
     async (Component) => {
       const request = vi.spyOn(api, 'get').mockResolvedValue({
@@ -151,11 +162,195 @@ describe('server performance summaries', () => {
       expect(await screen.findByText('99.01%')).toBeVisible()
       expect(request).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
         params: { hours: 24 },
+        signal: expect.any(AbortSignal),
+        disableDuplicate: true,
       })
       expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
       expect(screen.getByText('1.01s')).toBeVisible()
     }
   )
+
+  it.each([OverviewMetrics, PerformanceOverview])(
+    'keeps the previous measurements on a transient error but hides them if access is denied',
+    async (Panel) => {
+      const key = ['dashboard-perf-metrics-summary', 24]
+      const response = {
+        success: true,
+        data: { models: [{ ...summary, model_name: 'cached-model' }], summary },
+      }
+      client.setQueryData(key, response)
+      const request = vi
+        .spyOn(api, 'get')
+        .mockRejectedValueOnce({ response: { status: 503 } })
+        .mockResolvedValueOnce({ data: response })
+        .mockRejectedValueOnce({ response: { status: 403 } })
+        .mockRejectedValueOnce({ response: { status: 503 } })
+        .mockResolvedValueOnce({ data: response })
+      render(
+        <QueryClientProvider client={client}>
+          <Panel />
+        </QueryClientProvider>
+      )
+      expect(screen.getByText('cached-model')).toBeVisible()
+      await client.refetchQueries({ queryKey: key })
+      const warning = await screen.findByRole('alert')
+      expect(warning).toHaveTextContent('Showing the last available data.')
+      expect(screen.getByText('cached-model')).toBeVisible()
+      await userEvent.click(
+        within(warning).getByRole('button', { name: 'Retry' })
+      )
+      await waitFor(() => expect(warning).not.toBeInTheDocument())
+      expect(screen.getByText('cached-model')).toBeVisible()
+      await client.refetchQueries({ queryKey: key })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not load performance metrics.'
+      )
+      expect(screen.queryByText('cached-model')).toBeNull()
+      await client.refetchQueries({ queryKey: key })
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(4))
+      expect(client.getQueryData(key)).toBeNull()
+      expect(screen.queryByText('cached-model')).toBeNull()
+      await client.refetchQueries({ queryKey: key })
+      expect(await screen.findByText('cached-model')).toBeVisible()
+    }
+  )
+
+  it.each([401, 403])(
+    'discards cached catalog pages when the model details return %i',
+    async (status) => {
+      const dashboard = ['dashboard-perf-metrics-summary', 24]
+      const page = ['perf-metrics-summary', 24, ['test-model']]
+      const snapshot = { success: true, data: { models: [], summary } }
+      client.setQueryData(dashboard, snapshot)
+      client.setQueryData(page, snapshot)
+      vi.spyOn(api, 'get').mockRejectedValue({ response: { status } })
+      renderModelDetails()
+      await client.refetchQueries({ queryKey: ['perf-metrics', 'test-model'] })
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not load performance metrics.'
+      )
+      expect(screen.queryByText('99.01%')).not.toBeInTheDocument()
+      expect(client.getQueryData(page)).toBeNull()
+      expect(client.getQueryData(dashboard)).toEqual(
+        status === 401 ? null : snapshot
+      )
+    }
+  )
+
+  it.each(['already denied', 'still loading'])(
+    'keeps a denied catalog private and retryable when model details are %s',
+    async (state) => {
+      const key = ['perf-metrics', 'test-model']
+      renderModelDetails()
+      const snapshot = client.getQueryData(key)
+      const denied = { response: { status: 403 } }
+      let finish!: () => void
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const request = vi.spyOn(api, 'get')
+      if (state === 'already denied') {
+        request.mockRejectedValueOnce(denied)
+      } else {
+        request.mockReturnValueOnce(pending.then(() => ({ data: snapshot })))
+      }
+      request.mockResolvedValueOnce({ data: snapshot })
+      const details = client.refetchQueries({ queryKey: key })
+      if (state === 'already denied') {
+        await details
+        expect(await screen.findByRole('alert')).toBeVisible()
+      }
+      const page = performanceQueryOptions(
+        ['perf-metrics-summary', 24, ['test-model']],
+        () => Promise.reject(denied)
+      )
+      await expect(client.fetchQuery(page)).rejects.toEqual(denied)
+      finish()
+      await details
+      expect(client.getQueryData(key)).toBeNull()
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      expect(screen.queryByText('99.01%')).not.toBeInTheDocument()
+      expect(screen.queryByText(/performance data is not yet/i)).toBeNull()
+      await userEvent.click(retry)
+      expect(await screen.findByText('99.01%')).toBeVisible()
+    }
+  )
+
+  it('updates the 24-hour models panel after the first sample arrives', async () => {
+    vi.useFakeTimers()
+    try {
+      client.setQueryData(['dashboard-perf-metrics-summary', 24], {
+        success: true,
+        data: { models: [], summary: null },
+      })
+      const request = vi.spyOn(api, 'get').mockResolvedValue({
+        data: {
+          success: true,
+          data: { models: [{ ...summary, model_name: 'test-model' }], summary },
+        },
+      })
+      render(
+        <QueryClientProvider client={client}>
+          <PerformanceOverview />
+        </QueryClientProvider>
+      )
+      expect(
+        screen.getByText('Performance metrics for the last 24 hours')
+      ).toBeVisible()
+      expect(screen.getByText(/No measurements yet/)).toBeVisible()
+      expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(60_001))
+      expect(request).toHaveBeenCalledWith('/api/data/perf-metrics/summary', {
+        params: { hours: 24 },
+        signal: expect.any(AbortSignal),
+        disableDuplicate: true,
+      })
+      expect(screen.getByText('test-model')).toBeVisible()
+      expect(screen.queryByText(/No measurements yet/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes an open performance tab after the first model request', async () => {
+    vi.useFakeTimers()
+    try {
+      client.setQueryData(['perf-metrics', 'test-model'], {
+        success: true,
+        data: { groups: [], summary: null, series: [] },
+      })
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: {
+          success: true,
+          data: {
+            groups,
+            summary,
+            series: groups[0].series,
+            window_start: windowStart,
+            window_end: windowEnd,
+          },
+        },
+      })
+      render(
+        <QueryClientProvider client={client}>
+          <ModelDetailsPerformance
+            model={{
+              id: 1,
+              model_name: 'test-model',
+              enable_groups: ['a', 'b'],
+            }}
+          />
+        </QueryClientProvider>
+      )
+      expect(
+        screen.getByText(/Performance data is not yet available/)
+      ).toBeVisible()
+      await act(() => vi.advanceTimersByTimeAsync(60_001))
+      expect(screen.getByText('99.01%')).toBeVisible()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('shows the server summary and series incident count for model details instead of averaging groups', () => {
     renderModelDetails()
@@ -341,7 +536,7 @@ describe('server performance summaries', () => {
     })
     render(
       <QueryClientProvider client={client}>
-        <PerformanceHealthPanel />
+        <OverviewMetrics />
       </QueryClientProvider>
     )
     expect(screen.getAllByText('—')).toHaveLength(3)

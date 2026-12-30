@@ -489,6 +489,11 @@ it('keeps long model names and translated channel labels truncated inside their 
     { ...metadata, status: 0, square_state: 'hidden' },
   ])
   expect(screen.getByText(longName)).toHaveClass('truncate')
+  // Each logo starts at the same inset, even for the short model name.
+  for (const name of [longName, metadata.model_name]) {
+    const cell = screen.getByText(name).closest('td')
+    expect(cell?.firstElementChild).toHaveClass('w-full')
+  }
   expect(screen.getByText('Add metadata')).toHaveClass('truncate')
   await act(async () => {
     await i18n.changeLanguage('ru')

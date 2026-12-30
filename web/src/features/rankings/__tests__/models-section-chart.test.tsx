@@ -128,8 +128,23 @@ test('all twenty ranked models can be selected without a spurious Other group', 
   )
 
   expect(screen.queryByRole('button', { name: 'Other models' })).toBeNull()
-  expect(screen.getAllByRole('button', { name: /^model-/ })).toHaveLength(20)
+  const disclosure = screen.getByRole('button', {
+    name: 'Show all models',
+    expanded: false,
+  })
+  expect(screen.queryByRole('button', { name: 'model-20' })).toBeNull()
+  // With one column the two visible rows are navigated vertically.
+  const firstModel = screen.getByRole('button', { name: 'model-1' })
+  firstModel.focus()
+  await user.keyboard('{ArrowDown}')
+  expect(screen.getByRole('button', { name: 'model-2' })).toHaveFocus()
+  await user.keyboard('{ArrowUp}')
+  expect(firstModel).toHaveFocus()
+  expect(drawn.specs.at(-1)?.data[0].values).toHaveLength(20)
   expect(screen.getByText('210')).toBeVisible()
+  await user.click(disclosure)
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getAllByRole('button', { name: /^model-/ })).toHaveLength(20)
   for (const [name, tokens] of [
     ['model-11', 10],
     ['model-20', 1],
@@ -139,8 +154,70 @@ test('all twenty ranked models can be selected without a spurious Other group', 
       { model: name, tokens },
     ])
   }
+  disclosure.focus()
+  await user.keyboard('{Enter}')
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+  expect(
+    screen.getByRole('button', { name: 'model-20', pressed: true })
+  ).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'model-11' })).toBeNull()
+  expect(drawn.specs.at(-1)?.data[0].values).toMatchObject([
+    { model: 'model-20' },
+  ])
   await user.click(screen.getByRole('button', { name: 'All models' }))
   expect(drawn.specs.at(-1)?.data[0].values).toHaveLength(20)
+})
+
+test('keeps the remainder visible as a filter and model logos out of button names', async () => {
+  const user = userEvent.setup()
+  const models = [
+    'gpt-4o',
+    'claude-opus-4.8',
+    'local-1',
+    'local-2',
+    'local-3',
+    'local-4',
+    'Others',
+  ].map((name) => ({
+    name,
+    vendor: 'A',
+    total: 10,
+    remainder: name === 'Others',
+  }))
+  const points = models.map(({ name, vendor }) => ({
+    ...point,
+    model: name,
+    vendor,
+  }))
+  render(
+    <ModelsSection
+      period='week'
+      rows={[]}
+      history={{ buckets: 1, models, points }}
+    />
+  )
+
+  const all = screen.getByRole('button', { name: 'All models' })
+  const other = screen.getByRole('button', { name: 'Other models' })
+  for (const filter of [all, other]) {
+    expect(filter).toHaveClass('border-border-strong')
+  }
+  await user.click(screen.getByRole('button', { name: 'Show all models' }))
+  for (const name of ['gpt-4o', 'claude-opus-4.8', 'local-1']) {
+    const button = screen.getByRole('button', { name })
+    await waitFor(() =>
+      expect(button.querySelector('[aria-hidden="true"] svg')).not.toBeNull()
+    )
+    expect(button).toHaveAccessibleName(name)
+  }
+  await user.click(other)
+  expect(other).toHaveAttribute('aria-pressed', 'true')
+  expect(all).toHaveAttribute('aria-pressed', 'false')
+  expect(drawn.specs.at(-1)?.data[0].values).toMatchObject([
+    { model: 'Other models', tokens: 10 },
+  ])
+  await user.click(all)
+  expect(drawn.specs.at(-1)?.data[0].values).toHaveLength(7)
 })
 
 test('phone rankings show the list first and open the chart without dropping the list', async (ctx) => {
@@ -180,6 +257,7 @@ test('phone rankings show the list first and open the chart without dropping the
   })
   await user.click(toggle)
   expect(screen.getByRole('group', { name: 'Top Models' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Show all models' })).toBeNull()
   expect(screen.getByText('No models match the selected filters')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'beta' }))
   await user.click(toggle)

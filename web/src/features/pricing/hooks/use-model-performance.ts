@@ -17,16 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { useQuery } from '@tanstack/react-query'
 
-import { getPerfMetrics } from '@/features/performance-metrics/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getPerfMetrics,
+  performanceQueryOptions,
+} from '@/features/performance-metrics/api'
 
 export function useModelPerformance(modelName: string) {
-  return useQuery({
-    queryKey: ['perf-metrics', modelName],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetrics(modelName, 24)),
-    staleTime: 60 * 1000,
-    retry: false,
-    meta: { redirectOn500: false, errorToast: false },
-  })
+  return useQuery(
+    performanceQueryOptions(['perf-metrics', modelName], (signal) =>
+      getPerfMetrics(modelName, 24, signal)
+    )
+  )
 }

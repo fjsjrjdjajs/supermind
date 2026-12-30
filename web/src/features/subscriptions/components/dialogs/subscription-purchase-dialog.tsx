@@ -46,8 +46,9 @@ import {
   paySubscriptionWaffoPancake,
   paySubscriptionBalance,
 } from '../../api'
-import { formatDuration, formatResetPeriod } from '../../lib'
+import { formatDuration } from '../../lib'
 import type { PlanRecord, SubscriptionPayResponse } from '../../types'
+import { PlanResetPeriod } from '../plan-reset-period'
 
 interface PaymentMethod {
   type: string
@@ -284,13 +285,13 @@ export function SubscriptionPurchaseDialog(props: Props) {
               {formatDuration(plan, locale)}
             </span>
           </div>
-          {formatResetPeriod(plan, t, locale) !== t('No Reset') && (
+          {plan.quota_reset_period && plan.quota_reset_period !== 'never' && (
             <div className='flex justify-between gap-2'>
               <span className='text-muted-foreground text-sm'>
                 {t('Reset Period')}
               </span>
               <span className='text-end text-sm'>
-                {formatResetPeriod(plan, t, locale)}
+                <PlanResetPeriod plan={plan} />
               </span>
             </div>
           )}

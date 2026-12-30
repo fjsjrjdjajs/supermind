@@ -321,6 +321,8 @@ describe('model cards', () => {
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
       params: { hours: 24, recent_model: ['active-model', 'idle-model'] },
       paramsSerializer: { indexes: null },
+      signal: expect.any(AbortSignal),
+      disableDuplicate: true,
     })
     const [active, idle] = screen.getAllByLabelText(
       'Performance metrics for the last 24 hours'
@@ -762,6 +764,8 @@ describe('model cards', () => {
     expect(request).toHaveBeenCalledWith('/api/perf-metrics/summary', {
       params: { hours: 24, recent_model: ['example-model'] },
       paramsSerializer: { indexes: null },
+      signal: expect.any(AbortSignal),
+      disableDuplicate: true,
     })
     expect(
       within(
@@ -846,6 +850,8 @@ describe('model cards', () => {
       expect(request).toHaveBeenLastCalledWith('/api/perf-metrics/summary', {
         params: { hours: 24, recent_model: names },
         paramsSerializer: { indexes: null },
+        signal: expect.any(AbortSignal),
+        disableDuplicate: true,
       })
     }
     expect(next).toBeDisabled()
@@ -884,6 +890,38 @@ describe('model cards', () => {
     )
     // No window breakpoint: matches 'xl:grid-cols-3', not '@min-[53rem]/…'.
     expect(grid?.className).not.toMatch(/(^|\s)(md|lg|xl|2xl):grid-cols/)
+  })
+
+  it('shows the first measurement on an open catalog page', async () => {
+    vi.useFakeTimers()
+    queryClient.setQueryData(['perf-metrics-summary', 24, ['example-model']], {
+      success: true,
+      data: { models: [] },
+    })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          models: [
+            {
+              model_name: 'example-model',
+              success_rate: 99.25,
+              avg_tps: 12,
+              avg_latency_ms: 345,
+            },
+          ],
+        },
+      },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ModelCardGrid models={[pricingModel()]} onModelClick={vi.fn()} />
+      </QueryClientProvider>
+    )
+    expect(screen.getByText('No data')).toBeVisible()
+    await act(() => vi.advanceTimersByTimeAsync(60_001))
+    expect(screen.getByText('99.25%')).toBeVisible()
+    expect(screen.queryByText('No data')).toBeNull()
   })
 
   it('shows only sparse valid samples in chronological order without placeholder bars', () => {

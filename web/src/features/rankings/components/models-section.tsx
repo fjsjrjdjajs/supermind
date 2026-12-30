@@ -57,6 +57,11 @@ export function ModelsSection(props: ModelsSectionProps) {
     [props.history.models]
   )
 
+  const modelIcons = useMemo(
+    () => new Map(props.rows.map((row) => [row.model_name, row.vendor_icon])),
+    [props.rows]
+  )
+
   const spec = useMemo(
     () =>
       buildModelHistorySpec({
@@ -92,6 +97,7 @@ export function ModelsSection(props: ModelsSectionProps) {
             <SeriesChart
               key={props.period}
               field='model'
+              modelIcons={modelIcons}
               spec={spec}
               theme={themeName}
               accent={colors.series[0]}

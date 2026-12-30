@@ -89,4 +89,6 @@ it('lets a group header wrap so it fits a phone-width dialog', () => {
   )
   const header = screen.getByRole('button', { name: /Administration/ })
   expect(header).toHaveClass('min-w-0', 'flex-wrap')
+  const details = screen.getByRole('button', { name: /Details/ })
+  expect(details.parentElement).toHaveClass('w-full', 'justify-between')
 })

@@ -15,13 +15,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { UseQueryResult } from '@tanstack/react-query'
 import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
-import { Alert, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import {
   formatLatency,
   formatThroughputValue,
@@ -193,32 +190,3 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
     </div>
   )
 })
-
-export function ModelMetricsWarning(props: {
-  query: Pick<UseQueryResult, 'data' | 'isError' | 'isFetching' | 'refetch'>
-}) {
-  const { t } = useTranslation()
-  if (!props.query.isError) return null
-  return (
-    <Alert
-      tone='warning'
-      className='flex flex-wrap items-center justify-between gap-2'
-    >
-      <AlertTitle>
-        {props.query.data
-          ? t(
-              'Could not refresh performance metrics. Showing the last available data.'
-            )
-          : t('Could not load performance metrics.')}
-      </AlertTitle>
-      <Button
-        variant='outline'
-        size='sm'
-        disabled={props.query.isFetching}
-        onClick={() => void props.query.refetch()}
-      >
-        {t('Retry')}
-      </Button>
-    </Alert>
-  )
-}

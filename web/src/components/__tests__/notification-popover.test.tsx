@@ -139,6 +139,9 @@ async function renderAnnouncements(language: string) {
 test('keeps announcements and the close action reachable on short screens', async () => {
   await renderAnnouncements('ru')
   const close = await screen.findByRole('button', { name: 'Закрыть' })
+  expect(
+    screen.getByRole('tab', { name: 'Объявления', selected: true })
+  ).toBeVisible()
   const panel = close.closest('[data-slot=popover-content]')
   expect(panel).toHaveClass(
     'max-h-[var(--available-height)]',
@@ -170,13 +173,13 @@ async function renderBell(notice?: string) {
   useNotificationStore.setState(useNotificationStore.getInitialState())
   const setNotice = (data: string) =>
     client.setQueryData(['notice'], { success: true, data })
-  const setTimeline = (id: number) =>
+  const setAnnouncements = (id: number) =>
     client.setQueryData(STATUS_QUERY_KEY, {
       announcements_enabled: true,
       announcements: [{ id, content: `Update ${id}` }],
     })
   if (notice !== undefined) setNotice(notice)
-  setTimeline(1)
+  setAnnouncements(1)
   render(
     <QueryClientProvider client={client}>
       <I18nextProvider i18n={i18n}>
@@ -185,15 +188,15 @@ async function renderBell(notice?: string) {
     </QueryClientProvider>
   )
   const bell = screen.getByRole('button', { name: 'Notifications' })
-  return { user, bell, setNotice, setTimeline }
+  return { user, bell, setNotice, setAnnouncements }
 }
 
-test('the first open shows the timeline when it is the only content', async () => {
+test('the first open shows announcements when there is no notice', async () => {
   const { user, bell } = await renderBell('')
   expect(bell).toHaveTextContent('1')
   await user.click(bell)
   expect(
-    screen.getByRole('tab', { name: 'Timeline', selected: true })
+    screen.getByRole('tab', { name: 'Announcements', selected: true })
   ).toBeVisible()
   expect(await screen.findByText('Update 1')).toBeVisible()
   expect(bell).not.toHaveTextContent(/\d/)
@@ -203,16 +206,16 @@ test('the first open shows the timeline when it is the only content', async () =
   ).toBeVisible()
 })
 
-test('reading the timeline clears its badge without reloading', async () => {
-  const { user, bell, setTimeline } = await renderBell('First notice')
+test('reading announcements clears their badge without reloading', async () => {
+  const { user, bell, setAnnouncements } = await renderBell('First notice')
   expect(bell).toHaveTextContent('2')
   await user.click(bell)
   expect(await screen.findByText('First notice')).toBeVisible()
   expect(bell).toHaveTextContent('1')
-  await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+  await user.click(screen.getByRole('tab', { name: 'Announcements' }))
   expect(await screen.findByText('Update 1')).toBeVisible()
   expect(bell).not.toHaveTextContent(/\d/)
-  setTimeline(2)
+  setAnnouncements(2)
   expect(await screen.findByText('Update 2')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Close' }))
   expect(bell).not.toHaveTextContent(/\d/)
@@ -223,10 +226,10 @@ test('reading the timeline clears its badge without reloading', async () => {
   expect(useNotificationStore.getState().readAnnouncementKeys).toBe(readKeys)
 })
 
-test('a notice delivered while closed stays unread when reopening the timeline', async () => {
-  const { user, bell, setNotice, setTimeline } = await renderBell('')
+test('a notice delivered while closed stays unread when reopening announcements', async () => {
+  const { user, bell, setNotice, setAnnouncements } = await renderBell('')
   await user.click(bell)
-  await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+  await user.click(screen.getByRole('tab', { name: 'Announcements' }))
   await user.click(screen.getByRole('button', { name: 'Close' }))
   setNotice('Closed arrival')
   await waitFor(() => expect(bell).toHaveTextContent('1'))
@@ -245,13 +248,13 @@ test('a notice delivered while closed stays unread when reopening the timeline',
       'Visible arrival'
     )
   )
-  setTimeline(3)
+  setAnnouncements(3)
   await waitFor(() => expect(bell).toHaveTextContent('1'))
   expect(screen.queryByText('Update 3')).not.toBeInTheDocument()
   expect(useNotificationStore.getState().readAnnouncementKeys).toEqual(['id:1'])
 })
 
-test('a timeline covered by the loading state stays unread until rendered', async () => {
+test('announcements hidden by the loading state stay unread until rendered', async () => {
   let deliver!: (data: Awaited<ReturnType<typeof api.getNotice>>) => void
   const request = vi.spyOn(api, 'getNotice').mockImplementation(
     () =>
@@ -262,7 +265,7 @@ test('a timeline covered by the loading state stays unread until rendered', asyn
   try {
     const { user, bell } = await renderBell()
     await user.click(bell)
-    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
+    await user.click(screen.getByRole('tab', { name: 'Announcements' }))
     expect(await screen.findByText('Loading...')).toBeVisible()
     expect(useNotificationStore.getState().readAnnouncementKeys).toEqual([])
     deliver({ success: true, data: 'Hidden arrival' })
@@ -279,19 +282,20 @@ test('a timeline covered by the loading state stays unread until rendered', asyn
   }
 })
 
-test.each(['Notice', 'Timeline'])(
+test.each(['Notice', 'Announcements'])(
   '%s arrivals wait for the browser tab to become visible',
   async (tab) => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get')
     try {
       visibility.mockReturnValue('visible')
-      const { user, bell, setNotice, setTimeline } = await renderBell('Old')
+      const { user, bell, setNotice, setAnnouncements } =
+        await renderBell('Old')
       await user.click(bell)
       await user.click(screen.getByRole('tab', { name: tab }))
       visibility.mockReturnValue('hidden')
       fireEvent(document, new Event('visibilitychange'))
       setNotice('New')
-      setTimeline(2)
+      setAnnouncements(2)
       await screen.findByText(tab === 'Notice' ? 'New' : 'Update 2')
       await waitFor(() => expect(bell).toHaveTextContent('2'))
       expect(useNotificationStore.getState().lastReadNotice).toBe('Old')
@@ -305,7 +309,7 @@ test.each(['Notice', 'Timeline'])(
       const state = useNotificationStore.getState()
       expect(state.lastReadNotice).toBe(tab === 'Notice' ? 'New' : 'Old')
       expect(state.readAnnouncementKeys.includes('id:2')).toBe(
-        tab === 'Timeline'
+        tab === 'Announcements'
       )
     } finally {
       visibility.mockRestore()
@@ -317,14 +321,14 @@ test('closing or switching the panel cancels reads waiting for visibility', asyn
   const visibility = vi.spyOn(document, 'visibilityState', 'get')
   try {
     visibility.mockReturnValue('visible')
-    const { user, bell, setNotice, setTimeline } = await renderBell('Old')
+    const { user, bell, setNotice, setAnnouncements } = await renderBell('Old')
     await user.click(bell)
     visibility.mockReturnValue('hidden')
     fireEvent(document, new Event('visibilitychange'))
     setNotice('New')
     await screen.findByText('New')
-    await user.click(screen.getByRole('tab', { name: 'Timeline' }))
-    setTimeline(2)
+    await user.click(screen.getByRole('tab', { name: 'Announcements' }))
+    setAnnouncements(2)
     await screen.findByText('Update 2')
     await user.click(screen.getByRole('button', { name: 'Close' }))
     visibility.mockReturnValue('visible')

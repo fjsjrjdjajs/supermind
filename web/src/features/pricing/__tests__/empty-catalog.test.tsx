@@ -794,12 +794,17 @@ test('legacy vendor links match both namesakes while individual buttons count an
   })
   const first = await screen.findByRole('button', { name: /^Legacy #5\s*1$/ })
   const second = screen.getByRole('button', { name: /^Legacy #8\s*2$/ })
+  const vendorOptions = () =>
+    screen.getAllByRole('button', { name: /^Legacy #/ })
+  expect(vendorOptions()).toEqual([second, first])
+  expect(first).toHaveClass('w-full', 'justify-start')
   expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(3)
   expect(screen.queryByText('other')).toBeNull()
   await user.click(first)
   expect(screen.getByText('first')).toBeVisible()
   expect(screen.queryByText('second')).toBeNull()
   expect(second).toHaveAttribute('aria-pressed', 'false')
+  expect(vendorOptions()).toEqual([second, first])
   await waitFor(() =>
     expect(router.state.location.search).toEqual({ tokenUnit: 'K' })
   )

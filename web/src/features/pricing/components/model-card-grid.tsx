@@ -21,17 +21,17 @@ import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getPerfMetricsSummary,
+  performanceQueryOptions,
+} from '@/features/performance-metrics/api'
+import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
-import {
-  ModelMetricsWarning,
-  type ModelPerfBadgeData,
-} from './model-perf-badge'
+import type { ModelPerfBadgeData } from './model-perf-badge'
 
 // Fill complete rows in all three grid layouts without repaginating on resize.
 const CARDS_PER_PAGE = 24
@@ -65,28 +65,27 @@ export const ModelCardGrid = memo(function ModelCardGrid(
   }, [currentPage, props.models])
   const recentModels = pagedModels.map((model) => model.model_name || '')
   const perfQuery = useQuery({
-    queryKey: ['perf-metrics-summary', 24, recentModels],
-    queryFn: async () =>
-      requireServerSuccess(await getPerfMetricsSummary(24, recentModels)),
+    ...performanceQueryOptions(
+      ['perf-metrics-summary', 24, recentModels],
+      (signal) => getPerfMetricsSummary(24, recentModels, signal)
+    ),
     enabled: recentModels.length > 0,
-    staleTime: 60 * 1000,
-    retry: false,
-    meta: { redirectOn500: false, errorToast: false },
     // The map below uses model names, so only matching cards can reuse a previous result.
     placeholderData: (previous) => previous,
   })
 
+  const metrics = perfQuery.data?.data
   const perfMap = useMemo(() => {
     const map = new Map<string, ModelPerfBadgeData>()
-    for (const model of perfQuery.data?.data?.models ?? []) {
+    for (const model of metrics?.models ?? []) {
       map.set(model.model_name, {
         ...model,
-        window_start: perfQuery.data?.data.window_start,
-        window_end: perfQuery.data?.data.window_end,
+        window_start: metrics?.window_start,
+        window_end: metrics?.window_end,
       })
     }
     for (const [name, series] of Object.entries(
-      perfQuery.data?.data?.recent_success_series ?? {}
+      metrics?.recent_success_series ?? {}
     )) {
       map.set(name, {
         avg_latency_ms: Number.NaN,
@@ -97,7 +96,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
       })
     }
     return map
-  }, [perfQuery.data])
+  }, [metrics])
 
   if (props.models.length === 0) {
     return null

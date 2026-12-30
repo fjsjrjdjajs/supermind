@@ -18,10 +18,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { TrendDownIcon, TrendUpIcon } from '@phosphor-icons/react'
 import { useTranslation } from 'react-i18next'
 
+import { ModelIcon } from '@/components/model-icon'
 import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
-import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import type { ModelRanking, RankingMover, RankingPeriod } from '../types'
@@ -111,9 +111,11 @@ function PulseCard(props: {
                 key={row.model_name}
                 className='flex items-center gap-3 px-4 py-2'
               >
-                <span className='shrink-0'>
-                  {getLobeIcon(row.vendor_icon, 20)}
-                </span>
+                <ModelIcon
+                  name={row.model_name}
+                  vendorIcon={row.vendor_icon}
+                  size={20}
+                />
                 <div className='min-w-0 flex-1'>
                   <ModelLink
                     period={props.period}

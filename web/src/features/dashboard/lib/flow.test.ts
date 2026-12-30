@@ -1071,6 +1071,31 @@ describe('dashboard flow data', () => {
     ).not.toContain('alice')
   })
 
+  test.each([
+    { widths: [30, 70], offset: 15 },
+    { widths: [70, 30], offset: -15 },
+    { widths: [45, 35, 20], offset: -27.5 },
+    { widths: [20, 35, 45], offset: 27.5 },
+    { widths: [50, 50], offset: 0 },
+    { widths: [40, 40, 20], offset: 0 },
+    { widths: [6, 4], offset: 0 },
+    { widths: [], offset: 0 },
+  ])(
+    'positions the node label over outgoing bands of widths $widths',
+    ({ widths, offset }) => {
+      const { flow } = buildDashboardFlowData(rows, 'quota', { role: 'root' })
+      const { label } = buildFlowSankeySpec(flow, 'Flow')
+      const y0 = 20
+      let y1 = y0
+      const sourceLinks = widths.map((thickness) => {
+        const centre = y1 + thickness / 2
+        y1 += thickness
+        return { y0: centre, thickness }
+      })
+      expect(label.style.dy({ y0, y1, sourceLinks })).toBe(offset)
+    }
+  )
+
   test('builds Sankey spec with quota token request tooltips', () => {
     const result = buildDashboardFlowData(rows.slice(0, 1), 'quota', {
       role: 'root',

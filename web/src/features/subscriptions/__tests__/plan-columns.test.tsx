@@ -129,3 +129,23 @@ test('phone plan cards distinguish price from allowance and keep details with th
   )
   expect(screen.getByText('Stripe')).toBeVisible()
 })
+
+test('custom reset intervals keep their exact seconds in the compact table cell', () => {
+  const { result } = renderHook(() => useSubscriptionsColumns())
+  const reset = result.current.find((column) => column.id === 'reset')
+  const record = {
+    plan: {
+      quota_reset_period: 'custom',
+      quota_reset_custom_seconds: 1_000_000,
+    },
+  } as PlanRecord
+  const context = { row: { original: record } } as CellContext<
+    PlanRecord,
+    unknown
+  >
+  render(<>{flexRender(reset?.cell, context)}</>)
+  expect(screen.getByText('11 days 13:46:40')).toBeVisible()
+  expect(
+    screen.getByText('11 days 13 hours 46 minutes 40 seconds')
+  ).toHaveClass('sr-only')
+})

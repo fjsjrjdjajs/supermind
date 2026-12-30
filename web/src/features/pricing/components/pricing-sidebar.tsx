@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { CaretDownIcon, ArrowCounterClockwiseIcon } from '@phosphor-icons/react'
+import {
+  CaretDownIcon,
+  ArrowCounterClockwiseIcon,
+  SquaresFourIcon,
+} from '@phosphor-icons/react'
 import { memo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -105,7 +109,7 @@ function FilterChip(props: {
       disabled={disabled}
       aria-pressed={props.active}
       className={cn(
-        'h-auto max-w-full gap-1.5 px-2 py-1 text-xs',
+        'h-auto min-h-8 w-full min-w-0 justify-start gap-1.5 px-2 py-1 text-xs',
         !props.reset &&
           'aria-pressed:border-brand-border aria-pressed:bg-brand-subtle aria-pressed:text-signal'
       )}
@@ -123,7 +127,7 @@ function FilterChip(props: {
       {(props.option.suffix || props.option.count != null || !props.reset) && (
         <span
           className={cn(
-            'min-w-[calc(2ch+0.75rem)] shrink-0 rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
+            'ms-auto min-w-[calc(2ch+0.75rem)] shrink-0 rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
             props.active
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'
@@ -154,13 +158,13 @@ function FilterSection(props: FilterSectionProps) {
         </span>
         <CaretDownIcon className='text-muted-foreground size-4 transition-transform group-data-[panel-open]:rotate-180' />
       </CollapsibleTrigger>
-      <CollapsibleContent>
+      <CollapsibleContent className='@container/options'>
         {props.description && (
           <p className='text-muted-foreground mb-2 text-xs'>
             {props.description}
           </p>
         )}
-        <div className='flex flex-wrap gap-1.5'>
+        <div className='grid grid-cols-1 gap-1.5 @min-[19.5rem]/options:grid-cols-2 [&>:first-child]:col-span-full [&>:last-child:nth-child(even)]:col-span-full'>
           {options.map((option, index) => (
             <FilterChip
               key={option.value}
@@ -198,6 +202,7 @@ export const PricingSidebar = memo(function PricingSidebar(
       value: FILTER_ALL,
       label: t('All Vendors'),
       count: counts.totals.vendors,
+      icon: <SquaresFourIcon className='size-3.5' />,
     },
     ...props.vendors.map((vendor) => ({
       value: String(vendor.id),
@@ -206,7 +211,7 @@ export const PricingSidebar = memo(function PricingSidebar(
           ? vendor.name
           : `${vendor.name} #${vendor.id}`,
       count: counts.vendors.get(String(vendor.id)),
-      icon: vendor.icon ? getLobeIcon(vendor.icon, 14) : undefined,
+      icon: getLobeIcon(vendor.icon || vendor.name[0], 14),
     })),
   ]
 

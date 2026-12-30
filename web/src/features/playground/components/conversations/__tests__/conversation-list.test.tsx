@@ -138,7 +138,9 @@ describe('ConversationList', () => {
       })
     )
     const dialog = screen.getByRole('alertdialog')
-    expect(dialog).toHaveTextContent('Refund policy draft #30')
+    expect(dialog).toHaveAccessibleName(
+      'Delete conversation “Refund policy draft #30”?'
+    )
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     expect(onDelete).toHaveBeenCalledWith(30)
   })
@@ -182,9 +184,12 @@ describe('ConversationList', () => {
       })
     )
     const dialog = await screen.findByRole('alertdialog')
-    expect(
-      within(dialog).getByText('Delete this conversation?')
-    ).toBeInTheDocument()
+    expect(dialog).toHaveAccessibleName(
+      `Delete conversation “${YESTERDAY.title}”?`
+    )
+    expect(dialog).toHaveAccessibleDescription(
+      'It is removed from your saved conversations for good.'
+    )
     expect(onDelete).not.toHaveBeenCalled()
 
     // An answer in the active conversation doesn't block deleting another.

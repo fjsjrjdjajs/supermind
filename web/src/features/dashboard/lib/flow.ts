@@ -1363,6 +1363,7 @@ export function buildFlowSankeySpec(
   scrollable = false
 ): VChartSpec {
   const labelColor = textColor ?? DEFAULT_FLOW_LABEL_COLOR
+  const labelHeight = 12
   const activeStroke = textColor ?? DEFAULT_FLOW_ACTIVE_STROKE
   const nodeStroke = outlineColor ?? DEFAULT_FLOW_NODE_STROKE
   const order = flowNodeOrder(flow)
@@ -1466,8 +1467,27 @@ export function buildFlowSankeySpec(
         node.kind === 'model' ? flowModelLabel(text, labelWidth) : text,
       style: {
         fill: labelColor,
-        fontSize: 12,
-        lineHeight: 12,
+        // Labels sit to the right of a node, over its outgoing ribbons.
+        // Use the widest one that fits a line. Ties stay centred on the node.
+        dy: (node: {
+          y0: number
+          y1: number
+          sourceLinks: { y0: number; thickness: number }[]
+        }) => {
+          const center = (node.y0 + node.y1) / 2
+          let widest = 0
+          let offset = 0
+          for (const link of node.sourceLinks) {
+            if (link.thickness < labelHeight || link.thickness < widest) {
+              continue
+            }
+            offset = link.thickness === widest ? 0 : link.y0 - center
+            widest = link.thickness
+          }
+          return offset
+        },
+        fontSize: labelHeight,
+        lineHeight: labelHeight,
         fontWeight: 500,
         suffixPosition: 'middle',
         ellipsis: '…',

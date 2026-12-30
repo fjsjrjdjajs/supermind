@@ -385,7 +385,7 @@ export function NotificationPopover({
                   <span className='bg-brand absolute -end-0.5 -top-0.5 size-1.5 rounded-full' />
                 )}
               </span>
-              {t('Timeline')}
+              {t('Announcements')}
             </TabsTrigger>
           </TabsList>
 
