@@ -380,7 +380,7 @@ function NotificationForm({
                   controlId='channelNotify'
                   label={t('Channel notifications')}
                   description={t(
-                    'When a channel is disabled or re-enabled automatically, or a test of all channels finishes'
+                    'Only available for admins. Get notified when a channel is automatically disabled or re-enabled, or when a test of all channels finishes.'
                   )}
                   checked={channelNotifyEnabled}
                   onCheckedChange={(checked) =>

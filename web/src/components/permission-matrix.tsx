@@ -168,8 +168,8 @@ function PermissionResourceRow(props: PermissionResourceRowProps) {
         props.className
       )}
     >
-      <div className='flex min-h-7 shrink-0 items-center gap-1 text-sm @sm/permissions:w-34'>
-        {label}
+      <div className='flex min-h-7 w-full min-w-0 shrink-0 items-center justify-between gap-1 text-sm @sm/permissions:w-36'>
+        <span className='wrap-anywhere'>{label}</span>
         <HelpPopover label={`${t('Details')} — ${label}`}>
           <dl className='space-y-1.5'>
             {resource.actions.map((option) => (

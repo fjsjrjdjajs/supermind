@@ -766,6 +766,12 @@ describe('notifications a user receives', () => {
         return
       }
       expect(channel?.getAttribute('aria-checked')).toBe(String(row.channel))
+      expect(channel).toHaveAccessibleDescription(
+        /^Only available for admins\./
+      )
+      expect(upstream).toHaveAccessibleDescription(
+        /^Only available for admins\./
+      )
       expect(upstream).not.toBeChecked()
     }
   )

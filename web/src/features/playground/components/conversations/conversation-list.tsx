@@ -318,15 +318,14 @@ export function ConversationList(props: ConversationListProps) {
         onOpenChange={(open) => {
           if (!open) setPendingDelete(null)
         }}
-        title={t('Delete this conversation?')}
-        desc={
-          <>
-            <span className='text-foreground block font-medium wrap-anywhere'>
-              {pendingDelete?.title}
-            </span>
-            {t('It is removed from your saved conversations for good.')}
-          </>
+        title={
+          pendingDelete
+            ? t('Delete conversation “{{title}}”?', {
+                title: pendingDelete.title,
+              })
+            : t('Delete this conversation?')
         }
+        desc={t('It is removed from your saved conversations for good.')}
         confirmText={t('Delete')}
         // The deleted row's button is gone; the search stays.
         finalFocus={searchRef}
