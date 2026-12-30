@@ -282,7 +282,11 @@ export function useModelsColumns(
         header: t('Tags'),
         size: 180,
         enableSorting: false,
-        meta: { mobileHidden: true, detailsBelow: 1120 },
+        meta: {
+          mobileHidden: true,
+          detailsBelow: 1120,
+          hasContent: (model) => parseModelTags(model.tags ?? '').length > 0,
+        },
         cell: ({ row }) => (
           <BadgeListCell
             expandable
@@ -302,6 +306,7 @@ export function useModelsColumns(
           mobileHidden: true,
           label: t('Sync policy'),
           detailsBelow: 1200,
+          hasContent: (model) => model.id > 0,
         },
         cell: ({ row }) => (
           <span className='text-muted-foreground text-sm whitespace-normal'>

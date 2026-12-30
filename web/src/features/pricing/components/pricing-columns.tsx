@@ -160,11 +160,14 @@ function buildPricingColumns(
     // Vendor column
     {
       accessorKey: 'vendor_name',
-      meta: { detailsBelow: 60 },
+      meta: {
+        detailsBelow: 60,
+        hasContent: (model) => !!model.vendor_name?.trim(),
+      },
       header: t('Model vendor'),
       cell: ({ row }) => {
         const model = row.original
-        if (!model.vendor_name) {
+        if (!model.vendor_name?.trim()) {
           return <span className='text-subtle-foreground text-xs'>—</span>
         }
         const vendorIcon = model.vendor_icon
@@ -197,7 +200,10 @@ function buildPricingColumns(
     // Tags column
     {
       accessorKey: 'tags',
-      meta: { detailsBelow: 74 },
+      meta: {
+        detailsBelow: 74,
+        hasContent: (model) => parseTags(model.tags).length > 0,
+      },
       header: t('Tags'),
       cell: ({ row }) => {
         const tags = parseTags(row.original.tags)
@@ -223,7 +229,10 @@ function buildPricingColumns(
     // Endpoints column
     {
       accessorKey: 'supported_endpoint_types',
-      meta: { detailsBelow: 52.5 },
+      meta: {
+        detailsBelow: 52.5,
+        hasContent: (model) => !!model.supported_endpoint_types?.length,
+      },
       header: t('API formats'),
       cell: ({ row }) => {
         const endpoints = row.original.supported_endpoint_types || []
@@ -250,7 +259,10 @@ function buildPricingColumns(
     // Enable Groups column
     {
       accessorKey: 'enable_groups',
-      meta: { detailsBelow: 69 },
+      meta: {
+        detailsBelow: 69,
+        hasContent: (model) => !!model.enable_groups?.length,
+      },
       header: t('Groups'),
       cell: ({ row }) => {
         const groups = row.original.enable_groups || []

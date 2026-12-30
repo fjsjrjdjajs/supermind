@@ -244,15 +244,17 @@ function ParameterExamples(props: { endpoint: string; model: PricingModel }) {
             id: 'default',
             mobileHalf: true,
             header: t('Default'),
+            hasContent: (p) => p.defaultValue != null,
             cellClassName: 'font-mono',
             cell: (p) => String(p.defaultValue ?? '—'),
           },
           {
             id: 'range',
             header: t('Range'),
+            hasContent: (p) => Boolean(p.enumValues?.length || p.range),
             cellClassName: 'font-mono',
             cell: (p) =>
-              p.enumValues ? (
+              p.enumValues?.length ? (
                 <div className='flex flex-wrap justify-center gap-1'>
                   {p.enumValues.map((value) => (
                     <code key={value} className='bg-muted rounded px-1'>

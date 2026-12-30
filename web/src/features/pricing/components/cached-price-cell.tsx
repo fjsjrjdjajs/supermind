@@ -25,6 +25,7 @@ import { useBillingTime } from '../hooks/use-billing-time'
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
+  isCacheReadPrice,
 } from '../lib/dynamic-price'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { stripTrailingZeros } from '../lib/price'
@@ -84,10 +85,7 @@ export function CachedPriceCell(props: {
       )
     }
 
-    const cacheEntries = dynamicSummary.entries.filter(
-      (entry) =>
-        entry.field === 'cacheReadPrice' || entry.field === 'imageCachePrice'
-    )
+    const cacheEntries = dynamicSummary.entries.filter(isCacheReadPrice)
     if (!cacheEntries.length) {
       if (props.inline) return null
       return <span className='text-subtle-foreground text-xs'>—</span>

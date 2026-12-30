@@ -154,6 +154,8 @@ it('copies the displayed Gemini sample with the gateway URL and a key header in 
   const path = '/v1beta/models/gemini-2.5-flash:generateContent'
   expect(screen.getByText('POST')).toBeVisible()
   expect(screen.getByText(path)).toBeVisible()
+  expect(screen.queryByRole('columnheader', { name: 'Default' })).toBeNull()
+  expect(screen.queryByRole('columnheader', { name: 'Range' })).toBeNull()
   expect(parameterNames()).toContain('contents')
   expect(parameterNames()).not.toContain('temperature')
 

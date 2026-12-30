@@ -140,6 +140,10 @@ export function getDynamicPriceUnitLabelKey(
 
 const PRIMARY_DYNAMIC_FIELDS = new Set(['inputPrice', 'outputPrice'])
 
+export function isCacheReadPrice(entry: DynamicPriceEntry) {
+  return entry.field === 'cacheReadPrice' || entry.field === 'imageCachePrice'
+}
+
 function isTaskPricingTier(tier: DynamicPricingTier): tier is ParsedTaskTier {
   return (
     Object.hasOwn(tier, 'unitPrices') &&

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { CaretRightIcon } from '@phosphor-icons/react'
 import type { Row, PaginationState } from '@tanstack/react-table'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -37,7 +37,13 @@ import {
   DEFAULT_TOKEN_UNIT,
   getEndpointTypeLabel,
 } from '../constants'
+import { dependsOnBillingTime, useBillingTime } from '../hooks/use-billing-time'
 import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
+import {
+  getDynamicPricingSummary,
+  isCacheReadPrice,
+} from '../lib/dynamic-price'
+import { withBasePricing } from '../lib/plugin-pricing'
 import type { PricingModel, TokenUnit } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
 import { ModelPriceCell } from './model-price-cell'
@@ -96,10 +102,36 @@ export function PricingTable(props: PricingTableProps) {
     selectedGroup,
   })
 
+  // Keep the column in sync with timed rates even when all cache cells are
+  // hidden. Rebuilding the cell components on every tick would steal focus.
+  const timedRate = useMemo(
+    () =>
+      mobile
+        ? undefined
+        : models.find((model) => dependsOnBillingTime(model.billing_expr)),
+    [mobile, models]
+  )
+  const billingTime = useBillingTime(timedRate?.billing_expr)
+  const columnVisibility = useMemo(() => {
+    if (mobile || !models.length) return { cached_price: true }
+    const now = billingTime === undefined ? undefined : new Date(billingTime)
+    const cached = models.some((model) => {
+      const summary = getDynamicPricingSummary(withBasePricing(model), {
+        tokenUnit: 'M',
+        now,
+      })
+      return (
+        summary?.isSpecialExpression || summary?.entries.some(isCacheReadPrice)
+      )
+    })
+    return { cached_price: cached }
+  }, [billingTime, mobile, models])
+
   const { table } = useDataTable({
     data: models,
     getRowId: (model) => model.model_name,
     columns,
+    columnVisibility,
     pageCount: Math.ceil(models.length / pagination.pageSize),
     pagination,
     onPaginationChange: setPagination,
@@ -114,11 +146,13 @@ export function PricingTable(props: PricingTableProps) {
     !mobile && !isLoading,
     'rem'
   )
-  // Keep four fields in pairs when the full row is tight. With five fields
-  // the two longer lists (API formats and groups) share the second row.
+  // Keep the longer lists (formats and groups) side by side, even when
+  // empty columns disappear or larger text leaves less room.
   const detailListClassName = cn(
+    details.size === 3 &&
+      '@max-[34rem]/table:grid-cols-2 @max-[34rem]/table:[&>:first-child]:col-span-full',
     details.size === 4 && '@max-[46rem]/table:grid-cols-2',
-    details.size === 5 && 'flex flex-wrap [&>div]:flex-[1_1_10rem]'
+    details.size === 5 && 'flex flex-wrap [&>div]:flex-[1_1_30%]'
   )
 
   const handleRowClick = useCallback(

@@ -156,13 +156,14 @@ export function VendorsTable() {
     {
       accessorKey: 'description',
       header: t('Description'),
+      meta: { hasContent: (vendor) => !!vendor.description?.trim() },
       size: 350,
       cell: ({ row }) => (
         <p
           className='text-muted-foreground line-clamp-2 max-w-lg break-words whitespace-normal'
           title={row.original.description}
         >
-          {row.original.description || '—'}
+          {row.original.description?.trim() || '—'}
         </p>
       ),
     },
