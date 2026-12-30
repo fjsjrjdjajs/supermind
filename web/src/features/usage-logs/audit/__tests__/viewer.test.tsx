@@ -53,6 +53,16 @@ it.each([
     'Requested amount: $1 · Invalid adjustment parameters',
   ],
   [
+    'user.quota_override',
+    {
+      target_user_id: 11,
+      requested_quota: 50000000,
+      failure_reason: 'balance_changed',
+    },
+    'Override user balance',
+    'Requested amount: $100 · The balance changed before the adjustment.',
+  ],
+  [
     'user.quota_add',
     {
       target_user_id: 11,
@@ -147,7 +157,7 @@ it.each([
               actor_role: 100,
               category: 'security',
               action,
-              success: action !== 'generic',
+              success: !('failure_reason' in params),
               status: 200,
               other: { op: { action, params } },
             },

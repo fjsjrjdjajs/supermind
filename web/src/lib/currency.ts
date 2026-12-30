@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+/// <reference lib="es2023.intl" />
 /**
  * ============================================================================
  * Currency Formatting Library
@@ -303,10 +304,11 @@ function adjustForMinimum(
 }
 
 function formatCurrencyValue(
-  value: number,
+  amount: number | `${number}`,
   options: ResolvedCurrencyFormatOptions,
   meta: DisplayMeta
 ): string {
+  const value = Number(amount)
   if (meta.kind === 'tokens') {
     if (options.compact) {
       return new Intl.NumberFormat(options.locale, {
@@ -327,7 +329,12 @@ function formatCurrencyValue(
     options.digitsLarge,
     options.digitsSmall
   )
-  const adjustedValue = adjustForMinimum(value, digits, options.minimumNonZero)
+  const minimumAdjusted = adjustForMinimum(
+    value,
+    digits,
+    options.minimumNonZero
+  )
+  const adjustedValue = minimumAdjusted === value ? amount : minimumAdjusted
 
   if (meta.kind === 'currency') {
     if (!options.showSymbol) {
@@ -627,10 +634,10 @@ export function isCurrencyDisplayEnabled(): boolean {
  * ```
  */
 export function formatLocalCurrencyAmount(
-  amount: number | null | undefined,
+  amount: number | `${number}` | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  if (amount == null || Number.isNaN(amount)) return '-'
+  if (amount == null || Number.isNaN(Number(amount))) return '-'
 
   const { config } = getCurrencyDisplay()
   const meta = getBillingDisplayMeta(config)

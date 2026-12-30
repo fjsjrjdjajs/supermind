@@ -298,7 +298,11 @@ it('refreshes only the balance while the administrator edits a profile', async (
     },
   })
   await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
-  expect(await screen.findByDisplayValue('2.000000')).toBeVisible()
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Balance (USD)' })).toHaveValue(
+      '2'
+    )
+  )
   expect(name).toHaveValue('Draft name')
   expect(note).toHaveValue('Unsubmitted')
   expect(screen.getByRole('button', { name: label })).toHaveAttribute(
@@ -322,12 +326,12 @@ it('refreshes only the balance while the administrator edits a profile', async (
   expect(payload).not.toHaveProperty('quota')
 })
 
-it('rechecks the balance after a limit rejection without resubmitting or losing drafts', async () => {
+it('rechecks a balance changed in another session without resubmitting or losing drafts', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({
     data: {
       success: false,
-      message_key: 'The maximum amount per operation is {{amount}}.',
-      message_quotas: { amount: 5_000_000_000 },
+      message_key:
+        'The balance has changed. Check the new balance and confirm again.',
     },
   })
   const get = renderPermissions(100, false)
@@ -347,9 +351,19 @@ it('rechecks the balance after a limit rejection without resubmitting or losing 
   await userEvent.click(retry)
   await waitFor(() => expect(amount).toBeEnabled())
   expect(amount).toHaveValue(10000)
-  expect(amount).toHaveAccessibleDescription(/add \$10,001.*\$9,999/)
-  expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+  expect(screen.getByText(/Current Balance/)).toHaveTextContent(
+    /-\$1\s*→\s*\$10,000/
+  )
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled()
   expect(post).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledWith(
+    '/api/user/manage',
+    expect.objectContaining({
+      original_quota: 0,
+      mode: 'override',
+      value: 5_000_000_000,
+    })
+  )
   await userEvent.keyboard('{Escape}')
   expect(name).toHaveValue('Managed admin draft')
 })
@@ -369,7 +383,9 @@ it('retries only the balance read if the adjustment succeeded but its refresh fa
   get.mockResolvedValueOnce({ data: { success: false } })
   await userEvent.click(screen.getByRole('button', { name: 'Confirm' }))
   const retry = await screen.findByRole('button', { name: 'Retry' })
-  expect(screen.queryByDisplayValue('0.000000')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Balance (USD)' })).toHaveValue(
+    '—'
+  )
   expect(
     screen.queryByRole('button', { name: 'Adjust Balance' })
   ).not.toBeInTheDocument()
@@ -377,7 +393,11 @@ it('retries only the balance read if the adjustment succeeded but its refresh fa
     data: { success: true, data: { ...target, quota: 1000000 } },
   })
   await userEvent.click(retry)
-  expect(await screen.findByDisplayValue('2.000000')).toBeVisible()
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Balance (USD)' })).toHaveValue(
+      '2'
+    )
+  )
   expect(screen.getByRole('button', { name: 'Adjust Balance' })).toBeEnabled()
   expect(post).toHaveBeenCalledOnce()
   expect(note).toHaveValue('Unsubmitted')

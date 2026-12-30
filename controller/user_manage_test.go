@@ -562,19 +562,25 @@ func createQuotaTestOperator(t *testing.T, db *gorm.DB, role int) model.User {
 func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode, action, content string
-		value, wantQuota            int
+		before, value, wantQuota    int
 	}{
-		{"add", "add", "user.quota_add", "Increased user quota by 500", 500, 1500},
-		{"subtract", "subtract", "user.quota_subtract", "Decreased user quota by 500", 500, 500},
-		{"override_up", "override", "user.quota_override", "Overrode user quota from 1000 to 1500", 1500, 1500},
-		{"override_down", "override", "user.quota_override", "Overrode user quota from 1000 to 500", 500, 500},
-		{"override_unchanged", "override", "user.quota_override", "Overrode user quota from 1000 to 1000", 1000, 1000},
-		{"override_zero", "override", "user.quota_override", "Overrode user quota from 1000 to 0", 0, 0},
-		{"override_negative", "override", "user.quota_override", "Overrode user quota from 1000 to -1", -1, -1},
+		{"add", "add", "user.quota_add", "Increased user quota by 500", 1000, 500, 1500},
+		{"subtract", "subtract", "user.quota_subtract", "Decreased user quota by 500", 1000, 500, 500},
+		{"override_up", "override", "user.quota_override", "Overrode user quota from 1000 to 1500", 1000, 1500, 1500},
+		{"override_down", "override", "user.quota_override", "Overrode user quota from 1000 to 500", 1000, 500, 500},
+		{"override_unchanged", "override", "user.quota_override", "Overrode user quota from 1000 to 1000", 1000, 1000, 1000},
+		{"override_zero", "override", "user.quota_override", "Overrode user quota from 1000 to 0", 1000, 0, 0},
+		{"override_negative", "override", "user.quota_override", "Overrode user quota from 1000 to -1", 1000, -1, -1},
+		{"large_add", "add", "user.quota_add", "Increased user quota by 50000000000", 50_000_994_654, 50_000_000_000, 100_000_994_654},
+		{"large_subtract", "subtract", "user.quota_subtract", "Decreased user quota by 50000000000", 50_000_994_654, 50_000_000_000, 994_654},
+		{"large_override", "override", "user.quota_override", "Overrode user quota from 50000994654 to 50000000", 50_000_994_654, 50_000_000, 50_000_000},
+		{"override_up_across_zero", "override", "user.quota_override", "Overrode user quota from -1 to 5000000000", -1, 5_000_000_000, 5_000_000_000},
+		{"override_down_to_zero", "override", "user.quota_override", "Overrode user quota from 5000000001 to 0", 5_000_000_001, 0, 0},
+		{"override_extremes", "override", "user.quota_override", "Overrode user quota from 9007199254740991 to -9007199254740991", common.MaxWalletQuota, -common.MaxWalletQuota, -common.MaxWalletQuota},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
-			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: 1000, AffCode: "quota-owner-aff"}
+			user := model.User{Username: "quota-owner", Role: common.RoleCommonUser, Quota: tc.before, AffCode: "quota-owner-aff"}
 			require.NoError(t, db.Create(&user).Error)
 			createQuotaTestOperator(t, db, common.RoleRootUser)
 
@@ -607,7 +613,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			assert.Equal(t, tc.action, other.Op.Action)
 			params, err := common.Marshal(other.Op.Params)
 			require.NoError(t, err)
-			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": tc.value, "from": 1000, "to": tc.wantQuota}
+			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": tc.value, "from": tc.before, "to": tc.wantQuota}
 			if tc.mode != "override" {
 				expectedParams["quota"] = tc.value
 			}
@@ -720,9 +726,6 @@ func TestManageUserQuotaLogFailureKeepsSuccessfulAdjustment(t *testing.T) {
 }
 
 func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
-	previousUnit := common.QuotaPerUnit
-	t.Cleanup(func() { common.QuotaPerUnit = previousUnit })
-	common.QuotaPerUnit = 500_000
 	for _, tc := range []struct {
 		name, mode, reason                                string
 		before, value, targetID, targetRole, operatorRole int
@@ -740,11 +743,6 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 		{name: "oversized_add", mode: "add", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
 		{name: "oversized_subtract", mode: "subtract", value: common.MaxWalletQuota + 1, targetID: 1, reason: "quota_limit_exceeded"},
 		{name: "oversized_override", mode: "override", value: -common.MaxWalletQuota - 1, targetID: 1, reason: "quota_limit_exceeded"},
-		{name: "add_one_unit_over_limit", mode: "add", value: 5_000_000_001, targetID: 1, reason: "operation_limit_exceeded"},
-		{name: "subtract_one_unit_over_limit", mode: "subtract", value: 5_000_000_001, targetID: 1, reason: "operation_limit_exceeded"},
-		{name: "override_up_across_zero", mode: "override", before: -1, value: 5_000_000_000, targetID: 1, reason: "operation_limit_exceeded"},
-		{name: "override_down_to_zero", mode: "override", before: 5_000_000_001, value: 0, targetID: 1, reason: "operation_limit_exceeded"},
-		{name: "override_extremes", mode: "override", before: common.MaxWalletQuota - 1, value: -common.MaxWalletQuota, targetID: 1, reason: "operation_limit_exceeded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupManageUserTestDB(t)
@@ -772,15 +770,6 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 			c.Set("role", role)
 			ManageUser(c)
 			require.Contains(t, recorder.Body.String(), `"success":false`)
-			if tc.reason == "operation_limit_exceeded" {
-				var response struct {
-					Key    string         `json:"message_key"`
-					Quotas map[string]int `json:"message_quotas"`
-				}
-				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-				assert.Equal(t, "The maximum amount per operation is {{amount}}.", response.Key)
-				assert.Equal(t, 5_000_000_000, response.Quotas["amount"])
-			}
 			if tc.failRead {
 				require.NoError(t, db.Callback().Query().Remove("test:quota_read_error"))
 			}
@@ -805,7 +794,7 @@ func TestManageUserQuotaTargetsAndWalletBounds(t *testing.T) {
 
 func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	operator := model.User{Id: 9999, Username: "root-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, Quota: 1000}
+	operator := model.User{Id: 9999, Username: "root-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AuthVersion: 1, Quota: 50_000_994_654}
 	require.NoError(t, db.Create(&operator).Error)
 	pat, _ := createScopedAccessToken(t, operator.Id, 0, "user:write")
 	router := gin.New()
@@ -815,7 +804,12 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		body, action string
 		success      bool
 	}{
-		{`{"id":9999,"action":"add_quota","mode":"add","value":100}`, "user.quota_add", true},
+		{`{"id":9999,"action":"add_quota","mode":"override","value":50000000,"original_quota":50000994654}`, "user.quota_override", true},
+		{`{"id":9999,"action":"add_quota","mode":"override","value":100,"original_quota":0}`, "user.quota_override", false},
+		{`{"id":9999,"action":"add_quota","mode":"override"}`, "user.quota_override", false},
+		{`{"id":9999,"action":"add_quota","mode":"override","value":null}`, "user.quota_override", false},
+		{`{"id":9999,"action":"add_quota","mode":"add","value":5000000001}`, "user.quota_add", true},
+		{`{"id":9999,"action":"add_quota","mode":"subtract","value":5000000001}`, "user.quota_subtract", true},
 		{`{"id":9999,"action":"add_quota","mode":"subtract","value":0}`, "user.quota_subtract", false},
 		{`{"id":9999,"action":"add_quota","mode":"invalid","value":1}`, "generic", false},
 		{`{"id":`, "generic", false},
@@ -856,7 +850,7 @@ func TestManageUserQuotaMiddlewareKeepsOneOperationPerRequest(t *testing.T) {
 		}
 	}
 	require.NoError(t, db.First(&operator, operator.Id).Error)
-	assert.Equal(t, 1100, operator.Quota)
+	assert.Equal(t, 50_000_000, operator.Quota)
 }
 
 func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {

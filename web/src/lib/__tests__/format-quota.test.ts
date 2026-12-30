@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { afterEach, expect, test } from 'vitest'
 
+import { toIntlLocale } from '@/i18n/languages'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import {
@@ -62,6 +63,86 @@ test('converts an entered decimal amount to whole wallet units with just one rou
   expect(parseQuotaFromDollars(-0.000003)).toBe(0)
   expect(parseQuotaFromDollars(-0.000004)).toBe(-1)
   expect(parseQuotaFromDollars(1e-7)).toBe(0)
+})
+
+test('preserves the entered decimal at the largest safe wallet balance', () => {
+  const currency = { ...original.currency, quotaPerUnit: 500_000 }
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...currency, quotaDisplayType: 'USD' },
+  })
+  expect(parseQuotaFromDollars('18014398509.481982')).toBe(
+    Number.MAX_SAFE_INTEGER
+  )
+  expect(parseQuotaFromDollars('1.801439850948198E10')).toBe(
+    Number.MAX_SAFE_INTEGER - 1
+  )
+  expect(parseQuotaFromDollars('0.00')).toBe(0)
+  expect(parseQuotaFromDollars('0.0000001')).toBe(0)
+  for (const invalid of [
+    '',
+    '.',
+    '0x10',
+    '1e999',
+    '1e999999999',
+    '1e-999',
+    '1'.repeat(10_000),
+  ]) {
+    expect(parseQuotaFromDollars(invalid)).toBeNaN()
+  }
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...currency,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencyExchangeRate: 3,
+    },
+  })
+  expect(parseQuotaFromDollars('54043195528.445946')).toBe(
+    Number.MAX_SAFE_INTEGER
+  )
+  expect(formatWalletAmount(-Number.MAX_SAFE_INTEGER, 'en', 6, false)).toBe(
+    '-54,043,195,528.445946'
+  )
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...currency, quotaDisplayType: 'TOKENS' },
+  })
+  expect(parseQuotaFromDollars('9007199254740991.0')).toBe(
+    Number.MAX_SAFE_INTEGER
+  )
+  expect(parseQuotaFromDollars('9007199254740991.1')).toBeNaN()
+})
+
+test('a large converted balance keeps its wallet units when entered again', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...original.currency,
+      quotaPerUnit: 500_000,
+      quotaDisplayType: 'CUSTOM',
+      customCurrencyExchangeRate: 0.6,
+    },
+  })
+  const units = 2_666_666_666_666_682
+  const display = formatWalletAmount(units, 'en', 6, false)
+  expect(display).toBe('3,200,000,000.000018')
+  expect(parseQuotaFromDollars(display.replaceAll(',', ''))).toBe(units)
+})
+
+test('shows every wallet unit in the largest safe USD balance', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...original.currency,
+      quotaPerUnit: 500_000,
+      quotaDisplayType: 'USD',
+    },
+  })
+  expect(formatWalletAmount(Number.MAX_SAFE_INTEGER, 'en', 6)).toBe(
+    '$18,014,398,509.481982'
+  )
+  expect(formatWalletAmount(Number.MAX_SAFE_INTEGER, 'ru', 6)).toBe(
+    '18\u00a0014\u00a0398\u00a0509,481982\u00a0$'
+  )
+  expect(
+    formatWalletAmount(Number.MAX_SAFE_INTEGER, toIntlLocale('bad_tag'), 6)
+  ).toBe(formatWalletAmount(Number.MAX_SAFE_INTEGER, undefined, 6))
 })
 
 test('hides conversion noise only when the displayed amount buys the same credit', () => {

@@ -108,26 +108,47 @@ export function formatQuota(quota: number): string {
 /**
  * Parse quota from the current display input back to quota units.
  */
-export function parseQuotaFromDollars(amount: number): number {
-  if (!Number.isFinite(amount)) return 0
+export function parseQuotaFromDollars(amount: number | string): number {
+  if (typeof amount === 'string') {
+    // Limit both the coefficient and exponent before allocating a BigInt.
+    if (
+      amount.length > 1024 ||
+      !Number.isFinite(Number(amount)) ||
+      !/^-?(?:\d+|\d*\.\d+)(?:e[+-]?\d{1,3})?$/i.test(amount)
+    ) {
+      return Number.NaN
+    }
+  } else if (!Number.isFinite(amount)) {
+    return 0
+  }
 
   const { config, meta } = getCurrencyDisplay()
 
-  // Tokens-only or raw quota mode
-  if (meta.kind === 'tokens') {
+  if (meta.kind === 'tokens' && typeof amount === 'number') {
     return Math.round(amount)
   }
 
-  const exchangeRate =
-    meta.kind === 'currency' || meta.kind === 'custom' ? meta.exchangeRate : 1
+  const value = decimalRatio(String(amount).toLowerCase())
+  if (
+    typeof amount === 'string' &&
+    Number(amount) === 0 &&
+    value.numerator !== 0n
+  ) {
+    return Number.NaN
+  }
+  if (meta.kind === 'tokens') {
+    if (value.numerator % value.denominator !== 0n) return Number.NaN
+    return Number(value.numerator / value.denominator)
+  }
+
+  const { exchangeRate } = meta
 
   if (!Number.isFinite(exchangeRate) || !Number.isFinite(config.quotaPerUnit)) {
-    return 0
+    return typeof amount === 'string' ? Number.NaN : 0
   }
   // Dividing by the rate in binary floating point can shift a large credit
   // by a whole unit. Round the exact ratio once, with ties toward +infinity
   // as in Math.round, including for negative balance adjustments.
-  const value = decimalRatio(String(amount))
   const rate = decimalRatio(String(exchangeRate > 0 ? exchangeRate : 1))
   const units = decimalRatio(String(config.quotaPerUnit))
   const numerator = value.numerator * units.numerator * rate.denominator
@@ -166,7 +187,27 @@ export function formatWalletAmount(
     )
     digits = Math.min(20, Math.max(digits, unitDigits))
   }
-  const formatted = formatLocalCurrencyAmount(amount, {
+  let displayAmount: number | `${number}` = amount
+  if (
+    fractionDigits !== undefined &&
+    Number.isSafeInteger(quota) &&
+    Number.isFinite(raw) &&
+    amount === raw &&
+    Math.abs(raw) >= 10 ** -digits
+  ) {
+    // Round the exact ratio once. A float can put a converted balance on the
+    // wrong side of a rounding boundary even when adjacent units are distinct.
+    const { numerator, denominator } = quotaDisplayRatio(
+      Math.abs(quota),
+      config.quotaPerUnit,
+      meta.exchangeRate
+    )
+    const rounded =
+      (numerator * 10n ** BigInt(digits) + denominator / 2n) / denominator
+    displayAmount =
+      `${quota < 0 ? '-' : ''}${rounded}e-${digits}` as `${number}`
+  }
+  const formatted = formatLocalCurrencyAmount(displayAmount, {
     abbreviate: false,
     locale,
     showSymbol,
@@ -223,14 +264,28 @@ export function quotaUnitsToDollars(units: number): number {
   }
   // Keep the input boundary exact. A binary product such as 10,000 × 64.07
   // would otherwise reject 640,700 in the field that advertises that maximum.
-  const scale = decimalRatio(String(quotaPerUnit))
-  const rate = decimalRatio(String(meta.exchangeRate))
-  const numerator = BigInt(units) * rate.numerator * scale.denominator
-  const denominator = scale.numerator * rate.denominator
+  const { numerator, denominator } = quotaDisplayRatio(
+    units,
+    quotaPerUnit,
+    meta.exchangeRate
+  )
   return (
     Number(numerator / denominator) +
     Number(numerator % denominator) / Number(denominator)
   )
+}
+
+function quotaDisplayRatio(
+  units: number,
+  quotaPerUnit: number,
+  exchangeRate: number
+) {
+  const scale = decimalRatio(String(quotaPerUnit))
+  const rate = decimalRatio(String(exchangeRate))
+  return {
+    numerator: BigInt(units) * rate.numerator * scale.denominator,
+    denominator: scale.numerator * rate.denominator,
+  }
 }
 
 // Whole wallet units can turn ¥2,000 into ¥2,000.000002. Show the rounded
