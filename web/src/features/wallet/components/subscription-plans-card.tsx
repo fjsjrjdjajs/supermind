@@ -27,6 +27,7 @@ import {
   dotColorMap,
   textColorMap,
 } from '@/components/status-badge'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -43,6 +44,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   Tooltip,
   TooltipContent,
@@ -50,7 +52,8 @@ import {
 } from '@/components/ui/tooltip'
 import { updateBillingPreference } from '@/features/subscriptions/api'
 import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
-import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
+import { PlanResetPeriod } from '@/features/subscriptions/components/plan-reset-period'
+import { formatDuration } from '@/features/subscriptions/lib'
 import type {
   PlanRecord,
   UserSubscriptionRecord,
@@ -58,6 +61,7 @@ import type {
 import { toIntlLocale } from '@/i18n/languages'
 import { formatUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import {
+  formatNumber,
   formatQuota,
   formatTimestampToDate,
   formatUnitCount,
@@ -72,9 +76,10 @@ import {
 } from '../lib'
 import type { PaymentMethod, TopupInfo } from '../types'
 
-const PLAN_PREVIEW_COUNT = 3
 const EMPTY_PLANS: PlanRecord[] = []
 const EMPTY_SUBSCRIPTIONS: UserSubscriptionRecord[] = []
+const subscriptionListClass =
+  'focus-ring visible-scrollbar max-h-[clamp(16rem,48dvh,24rem)] divide-y overflow-y-auto focus-visible:-outline-offset-2 xl:max-h-66'
 
 interface SubscriptionPlansCardProps {
   topupInfo: TopupInfo | null
@@ -130,8 +135,7 @@ export function SubscriptionPlansCard({
   // Only the refresh button spins; the read on each visit stays quiet.
   const [refreshing, setRefreshing] = useState(false)
 
-  const [showAllPlans, setShowAllPlans] = useState(false)
-  const visiblePlans = showAllPlans ? plans : plans.slice(0, PLAN_PREVIEW_COUNT)
+  const [section, setSection] = useState<'history' | 'plans'>('history')
 
   const [purchaseOpen, setPurchaseOpen] = useState(false)
   const [selectedPlan, setSelectedPlan] = useState<PlanRecord | null>(null)
@@ -190,6 +194,9 @@ export function SubscriptionPlansCard({
     allSubscriptions.length - activeSubscriptions.length - cancelledCount
   const hasActive = activeSubscriptions.length > 0
   const hasAny = allSubscriptions.length > 0
+  let visibleSection = section
+  if (!hasAny) visibleSection = 'plans'
+  else if (!plans.length) visibleSection = 'history'
   const disablePref = !hasActive
   // Without an active subscription every preference but subscription_only
   // charges the wallet (service/billing_session.go), so the card says that
@@ -243,18 +250,17 @@ export function SubscriptionPlansCard({
             {/* Wallet sections are second-level headings under the page title. */}
             <h2>{t('Subscription Plans')}</h2>
           </CardTitle>
-          <CardDescription>
-            {t('Subscribe to a plan for model access')}
-          </CardDescription>
+          {plans.length > 0 && (
+            <CardDescription>
+              {t('Subscribe to a plan for model access')}
+            </CardDescription>
+          )}
         </CardHeader>
 
         {/* My subscriptions & billing preference */}
         <div className='border-b p-4 @lg/plans:px-5'>
           <div className='flex flex-wrap items-center justify-between gap-2.5 sm:gap-3'>
             <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
-              <span className='text-sm font-medium'>
-                {t('My Subscriptions')}
-              </span>
               <span className='flex flex-wrap items-center gap-1.5 text-xs font-medium'>
                 <span
                   className={cn(
@@ -384,9 +390,46 @@ export function SubscriptionPlansCard({
                   )}
             </p>
           )}
+        </div>
 
-          {hasAny && (
-            <ul className='mt-3 max-h-64 divide-y overflow-y-auto border-t'>
+        <Tabs
+          value={visibleSection}
+          onValueChange={(value) =>
+            setSection(value === 'plans' ? 'plans' : 'history')
+          }
+          className='gap-0'
+        >
+          <TabsList
+            aria-label={t('Subscription Plans')}
+            variant='line'
+            className='mx-4 mt-2 min-h-8 max-w-[calc(100%-2rem)] group-data-horizontal/tabs:h-auto @lg/plans:mx-5'
+          >
+            <TabsTrigger
+              value='history'
+              disabled={!hasAny}
+              className='min-w-0 flex-auto whitespace-normal'
+            >
+              {t('My Subscriptions')}{' '}
+              <Badge>{formatNumber(allSubscriptions.length, locale)}</Badge>
+            </TabsTrigger>
+            <TabsTrigger
+              value='plans'
+              disabled={!plans.length && hasAny}
+              className='min-w-0 flex-auto whitespace-normal'
+            >
+              {t('Available plans')}{' '}
+              <Badge>{formatNumber(plans.length, locale)}</Badge>
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent
+            value='history'
+            className='mt-2 border-t px-4 @lg/plans:px-5'
+          >
+            <ul
+              aria-label={t('My Subscriptions')}
+              tabIndex={0}
+              className={subscriptionListClass}
+            >
               {allSubscriptions.map((sub) => {
                 const subscription = sub.subscription
                 const totalAmount = Number(subscription?.amount_total || 0)
@@ -525,131 +568,130 @@ export function SubscriptionPlansCard({
                 )
               })}
             </ul>
-          )}
-        </div>
+          </TabsContent>
+          <TabsContent value='plans' className='mt-2 border-t'>
+            {plans.length > 0 ? (
+              <ul
+                id='wallet-plan-list'
+                aria-label={t('Subscription Plans')}
+                tabIndex={0}
+                className={subscriptionListClass}
+              >
+                {plans.map((p, index) => {
+                  const plan = p?.plan
+                  if (!plan) return null
+                  const totalAmount = Number(plan.total_amount || 0)
+                  const price = formatUSD(
+                    Number(plan.price_amount || 0),
+                    locale
+                  )
+                  const limit = Number(plan.max_purchase_per_user || 0)
+                  const count = planPurchaseCountMap.get(plan.id) || 0
+                  const reached = limit > 0 && count >= limit
 
-        {/* Available plans grid */}
-        {plans.length > 0 ? (
-          <ul
-            id='wallet-plan-list'
-            aria-label={t('Subscription Plans')}
-            className='divide-y'
-          >
-            {visiblePlans.map((p, index) => {
-              const plan = p?.plan
-              if (!plan) return null
-              const totalAmount = Number(plan.total_amount || 0)
-              const price = formatUSD(Number(plan.price_amount || 0), locale)
-              const isPopular = index === 0 && plans.length > 1
-              const limit = Number(plan.max_purchase_per_user || 0)
-              const count = planPurchaseCountMap.get(plan.id) || 0
-              const reached = limit > 0 && count >= limit
+                  return (
+                    <li
+                      key={plan.id}
+                      className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6 @lg/plans:px-5'
+                    >
+                      <div className='flex min-w-0 flex-col gap-1.5'>
+                        <div className='flex min-w-0 items-center gap-2 @max-sm/plans:flex-wrap'>
+                          <h3 className='text-ui max-w-full min-w-0 font-semibold'>
+                            <LongText>
+                              {plan.title || t('Subscription Plans')}
+                            </LongText>
+                          </h3>
+                          {index === 0 && plans.length > 1 && !reached && (
+                            <StatusBadge
+                              variant='info'
+                              copyable={false}
+                              className='shrink-0'
+                            >
+                              {t('Recommended')}
+                            </StatusBadge>
+                          )}
+                        </div>
+                        {plan.subtitle && (
+                          <LongText
+                            lines={2}
+                            className='text-muted-foreground text-xs'
+                          >
+                            {plan.subtitle}
+                          </LongText>
+                        )}
+                        <ul className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs *:min-w-0 *:wrap-anywhere'>
+                          <li>
+                            {t('Validity Period')}:{' '}
+                            {formatDuration(plan, locale)}
+                          </li>
+                          {plan.quota_reset_period &&
+                            plan.quota_reset_period !== 'never' && (
+                              <li>
+                                {t('Reset Period')}:{' '}
+                                <PlanResetPeriod plan={plan} />
+                              </li>
+                            )}
+                          <li>
+                            {t('Plan allowance')}:{' '}
+                            {totalAmount > 0
+                              ? formatQuota(totalAmount)
+                              : t('Unlimited')}
+                          </li>
+                          {limit > 0 && (
+                            <li>
+                              {t('Purchase Limit')}: {limit}
+                            </li>
+                          )}
+                          {plan.upgrade_group && (
+                            <li>
+                              {t('Upgrade Group')}:{' '}
+                              {getGroupLabel(plan.upgrade_group, t)}
+                            </li>
+                          )}
+                        </ul>
+                      </div>
 
-              const benefits = [
-                `${t('Validity Period')}: ${formatDuration(plan, locale)}`,
-                formatResetPeriod(plan, t, locale) !== t('No Reset')
-                  ? `${t('Reset Period')}: ${formatResetPeriod(plan, t, locale)}`
-                  : null,
-                totalAmount > 0
-                  ? `${t('Plan allowance')}: ${formatQuota(totalAmount)}`
-                  : `${t('Plan allowance')}: ${t('Unlimited')}`,
-                limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
-                plan.upgrade_group
-                  ? `${t('Upgrade Group')}: ${getGroupLabel(plan.upgrade_group, t)}`
-                  : null,
-              ].filter(Boolean) as string[]
-
-              return (
-                <li
-                  key={plan.id}
-                  className='grid gap-3 p-4 @lg/plans:grid-cols-[minmax(0,1fr)_auto] @lg/plans:items-center @lg/plans:gap-6 @lg/plans:px-5'
-                >
-                  <div className='flex min-w-0 flex-col gap-1.5'>
-                    <div className='flex min-w-0 items-center gap-2 @max-sm/plans:flex-wrap'>
-                      <h3 className='text-ui max-w-full min-w-0 font-semibold'>
-                        <LongText>
-                          {plan.title || t('Subscription Plans')}
-                        </LongText>
-                      </h3>
-                      {isPopular && (
-                        <StatusBadge
-                          variant='info'
-                          copyable={false}
-                          className='shrink-0'
-                        >
-                          {t('Recommended')}
-                        </StatusBadge>
-                      )}
-                    </div>
-                    {plan.subtitle && (
-                      <LongText
-                        lines={2}
-                        className='text-muted-foreground text-xs'
-                      >
-                        {plan.subtitle}
-                      </LongText>
-                    )}
-                    <ul className='text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs'>
-                      {benefits.map((label) => (
-                        <li key={label} className='min-w-0 wrap-anywhere'>
-                          {label}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className='flex flex-wrap items-center justify-between gap-2 @lg/plans:justify-end @lg/plans:gap-4'>
-                    <span className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
-                      {price}
-                    </span>
-                    {reached ? (
-                      <Tooltip>
-                        <TooltipTrigger render={<div className='ms-auto' />}>
-                          <Button variant='outline' disabled>
-                            {t('Limit Reached')}
+                      <div className='flex flex-wrap items-center justify-between gap-2 @lg/plans:justify-end @lg/plans:gap-4'>
+                        <span className='font-mono text-lg font-semibold wrap-anywhere tabular-nums'>
+                          {price}
+                        </span>
+                        {reached ? (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={<div className='ms-auto' />}
+                            >
+                              <Button variant='outline' disabled>
+                                {t('Limit Reached')}
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {t('Purchase limit reached')} ({count}/{limit})
+                            </TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          <Button
+                            variant='outline'
+                            className='ms-auto'
+                            onClick={() => {
+                              setSelectedPlan(p)
+                              setPurchaseOpen(true)
+                            }}
+                          >
+                            {t('Subscribe Now')}
                           </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          {t('Purchase limit reached')} ({count}/{limit})
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button
-                        variant='outline'
-                        className='ms-auto'
-                        onClick={() => {
-                          setSelectedPlan(p)
-                          setPurchaseOpen(true)
-                        }}
-                      >
-                        {t('Subscribe Now')}
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        ) : (
-          <p className='text-muted-foreground p-4 text-center text-sm'>
-            {t('No plans available')}
-          </p>
-        )}
-        {plans.length > PLAN_PREVIEW_COUNT && (
-          <div className='border-t p-3'>
-            <Button
-              variant='ghost'
-              className='w-full'
-              aria-expanded={showAllPlans}
-              aria-controls='wallet-plan-list'
-              onClick={() => setShowAllPlans(!showAllPlans)}
-            >
-              {showAllPlans
-                ? t('Show fewer plans')
-                : t('Show all plans ({{count}})', { count: plans.length })}
-            </Button>
-          </div>
-        )}
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <p className='text-muted-foreground p-4 text-center text-sm'>
+                {t('No plans available')}
+              </p>
+            )}
+          </TabsContent>
+        </Tabs>
       </Card>
 
       <SubscriptionPurchaseDialog

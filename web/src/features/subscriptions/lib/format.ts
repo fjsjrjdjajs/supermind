@@ -62,14 +62,26 @@ export function formatDuration(
 export function formatResetPeriod(
   plan: Partial<SubscriptionPlan>,
   t: TFunction,
-  locale?: string
+  locale?: string,
+  display: 'long' | 'clock' = 'long'
 ): string {
   const period = plan?.quota_reset_period || 'never'
   if (period === 'daily') return t('Daily')
   if (period === 'weekly') return t('Weekly')
   if (period === 'monthly') return t('Monthly')
   if (period === 'custom') {
-    return formatSeconds(Number(plan?.quota_reset_custom_seconds || 0), locale)
+    const seconds = Number(plan?.quota_reset_custom_seconds || 0)
+    if (display === 'clock' && seconds >= 60 && seconds % 86400 !== 0) {
+      const days = Math.floor(seconds / 86400)
+      const hours = Math.floor((seconds % 86400) / 3600)
+      const minutes = Math.floor((seconds % 3600) / 60)
+      const digits = new Intl.NumberFormat(locale, { minimumIntegerDigits: 2 })
+      const clock = [hours, minutes, seconds % 60]
+        .map((value) => digits.format(value))
+        .join(':')
+      return days ? `${formatUnitCount(days, 'day', locale)} ${clock}` : clock
+    }
+    return formatSeconds(seconds, locale)
   }
   return t('No Reset')
 }

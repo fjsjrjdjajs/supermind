@@ -29,6 +29,7 @@ import { createInstance, type i18n as I18n } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, assert, expect, test, vi } from 'vitest'
 
+import type { SubscriptionPlan } from '@/features/subscriptions/types'
 import en from '@/i18n/locales/en.json'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
@@ -40,7 +41,7 @@ import { Wallet } from '..'
 import { TransferDialog } from '../components/dialogs/transfer-dialog'
 
 function renderWallet(
-  plans: (string | { title: string; subtitle: string })[],
+  plans: (string | (Partial<SubscriptionPlan> & { title: string }))[],
   showReferrals = false,
   subscriptionSelf: unknown = {},
   i18n?: I18n
@@ -187,6 +188,9 @@ test.each([
       name: 'Billing preference',
     })
     expect(select).toHaveTextContent('Subscription Only')
+    expect(
+      screen.queryByText('Subscribe to a plan for model access')
+    ).not.toBeInTheDocument()
     expect(put).not.toHaveBeenCalled()
     await userEvent.click(select)
     await userEvent.click(
@@ -200,7 +204,7 @@ test.each([
   }
 )
 
-test('a large plan catalog opens in a compact grid and every plan can still be selected', async () => {
+test('a large catalog lists every plan immediately and opens its purchase details', async () => {
   const last = 'Enterprise'.repeat(14)
   const subtitle = 'Описание'.repeat(30)
   renderWallet(
@@ -209,13 +213,34 @@ test('a large plan catalog opens in a compact grid and every plan can still be s
       'Standard',
       'Professional',
       'Business',
-      { title: last, subtitle },
+      {
+        title: last,
+        subtitle,
+        quota_reset_period: 'custom',
+        quota_reset_custom_seconds: 1_000_000,
+      },
     ],
     true
   )
-  const toggle = await screen.findByRole('button', {
-    name: 'Show all plans (5)',
+  const catalog = await screen.findByRole('list', {
+    name: 'Subscription Plans',
   })
+  expect(catalog).toHaveAttribute('tabindex', '0')
+  expect(
+    within(catalog)
+      .getAllByRole('heading', { level: 3 })
+      .map((title) => title.textContent)
+  ).toEqual(['Starter', 'Standard', 'Professional', 'Business', last])
+  const firstPlan = within(catalog)
+    .getByRole('heading', { name: 'Starter' })
+    .closest('li')
+  assert.isNotNull(firstPlan)
+  expect(within(firstPlan).getByText('Recommended')).toBeVisible()
+  const fullPeriod = '11 days 13 hours 46 minutes 40 seconds'
+  expect(within(catalog).getByTitle(fullPeriod)).toHaveTextContent(
+    '11 days 13:46:40'
+  )
+  expect(within(catalog).getByText(fullPeriod)).toHaveClass('sr-only')
   // Sections are h2 under the page title and plan names h3 (axe heading-order).
   expect(
     await screen.findByRole('heading', { name: 'Referral Program', level: 2 })
@@ -226,12 +251,9 @@ test('a large plan catalog opens in a compact grid and every plan can still be s
   expect(
     screen.getByRole('heading', { name: 'Starter', level: 3 })
   ).toBeVisible()
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getAllByRole('button', { name: 'Subscribe Now' })).toHaveLength(
-    3
+    5
   )
-  await userEvent.click(toggle)
-  expect(toggle).toHaveAttribute('aria-expanded', 'true')
   const title = screen.getByRole('heading', { name: last })
   const referrals = await screen.findByRole('heading', {
     name: 'Referral Program',
@@ -256,6 +278,10 @@ test('a large plan catalog opens in a compact grid and every plan can still be s
   const dialog = await screen.findByRole('dialog', {
     name: 'Purchase Subscription',
   })
+  expect(within(dialog).getByTitle(fullPeriod)).toHaveTextContent(
+    '11 days 13:46:40'
+  )
+  expect(within(dialog).getByText(fullPeriod)).toHaveClass('sr-only')
   expect(within(dialog).getByText(last)).toHaveClass('wrap-anywhere')
   expect(within(dialog).getByText(subtitle)).toHaveClass('wrap-anywhere')
 })
@@ -395,4 +421,38 @@ test('accepts fractional USD transfers and rejects amounts below the minimum', a
   expect(button).toBeEnabled()
   await userEvent.click(button)
   expect(confirm).toHaveBeenCalledWith(750000)
+})
+
+test('subscription history and the full plan catalog share one panel', async () => {
+  const records = Array.from({ length: 20 }, (_, i) => ({
+    subscription: {
+      id: i + 1,
+      plan_id: 1,
+      status: 'active',
+      end_time: 4102444800,
+    },
+  }))
+  renderWallet(
+    [{ title: 'First plan', max_purchase_per_user: 1 }, 'Another plan'],
+    false,
+    {
+      subscriptions: records,
+      all_subscriptions: records,
+    }
+  )
+  const history = await screen.findByRole('tab', { name: /My Subscriptions/ })
+  expect(history).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByText('Subscription #20')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Subscribe Now' })).toBeNull()
+  await userEvent.click(screen.getByRole('tab', { name: /Available plans.*2/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  expect(screen.queryByText('Recommended')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Limit Reached' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Subscribe Now' })).toBeEnabled()
+  expect(screen.queryByText('Subscription #20')).toBeNull()
+  expect(
+    screen.getByRole('combobox', { name: 'Billing preference' })
+  ).toBeVisible()
+  await userEvent.click(history)
+  expect(screen.getByText('Subscription #20')).toBeVisible()
 })

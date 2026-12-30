@@ -28,9 +28,10 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 
-import { formatDuration, formatResetPeriod } from '../lib'
+import { formatDuration } from '../lib'
 import type { PlanRecord } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { PlanResetPeriod } from './plan-reset-period'
 
 export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
   const { t, i18n } = useTranslation()
@@ -95,7 +96,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         meta: { detailsBelow: 1088 },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
-            {formatResetPeriod(row.original.plan, t, locale)}
+            <PlanResetPeriod plan={row.original.plan} />
           </span>
         ),
         size: 100,
