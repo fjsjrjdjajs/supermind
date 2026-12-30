@@ -21,24 +21,12 @@ import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import {
-  FieldDescription,
-  FieldError,
-  FieldLegend,
-  FieldSet,
-} from '@/components/ui/field'
+import { FieldError, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import {
-  formatWalletAmount,
-  formatWalletOperationLimit,
-  getWalletOperationQuotaLimit,
-  parseQuotaFromDollars,
-  quotaUnitsToDollars,
-  quotaUnitsToEditableAmount,
-} from '@/lib/format'
+import { formatWalletAmount, parseQuotaFromDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -78,92 +66,74 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const current = props.currentQuota
   const balanceState = props.balanceRefresh?.state ?? 'ready'
   const busy = loading || balanceState !== 'ready'
-  const amountValue = Number(amount)
-  const quotaValue = parseQuotaFromDollars(amountValue)
-  const limit = getWalletOperationQuotaLimit()
-  const minBalance = Math.max(Number.MIN_SAFE_INTEGER, current - limit)
-  const maxBalance = Math.min(Number.MAX_SAFE_INTEGER, current + limit)
-  const maxChange = {
-    add: maxBalance - current,
-    subtract: current - minBalance,
-    override: limit,
-  }[mode]
-  const change =
-    mode === 'override' ? Math.abs(quotaValue - current) : quotaValue
+  const hasAmount = amount.trim() !== ''
+  const quotaValue = parseQuotaFromDollars(amount)
   const displayAmount = (units: number) =>
     formatWalletAmount(units, locale, 6).replaceAll(' ', '\u00a0')
-  let limitMessage = t('The maximum amount per operation is {{amount}}.', {
-    amount:
-      maxChange === limit
-        ? formatWalletOperationLimit(locale)
-        : displayAmount(maxChange),
-  })
-  if (maxChange === 0 && mode !== 'override') {
-    limitMessage =
-      mode === 'add'
-        ? t('The balance cannot be increased further.')
-        : t('The balance cannot be reduced further.')
-  }
-  // Near the wallet bounds a decimal input can round to a different unit.
-  const showRange =
-    mode === 'override' &&
-    [minBalance, maxBalance].every(
-      (units) =>
-        parseQuotaFromDollars(quotaUnitsToEditableAmount(units)) === units
-    )
-  const hint = showRange
-    ? t('You can set a balance between {{min}} and {{max}}.', {
-        min: displayAmount(minBalance),
-        max: displayAmount(maxBalance),
-      })
-    : limitMessage
-  const hasAmount = amount.trim() !== ''
+
+  // Manual corrections are independent of checkout limits. The amount and
+  // resulting balance must both be representable as exact wallet units.
+  let after = quotaValue
+  if (mode === 'add') after = current + quotaValue
+  if (mode === 'subtract') after = current - quotaValue
+
   let amountError = ''
-  let errorDetail = ''
   if (hasAmount) {
-    if (mode !== 'override' && amountValue <= 0) {
+    if (mode !== 'override' && Number(amount) <= 0) {
       amountError = t('Amount must be greater than 0')
-    } else if (tokensOnly && !Number.isInteger(amountValue)) {
+    } else if (tokensOnly && !Number.isInteger(quotaValue)) {
       amountError = t('Amount must be a whole number')
     } else if (
-      !Number.isFinite(amountValue) ||
       !Number.isSafeInteger(quotaValue) ||
-      !Number.isSafeInteger(change)
+      !Number.isSafeInteger(current)
     ) {
-      amountError = limitMessage
-    } else if (mode === 'override' && change > limit) {
-      const difference = displayAmount(change)
-      amountError =
-        quotaValue < current
-          ? t('This would deduct {{amount}}.', { amount: difference })
-          : t('This would add {{amount}}.', { amount: difference })
-      errorDetail = limitMessage
-    } else if (
-      mode !== 'override' &&
-      (change > maxChange || amountValue > quotaUnitsToDollars(limit))
-    ) {
-      amountError = limitMessage
-      if (maxChange > 0 && change > maxChange) {
-        errorDetail = t('That is {{amount}} over the limit.', {
-          amount: displayAmount(change - maxChange),
-        })
+      amountError = t('Wallet quota limit exceeded')
+    } else if (!Number.isSafeInteger(after)) {
+      const remaining =
+        mode === 'add'
+          ? Number.MAX_SAFE_INTEGER - current
+          : current - Number.MIN_SAFE_INTEGER
+      if (remaining === 0) {
+        amountError =
+          mode === 'add'
+            ? t('The balance cannot be increased further.')
+            : t('The balance cannot be reduced further.')
+      } else {
+        amountError =
+          mode === 'add'
+            ? t('You can add up to {{amount}} to this balance.', {
+                amount: displayAmount(remaining),
+              })
+            : t('You can subtract up to {{amount}} from this balance.', {
+                amount: displayAmount(remaining),
+              })
       }
-    } else if (quotaValue === 0 && amountValue !== 0) {
+    } else if (quotaValue === 0 && Number(amount) !== 0) {
       amountError = t('This amount rounds to zero. Enter a larger amount.')
     }
   }
   const validAmount = hasAmount && !amountError
 
-  const getPreviewText = () => {
+  const getBalancePreview = () => {
     if (balanceState === 'loading') return t('Loading...')
     if (balanceState === 'error') return t('Failed to load')
     const balance = `${t('Current Balance')}: ${displayAmount(current)}`
     if (!validAmount) return balance
     const value = displayAmount(quotaValue)
     if (mode === 'override') return `${balance} →\u00a0${value}`
-    const after = mode === 'add' ? current + quotaValue : current - quotaValue
     const sign = mode === 'add' ? '+' : '−'
-    return `${balance} ${sign}${value} =\u00a0${displayAmount(after)}`
+    return (
+      <>
+        {balance}{' '}
+        <span className='inline-block max-w-full'>
+          {sign}
+          {value}
+        </span>{' '}
+        <span className='inline-block max-w-full'>
+          = {displayAmount(after)}
+        </span>
+      </>
+    )
   }
 
   const handleConfirm = async () => {
@@ -177,6 +147,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         action: 'add_quota',
         mode,
         value: quotaValue,
+        ...(mode === 'override' ? { original_quota: current } : {}),
       })
       if (result.success) {
         toast.success(t('Balance adjusted successfully'))
@@ -190,7 +161,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         if (
           'message_key' in result &&
           (result.message_key ===
-            'The maximum amount per operation is {{amount}}.' ||
+            'The balance has changed. Check the new balance and confirm again.' ||
             result.message_key === 'Wallet quota limit exceeded')
         ) {
           props.balanceRefresh?.reload()
@@ -222,7 +193,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         if (!open) handleCancel()
       }}
       title={t('Adjust Balance')}
-      description={getPreviewText()}
+      description={getBalancePreview()}
       descriptionClassName='wrap-anywhere tabular-nums'
       contentClassName='short-viewport:gap-2 short-viewport:pt-3 sm:max-w-xl'
       contentHeight='auto'
@@ -281,7 +252,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         <Input
           id={amountId}
           aria-invalid={!!amountError}
-          aria-describedby={`${amountId}-help`}
+          aria-describedby={amountError ? `${amountId}-error` : undefined}
           type='number'
           step={tokensOnly ? 1 : 'any'}
           min={mode === 'override' ? undefined : 0}
@@ -296,20 +267,14 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
             }
           }}
         />
-        <div
-          id={`${amountId}-help`}
-          className='flex flex-col gap-1 wrap-anywhere tabular-nums'
-        >
-          {balanceState === 'ready' && amountError && (
-            <FieldError className='flex flex-wrap gap-x-1'>
-              <span>{amountError}</span>
-              {errorDetail && <span>{errorDetail}</span>}
-            </FieldError>
-          )}
-          {balanceState === 'ready' && (showRange || !amountError) && (
-            <FieldDescription className='text-balance'>{hint}</FieldDescription>
-          )}
-        </div>
+        {balanceState === 'ready' && amountError && (
+          <FieldError
+            id={`${amountId}-error`}
+            className='wrap-anywhere tabular-nums'
+          >
+            {amountError}
+          </FieldError>
+        )}
       </div>
     </Dialog>
   )

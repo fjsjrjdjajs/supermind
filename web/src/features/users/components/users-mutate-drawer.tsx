@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { PencilSimpleIcon } from '@phosphor-icons/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -65,6 +65,8 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { selfQueryOptions } from '@/hooks/use-self-query'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -73,7 +75,7 @@ import {
   normalizeAdminPermissions,
 } from '@/lib/admin-permissions'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatQuota, quotaUnitsToDollars } from '@/lib/format'
+import { formatQuota, formatWalletAmount } from '@/lib/format'
 import { getAccountGroupOptions } from '@/lib/group-options'
 import { handleServerError } from '@/lib/handle-server-error'
 import { getRecordSubmitLabel } from '@/lib/record-submit-label'
@@ -112,7 +114,8 @@ export function UsersMutateDrawer({
   onOpenChange,
   currentRow,
 }: UsersMutateDrawerProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
   const isUpdate = !!currentRow
   const { triggerRefresh, requestVerification } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -195,9 +198,12 @@ export function UsersMutateDrawer({
   const currencyLabel = tokensOnly ? t('Tokens') : getCurrencyLabel()
 
   const currentQuota = form.watch('quota') ?? 0
-  const balanceValue = tokensOnly
-    ? String(currentQuota)
-    : quotaUnitsToDollars(currentQuota).toFixed(6)
+  const balanceValue = formatWalletAmount(
+    currentQuota,
+    toIntlLocale(i18n.resolvedLanguage || i18n.language),
+    6,
+    false
+  )
   const balanceMessage =
     balanceState === 'error' ? t('Failed to load') : t('Loading...')
   const selectedRole = form.watch('role')
@@ -287,6 +293,11 @@ export function UsersMutateDrawer({
   const reloadBalance = () => {
     setBalanceState('loading')
     setReload((count) => count + 1)
+    if (userId && currentUser?.id === userId) {
+      void queryClient.invalidateQueries({
+        queryKey: selfQueryOptions.queryKey,
+      })
+    }
   }
 
   const refreshUserData = () => {

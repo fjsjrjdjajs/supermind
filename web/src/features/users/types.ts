@@ -148,6 +148,7 @@ export interface ManageUserQuotaPayload {
   action: 'add_quota'
   mode: QuotaAdjustMode
   value: number
+  original_quota?: number
 }
 
 // ============================================================================

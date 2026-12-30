@@ -9,9 +9,9 @@ import (
 )
 
 var (
-	ErrInvalidUserQuotaAdjustment   = errors.New("invalid user quota adjustment")
-	ErrUserQuotaPermission          = errors.New("cannot adjust quota for this user role")
-	ErrWalletOperationLimitExceeded = errors.New("wallet operation limit exceeded")
+	ErrInvalidUserQuotaAdjustment = errors.New("invalid user quota adjustment")
+	ErrUserQuotaPermission        = errors.New("cannot adjust quota for this user role")
+	ErrUserQuotaChanged           = errors.New("user balance changed")
 )
 
 // UserQuotaAdjustment is the immutable database snapshot of a committed manual
@@ -24,6 +24,13 @@ type UserQuotaAdjustment struct {
 }
 
 func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuotaAdjustment, error) {
+	return AdjustUserQuotaFromSnapshot(userID, operatorRole, mode, value, nil)
+}
+
+// AdjustUserQuotaFromSnapshot applies an administrator's correction. An absolute
+// replacement can include the balance the operator saw. Relative adjustments
+// always use the latest balance under the row lock.
+func AdjustUserQuotaFromSnapshot(userID, operatorRole int, mode string, value int, originalQuota *int) (*UserQuotaAdjustment, error) {
 	if userID <= 0 || (mode != "add" && mode != "subtract" && mode != "override") {
 		return nil, ErrInvalidUserQuotaAdjustment
 	}
@@ -46,6 +53,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		if user.Quota > common.MaxWalletQuota || user.Quota < -common.MaxWalletQuota {
 			return ErrWalletQuotaLimitExceeded
 		}
+		if mode == "override" && originalQuota != nil && user.Quota != *originalQuota {
+			return ErrUserQuotaChanged
+		}
 		quota := decimal.NewFromInt(int64(value))
 		switch mode {
 		case "add":
@@ -56,12 +66,6 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		after, err := common.WalletQuotaFromDecimalStrict(quota)
 		if err != nil {
 			return ErrWalletQuotaLimitExceeded
-		}
-		// An override supplies the target balance. Limit its change from the
-		// locked row, including when the balance crosses zero.
-		limit := common.WalletOperationQuotaLimit()
-		if change := after - user.Quota; change > limit || change < -limit {
-			return ErrWalletOperationLimitExceeded
 		}
 		// An unchanged override is a successful operation, including on MySQL
 		// configurations that count only changed rows in RowsAffected.

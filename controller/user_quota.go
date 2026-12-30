@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/SuperMind/supermind/common"
-	"github.com/SuperMind/supermind/logger"
 	"github.com/SuperMind/supermind/model"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -14,9 +13,8 @@ import (
 func manageUserQuota(c *gin.Context, req ManageRequest) {
 	action := "generic"
 	params := model.AuditFields{
-		"target_user_id":  req.Id,
-		"mode":            req.Mode,
-		"requested_quota": req.Value,
+		"target_user_id": req.Id,
+		"mode":           req.Mode,
 	}
 	switch req.Mode {
 	case "add":
@@ -44,12 +42,20 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		markAuditLogged(c)
 	}()
 
-	adjustment, err := model.AdjustUserQuota(req.Id, c.GetInt("role"), req.Mode, req.Value)
+	// Clearing a balance requires an explicit zero, never a missing or null amount.
+	if req.Value == nil {
+		params["failure_reason"] = "invalid_parameters"
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	value := *req.Value
+	params["requested_quota"] = value
+	adjustment, err := model.AdjustUserQuotaFromSnapshot(req.Id, c.GetInt("role"), req.Mode, value, req.OriginalQuota)
 	if err != nil {
 		switch {
 		case errors.Is(err, model.ErrInvalidUserQuotaAdjustment):
 			params["failure_reason"] = "invalid_parameters"
-			if (req.Mode == "add" || req.Mode == "subtract") && req.Value <= 0 {
+			if (req.Mode == "add" || req.Mode == "subtract") && value <= 0 {
 				common.ApiErrorT(c, "Quota change amount cannot be zero")
 			} else {
 				common.ApiErrorT(c, "Invalid parameters")
@@ -63,9 +69,9 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 		case errors.Is(err, model.ErrWalletQuotaLimitExceeded):
 			params["failure_reason"] = "quota_limit_exceeded"
 			common.ApiError(c, err)
-		case errors.Is(err, model.ErrWalletOperationLimitExceeded):
-			params["failure_reason"] = "operation_limit_exceeded"
-			common.ApiError(c, logger.WalletOperationLimitMessage(common.WalletOperationQuotaLimit()))
+		case errors.Is(err, model.ErrUserQuotaChanged):
+			params["failure_reason"] = "balance_changed"
+			common.ApiErrorT(c, "The balance has changed. Check the new balance and confirm again.")
 		default:
 			params["failure_reason"] = "database_error"
 			common.ApiError(c, err)
@@ -77,7 +83,7 @@ func manageUserQuota(c *gin.Context, req ManageRequest) {
 	params["from"] = adjustment.Before
 	params["to"] = adjustment.After
 	if req.Mode != "override" {
-		params["quota"] = req.Value
+		params["quota"] = value
 	}
 	success = true
 	operation := model.AuditOperation{Action: action, Params: params}

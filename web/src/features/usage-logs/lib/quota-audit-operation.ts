@@ -114,6 +114,7 @@ export function buildQuotaAuditOperation(
       permission_denied: t('Insufficient permission to adjust this user'),
       target_not_found: t('Target user not found'),
       quota_limit_exceeded: t('Wallet quota limit exceeded'),
+      balance_changed: t('The balance changed before the adjustment.'),
       operation_limit_exceeded: t(
         'Balance adjustment exceeds the per-operation limit'
       ),
