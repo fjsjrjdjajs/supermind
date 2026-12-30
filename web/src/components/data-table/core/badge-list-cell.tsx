@@ -32,6 +32,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 
+// Popovers render outside the table and need the same wrapping rules.
+export const multilineBadgeLabels =
+  '[&_[data-slot=status-badge]]:h-auto [&_[data-slot=status-badge]]:min-h-5 [&_[data-slot=status-badge]_.truncate]:wrap-anywhere [&_[data-slot=status-badge]_.truncate]:whitespace-normal'
+
 interface BadgeListCellProps {
   items: React.ReactNode[]
   max?: number
@@ -59,6 +63,7 @@ export function BadgeListCell({
   const showTooltip = items.length > max
 
   if (expandable && showTooltip) {
+    const label = expandLabel ?? t('Show all tags')
     return (
       <div className='flex min-w-0 items-center gap-1'>
         <StatusBadgeList
@@ -73,14 +78,21 @@ export function BadgeListCell({
                 variant='ghost'
                 size='sm'
                 className='h-6 shrink-0 px-1'
-                aria-label={expandLabel ?? t('Show all tags')}
+                aria-label={label}
               />
             }
           >
             +{items.length - max}
           </PopoverTrigger>
-          <PopoverContent className='max-h-64 overflow-auto'>
-            <div className='flex flex-wrap gap-2'>{items}</div>
+          <PopoverContent
+            aria-label={label}
+            className='max-h-[min(16rem,var(--available-height))]'
+          >
+            <div
+              className={`flex min-w-0 shrink-0 flex-wrap gap-2 ${multilineBadgeLabels}`}
+            >
+              {items}
+            </div>
           </PopoverContent>
         </Popover>
       </div>

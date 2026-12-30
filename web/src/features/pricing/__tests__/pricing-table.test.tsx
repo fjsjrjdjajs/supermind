@@ -1,0 +1,201 @@
+/*
+Copyright (C) 2023-2026 SuperMind
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+*/
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it, vi } from 'vitest'
+
+import { PricingTable } from '../components/pricing-table'
+
+it('opens secondary fields on a narrow catalog without navigating away from the table', async () => {
+  const width = vi
+    .spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockReturnValue(800)
+  try {
+    const onModelClick = vi.fn()
+    const model = {
+      id: 8,
+      model_name: 'provider/model-8',
+      tags: 'vision',
+      enable_groups: ['team-8'],
+      supported_endpoint_types: ['openai'],
+    }
+    const user = userEvent.setup()
+    const models = [model]
+    const { rerender } = render(
+      <PricingTable models={models} onModelClick={onModelClick} />
+    )
+    const row = screen.getByRole('row', { name: /provider\/model-8/ })
+    const disclosure = within(row).getByRole('button', {
+      name: 'Details for row 1',
+    })
+    expect(within(row).queryByText('team-8')).toBeNull()
+    await user.click(disclosure)
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('team-8')).toBeVisible()
+    expect(screen.getByText('vision')).toBeVisible()
+    expect(onModelClick).not.toHaveBeenCalled()
+    await user.click(disclosure)
+    expect(screen.queryByText('team-8')).toBeNull()
+    await user.click(row)
+    expect(onModelClick).toHaveBeenCalledExactlyOnceWith(model.model_name)
+    // The drawer opening and closing each render the catalog again.
+    rerender(<PricingTable models={models} onModelClick={onModelClick} />)
+    expect(
+      within(row).getByRole('button', { name: model.model_name })
+    ).toHaveFocus()
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('keeps expanded details with their model after sorting or filtering', async () => {
+  const width = vi
+    .spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockReturnValue(800)
+  try {
+    const first = {
+      id: 1,
+      model_name: 'atlas',
+      tags: 'chat',
+      enable_groups: ['team-1'],
+    }
+    const second = {
+      id: 2,
+      model_name: 'orbit',
+      tags: 'vision',
+      enable_groups: ['team-2'],
+    }
+    const { rerender } = render(<PricingTable models={[first, second]} />)
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Details for row 1' })
+    )
+    expect(screen.getByText('team-1')).toBeVisible()
+    rerender(<PricingTable models={[second, first]} />)
+    expect(screen.getByText('team-1')).toBeVisible()
+    expect(screen.queryByText('team-2')).toBeNull()
+    rerender(<PricingTable models={[second]} />)
+    expect(screen.queryByText('team-1')).toBeNull()
+    expect(screen.queryByText('team-2')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Details for row 1' })
+    ).toHaveAttribute('aria-expanded', 'false')
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('makes room for the name and prices when the browser uses larger text', async () => {
+  const width = vi
+    .spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockReturnValue(1200)
+  const root = document.documentElement
+  const original = root.style.fontSize
+  try {
+    root.style.fontSize = '20px'
+    const model = {
+      id: 1,
+      model_name: 'atlas',
+      tags: 'vision',
+      enable_groups: ['team'],
+    }
+    render(<PricingTable models={[model]} />)
+    const row = within(screen.getByRole('row', { name: /atlas/ }))
+    expect(row.queryByText('vision')).toBeNull()
+    await userEvent.click(
+      row.getByRole('button', { name: 'Details for row 1' })
+    )
+    expect(screen.getByText('vision')).toBeVisible()
+    expect(screen.getByText('team')).toBeVisible()
+  } finally {
+    root.style.fontSize = original
+    width.mockRestore()
+  }
+})
+
+it('updates the displayed price and unit when the table keeps the same models', () => {
+  const models = [
+    {
+      id: 2,
+      model_name: 'atlas',
+      enable_groups: ['default'],
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", p * 4 + c * 8)',
+    },
+  ]
+  const { rerender } = render(<PricingTable models={models} tokenUnit='M' />)
+  const prices = within(screen.getByRole('row', { name: /atlas/ }))
+  expect(prices.getByText(/1M tokens/)).toBeVisible()
+  expect(prices.getByText('4')).toBeVisible()
+  rerender(<PricingTable models={models} tokenUnit='K' />)
+  expect(prices.getByText(/1K tokens/)).toBeVisible()
+  expect(prices.getByText('0.004')).toBeVisible()
+})
+
+it('opens hidden metadata from the table without also opening the model', async () => {
+  const onModelClick = vi.fn()
+  const user = userEvent.setup()
+  const model = {
+    id: 21,
+    model_name: 'atlas',
+    tags: 'chat,audio,vision',
+    enable_groups: ['team-1', 'team-2', 'team-3'],
+    supported_endpoint_types: ['openai', 'openai-response', 'anthropic'],
+  }
+  render(<PricingTable models={[model]} onModelClick={onModelClick} />)
+  const row = within(screen.getByRole('row', { name: /atlas/ }))
+  for (const [label, extra] of [
+    ['Show all tags', 'vision'],
+    ['Groups', 'team-3'],
+    ['API formats', 'Anthropic Messages'],
+  ] as const) {
+    const trigger = row.getByRole('button', { name: label })
+    await user.click(trigger)
+    const more = within(await screen.findByRole('dialog', { name: label }))
+    await user.click(more.getByText(extra))
+    expect(onModelClick).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(trigger).toHaveFocus()
+  }
+})
+
+it('reserves the same decorative icon slot for models with and without a configured logo', () => {
+  const models = [
+    {
+      id: 1,
+      model_name: 'atlas',
+      icon: 'TestIcon',
+      enable_groups: ['default'],
+    },
+    {
+      id: 2,
+      model_name: 'custom/very-long-identifier-without-logo',
+      enable_groups: ['default'],
+    },
+  ]
+  render(<PricingTable models={models} onModelClick={vi.fn()} />)
+  for (const model of models) {
+    const opener = screen.getByRole('button', { name: model.model_name })
+    expect(opener.previousElementSibling).toHaveAttribute('aria-hidden', 'true')
+    expect(opener.parentElement).toHaveClass('grid')
+    expect(opener).toHaveClass(
+      'justify-start',
+      'text-start',
+      'whitespace-normal'
+    )
+  }
+})

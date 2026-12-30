@@ -606,12 +606,18 @@ test('a long ID wraps inside the model column and still opens the exact model', 
     },
   })
   const model = await screen.findByRole('button', { name })
-  expect(model.parentElement).toHaveClass('max-w-64')
+  // A fixed layout bounds names to the remaining column width, including
+  // with the sidebar expanded. The text must wrap without clipping the ID.
+  expect(model.closest('table')).toHaveClass('table-fixed')
+  expect(model.parentElement).toHaveClass('w-full', 'min-w-0')
   expect(model).toHaveClass('shrink', 'h-auto', 'whitespace-normal')
   expect(within(model).getByText(name)).toHaveClass('wrap-anywhere')
-  await user.click(model)
+  model.focus()
+  await user.keyboard('{Enter}')
   expect(await screen.findByRole('dialog')).toBeVisible()
   expect(router.state.location.search).toMatchObject({ detail: name })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(model).toHaveFocus())
 })
 
 test('changing page or search resets only the catalog content, leaving search in view', async () => {

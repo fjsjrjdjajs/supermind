@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import type { TFunction } from 'i18next'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  BadgeCell,
-  BadgeListCell,
-  DataTableColumnHeader,
-} from '@/components/data-table'
+import { BadgeListCell, DataTableColumnHeader } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
+import { ModelIcon } from '@/components/model-icon'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -43,11 +42,44 @@ export type PricingColumnsOptions = ModelPriceCellOptions & {
   onModelClick?: (name: string) => void
 }
 
-export function usePricingColumns(
-  options: PricingColumnsOptions = {}
-): ColumnDef<PricingModel>[] {
+export function usePricingColumns({
+  onModelClick,
+  tokenUnit,
+  priceRate,
+  usdExchangeRate,
+  showRechargePrice,
+  selectedGroup,
+}: PricingColumnsOptions = {}) {
   const { t } = useTranslation()
 
+  // TanStack renders each cell function as a component. Changing it while
+  // the details drawer opens would detach the button that should regain focus.
+  return useMemo(
+    () =>
+      buildPricingColumns(t, {
+        onModelClick,
+        tokenUnit,
+        priceRate,
+        usdExchangeRate,
+        showRechargePrice,
+        selectedGroup,
+      }),
+    [
+      t,
+      onModelClick,
+      tokenUnit,
+      priceRate,
+      usdExchangeRate,
+      showRechargePrice,
+      selectedGroup,
+    ]
+  )
+}
+
+function buildPricingColumns(
+  t: TFunction,
+  options: PricingColumnsOptions
+): ColumnDef<PricingModel>[] {
   return [
     // Model column
     {
@@ -58,17 +90,20 @@ export function usePricingColumns(
       ),
       cell: ({ row }) => {
         const model = row.original
-        const modelIconKey = model.icon || model.vendor_icon
-        const modelIcon = modelIconKey ? getLobeIcon(modelIconKey, 14) : null
 
         return (
-          <div className='flex w-max max-w-64 min-w-0 items-center gap-2'>
-            {modelIcon}
+          <div className='grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-2'>
+            <ModelIcon
+              name={model.model_name}
+              vendorIcon={model.icon || model.vendor_icon}
+              size={14}
+            />
             {options.onModelClick ? (
               <Button
+                data-model-opener
                 variant='link'
                 size='sm'
-                className='h-auto min-h-7 min-w-0 shrink justify-start px-0 text-start font-mono whitespace-normal'
+                className='h-auto min-h-7 min-w-0 shrink justify-start border-0 px-0 text-start font-mono whitespace-normal'
                 onClick={(event) => {
                   event.stopPropagation()
                   event.currentTarget.focus({ preventScroll: true })
@@ -85,17 +120,14 @@ export function usePricingColumns(
           </div>
         )
       },
-      minSize: 200,
     },
 
     // Type column
     {
       id: 'billing_mode',
+      meta: { detailsBelow: 35 },
       header: t('Type'),
-      cell: ({ row }) => (
-        <ModelBillingModeBadge model={row.original} className='-ml-1.5' />
-      ),
-      size: 110,
+      cell: ({ row }) => <ModelBillingModeBadge model={row.original} />,
       enableSorting: false,
     },
 
@@ -109,24 +141,24 @@ export function usePricingColumns(
       cell: ({ row }) => (
         <ModelPriceCell model={row.original} options={options} />
       ),
-      size: 180,
       enableSorting: false,
     },
 
     // Cached price column (Vercel AI Gateway style)
     {
       id: 'cached_price',
+      meta: { detailsBelow: 41 },
       header: t('Cached'),
       cell: ({ row }) => (
         <CachedPriceCell model={row.original} options={options} />
       ),
-      size: 110,
       enableSorting: false,
     },
 
     // Vendor column
     {
       accessorKey: 'vendor_name',
+      meta: { detailsBelow: 60 },
       header: t('Model vendor'),
       cell: ({ row }) => {
         const model = row.original
@@ -137,29 +169,39 @@ export function usePricingColumns(
           ? getLobeIcon(model.vendor_icon, 12)
           : null
         return (
-          <BadgeCell className='gap-1.5'>
-            {vendorIcon}
-            <StatusBadge
-              label={model.vendor_name}
-              autoColor={model.vendor_name}
-              size='sm'
-              copyable={false}
-            />
-          </BadgeCell>
+          <StatusBadge
+            label={model.vendor_name}
+            autoColor={model.vendor_name}
+            size='sm'
+            copyable={false}
+            showDot={!vendorIcon}
+          >
+            {vendorIcon ? (
+              <>
+                <span aria-hidden className='shrink-0'>
+                  {vendorIcon}
+                </span>
+                <span className='min-w-0 wrap-anywhere whitespace-normal'>
+                  {model.vendor_name}
+                </span>
+              </>
+            ) : null}
+          </StatusBadge>
         )
       },
-      size: 130,
       enableSorting: false,
     },
 
     // Tags column
     {
       accessorKey: 'tags',
+      meta: { detailsBelow: 74 },
       header: t('Tags'),
       cell: ({ row }) => {
         const tags = parseTags(row.original.tags)
         return (
           <BadgeListCell
+            expandable
             items={tags.map((tag) => (
               <StatusBadge
                 key={tag}
@@ -172,18 +214,20 @@ export function usePricingColumns(
           />
         )
       },
-      size: 140,
       enableSorting: false,
     },
 
     // Endpoints column
     {
       accessorKey: 'supported_endpoint_types',
+      meta: { detailsBelow: 52.5 },
       header: t('API formats'),
       cell: ({ row }) => {
         const endpoints = row.original.supported_endpoint_types || []
         return (
           <BadgeListCell
+            expandable
+            expandLabel={t('API formats')}
             items={endpoints.map((ep) => (
               <StatusBadge
                 key={ep}
@@ -196,26 +240,26 @@ export function usePricingColumns(
           />
         )
       },
-      size: 130,
       enableSorting: false,
     },
 
     // Enable Groups column
     {
       accessorKey: 'enable_groups',
+      meta: { detailsBelow: 69 },
       header: t('Groups'),
       cell: ({ row }) => {
         const groups = row.original.enable_groups || []
         return (
           <BadgeListCell
+            expandable
+            expandLabel={t('Groups')}
             items={groups.map((group) => (
               <GroupBadge key={group} group={group} size='sm' />
             ))}
-            tooltipClassName='max-w-[280px] p-2'
           />
         )
       },
-      size: 130,
       enableSorting: false,
     },
   ]

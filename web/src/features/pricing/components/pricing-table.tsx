@@ -26,6 +26,8 @@ import {
   DataTableView,
   useDataTable,
 } from '@/components/data-table'
+import { multilineBadgeLabels } from '@/components/data-table/core/badge-list-cell'
+import { useDetailColumns } from '@/components/data-table/core/detail-columns'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 
@@ -39,6 +41,19 @@ import type { PricingModel, TokenUnit } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
 import { ModelPriceCell } from './model-price-cell'
 import { usePricingColumns } from './pricing-columns'
+
+// Leave the model column flexible. The other widths and detailsBelow in
+// pricing-columns reserve space for both prices and a readable model name.
+const headerWidths: Record<string, string> = {
+  model_name: '[&>div]:ps-6 [&>div]:text-start',
+  billing_mode: 'w-36',
+  price: 'w-46',
+  cached_price: 'w-24',
+  vendor_name: 'w-28',
+  tags: 'w-31',
+  supported_endpoint_types: 'w-48',
+  enable_groups: 'w-36',
+}
 
 export interface PricingTableProps {
   models: PricingModel[]
@@ -82,6 +97,7 @@ export function PricingTable(props: PricingTableProps) {
 
   const { table } = useDataTable({
     data: models,
+    getRowId: (model) => model.model_name,
     columns,
     pageCount: Math.ceil(models.length / pagination.pageSize),
     pagination,
@@ -91,6 +107,12 @@ export function PricingTable(props: PricingTableProps) {
     withSortedRowModel: false,
     withFacetedRowModel: false,
   })
+
+  const { frame, details } = useDetailColumns(
+    table,
+    !mobile && !isLoading,
+    'rem'
+  )
 
   const handleRowClick = useCallback(
     (model: PricingModel) => {
@@ -114,6 +136,7 @@ export function PricingTable(props: PricingTableProps) {
             >
               <div>
                 <Button
+                  data-model-opener
                   type='button'
                   variant='link'
                   size='sm'
@@ -157,19 +180,29 @@ export function PricingTable(props: PricingTableProps) {
           emptyTitle={t('No Models Found')}
           emptyDescription={t('No models match your current filters.')}
           skeletonKeyPrefix='pricing-skeleton'
-          applyHeaderSize
-          getColumnClassName={(_columnId, kind) =>
-            kind === 'header' ? 'text-muted-foreground font-medium' : undefined
+          containerProps={{ ref: frame }}
+          detailColumns={details}
+          tableClassName={`table-fixed [&_[data-column-id]]:px-2 [&_.flex:has(>[data-slot=status-badge])]:flex-wrap [&_.flex:has(>[data-slot=status-badge])]:justify-center ${multilineBadgeLabels}`}
+          getColumnClassName={(columnId, kind) =>
+            kind === 'header' ? headerWidths[columnId] : undefined
           }
           renderRow={(row: Row<PricingModel>) => (
             <DataTableRow
               key={row.id}
               row={row}
+              cellRenderColumns={columns}
               data-pricing-model={row.original.model_name}
               className='hover:bg-muted/30 cursor-pointer transition-colors'
               onClick={(event) => {
+                if (
+                  event.target instanceof Element &&
+                  (!event.currentTarget.contains(event.target) ||
+                    event.target.closest('button'))
+                ) {
+                  return
+                }
                 event.currentTarget
-                  .querySelector('button')
+                  .querySelector<HTMLButtonElement>('[data-model-opener]')
                   ?.focus({ preventScroll: true })
                 handleRowClick(row.original)
               }}

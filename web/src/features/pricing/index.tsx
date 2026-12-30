@@ -286,7 +286,7 @@ export function Pricing() {
                   // A breakpoint change replaces the model's list item with a table row or vice versa.
                   return (
                     catalog.current?.querySelector<HTMLButtonElement>(
-                      `[data-pricing-model="${CSS.escape(selectedModel.model_name)}"] button`
+                      `[data-pricing-model="${CSS.escape(selectedModel.model_name)}"] [data-model-opener]`
                     ) ?? null
                   )
                 }}
