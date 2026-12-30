@@ -448,14 +448,16 @@ test('subscription history and the full plan catalog share one panel', async () 
   expect(history).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('list', { name: 'My Subscriptions' })).toHaveClass(
     'overflow-y-auto',
-    'xl:min-h-full'
+    'xl:min-h-full',
+    'xl:h-66'
   )
   expect(screen.getByText('Subscription #20')).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Subscribe Now' })).toBeNull()
   await userEvent.click(screen.getByRole('tab', { name: /Available plans.*2/ }))
   expect(screen.getByRole('list', { name: 'Subscription Plans' })).toHaveClass(
     'overflow-y-auto',
-    'xl:min-h-full'
+    'xl:min-h-full',
+    'xl:h-66'
   )
   await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   expect(screen.queryByText('Recommended')).not.toBeInTheDocument()
