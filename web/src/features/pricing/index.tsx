@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { useMediaQuery } from '@/hooks/use-media-query'
 
 import {
   CatalogEmptyState,
@@ -46,6 +47,7 @@ export function Pricing() {
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/pricing/' })
   const router = useRouter()
+  const filtersInSheet = useMediaQuery('(width < 80rem)')
   const selectedModelName = useSearch({
     from: '/_authenticated/pricing/',
     select: (search) => search.detail,
@@ -154,6 +156,25 @@ export function Pricing() {
     [usableGroup]
   )
 
+  const filterProps = {
+    quotaTypeFilter,
+    endpointTypeFilter,
+    vendorFilter,
+    groupFilter,
+    tagFilter,
+    onQuotaTypeChange: setQuotaTypeFilter,
+    onEndpointTypeChange: setEndpointTypeFilter,
+    onVendorChange: setVendorFilter,
+    onGroupChange: setGroupFilter,
+    onTagChange: setTagFilter,
+    vendors: sortedVendors,
+    groups: availableGroups,
+    groupRatios: groupRatio,
+    filterCounts,
+    hasActiveFilters,
+    onClearFilters: clearFilters,
+  }
+
   const catalogUnavailable = !isLoading && (models?.length ?? 0) === 0
 
   const renderPricingContent = () => {
@@ -225,31 +246,19 @@ export function Pricing() {
             <CatalogEmptyState />
           ))}
         {!isLoading && !catalogUnavailable && (
-          <div className='flex flex-col gap-4'>
+          <div className='flex flex-col gap-4 xl:[container-type:size] xl:h-full'>
             <div className='grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'>
-              <PricingSidebar
-                quotaTypeFilter={quotaTypeFilter}
-                endpointTypeFilter={endpointTypeFilter}
-                vendorFilter={vendorFilter}
-                groupFilter={groupFilter}
-                tagFilter={tagFilter}
-                onQuotaTypeChange={setQuotaTypeFilter}
-                onEndpointTypeChange={setEndpointTypeFilter}
-                onVendorChange={setVendorFilter}
-                onGroupChange={setGroupFilter}
-                onTagChange={setTagFilter}
-                vendors={sortedVendors}
-                groups={availableGroups}
-                groupRatios={groupRatio}
-                filterCounts={filterCounts}
-                hasActiveFilters={hasActiveFilters}
-                onClearFilters={clearFilters}
-                className='hover-scrollbar sticky top-0 hidden max-h-[calc(100dvh-6rem)] self-start overflow-y-auto border-e pe-6 xl:block'
-              />
+              {!filtersInSheet && (
+                <PricingSidebar
+                  {...filterProps}
+                  className='hover-scrollbar sticky top-0 max-h-[100cqh] self-start overflow-y-auto overscroll-contain border-e pe-6'
+                />
+              )}
 
               <div ref={catalog} className='flex min-w-0 flex-col gap-4'>
                 <h2 className='sr-only'>{t('Model List')}</h2>
                 <PricingToolbar
+                  filtersInSheet={filtersInSheet}
                   filteredCount={filteredModels.length}
                   totalCount={models?.length}
                   sortBy={sortBy}
@@ -260,23 +269,8 @@ export function Pricing() {
                   onRechargePriceChange={setShowRechargePrice}
                   viewMode={viewMode}
                   onViewModeChange={setViewMode}
-                  quotaTypeFilter={quotaTypeFilter}
-                  endpointTypeFilter={endpointTypeFilter}
-                  vendorFilter={vendorFilter}
-                  groupFilter={groupFilter}
-                  tagFilter={tagFilter}
-                  onQuotaTypeChange={setQuotaTypeFilter}
-                  onEndpointTypeChange={setEndpointTypeFilter}
-                  onVendorChange={setVendorFilter}
-                  onGroupChange={setGroupFilter}
-                  onTagChange={setTagFilter}
-                  vendors={sortedVendors}
-                  groups={availableGroups}
-                  groupRatios={groupRatio}
-                  filterCounts={filterCounts}
-                  hasActiveFilters={hasActiveFilters}
+                  {...filterProps}
                   activeFilterCount={activeFilterCount}
-                  onClearFilters={clearFilters}
                 />
 
                 {renderPricingContent()}

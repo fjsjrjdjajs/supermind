@@ -283,7 +283,12 @@ export function useFilters(models: PricingModel[], vendors: PricingVendor[]) {
     ]),
     searchInput,
     sortBy,
-    vendorFilter,
+    // Preserve a legacy vendor name when the current catalog no longer
+    // resolves it. An empty ID list still filters out every model.
+    vendorFilter:
+      vendorFilter?.length === 0 && typeof filterState.vendor === 'string'
+        ? filterState.vendor
+        : vendorFilter,
     groupFilter,
     quotaTypeFilter,
     endpointTypeFilter,

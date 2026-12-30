@@ -16,20 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
-  CaretDownIcon,
+  CaretUpDownIcon,
   ArrowCounterClockwiseIcon,
-  SquaresFourIcon,
 } from '@phosphor-icons/react'
-import { memo, type ReactNode } from 'react'
+import { memo, useId, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import { SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { getGroupLabel } from '@/lib/group-options'
@@ -65,7 +70,7 @@ type FilterSectionProps = {
 export interface PricingSidebarProps {
   quotaTypeFilter: string
   endpointTypeFilter: string
-  vendorFilter: readonly number[] | undefined
+  vendorFilter: readonly number[] | string | undefined
   groupFilter: string
   tagFilter: string
   onQuotaTypeChange: (value: string) => void
@@ -91,56 +96,46 @@ function formatGroupRatio(ratio: number | undefined): string | undefined {
   return `x${formatted}`
 }
 
-function FilterChip(props: {
+function FilterChoice({
+  option,
+  selected,
+  compact = false,
+}: {
   option: FilterOption
-  active: boolean
-  reset: boolean
-  onClick: () => void
+  selected: boolean
+  compact?: boolean
 }) {
   const { i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const disabled = !props.active && !props.reset && props.option.count === 0
   return (
-    <Button
-      type='button'
-      variant={props.active ? 'secondary' : 'outline'}
-      size='sm'
-      onClick={props.onClick}
-      disabled={disabled}
-      aria-pressed={props.active}
-      className={cn(
-        'h-auto min-h-8 w-full min-w-0 justify-start gap-1.5 px-2 py-1 text-xs',
-        !props.reset &&
-          'aria-pressed:border-brand-border aria-pressed:bg-brand-subtle aria-pressed:text-signal'
-      )}
-      title={props.option.label}
-    >
-      {props.option.icon && (
-        // The label names the option; a logo's own SVG title would repeat it.
+    <>
+      {option.icon && (
         <span aria-hidden='true' className='shrink-0'>
-          {props.option.icon}
+          {option.icon}
         </span>
       )}
-      <span className='min-w-0 text-start max-md:wrap-anywhere max-md:whitespace-normal md:truncate'>
-        {props.option.label}
+      <span className={cn('min-w-0 flex-1 text-start', compact && 'truncate')}>
+        {option.label}
       </span>
-      {(props.option.suffix || props.option.count != null || !props.reset) && (
+      {(option.suffix || option.count != null || selected) && (
         <span
           className={cn(
-            'ms-auto min-w-[calc(2ch+0.75rem)] shrink-0 rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
-            props.active
+            'min-w-[calc(2ch+0.75rem)] shrink-0 rounded-sm px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums',
+            selected
               ? 'bg-background text-foreground'
               : 'bg-muted text-muted-foreground'
           )}
         >
-          {props.option.suffix ?? formatNumber(props.option.count ?? 0, locale)}
+          {option.suffix ?? formatNumber(option.count ?? 0, locale)}
         </span>
       )}
-    </Button>
+    </>
   )
 }
 
 function FilterSection(props: FilterSectionProps) {
+  const [open, setOpen] = useState(false)
+  const valueId = useId()
   const selected = typeof props.value === 'string' ? [props.value] : props.value
   // Missing options have no models in the catalog. Zero means that the
   // option exists, but conflicts with another selection or the search.
@@ -148,42 +143,99 @@ function FilterSection(props: FilterSectionProps) {
     (option, index) =>
       index === 0 || option.count != null || selected.includes(option.value)
   )
+  // A saved link can name a tag or group that has since disappeared.
+  // Show the actual selection and let the user remove it in this menu.
+  for (const value of selected) {
+    if (!options.some((option) => option.value === value)) {
+      options.push({ value, label: value, count: 0 })
+    }
+  }
   if (options.length < 2) return null
 
+  // A legacy provider name can match multiple IDs. Keep every selected name
+  // in the summary until the user picks one or resets the filter.
+  const matches = options.filter((option) => selected.includes(option.value))
+  const current = matches[0] ?? options[0]
+  const active = current !== options[0]
+  const label =
+    matches.length > 1
+      ? matches.map((item) => item.label).join(', ')
+      : current.label
+
   return (
-    <Collapsible defaultOpen className='border-b pb-3 last:border-b-0'>
-      <CollapsibleTrigger className='group flex w-full items-center justify-between py-2.5 text-left'>
-        <span className='text-foreground text-sm font-semibold'>
-          {props.title}
-        </span>
-        <CaretDownIcon className='text-muted-foreground size-4 transition-transform group-data-[panel-open]:rotate-180' />
-      </CollapsibleTrigger>
-      <CollapsibleContent className='@container/options'>
-        {props.description && (
-          <p className='text-muted-foreground mb-2 text-xs'>
-            {props.description}
-          </p>
-        )}
-        <div className='grid grid-cols-1 gap-1.5 @min-[19.5rem]/options:grid-cols-2 [&>:first-child]:col-span-full [&>:last-child:nth-child(even)]:col-span-full'>
-          {options.map((option, index) => (
-            <FilterChip
-              key={option.value}
-              option={option}
-              reset={index === 0}
-              active={selected.includes(option.value)}
-              onClick={() =>
-                props.onChange(
-                  selected.includes(option.value) &&
-                    (selected.length === 1 || !option.count)
-                    ? options[0].value
-                    : option.value
-                )
-              }
+    <div className='grid min-w-0 gap-1.5'>
+      <span className='text-ui font-medium'>{props.title}</span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          aria-label={props.title}
+          aria-describedby={valueId}
+          title={label}
+          render={
+            <Button
+              type='button'
+              variant='outline'
+              className={cn(
+                'w-full min-w-0 gap-2 px-2.5',
+                active && 'border-brand-border bg-brand-subtle text-signal'
+              )}
             />
-          ))}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+          }
+        >
+          <span
+            id={valueId}
+            className='flex min-w-0 flex-1 items-center gap-1.5'
+          >
+            {matches.length > 1 ? (
+              <span className='truncate'>{label}</span>
+            ) : (
+              <FilterChoice option={current} selected={active} compact />
+            )}
+          </span>
+          <CaretUpDownIcon className='text-muted-foreground shrink-0' />
+        </PopoverTrigger>
+        <PopoverContent
+          aria-label={props.title}
+          align='start'
+          className='@container/options w-96'
+        >
+          {props.description && (
+            <PopoverDescription>{props.description}</PopoverDescription>
+          )}
+          <div className='grid min-w-0 shrink-0 grid-cols-1 gap-1.5 @min-[19.5rem]/options:grid-cols-2 [&>:first-child]:col-span-full [&>:last-child:nth-child(even)]:col-span-full'>
+            {options.map((option, index) => {
+              const pressed = selected.includes(option.value)
+              const reset = index === 0
+              return (
+                <Button
+                  key={option.value}
+                  type='button'
+                  variant={pressed ? 'secondary' : 'outline'}
+                  size='sm'
+                  aria-pressed={pressed}
+                  disabled={!pressed && !reset && option.count === 0}
+                  title={option.label}
+                  className={cn(
+                    'h-auto min-h-8 w-full min-w-0 justify-start gap-1.5 px-2 py-1 text-xs wrap-anywhere whitespace-normal',
+                    !reset &&
+                      'aria-pressed:border-brand-border aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+                  )}
+                  onClick={() => {
+                    setOpen(false)
+                    props.onChange(
+                      pressed && (selected.length === 1 || !option.count)
+                        ? options[0].value
+                        : option.value
+                    )
+                  }}
+                >
+                  <FilterChoice option={option} selected={pressed && !reset} />
+                </Button>
+              )
+            })}
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
   )
 }
 
@@ -202,7 +254,6 @@ export const PricingSidebar = memo(function PricingSidebar(
       value: FILTER_ALL,
       label: t('All Vendors'),
       count: counts.totals.vendors,
-      icon: <SquaresFourIcon className='size-3.5' />,
     },
     ...props.vendors.map((vendor) => ({
       value: String(vendor.id),
@@ -215,10 +266,15 @@ export const PricingSidebar = memo(function PricingSidebar(
     })),
   ]
 
+  if (typeof props.vendorFilter === 'string') {
+    vendorOptions.push({ value: '', label: props.vendorFilter, count: 0 })
+  }
+
   const groupOptions: FilterOption[] = [
     {
       value: FILTER_ALL,
       label: t('All Groups'),
+      count: counts.totals.groups,
     },
     ...props.groups.map((group) => ({
       value: group,
@@ -270,32 +326,58 @@ export const PricingSidebar = memo(function PricingSidebar(
     })
   )
 
-  return (
-    <aside className={cn('min-w-0', props.className)}>
-      <div className='mb-2.5 flex items-center justify-between gap-2'>
-        {!props.embedded && (
-          <h2 className='text-foreground text-ui font-semibold'>
-            {t('Filter')}
-          </h2>
-        )}
-        <Button
-          type='button'
-          variant='ghost'
-          size='sm'
-          className='ml-auto'
-          onClick={props.onClearFilters}
-          disabled={!props.hasActiveFilters}
-        >
-          <ArrowCounterClockwiseIcon />
-          {t('Reset')}
-        </Button>
-      </div>
+  const reset = (
+    <Button
+      type='button'
+      variant='ghost'
+      size='sm'
+      onClick={props.onClearFilters}
+      disabled={!props.hasActiveFilters}
+    >
+      <ArrowCounterClockwiseIcon />
+      {t('Reset')}
+    </Button>
+  )
 
-      {props.hasActiveFilters && (
-        <Badge className='mb-3'>{t('Filters active')}</Badge>
+  return (
+    <aside
+      className={cn(
+        'min-w-0',
+        props.embedded && 'flex min-h-0 flex-1 flex-col',
+        props.className
+      )}
+    >
+      {props.embedded ? (
+        <SheetHeader
+          className={sideDrawerHeaderClassName(
+            'flex-row items-center justify-between py-3 sm:py-3'
+          )}
+        >
+          <SheetTitle>{t('Filter')}</SheetTitle>
+          {reset}
+        </SheetHeader>
+      ) : (
+        <div className='mb-3 flex min-h-8 items-center justify-between gap-2'>
+          <h2 className='text-foreground text-ui font-semibold'>
+            {props.hasActiveFilters ? (
+              <Badge>{t('Filters active')}</Badge>
+            ) : (
+              t('Filter')
+            )}
+          </h2>
+          {reset}
+        </div>
       )}
 
-      <div className='flex flex-col gap-1'>
+      <div
+        className={
+          props.embedded
+            ? sideDrawerFormClassName(
+                'grid grid-cols-1 content-start gap-4 min-[28rem]:[@media(max-height:30rem)]:grid-cols-2 [&>:last-child:nth-child(odd)]:col-span-full'
+              )
+            : 'grid gap-4'
+        }
+      >
         <FilterSection
           title={t('Groups')}
           value={props.groupFilter}
@@ -304,7 +386,11 @@ export const PricingSidebar = memo(function PricingSidebar(
         />
         <FilterSection
           title={t('Model vendors')}
-          value={props.vendorFilter?.map(String) ?? FILTER_ALL}
+          value={
+            typeof props.vendorFilter === 'string'
+              ? ''
+              : (props.vendorFilter?.map(String) ?? FILTER_ALL)
+          }
           options={vendorOptions}
           onChange={(value) =>
             props.onVendorChange(
