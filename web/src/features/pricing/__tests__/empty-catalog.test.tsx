@@ -979,13 +979,72 @@ test('model search matches an API format by name or by its wire ID', async () =>
   }
 })
 
+test('a short desktop opens all filters in a sheet without taking focus from search', async () => {
+  const media = window.matchMedia.bind(window)
+  const changes = new EventTarget()
+  let short = true
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
+    if (!query.includes('(height < 35rem)')) return media(query)
+    return {
+      ...media(query),
+      matches: short,
+      addEventListener: changes.addEventListener.bind(changes),
+      removeEventListener: changes.removeEventListener.bind(changes),
+    }
+  })
+  const user = userEvent.setup()
+  renderCatalog({
+    role: ROLE.USER,
+    pricing: {
+      data: [
+        {
+          id: 1,
+          model_name: 'atlas',
+          tags: 'chat',
+          vendor_id: 1,
+          supported_endpoint_types: ['openai'],
+          enable_groups: ['default'],
+        },
+      ],
+      vendors: [{ id: 1, name: 'Atlas' }],
+    },
+  })
+  const search = await screen.findByRole('textbox', { name: 'Search models' })
+  expect(screen.queryByRole('complementary')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Filter' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Filter' })
+  for (const name of [
+    'Groups',
+    'Model vendors',
+    'Model Tags',
+    'Pricing Type',
+    'API formats',
+  ]) {
+    expect(within(sheet).getByRole('button', { name })).toBeVisible()
+  }
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(search)
+  act(() => {
+    short = false
+    changes.dispatchEvent(new Event('change'))
+  })
+  const rail = screen.getByRole('complementary')
+  expect(rail).toBeVisible()
+  // The keyboard outline must fit the scrollable rail, including its last row.
+  expect(within(rail).getByRole('button', { name: 'API formats' })).toHaveClass(
+    'focus-visible:-outline-offset-2'
+  )
+  expect(search).toHaveFocus()
+})
+
 test('counts possible replacements and blocks empty combinations across both filter panels', async () => {
   const user = userEvent.setup()
   const media = window.matchMedia.bind(window)
   const changes = new EventTarget()
   let compact = false
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
-    if (query !== '(width < 80rem)') return media(query)
+    if (!query.includes('(width < 80rem)')) return media(query)
     return {
       ...media(query),
       matches: compact,
@@ -1092,7 +1151,9 @@ test('counts possible replacements and blocks empty combinations across both fil
   })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(rail).not.toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: /^Filter\s*1$/ }))
+  const filters = screen.getByRole('button', { name: /^Filter\s*1$/ })
+  expect(filters).toHaveFocus()
+  await user.click(filters)
   const mobile = await screen.findByRole('dialog', { name: 'Filter' })
   await checkChoices('Pricing Type', [[/^Unset price\s*0$/, false]], mobile)
   await choose('Model vendors', /^DeepSeek\s*3$/, mobile)
@@ -1104,6 +1165,7 @@ test('counts possible replacements and blocks empty combinations across both fil
   })
   expect(screen.queryByRole('dialog')).toBeNull()
   rail = await screen.findByRole('complementary')
+  expect(rail).toContainElement(document.activeElement as HTMLElement)
   await user.type(
     screen.getByRole('textbox', { name: 'Search models' }),
     'flash-a'

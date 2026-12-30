@@ -42,6 +42,7 @@ interface BadgeListCellProps {
   tooltipClassName?: string
   expandable?: boolean
   expandLabel?: string
+  /** Wrap the inline preview. The full list always shows complete labels. */
   multiline?: boolean
 }
 

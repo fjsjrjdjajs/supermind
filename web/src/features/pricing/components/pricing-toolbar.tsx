@@ -135,6 +135,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
           {props.filtersInSheet && (
             <Sheet>
               <SheetTrigger
+                ref={props.filterAnchor}
                 render={
                   <Button
                     type='button'

@@ -24,10 +24,10 @@ import {
   DataTablePagination,
   DataTableRow,
   DataTableView,
+  multilineBadgeLabels,
   useDataTable,
+  useDetailColumns,
 } from '@/components/data-table'
-import { multilineBadgeLabels } from '@/components/data-table/core/badge-list-cell'
-import { useDetailColumns } from '@/components/data-table/core/detail-columns'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { cn } from '@/lib/utils'

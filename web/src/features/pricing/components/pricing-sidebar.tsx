@@ -19,7 +19,7 @@ import {
   CaretUpDownIcon,
   ArrowCounterClockwiseIcon,
 } from '@phosphor-icons/react'
-import { memo, useId, useState, type ReactNode } from 'react'
+import { memo, useId, useState, type ReactNode, type RefCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -84,6 +84,7 @@ export interface PricingSidebarProps {
   filterCounts: PricingFilterCounts
   hasActiveFilters: boolean
   onClearFilters: () => void
+  filterAnchor?: RefCallback<HTMLElement>
   className?: string
   embedded?: boolean
 }
@@ -175,7 +176,7 @@ function FilterSection(props: FilterSectionProps) {
               type='button'
               variant='outline'
               className={cn(
-                'w-full min-w-0 gap-2 px-2.5',
+                'w-full min-w-0 gap-2 px-2.5 focus-visible:-outline-offset-2',
                 active && 'border-brand-border bg-brand-subtle text-signal'
               )}
             />
@@ -331,6 +332,7 @@ export const PricingSidebar = memo(function PricingSidebar(
       type='button'
       variant='ghost'
       size='sm'
+      className='focus-visible:-outline-offset-2'
       onClick={props.onClearFilters}
       disabled={!props.hasActiveFilters}
     >
@@ -341,6 +343,7 @@ export const PricingSidebar = memo(function PricingSidebar(
 
   return (
     <aside
+      ref={props.embedded ? undefined : props.filterAnchor}
       className={cn(
         'min-w-0',
         props.embedded && 'flex min-h-0 flex-1 flex-col',

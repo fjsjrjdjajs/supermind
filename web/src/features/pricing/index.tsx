@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { cn } from '@/lib/utils'
 
 import {
   CatalogEmptyState,
@@ -47,7 +48,28 @@ export function Pricing() {
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/pricing/' })
   const router = useRouter()
-  const filtersInSheet = useMediaQuery('(width < 80rem)')
+  // The five filter rows plus the page header and footer need 35rem.
+  const filtersInSheet = useMediaQuery('(width < 80rem), (height < 35rem)')
+  const restoreFilters = useRef(false)
+  const filterAnchor = useCallback((element: HTMLElement | null) => {
+    if (!element) return
+    if (restoreFilters.current) {
+      restoreFilters.current = false
+      const target =
+        element instanceof HTMLButtonElement
+          ? element
+          : element.querySelector<HTMLButtonElement>('button[aria-expanded]')
+      // The toolbar may be above the viewport after leaving the sticky rail.
+      target?.focus()
+    }
+    return () => {
+      // Open sheets and popovers hold focus outside the rail in a portal.
+      restoreFilters.current =
+        element.contains(document.activeElement) ||
+        element.matches('[aria-expanded="true"]') ||
+        !!element.querySelector('[aria-expanded="true"]')
+    }
+  }, [])
   const selectedModelName = useSearch({
     from: '/_authenticated/pricing/',
     select: (search) => search.detail,
@@ -157,6 +179,7 @@ export function Pricing() {
   )
 
   const filterProps = {
+    filterAnchor,
     quotaTypeFilter,
     endpointTypeFilter,
     vendorFilter,
@@ -247,7 +270,12 @@ export function Pricing() {
           ))}
         {!isLoading && !catalogUnavailable && (
           <div className='flex flex-col gap-4 xl:[container-type:size] xl:h-full'>
-            <div className='grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'>
+            <div
+              className={cn(
+                'grid gap-6',
+                !filtersInSheet && 'grid-cols-[260px_minmax(0,1fr)]'
+              )}
+            >
               {!filtersInSheet && (
                 <PricingSidebar
                   {...filterProps}
