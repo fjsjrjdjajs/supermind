@@ -41,6 +41,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { LOG_TYPE_ENUM } from '../../constants'
 import { usageLogSchema } from '../../data/schema'
+import type { LogCategory } from '../../types'
 import { UsageLogsProvider } from '../usage-logs-provider'
 import { UsageLogsTable } from '../usage-logs-table'
 
@@ -62,12 +63,22 @@ const record = usageLogSchema.parse({
   other: '{}',
 })
 
-// Renders the common usage logs and returns the log list requests it made.
-async function renderLogs(role: number, entry = record) {
+async function renderLogs(
+  role: number,
+  entry: Record<string, unknown> = record,
+  category: LogCategory = 'common'
+) {
+  const endpoint = {
+    common: '/api/log',
+    task: '/api/task',
+    drawing: '/api/mj',
+  }[category]
+  const isList = (url: string) =>
+    url.startsWith(`${endpoint}?`) || url.startsWith(`${endpoint}/self?`)
   useAuthStore.getState().auth.setUser({ id: 1, username: 'tester', role })
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     let data: unknown = { quota: 0, rpm: 0, tpm: 0 }
-    if (url.startsWith('/api/log?') || url.startsWith('/api/log/self?')) {
+    if (isList(url)) {
       data = { items: [entry], total: 1 }
     } else if (url === '/api/subscription/admin/plans') {
       data = []
@@ -85,12 +96,14 @@ async function renderLogs(role: number, entry = record) {
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: () => <UsageLogsTable logCategory='common' />,
+    component: () => <UsageLogsTable logCategory={category} />,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
-    history: createMemoryHistory({ initialEntries: ['/usage-logs/common'] }),
+    history: createMemoryHistory({
+      initialEntries: [`/usage-logs/${category}`],
+    }),
   })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -102,13 +115,11 @@ async function renderLogs(role: number, entry = record) {
       </UsageLogsProvider>
     </QueryClientProvider>
   )
-  await screen.findAllByText('$0.01')
+  await waitFor(() =>
+    expect(get.mock.calls.some(([url]) => isList(url))).toBe(true)
+  )
   await waitFor(() => expect(client.isFetching()).toBe(0))
-  return get.mock.calls
-    .map(([url]) => url)
-    .filter(
-      (url) => url.startsWith('/api/log?') || url.startsWith('/api/log/self?')
-    )
+  return get.mock.calls.map(([url]) => url).filter(isList)
 }
 
 function pageSizeOf(url: string): string | null {
@@ -181,10 +192,9 @@ test('keeps unassigned requests free of placeholder models and channel IDs', asy
     channel_name: '',
     model_name: '',
   })
-  const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell')
-  expect(cells[1].querySelector('[data-slot=status-badge]')).toBeNull()
-  expect(cells[4]).not.toHaveTextContent('#0')
-  expect(cells[4].querySelector('[tabindex="0"]')).toBeNull()
+  expect(screen.queryByRole('columnheader', { name: 'Model' })).toBeNull()
+  expect(screen.queryByRole('columnheader', { name: 'Channel' })).toBeNull()
+  expect(screen.getByText('$0.01')).toBeVisible()
 })
 
 test('shows a readable source and copies its exact filter value only when visible', async () => {
@@ -271,4 +281,88 @@ test('keeps the merged details: tokens under the cost and the API key under the 
   expect(within(cost).getByText('/ 30')).toBeVisible()
   expect(within(user).getByText('tester')).toBeVisible()
   expect(within(user).getByText('default')).toBeVisible()
+})
+
+test('a system-only log table retains the time, event type and details action', async () => {
+  await renderLogs(ROLE.ADMIN, {
+    ...record,
+    username: '',
+    type: LOG_TYPE_ENUM.SYSTEM,
+  })
+  expect(
+    screen.getAllByRole('columnheader').map((header) => header.textContent)
+  ).toEqual(['Time', 'Details'])
+  expect(screen.getByTitle('Click to view full details')).toBeEnabled()
+})
+
+test.each(['task', 'drawing'] as const)(
+  'a pending %s shows zero progress and omits unavailable results',
+  async (category) => {
+    await renderLogs(
+      ROLE.ADMIN,
+      {
+        id: 1,
+        submit_time: 100,
+        user_id: 1,
+        channel_id: 0,
+        progress: '0%',
+        status: 'IN_PROGRESS',
+        task_id: 'task-1',
+        mj_id: 'mj-1',
+        action: 'IMAGINE',
+      },
+      category
+    )
+    expect(screen.getByText('0%')).toBeVisible()
+    for (const name of [
+      'Channel',
+      'Duration',
+      ...(category === 'task'
+        ? ['Plugin', 'Artifacts']
+        : ['Image', 'Prompt', 'Fail Reason']),
+    ]) {
+      expect(screen.queryByRole('columnheader', { name })).toBeNull()
+    }
+  }
+)
+
+test('a mobile source with only a group still opens its group details', async () => {
+  emulatePhoneWidth()
+  await renderLogs(ROLE.USER, {
+    ...record,
+    token_name: '',
+    other: JSON.stringify({ group: 'vip' }),
+  })
+  const group = await screen.findByRole('button', { name: /Group: vip/i })
+  await userEvent.click(group)
+  expect(await screen.findByRole('dialog')).toHaveTextContent('vip')
+})
+
+test.each([{ plugins: {} }, { plugins: [null, 'legacy'] }])(
+  'a malformed plugin record cannot hide the rest of the log ($plugins)',
+  async ({ plugins }) => {
+    await renderLogs(ROLE.ADMIN, {
+      ...record,
+      model_name: '',
+      other: JSON.stringify({ request_plugins: plugins }),
+    })
+    expect(screen.queryByRole('columnheader', { name: 'Model' })).toBeNull()
+    expect(screen.getByText('$0.01')).toBeVisible()
+    await userEvent.click(screen.getByTitle('Click to view full details'))
+    expect(await screen.findByRole('dialog')).toBeVisible()
+  }
+)
+
+test('a processing marker keeps a model-less request visible', async () => {
+  await renderLogs(ROLE.ADMIN, {
+    ...record,
+    model_name: '',
+    other: JSON.stringify({
+      request_plugins: [
+        { plugin: 'filter', stage: 'ingress', rejected: { code: 'blocked' } },
+      ],
+    }),
+  })
+  expect(screen.getByRole('columnheader', { name: 'Model' })).toBeVisible()
+  expect(screen.getByText('Processed')).toBeVisible()
 })

@@ -420,6 +420,31 @@ function renderViewer(scope: 'all' | 'self' = 'self') {
   )
 }
 
+it('keeps a failed access result and its details when HTTP metadata is absent', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          {
+            event_id: 'missing-http',
+            created_at: 1788600600,
+            success: false,
+            status: 0,
+          },
+        ],
+        total: 1,
+      },
+    },
+  })
+  renderViewer()
+  expect(await screen.findByText('Failed')).toBeVisible()
+  expect(
+    screen.getAllByRole('columnheader').map((header) => header.textContent)
+  ).toEqual(['Time', 'Result', 'Details'])
+  expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
+})
+
 it('filters own access history by result, generation and time and resets pagination', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: { items: [], total: 45 } },

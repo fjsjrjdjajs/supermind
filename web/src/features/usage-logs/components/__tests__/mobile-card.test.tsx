@@ -458,9 +458,10 @@ it('offers the full model identifier in details without changing tap to copy', a
   const details = screen.getByTitle('Click to view full details')
   expect(details).toHaveTextContent('Details')
   await userEvent.click(details)
-  expect(
-    within(await screen.findByRole('dialog')).getByText(longName)
-  ).toBeVisible()
+  await waitFor(() => {
+    const dialog = screen.getByRole('dialog', { name: /Log Details/ })
+    expect(within(dialog).getByText(longName)).toBeVisible()
+  })
 })
 
 it('omits unused token and throughput placeholders for async jobs', () => {
