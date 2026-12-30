@@ -1140,7 +1140,9 @@ export function processChartData(
               },
             },
             background: { fill: 'transparent' },
-            animation: true,
+            // Animated stack changes can retain the dashed outline from the
+            // previous filter alongside the new band's points.
+            animation: false,
           },
     spec_model_line: {
       type: 'common',

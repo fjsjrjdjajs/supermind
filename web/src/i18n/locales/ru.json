@@ -6171,6 +6171,7 @@
     "Show all providers including unbound": "Показать всех провайдеров (включая непривязанные)",
     "Show all tags": "Показать все метки",
     "Show earlier messages ({{count}})": "Показать предыдущие сообщения ({{count}})",
+    "Show fewer models": "Свернуть список моделей",
     "Show full message": "Показать сообщение целиком",
     "Show in model catalog": "Показывать в каталоге",
     "Show in model square": "Показать в каталоге моделей",

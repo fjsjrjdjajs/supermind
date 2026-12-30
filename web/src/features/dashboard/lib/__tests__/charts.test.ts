@@ -607,6 +607,7 @@ describe('dashboard chart colours', () => {
       stack: true,
       yField: 'Usage',
       seriesField: 'Model',
+      animation: false,
       area: { style: { curveType: 'linear' } },
       line: { style: { curveType: 'linear' } },
     })

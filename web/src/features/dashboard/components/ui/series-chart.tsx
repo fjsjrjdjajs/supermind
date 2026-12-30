@@ -16,14 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
+  CaretDownIcon,
   CheckIcon,
   MagnifyingGlassIcon,
   SquaresFourIcon,
 } from '@phosphor-icons/react'
 import type { IVChart } from '@visactor/vchart'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ModelIcon } from '@/components/model-icon'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -59,11 +61,21 @@ type SeriesPoint = Record<string, unknown>
 interface SeriesChartProps {
   spec: ProcessedChartData['spec_line']
   field: SeriesField
+  modelIcons?: ReadonlyMap<string, string | undefined>
   theme: string
   accent: string
 }
 
-export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
+const filterClassName =
+  'aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+
+export function SeriesChart({
+  spec,
+  field,
+  modelIcons,
+  theme,
+  accent,
+}: SeriesChartProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const mobile = useIsMobile()
@@ -72,6 +84,10 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   const chart = useRef<IVChart | null>(null)
   const seriesPanel = useRef<HTMLDivElement>(null)
   const legend = useRef<HTMLDivElement>(null)
+  const legendId = useId()
+  const disclosure = useRef<HTMLButtonElement>(null)
+  const [rankingExpanded, setRankingExpanded] = useState(false)
+  const [rankingColumns, setRankingColumns] = useState(1)
   const selectedRow = useRef<HTMLButtonElement>(null)
   const centerSearchResult = useRef(false)
   const [selected, setSelected] = useState<string | null>(null)
@@ -123,7 +139,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
   }, [data, field, spec, spend, locale])
 
   const hasMultipleModels = field === 'Model' && series.length > 1
-  const rankingGrid = field === 'model' && series.length > 6
+  const rankingGrid = field === 'model' && series.length > 2
   const remainder = rankingGrid
     ? data.values.find((point) => point.remainder)?.model
     : undefined
@@ -138,6 +154,37 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
       ? -1
       : visibleSeries.findIndex((item) => item.name === selected)
   if (selected !== null && selectedIndex === -1) setSelected(null)
+  // Only fold the legend. The complete series still drives the plot and totals.
+  const legendSeries = rankingGrid
+    ? visibleSeries.filter((item) => item.name !== remainder)
+    : visibleSeries
+  const previewSize = rankingColumns * 2
+  const canExpand = rankingGrid && legendSeries.length > previewSize
+  let legendItems = legendSeries
+  if (canExpand && !rankingExpanded) {
+    legendItems = legendSeries.slice(0, previewSize)
+    const active = visibleSeries[selectedIndex]
+    if (active && active.name !== remainder && !legendItems.includes(active)) {
+      legendItems[previewSize - 1] = active
+    }
+  }
+
+  useLayoutEffect(() => {
+    const grid = legend.current
+    if (!rankingGrid || !grid) return
+    const measure = () => {
+      const columns = Number(
+        getComputedStyle(grid).getPropertyValue('--ranking-columns')
+      )
+      if (columns > 0) setRankingColumns(columns)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [rankingGrid, visibleSeries.length])
+
   const maximum = visibleSeries[0]?.total ?? 0
   const periodTotal = hasMultipleModels
     ? series.reduce((sum, row) => sum + row.total, 0)
@@ -172,6 +219,9 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
     if (row && (centerSearchResult.current || moved)) {
       showSelection(true)
       if (returnTo.current) row.focus({ preventScroll: true })
+    } else if (!row && returnTo.current) {
+      // A pinned selection can leave the two-row preview when deselected.
+      disclosure.current?.focus({ preventScroll: true })
     } else if (selectedIndex < 0 && !returnTo.current) {
       list.scrollTop = 0
     }
@@ -338,11 +388,14 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
 
   const showFullName = field === 'Model' && selected !== null
 
+  const disclosureLabel = rankingExpanded
+    ? t('Show fewer models')
+    : t('Show all models')
   const filters = (
     <div
       className={cn(
         'flex shrink-0 items-center gap-1',
-        rankingGrid && '@3xl/series:flex-col @3xl/series:items-start'
+        rankingGrid && '@3xl/series:flex-col @3xl/series:items-stretch'
       )}
     >
       <Button
@@ -352,7 +405,7 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         aria-label={showAll}
         title={showAll}
         aria-pressed={selected === null && !excluding}
-        className='aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal shrink-0'
+        className={filterClassName}
         onClick={() => select(null)}
       >
         <SquaresFourIcon data-icon='inline-start' />
@@ -367,9 +420,9 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         <Button
           type='button'
           size='sm'
-          variant='ghost'
+          variant='outline'
           aria-pressed={selected === remainder}
-          className='text-muted-foreground aria-pressed:border-brand/40 aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+          className={filterClassName}
           onMouseEnter={() => preview(remainder)}
           onMouseLeave={() => preview(null)}
           onFocus={() => preview(remainder)}
@@ -383,9 +436,9 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
         <Button
           type='button'
           size='sm'
-          variant='ghost'
+          variant='outline'
           aria-pressed={excluding}
-          className='text-muted-foreground aria-pressed:bg-brand-subtle aria-pressed:text-signal'
+          className={filterClassName}
           onClick={() => select(excluding ? null : leader.name, 'except')}
         >
           {t('Without leader')}
@@ -569,9 +622,14 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
             <ToggleGroup
               key={`${excluding}-${visibleSeries.length}`}
               ref={legend}
+              id={legendId}
               aria-label={field === 'User' ? t('Users') : t('Models')}
               size='sm'
-              orientation={hasMultipleModels ? 'vertical' : 'horizontal'}
+              orientation={
+                hasMultipleModels || (rankingGrid && rankingColumns === 1)
+                  ? 'vertical'
+                  : 'horizontal'
+              }
               spacing={1}
               value={selected === null ? [] : [selected]}
               onValueChange={(names) => {
@@ -595,11 +653,10 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                   : 'max-h-16 flex-1 flex-wrap content-start gap-1 px-1',
                 field === 'model' && 'max-h-none',
                 rankingGrid &&
-                  'grid w-full flex-none grid-cols-2 items-stretch px-0 @xl/series:grid-cols-3 @3xl/series:flex-1 @3xl/series:grid-cols-4 @6xl/series:grid-cols-5'
+                  'grid w-full flex-none grid-cols-[repeat(var(--ranking-columns),minmax(0,1fr))] items-stretch px-0 [--ranking-columns:1] @min-[20rem]/series:[--ranking-columns:2] @xl/series:[--ranking-columns:3] @3xl/series:flex-1 @3xl/series:[--ranking-columns:4] @6xl/series:[--ranking-columns:5]'
               )}
             >
-              {visibleSeries.map(({ name, color, total, display, texture }) => {
-                if (name === remainder) return null
+              {legendItems.map(({ name, color, total, display, texture }) => {
                 // Keep variant IDs readable when several models share a long prefix.
                 const suffix =
                   field === 'Model' && name.length > 16
@@ -630,21 +687,37 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
                         'h-auto min-h-7 min-w-0 justify-start px-1.5 py-1 text-start whitespace-normal'
                     )}
                   >
-                    {selected === name ? (
-                      <CheckIcon weight='bold' />
-                    ) : (
-                      <span
-                        aria-hidden='true'
-                        className={cn(
-                          'bg-subtle-foreground size-2 shrink-0 rounded-sm',
-                          texture === 'circle' &&
-                            'size-3 bg-[radial-gradient(var(--card)_1px,transparent_1px)] bg-size-[4px_4px]',
-                          texture === 'vertical-line' &&
-                            'size-3 bg-[repeating-linear-gradient(90deg,transparent_0_3px,var(--card)_3px_4px)]'
-                        )}
-                        style={{ backgroundColor: dot }}
-                      />
-                    )}
+                    <span
+                      aria-hidden='true'
+                      className='flex shrink-0 items-center gap-1.5'
+                    >
+                      {field === 'model' && (
+                        <span
+                          className={cn(
+                            'bg-subtle-foreground h-3.5 w-1.5 rounded-xs',
+                            texture === 'circle' &&
+                              'bg-[radial-gradient(var(--card)_1px,transparent_1px)] bg-size-[6px_4px]',
+                            texture === 'vertical-line' &&
+                              'bg-[linear-gradient(90deg,transparent_0_2px,var(--card)_2px_4px,transparent_4px)]'
+                          )}
+                          style={{ backgroundColor: dot }}
+                        />
+                      )}
+                      {selected === name && <CheckIcon weight='bold' />}
+                      {selected !== name && field !== 'User' && (
+                        <ModelIcon
+                          name={name}
+                          vendorIcon={modelIcons?.get(name)}
+                          size={14}
+                        />
+                      )}
+                      {field === 'User' && selected !== name && (
+                        <span
+                          className='bg-subtle-foreground size-2 rounded-sm'
+                          style={{ backgroundColor: dot }}
+                        />
+                      )}
+                    </span>
                     <span
                       className={cn(
                         'min-w-0',
@@ -682,6 +755,40 @@ export function SeriesChart({ spec, field, theme, accent }: SeriesChartProps) {
             </ToggleGroup>
           </div>
         )}
+      {canExpand && (
+        <Button
+          ref={disclosure}
+          type='button'
+          variant='outline'
+          size='sm'
+          aria-expanded={rankingExpanded}
+          aria-controls={legendId}
+          aria-label={disclosureLabel}
+          title={disclosureLabel}
+          className='text-muted-foreground min-w-16 self-center rounded-full'
+          onClick={() => {
+            setRankingExpanded(!rankingExpanded)
+            // Folding a long phone list can leave the entire chart above the viewport.
+            const panel = seriesPanel.current
+            if (
+              rankingExpanded &&
+              panel &&
+              panel.getBoundingClientRect().top < 0
+            ) {
+              requestAnimationFrame(() =>
+                panel.scrollIntoView({ block: 'end', inline: 'nearest' })
+              )
+            }
+          }}
+        >
+          {!rankingExpanded && (
+            <span className='font-mono tabular-nums'>
+              +{formatNumber(legendSeries.length - previewSize, locale)}
+            </span>
+          )}
+          <CaretDownIcon className='transition-transform group-aria-expanded/button:rotate-180 motion-reduce:transition-none' />
+        </Button>
+      )}
     </div>
   )
 }

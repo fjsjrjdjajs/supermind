@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { ModelIcon } from '@/components/model-icon'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -30,8 +31,6 @@ import {
 import { rankModelSpend } from '@/features/dashboard/lib/overview'
 import type { QuotaDataItem } from '@/features/dashboard/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { getLobeIcon } from '@/lib/lobe-icon'
-import { resolveModelProvider } from '@/lib/model-provider'
 import { accentSeriesColors, useChartTheme } from '@/lib/use-chart-theme'
 
 const SKELETON_ROWS = [1, 2, 3, 4, 5]
@@ -94,38 +93,31 @@ export function ModelSpendPanel(props: {
     )
   } else {
     body = (
-      <ol className='visible-scrollbar flex max-h-80 flex-1 flex-col justify-between gap-4 overflow-y-auto pe-2'>
-        {ranking.leaders.map((entry, index) => {
-          const icon = resolveModelProvider(entry.model)?.icon
-          return (
-            <li key={entry.model} className='flex flex-col gap-2'>
-              <div className='text-ui flex flex-wrap items-center gap-x-3 gap-y-1'>
-                <span className='flex min-w-0 items-center gap-2'>
-                  {icon && (
-                    <span aria-hidden='true' className='shrink-0'>
-                      {getLobeIcon(icon, 18)}
-                    </span>
-                  )}
-                  <span className='font-mono wrap-anywhere'>{entry.model}</span>
+      <ol className='visible-scrollbar @container/spend flex max-h-80 flex-col gap-4 overflow-y-auto pe-2'>
+        {ranking.leaders.map((entry, index) => (
+          <li key={entry.model} className='flex shrink-0 flex-col gap-2'>
+            <div className='text-ui grid min-w-0 items-center gap-x-3 gap-y-1 @min-[23rem]/spend:grid-cols-[minmax(0,1fr)_auto]'>
+              <span className='flex min-w-0 items-center gap-2'>
+                <ModelIcon name={entry.model} size={18} />
+                <span className='font-mono wrap-anywhere'>{entry.model}</span>
+              </span>
+              <span className='flex min-w-0 justify-between gap-3 font-mono tabular-nums'>
+                <span className='wrap-anywhere'>
+                  {renderQuotaCompat(entry.quota, 2, locale)}
                 </span>
-                <span className='ml-auto flex min-w-0 gap-3 font-mono tabular-nums'>
-                  <span className='wrap-anywhere'>
-                    {renderQuotaCompat(entry.quota, 2, locale)}
-                  </span>
-                  <span className='text-muted-foreground min-w-10 text-end'>
-                    {formatModelShare(entry.quota, ranking.total, locale)}
-                  </span>
+                <span className='text-muted-foreground min-w-10 text-end'>
+                  {formatModelShare(entry.quota, ranking.total, locale)}
                 </span>
-              </div>
-              <Progress
-                aria-hidden='true'
-                value={entry.share * 100}
-                className='[&_[data-slot=progress-indicator]]:bg-current'
-                style={{ color: barColors[index] }}
-              />
-            </li>
-          )
-        })}
+              </span>
+            </div>
+            <Progress
+              aria-hidden='true'
+              value={entry.share * 100}
+              className='[&_[data-slot=progress-indicator]]:bg-current'
+              style={{ color: barColors[index] }}
+            />
+          </li>
+        ))}
       </ol>
     )
   }

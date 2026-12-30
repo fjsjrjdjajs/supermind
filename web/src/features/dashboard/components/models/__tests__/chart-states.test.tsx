@@ -302,6 +302,7 @@ it.each(['bar', 'area'] as const)(
     expect(tiny).toHaveTextContent('$0.000002')
     expect(screen.getByRole('button', { name: 'free' })).toHaveTextContent('$0')
     const without = screen.getByRole('button', { name: 'Without leader' })
+    expect(without).toHaveClass('border-border-strong')
     await user.click(without)
     expect(without).toHaveAttribute('aria-pressed', 'true')
     expect(
