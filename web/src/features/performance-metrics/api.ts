@@ -15,17 +15,81 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { queryOptions, type UseQueryResult } from '@tanstack/react-query'
+
 import { api } from '@/lib/api'
+import {
+  getServerErrorStatus,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import type { PerformanceMetricsData, PerfSummaryAllData } from './types'
 
+const dashboardKey = 'dashboard-perf-metrics-summary'
+const catalogKeys = ['perf-metrics', 'perf-metrics-summary'] as const
+type MetricsKey = typeof dashboardKey | (typeof catalogKeys)[number]
+
+// A denied request also clears sibling queries. They have no error object
+// of their own, but must still offer a retry instead of showing an empty chart.
+export function hasMetricsError(
+  query: Pick<UseQueryResult, 'data' | 'isError'>
+) {
+  return query.isError || query.data === null
+}
+
+export function performanceQueryOptions<T>(
+  queryKey: readonly [MetricsKey, ...unknown[]],
+  read: (signal: AbortSignal) => Promise<T>
+) {
+  return queryOptions({
+    queryKey,
+    queryFn: async ({
+      client,
+      signal,
+      queryKey: activeKey,
+    }): Promise<T | null> => {
+      try {
+        return requireServerSuccess(await read(signal))
+      } catch (error) {
+        const status = getServerErrorStatus(error)
+        if (!signal.aborted && (status === 401 || status === 403)) {
+          // A later network failure must not bring a denied sample back.
+          // Cards and model details share access, including cached pages.
+          const scope =
+            queryKey[0] === dashboardKey ? [dashboardKey] : catalogKeys
+          const keys = status === 401 ? [dashboardKey, ...catalogKeys] : scope
+          for (const key of keys) {
+            // A response started before the denial cannot restore the snapshot.
+            void client.cancelQueries(
+              {
+                queryKey: [key],
+                predicate: (query) => query.queryKey !== activeKey,
+              },
+              { silent: true }
+            )
+            client.setQueriesData({ queryKey: [key] }, null, { updatedAt: 0 })
+          }
+        }
+        throw error
+      }
+    },
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    retry: false,
+    meta: { redirectOn500: false, errorToast: false },
+  })
+}
+
 export async function getDashboardPerfMetricsSummary(
-  hours = 24
+  hours = 24,
+  signal?: AbortSignal
 ): Promise<PerfSummaryAllData> {
   const res = await api.get<PerfSummaryAllData>(
     '/api/data/perf-metrics/summary',
     {
       params: { hours },
+      signal,
+      disableDuplicate: true,
     }
   )
   return res.data
@@ -33,10 +97,13 @@ export async function getDashboardPerfMetricsSummary(
 
 export async function getPerfMetricsSummary(
   hours = 24,
-  recentModels?: string[]
+  recentModels?: string[],
+  signal?: AbortSignal
 ): Promise<PerfSummaryAllData> {
   const res = await api.get<PerfSummaryAllData>('/api/perf-metrics/summary', {
     params: { hours, recent_model: recentModels },
+    signal,
+    disableDuplicate: true,
     paramsSerializer: { indexes: null },
   })
   return res.data
@@ -44,9 +111,12 @@ export async function getPerfMetricsSummary(
 
 export async function getPerfMetrics(
   modelName: string,
-  hours = 24
+  hours = 24,
+  signal?: AbortSignal
 ): Promise<PerformanceMetricsData> {
   const res = await api.get<PerformanceMetricsData>('/api/perf-metrics', {
+    signal,
+    disableDuplicate: true,
     params: {
       model: modelName,
       hours,

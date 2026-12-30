@@ -16,14 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { GaugeIcon, HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
-import { useQuery } from '@tanstack/react-query'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ErrorState } from '@/components/error-state'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { performanceSummaryQueryOptions } from '@/features/dashboard/lib/overview-queries'
+import { hasMetricsError } from '@/features/performance-metrics/api'
+import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
   formatThroughput,
@@ -31,22 +31,23 @@ import {
   getSuccessRateDotClass,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
+import type { PerfSummaryAllData } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
 const TOP_MODEL_LIMIT = 6
 
-export function PerformanceHealthPanel() {
+export function PerformanceHealthPanel(props: {
+  query: UseQueryResult<PerfSummaryAllData | null>
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useQuery(performanceSummaryQueryOptions)
+  const metricsQuery = props.query
 
-  const models = useMemo(
-    () => metricsQuery.data?.data.models ?? [],
-    [metricsQuery.data]
-  )
+  const metrics = metricsQuery.data?.data
+  const models = useMemo(() => metrics?.models ?? [], [metrics])
 
-  const summary = metricsQuery.data?.data.summary
+  const summary = metrics?.summary
 
   const topModels = useMemo(() => models.slice(0, TOP_MODEL_LIMIT), [models])
   const loading = metricsQuery.isLoading
@@ -67,15 +68,8 @@ export function PerformanceHealthPanel() {
         </span>
       </div>
 
-      {metricsQuery.isError ? (
-        <div role='alert'>
-          <ErrorState
-            className='min-h-32'
-            title={t('Failed to load')}
-            onRetry={() => void metricsQuery.refetch()}
-          />
-        </div>
-      ) : (
+      <ModelMetricsWarning query={metricsQuery} />
+      {(!hasMetricsError(metricsQuery) || metrics) && (
         <div className='grid gap-5 p-4 sm:p-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]'>
           <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
             <MetricCell

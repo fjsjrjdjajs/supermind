@@ -4314,6 +4314,7 @@
     "No matching results": "No matching results",
     "No matching rules": "No matching rules",
     "No matching token and channel usage was found.": "No matching token and channel usage was found.",
+    "No measurements yet. Check that model performance metrics are enabled, then send a model request.": "No measurements yet. Check that model performance metrics are enabled, then send a model request.",
     "No messages yet": "No messages yet",
     "No missing models found.": "No missing models found.",
     "No model found.": "No model found.",

@@ -11,7 +11,6 @@ import (
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
-	"github.com/samber/lo"
 )
 
 func usablePerfMetricGroups(c *gin.Context) []string {
@@ -20,7 +19,9 @@ func usablePerfMetricGroups(c *gin.Context) []string {
 	// A non-nil empty list restricts the metrics query to zero groups.
 	groups := make([]string, 0, len(usableGroups))
 	for group := range usableGroups {
-		if group == "auto" || ratio_setting.ContainsGroupRatio(group) {
+		// The catalog and relay can use the account's own group without
+		// an explicit multiplier. Other groups still have to be selectable.
+		if group == "auto" || (userGroup != "" && group == userGroup) || ratio_setting.ContainsGroupRatio(group) {
 			groups = append(groups, group)
 		}
 	}
@@ -32,7 +33,8 @@ func GetPerfMetricsSummary(c *gin.Context) {
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
-	getPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"))
+	// This admin-only view covers all traffic, including unpriced groups.
+	getPerfMetricsSummary(c, nil)
 }
 
 func getPerfMetricsSummary(c *gin.Context, groups []string) {

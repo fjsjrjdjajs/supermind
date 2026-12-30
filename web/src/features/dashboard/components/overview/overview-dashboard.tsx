@@ -37,6 +37,7 @@ import {
   recentRequestsQueryOptions,
   uptimeQueryOptions,
 } from '@/features/dashboard/lib/overview-queries'
+import { hasMetricsError } from '@/features/performance-metrics/api'
 import { useSidebarModuleVisibility } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 import { ROLE } from '@/lib/roles'
@@ -133,7 +134,9 @@ export function OverviewDashboard() {
   if (!lowerRevealed && !lowerPending) setLowerRevealed(true)
 
   const showPerformance =
-    isAdmin && (performance.data?.data.models.length ?? 0) > 0
+    isAdmin &&
+    (hasMetricsError(performance) ||
+      (performance.data?.data.models.length ?? 0) > 0)
   const showUptime = uptimeOn && (uptime.data?.length ?? 0) > 0
   const handlePeriodChange = (value: string) => {
     const next = value as OverviewPeriod
@@ -195,7 +198,9 @@ export function OverviewDashboard() {
                 query={recentRequests}
                 showLogsLink={isVisible('/usage-logs/common')}
               />
-              {showPerformance && <PerformanceHealthPanel />}
+              {showPerformance && (
+                <PerformanceHealthPanel query={performance} />
+              )}
               {(announcements.length > 0 ||
                 apiInfo.length > 0 ||
                 faq.length > 0 ||

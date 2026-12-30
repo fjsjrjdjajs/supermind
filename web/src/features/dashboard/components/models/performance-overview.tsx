@@ -20,10 +20,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ErrorState } from '@/components/error-state'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
+import { performanceSummaryQueryOptions } from '@/features/dashboard/lib/overview-queries'
+import { hasMetricsError } from '@/features/performance-metrics/api'
+import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
   formatThroughput,
@@ -33,53 +34,24 @@ import {
 } from '@/features/performance-metrics/lib/format'
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-const PERFORMANCE_WINDOW_HOURS = 24
 const TOP_MODEL_LIMIT = 6
 
 export function PerformanceOverview() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useQuery({
-    queryKey: ['dashboard-perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
-    queryFn: async () =>
-      requireServerSuccess(
-        await getDashboardPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
-      ),
-    staleTime: 60 * 1000,
-    retry: false,
-  })
+  const metricsQuery = useQuery(performanceSummaryQueryOptions)
 
-  const models = useMemo(
-    () => metricsQuery.data?.data.models ?? [],
-    [metricsQuery.data]
-  )
-  const summary = metricsQuery.data?.data.summary
+  const metrics = metricsQuery.data?.data
+  const models = useMemo(() => metrics?.models ?? [], [metrics])
+  const summary = metrics?.summary
   const topModels = useMemo(() => models.slice(0, TOP_MODEL_LIMIT), [models])
   const loading = metricsQuery.isLoading
   const hasData = models.length > 0
 
-  if (metricsQuery.isError) {
-    return (
-      <div role='alert' className='bg-card rounded-lg border'>
-        <ErrorState
-          className='min-h-32'
-          title={t('Failed to load')}
-          onRetry={() => void metricsQuery.refetch()}
-        />
-      </div>
-    )
-  }
-
-  if (!loading && !hasData && !summary) {
-    return (
-      <div className='text-muted-foreground overflow-hidden rounded-lg border px-4 py-3 text-center text-xs'>
-        {t('No performance data available')}
-      </div>
-    )
-  }
+  const warning = <ModelMetricsWarning query={metricsQuery} />
+  if (hasMetricsError(metricsQuery) && !metrics) return warning
 
   return (
     <div
@@ -88,22 +60,20 @@ export function PerformanceOverview() {
       aria-busy={loading}
       className='bg-card overflow-hidden rounded-lg border'
     >
+      {warning}
       <div className='flex flex-wrap items-center gap-x-5 gap-y-2.5 px-4 py-2.5 sm:px-5 sm:py-3'>
         {/* Title */}
         <div className='flex items-center gap-1.5'>
           <IconBadge tone='neutral' size='xs'>
             <HeartbeatIcon />
           </IconBadge>
-          <span className='text-xs font-semibold whitespace-nowrap'>
-            {t('Performance health')}
+          <span className='text-xs font-semibold'>
+            {t('Performance metrics for the last 24 hours')}
           </span>
         </div>
 
-        {/* Separator */}
-        <div className='bg-border hidden h-4 w-px sm:block' />
-
         {/* 3 KPI inline metrics */}
-        {loading ? (
+        {loading && (
           <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
             {['success', 'latency', 'throughput'].map((key) => (
               <div key={key} className='flex items-center gap-1.5'>
@@ -112,7 +82,15 @@ export function PerformanceOverview() {
               </div>
             ))}
           </div>
-        ) : (
+        )}
+        {!loading && !hasData && !summary && (
+          <p role='status' className='text-muted-foreground text-xs'>
+            {t(
+              'No measurements yet. Check that model performance metrics are enabled, then send a model request.'
+            )}
+          </p>
+        )}
+        {!loading && (hasData || summary) && (
           <div className='flex flex-wrap items-center gap-x-5 gap-y-2'>
             <InlineMetric
               icon={HeartbeatIcon}
@@ -141,12 +119,8 @@ export function PerformanceOverview() {
           </div>
         )}
 
-        {/* Separator */}
-        <div className='bg-border hidden h-4 w-px lg:block' />
-
-        {/* Top models inline badges */}
         {!loading && hasData && (
-          <div className='flex flex-wrap items-center gap-1.5'>
+          <div className='flex flex-wrap items-center gap-1.5 lg:border-l lg:pl-5'>
             {topModels.map((model) => (
               <ModelBadge key={model.model_name} model={model} />
             ))}

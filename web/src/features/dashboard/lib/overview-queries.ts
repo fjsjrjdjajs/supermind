@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { queryOptions } from '@tanstack/react-query'
 
-import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
+import {
+  getDashboardPerfMetricsSummary,
+  performanceQueryOptions,
+} from '@/features/performance-metrics/api'
 import { getUserLogs } from '@/features/usage-logs/api'
 import { LOG_TYPE_ENUM } from '@/features/usage-logs/constants'
 import type { UsageLog } from '@/features/usage-logs/data/schema'
@@ -105,13 +108,7 @@ export const uptimeQueryOptions = queryOptions({
 
 export const PERFORMANCE_WINDOW_HOURS = 24
 
-export const performanceSummaryQueryOptions = queryOptions({
-  queryKey: ['dashboard-perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
-  queryFn: async () =>
-    requireServerSuccess(
-      await getDashboardPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
-    ),
-  staleTime: 60 * 1000,
-  retry: false,
-  meta: { redirectOn500: false },
-})
+export const performanceSummaryQueryOptions = performanceQueryOptions(
+  ['dashboard-perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
+  (signal) => getDashboardPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS, signal)
+)

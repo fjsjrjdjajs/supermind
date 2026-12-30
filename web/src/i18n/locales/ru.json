@@ -4314,6 +4314,7 @@
     "No matching results": "Нет совпадений",
     "No matching rules": "Нет совпадающих правил",
     "No matching token and channel usage was found.": "Подходящее использование токенов и каналов не найдено.",
+    "No measurements yet. Check that model performance metrics are enabled, then send a model request.": "Замеров пока нет. Проверьте, включены ли метрики производительности моделей, и отправьте запрос к модели.",
     "No messages yet": "Сообщений пока нет",
     "No missing models found.": "Недостающие модели не найдены.",
     "No model found.": "Модель не найдена.",

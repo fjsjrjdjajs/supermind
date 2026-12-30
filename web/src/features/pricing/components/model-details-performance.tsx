@@ -25,6 +25,8 @@ import {
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { Skeleton } from '@/components/ui/skeleton'
+import { hasMetricsError } from '@/features/performance-metrics/api'
+import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
   formatThroughput,
@@ -43,7 +45,6 @@ import type { UptimeDayPoint } from '../lib/mock-stats'
 import type { PricingModel } from '../types'
 import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
-import { ModelMetricsWarning } from './model-perf-badge'
 
 function StatCard(props: {
   icon: React.ComponentType<{ className?: string }>
@@ -123,15 +124,10 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const metricsQuery = useModelPerformance(props.model.model_name)
-  const groups = useMemo(
-    () => metricsQuery.data?.data?.groups ?? [],
-    [metricsQuery.data]
-  )
-  const summary = metricsQuery.data?.data?.summary
-  const series = useMemo(
-    () => metricsQuery.data?.data?.series ?? [],
-    [metricsQuery.data]
-  )
+  const metrics = metricsQuery.data?.data
+  const groups = useMemo(() => metrics?.groups ?? [], [metrics])
+  const summary = metrics?.summary
+  const series = useMemo(() => metrics?.series ?? [], [metrics])
   const performances = useMemo<PerformanceRow[]>(
     () =>
       groups.map((group) => ({
@@ -154,7 +150,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   }, [groups])
 
   const warning = <ModelMetricsWarning query={metricsQuery} />
-  if (metricsQuery.isError && !performances.length) return warning
+  if (hasMetricsError(metricsQuery) && !performances.length) return warning
   if (metricsQuery.isLoading) {
     return (
       <Skeleton
