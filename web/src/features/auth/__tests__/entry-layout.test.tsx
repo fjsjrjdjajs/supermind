@@ -19,6 +19,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
@@ -29,6 +30,8 @@ import { ThemeProvider } from '@/context/theme-provider'
 import { getStatus } from '@/lib/api'
 
 import { AuthLayout } from '../auth-layout'
+import { SignIn } from '../sign-in'
+import { SignUp } from '../sign-up'
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -43,6 +46,58 @@ vi.mock('@/hooks/use-system-config', async (importOriginal) => ({
     loading: false,
   }),
 }))
+
+it.each([
+  ['/sign-in', 'Sign up', '/sign-up'],
+  ['/sign-up', 'Sign in', '/sign-in'],
+])(
+  'ends entry prompts and consent text at the last link on %s',
+  async (path, label, href) => {
+    const root = createRootRoute()
+    const auth = createRoute({ getParentRoute: () => root, id: '(auth)' })
+    const router = createRouter({
+      routeTree: root.addChildren([
+        auth.addChildren([
+          createRoute({
+            getParentRoute: () => auth,
+            path: 'sign-in',
+            component: SignIn,
+          }),
+          createRoute({
+            getParentRoute: () => auth,
+            path: 'sign-up',
+            component: SignUp,
+          }),
+        ]),
+      ]),
+      history: createMemoryHistory({ initialEntries: [path] }),
+    })
+    const client = new QueryClient()
+    client.setQueryData(['status'], {
+      user_agreement_enabled: true,
+      privacy_policy_enabled: true,
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider>
+          <RouterProvider router={router} />
+        </ThemeProvider>
+      </QueryClientProvider>
+    )
+
+    const link = await screen.findByRole('link', { name: label })
+    expect(link).toHaveAttribute('href', href)
+    expect(link.closest('p')?.textContent).toMatch(new RegExp(`\\? ${label}$`))
+    const policies = screen.getAllByRole('link', { name: 'Privacy Policy' })
+    expect(policies).toHaveLength(2)
+    for (const policy of policies) {
+      expect(policy).toHaveAttribute('href', '/privacy-policy')
+      expect(policy.closest('label, p')).toHaveTextContent(
+        /User Agreement and Privacy Policy$/
+      )
+    }
+  }
+)
 
 it('keeps credentials in the main landmark and gateway context in a separate desktop column', async () => {
   const router = createRouter({

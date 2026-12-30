@@ -72,7 +72,7 @@ export function TermsFooter({
           href={firstLink.href}
           className='hover:text-signal underline underline-offset-4'
         >
-          {t(firstLink.label)}
+          {t(firstLink.label, { context: 'consent' })}
         </a>
       )}
       {secondLink && (
@@ -83,11 +83,10 @@ export function TermsFooter({
             href={secondLink.href}
             className='hover:text-signal underline underline-offset-4'
           >
-            {t(secondLink.label)}
+            {t(secondLink.label, { context: 'consent' })}
           </a>
         </>
       )}
-      .
     </p>
   )
 }

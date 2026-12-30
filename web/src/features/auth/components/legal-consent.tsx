@@ -74,7 +74,7 @@ export function LegalConsent({
               rel='noopener noreferrer'
               className='text-signal hover:underline'
             >
-              {t('User Agreement')}
+              {t('User Agreement', { context: 'consent' })}
             </a>
           )}
           {hasUserAgreement && hasPrivacyPolicy && ` ${t('and')} `}
@@ -85,10 +85,9 @@ export function LegalConsent({
               rel='noopener noreferrer'
               className='text-signal hover:underline'
             >
-              {t('Privacy Policy')}
+              {t('Privacy Policy', { context: 'consent' })}
             </a>
           )}
-          .
         </span>
       </Label>
     </div>
