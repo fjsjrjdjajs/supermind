@@ -305,9 +305,12 @@ export function Wallet(props: WalletProps) {
             <WalletStatsCard user={user} loading={!revealed} />
 
             {revealed && (
-              <div className='grid gap-4 xl:grid-cols-2 xl:items-start'>
+              <div className='grid gap-4 xl:grid-cols-2 xl:items-stretch'>
                 <div className='flex min-w-0 flex-col gap-4 xl:only:col-span-2'>
-                  <div id='wallet-add-funds' className='scroll-mt-4'>
+                  <div
+                    id='wallet-add-funds'
+                    className='scroll-mt-4 xl:grid xl:grow xl:grid-cols-1'
+                  >
                     <RechargeFormCard
                       topupInfo={topupInfo}
                       presetAmounts={presetAmounts}

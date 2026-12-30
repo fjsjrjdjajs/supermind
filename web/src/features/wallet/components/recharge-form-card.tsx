@@ -200,7 +200,7 @@ export function RechargeFormCard({
           </CardAction>
         ) : null}
       </CardHeader>
-      <CardContent className='flex flex-col gap-5 @lg/funds:px-5'>
+      <CardContent className='flex flex-col gap-5 xl:grow xl:justify-evenly @lg/funds:px-5'>
         {topupInfo?.platega && <PlategaPayment settings={topupInfo.platega} />}
         {/* Online Topup Section */}
         {hasAnyTopup ? (
