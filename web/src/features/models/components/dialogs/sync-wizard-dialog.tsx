@@ -215,6 +215,7 @@ export function SyncWizardDialog(props: {
     [candidates]
   )
   const pageCount = Math.max(1, Math.ceil(candidates.length / PAGE_SIZE))
+  const hasUpstream = candidates.some((item) => item.upstream)
   const currentPage = Math.min(page, pageCount - 1)
   const pageCandidates = candidates.slice(
     currentPage * PAGE_SIZE,
@@ -723,6 +724,7 @@ export function SyncWizardDialog(props: {
                   {
                     id: 'vendor',
                     header: t('Model vendor'),
+                    hasContent: () => hasUpstream,
                     cell: (item) =>
                       item.upstream
                         ? vendorAssignmentLabel(

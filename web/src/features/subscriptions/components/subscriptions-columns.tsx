@@ -33,6 +33,14 @@ import type { PlanRecord } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { PlanResetPeriod } from './plan-reset-period'
 
+function paymentChannels({ plan }: PlanRecord) {
+  const channels: string[] = []
+  if (plan.stripe_price_id?.trim()) channels.push('Stripe')
+  if (plan.creem_product_id?.trim()) channels.push('Creem')
+  if (plan.waffo_pancake_product_id?.trim()) channels.push('Waffo Pancake')
+  return channels
+}
+
 export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -55,7 +63,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
         cell: ({ row }) => {
           const plan = row.original.plan
           return (
-            <div className='max-w-60 min-w-0 @max-[60rem]/table:max-w-36'>
+            <div className='max-w-60 min-w-0 @max-[85rem]/table:max-w-48 @max-[60rem]/table:max-w-36'>
               <LongText className='font-medium'>{plan.title}</LongText>
               {plan.subtitle && (
                 <LongText lines={2} className='text-muted-foreground text-xs'>
@@ -93,7 +101,7 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'reset',
         header: t('Allowance reset'),
-        meta: { detailsBelow: 1088 },
+        meta: { detailsBelow: 1120 },
         cell: ({ row }) => (
           <span className='text-muted-foreground'>
             <PlanResetPeriod plan={row.original.plan} />
@@ -137,35 +145,27 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
       {
         id: 'payment',
         header: t('Payment Channel'),
-        meta: { mobileDetail: true, mobileFullWidth: true, detailsBelow: 1184 },
+        meta: {
+          mobileDetail: true,
+          mobileFullWidth: true,
+          detailsBelow: 1328,
+          hasContent: (record) => paymentChannels(record).length > 0,
+        },
         cell: ({ row }) => {
-          const plan = row.original.plan
+          const channels = paymentChannels(row.original)
+          if (!channels.length) {
+            return <span className='text-muted-foreground'>—</span>
+          }
           return (
-            <BadgeCell className='flex-wrap justify-center-safe'>
-              {!plan.stripe_price_id &&
-                !plan.creem_product_id &&
-                !plan.waffo_pancake_product_id && (
-                  <span className='text-muted-foreground landscape-phone:block! md:hidden'>
-                    —
-                  </span>
-                )}
-              {plan.stripe_price_id && (
+            <BadgeCell className='landscape-phone:justify-start! flex-wrap md:justify-center-safe'>
+              {channels.map((channel) => (
                 <StatusBadge
-                  label='Stripe'
+                  key={channel}
+                  label={channel}
                   variant='neutral'
                   copyable={false}
                 />
-              )}
-              {plan.creem_product_id && (
-                <StatusBadge label='Creem' variant='neutral' copyable={false} />
-              )}
-              {plan.waffo_pancake_product_id && (
-                <StatusBadge
-                  label='Waffo Pancake'
-                  variant='neutral'
-                  copyable={false}
-                />
-              )}
+              ))}
             </BadgeCell>
           )
         },

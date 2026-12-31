@@ -50,6 +50,14 @@ import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 import { UserQuotaCell } from './user-quota-cell'
 
+function hasInviteInfo(user: User) {
+  return (
+    (user.aff_count ?? 0) > 0 ||
+    (user.aff_history_quota ?? 0) !== 0 ||
+    (user.inviter_id ?? 0) > 0
+  )
+}
+
 export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -306,7 +314,7 @@ export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
           const affHistoryQuota = user.aff_history_quota || 0
           const inviterId = user.inviter_id || 0
 
-          if (affCount === 0 && affHistoryQuota === 0 && inviterId === 0) {
+          if (!hasInviteInfo(user)) {
             return <span className='text-muted-foreground text-sm'>—</span>
           }
 
@@ -334,7 +342,11 @@ export function useUsersColumns(isMobile = false): ColumnDef<User>[] {
         },
         size: 240,
         enableSorting: false,
-        meta: { mobileHidden: true, detailsBelow: 1160 },
+        meta: {
+          mobileHidden: true,
+          detailsBelow: 1160,
+          hasContent: hasInviteInfo,
+        },
       },
       {
         accessorKey: 'created_at',

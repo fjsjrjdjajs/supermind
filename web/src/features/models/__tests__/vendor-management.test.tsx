@@ -409,6 +409,35 @@ describe('vendor management', () => {
       })
     )
   })
+  it.each([0, 1])(
+    'only shows match counts for a matching rule (rule %i)',
+    async (rule) => {
+      const item = {
+        id: 5,
+        model_name: 'atlas',
+        name_rule: rule,
+        matched_count: 0,
+      }
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: { total: 1, items: [item] } },
+      })
+      renderWithClient(
+        <VendorLinkedModels
+          vendor={{ ...vendor, model_count: 1 }}
+          onNavigate={() => {}}
+        />
+      )
+      await screen.findByRole('button', { name: 'atlas' })
+      const matches = screen.queryByRole('columnheader', { name: 'Matches' })
+      if (rule === 0) {
+        expect(matches).toBeNull()
+      } else {
+        expect(matches).toBeVisible()
+        expect(screen.getByRole('cell', { name: '0' })).toBeVisible()
+      }
+    }
+  )
+
   it('keeps the requested linked-model page while its response is pending', async () => {
     let finishPage: ((value: unknown) => void) | undefined
     const get = vi

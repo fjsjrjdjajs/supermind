@@ -157,7 +157,7 @@ export function useDrawingLogsColumns(
           </div>
         )
       },
-      meta: { mobileTitle: true },
+      meta: { mobileTitle: true, hasContent: (log) => !!log.mj_id },
     })
 
     columns.push(
@@ -192,6 +192,7 @@ export function useDrawingLogsColumns(
       createProgressColumn<MidjourneyLog>({ headerLabel: t('Progress') }),
       {
         accessorKey: 'image_url',
+        meta: { hasContent: (log) => !!log.image_url },
         header: t('Image'),
         cell: function ImageCell({ row }) {
           const log = row.original
@@ -226,6 +227,7 @@ export function useDrawingLogsColumns(
       },
       {
         accessorKey: 'prompt',
+        meta: { hasContent: (log) => !!log.prompt },
         header: t('Prompt'),
         cell: function PromptCell({ row }) {
           const log = row.original

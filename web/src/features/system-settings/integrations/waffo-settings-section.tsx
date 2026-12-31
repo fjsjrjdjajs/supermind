@@ -380,6 +380,7 @@ export function WaffoSettingsSection({
             {
               id: 'icon',
               header: t('Icon'),
+              hasContent: (m) => Boolean(String(m.icon ?? '').trim()),
               cell: (m) =>
                 m.icon ? (
                   <img
@@ -394,11 +395,13 @@ export function WaffoSettingsSection({
             {
               id: 'type',
               header: t('Payment method type'),
+              hasContent: (m) => Boolean(String(m.payMethodType ?? '').trim()),
               cell: (m) => m.payMethodType || '-',
             },
             {
               id: 'method',
               header: t('Payment method name'),
+              hasContent: (m) => Boolean(String(m.payMethodName ?? '').trim()),
               cell: (m) => m.payMethodName || '-',
             },
             {

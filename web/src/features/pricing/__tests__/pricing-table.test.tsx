@@ -15,11 +15,73 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import { PricingTable } from '../components/pricing-table'
+
+it('restores optional catalog fields when another model supplies them, including a free cache read', () => {
+  const first = {
+    id: 1,
+    model_name: 'atlas',
+    tags: ' , ',
+    enable_groups: [],
+    billing_mode: 'tiered_expr',
+    billing_expr: 'tier("base", p * 4 + c * 8)',
+  }
+  const { rerender } = render(<PricingTable models={[first]} />)
+  const headers = ['Cached', 'Model vendor', 'Tags', 'API formats', 'Groups']
+  for (const name of headers) {
+    expect(screen.queryByRole('columnheader', { name })).toBeNull()
+  }
+  const second = {
+    ...first,
+    id: 2,
+    model_name: 'orbit',
+    vendor_name: 'Vendor',
+    tags: 'vision',
+    enable_groups: ['team'],
+    supported_endpoint_types: ['openai'],
+    billing_expr: 'tier("base", p * 4 + c * 8 + cr * 0)',
+  }
+  rerender(<PricingTable models={[first, second]} />)
+  for (const name of headers) {
+    expect(screen.getByRole('columnheader', { name })).toBeVisible()
+  }
+  expect(
+    within(screen.getByRole('row', { name: /orbit/ })).getByText('$0')
+  ).toBeVisible()
+})
+
+it('matches the cache column to the active rate without moving focus on a time change', (ctx) => {
+  vi.useFakeTimers()
+  ctx.onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  vi.setSystemTime(new Date('2026-09-07T11:59:59Z'))
+  const model = {
+    id: 1,
+    model_name: 'atlas',
+    enable_groups: ['team'],
+    billing_mode: 'tiered_expr',
+    billing_expr:
+      'hour("UTC") < 12 ? tier("day", p * 1 + c * 2) : tier("night", p * 1 + cr * 0.1 + c * 2)',
+  }
+  render(<PricingTable models={[model]} onModelClick={vi.fn()} />)
+  const opener = screen.getByRole('button', { name: 'atlas' })
+  opener.focus()
+  const cached = { name: 'Cached' }
+  expect(screen.queryByRole('columnheader', cached)).toBeNull()
+  act(() => vi.advanceTimersByTime(1000))
+  expect(screen.getByRole('columnheader', cached)).toBeVisible()
+  expect(screen.getByText('$0.1')).toBeVisible()
+  expect(opener).toHaveFocus()
+  vi.setSystemTime(new Date('2026-09-08T10:00:00Z'))
+  fireEvent(document, new Event('visibilitychange'))
+  expect(screen.queryByRole('columnheader', cached)).toBeNull()
+  expect(opener).toHaveFocus()
+})
 
 it('opens secondary fields on a narrow catalog without navigating away from the table', async () => {
   const width = vi
@@ -30,6 +92,7 @@ it('opens secondary fields on a narrow catalog without navigating away from the 
     const model = {
       id: 8,
       model_name: 'provider/model-8',
+      vendor_name: 'Vendor',
       tags: 'vision',
       enable_groups: ['team-8'],
       supported_endpoint_types: ['openai'],
@@ -75,6 +138,10 @@ it('gives formats and groups a shared second line when the cache moves into deta
     const model = {
       id: 8,
       model_name: 'provider/model-8',
+      vendor_name: 'Vendor',
+      tags: 'vision',
+      billing_mode: 'tiered_expr',
+      billing_expr: 'tier("base", p * 4 + c * 8 + cr * 1)',
       enable_groups: ['team-8'],
       supported_endpoint_types: ['openai', 'openai-response', 'anthropic'],
     }
@@ -92,6 +159,50 @@ it('gives formats and groups a shared second line when the cache moves into deta
     expect(within(formats).getByText('Anthropic Messages')).toBeVisible()
     await user.keyboard('{Escape}')
     expect(more).toHaveFocus()
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('keeps formats and groups together when optional fields disappear on a tablet', async () => {
+  const width = vi
+    .spyOn(Element.prototype, 'clientWidth', 'get')
+    .mockReturnValue(470)
+  try {
+    const model = {
+      id: 8,
+      model_name: 'provider/model-8',
+      enable_groups: ['team-8'],
+      supported_endpoint_types: ['openai', 'openai-response', 'anthropic'],
+    }
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <PricingTable
+        models={[{ ...model, vendor_name: 'Vendor', tags: 'chat' }]}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Details for row 1' }))
+    const fields = screen.getAllByRole('term')
+    expect(fields).toHaveLength(5)
+    expect(fields[3]).toHaveTextContent('API formats')
+    expect(fields[4]).toHaveTextContent('Groups')
+    expect(fields[0].closest('dl')).toHaveClass('[&>div]:flex-[1_1_30%]')
+
+    rerender(<PricingTable models={[model]} />)
+    const remaining = screen.getAllByRole('term')
+    expect(remaining.map((field) => field.textContent)).toEqual([
+      'Type',
+      'API formats',
+      'Groups',
+    ])
+    expect(remaining[0].closest('dl')).toHaveClass(
+      /:grid-cols-2$/,
+      /:col-span-full$/
+    )
+    expect(screen.getByText('team-8')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'API formats' }))
+    const formats = await screen.findByRole('dialog', { name: 'API formats' })
+    expect(within(formats).getByText('Anthropic Messages')).toBeVisible()
   } finally {
     width.mockRestore()
   }

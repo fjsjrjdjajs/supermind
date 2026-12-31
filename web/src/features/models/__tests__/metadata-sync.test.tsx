@@ -339,6 +339,16 @@ describe('metadata sync preview', () => {
         fields: [{ field: 'description', local: '', upstream: 'New metadata' }],
       })
     )
+    // The only vendor is on the second page.
+    syncable[20].upstream = {
+      description: 'New metadata',
+      vendor: 'Remote vendor',
+      tags: '',
+      endpoints: '',
+      icon: '',
+      name_rule: 0,
+      status: 1,
+    }
     const skipped: MetadataSyncCandidate[] = [
       'missing_upstream',
       'unchanged',
@@ -389,6 +399,9 @@ describe('metadata sync preview', () => {
       within(screen.getByRole('table')).getAllByRole('row')[1]
     ).toHaveTextContent('z-sync-01')
     expect(screen.queryByText('a-skipped-0')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: 'Model vendor' })
+    ).toBeVisible()
     const pageSelection = screen.getByRole('checkbox', {
       name: 'Select syncable models on this page',
     })
@@ -399,6 +412,7 @@ describe('metadata sync preview', () => {
     expect(pageSelection).toBePartiallyChecked()
     await user.click(screen.getByRole('button', { name: 'Go to next page' }))
     expect(screen.getByText('z-sync-21')).toBeVisible()
+    expect(screen.getByText(/Remote vendor/)).toBeVisible()
     expect(screen.getByText('Not found upstream')).toBeVisible()
     for (const item of skipped) {
       expect(
@@ -783,6 +797,9 @@ describe('metadata sync preview', () => {
         name: 'Select all syncable models (all pages, 0)',
       })
     ).toBeDisabled()
+    expect(
+      screen.queryByRole('columnheader', { name: 'Model vendor' })
+    ).toBeNull()
     expect(
       screen.getByRole('checkbox', {
         name: 'Select syncable models on this page',

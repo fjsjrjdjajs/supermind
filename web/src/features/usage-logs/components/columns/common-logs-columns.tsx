@@ -45,6 +45,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
@@ -68,6 +69,7 @@ import {
 import {
   isDisplayableLogType,
   isTimingLogType,
+  isProcessedPluginEntry,
   getLogTypeConfig,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
@@ -285,8 +287,12 @@ export function useCommonLogsColumns(
 ): ColumnDef<UsageLog>[] {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const isMobile = useIsMobile()
   const currency = useSystemConfigStore((state) => state.config.currency)
   return useMemo(() => {
+    // Mobile cards decide which source and group fields to show individually.
+    const hasLogSource = (log: UsageLog) =>
+      isDisplayableLogType(log.type) && (isMobile || !!log.token_name)
     // What a request cost follows what it was: time, model, tokens, cost
     // and timing lead, so the cost shows without scrolling the table at
     // usual desktop widths (measured down to 1024 px). Who sent it and where
@@ -364,10 +370,19 @@ export function useCommonLogsColumns(
             </div>
           )
         },
-        meta: { mobileTitle: true },
+        meta: {
+          mobileTitle: true,
+          hasContent: (log) =>
+            isDisplayableLogType(log.type) &&
+            (!!log.model_name ||
+              !!parseLogOther(log.other)?.request_plugins?.some(
+                isProcessedPluginEntry
+              )),
+        },
       },
       {
         accessorKey: 'quota',
+        meta: { hasContent: (log) => isDisplayableLogType(log.type) },
         header: t('Cost'),
         cell: function CostCell({ row }) {
           const { sensitiveVisible } = useUsageLogsContext()
@@ -397,7 +412,10 @@ export function useCommonLogsColumns(
       {
         accessorKey: 'use_time',
         header: t('Timing'),
-        meta: { detailsBelow: 688 },
+        meta: {
+          detailsBelow: 688,
+          hasContent: (log) => isTimingLogType(log.type),
+        },
         cell: ({ row }) => {
           const log = row.original
           if (!isTimingLogType(log.type)) return null
@@ -439,7 +457,11 @@ export function useCommonLogsColumns(
         {
           id: 'channel',
           header: t('Channel'),
-          meta: { detailsBelow: 912 },
+          meta: {
+            detailsBelow: 912,
+            hasContent: (log) =>
+              isDisplayableLogType(log.type) && log.channel > 0,
+          },
           accessorFn: (row) => row.channel,
           cell: function ChannelCell({ row }) {
             const {
@@ -669,7 +691,11 @@ export function useCommonLogsColumns(
               </div>
             )
           },
-          meta: { label: `${t('User')} · ${t('Source')}`, detailsBelow: 752 },
+          meta: {
+            label: `${t('User')} · ${t('Source')}`,
+            detailsBelow: 752,
+            hasContent: (log) => !!log.username || hasLogSource(log),
+          },
         }
       )
     }
@@ -677,6 +703,9 @@ export function useCommonLogsColumns(
     if (!isAdmin) {
       columns.push({
         accessorKey: 'token_name',
+        meta: {
+          hasContent: hasLogSource,
+        },
         header: t('Source'),
         cell: ({ row }) =>
           isDisplayableLogType(row.original.type) ? (
@@ -784,5 +813,5 @@ export function useCommonLogsColumns(
     return columns
     // Log formatters read currency settings from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, locale, isAdmin, isRoot, showBillingSource, currency])
+  }, [t, locale, isAdmin, isRoot, showBillingSource, currency, isMobile])
 }

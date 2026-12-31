@@ -1067,8 +1067,17 @@ it('filters actual visibility independently of policy and restores filters throu
   expect(router.state.location.search).toMatchObject({ status: ['enabled'] })
 })
 
-it('keeps all columns while collapsing tags and connection counts', async () => {
+it('omits unused metadata columns without hiding the catalog policy or editing actions', async () => {
+  await renderList([channel])
+  expect(screen.queryByRole('columnheader', { name: 'Tags' })).toBeNull()
+  expect(screen.queryByRole('columnheader', { name: 'Sync policy' })).toBeNull()
+  expect(screen.getByText('channel-only')).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: 'Actions' })).toBeVisible()
+})
+
+it('keeps populated columns while collapsing tags and connection counts', async () => {
   await renderList([
+    metadata,
     {
       ...channel,
       tags: 'Tools,Files,Vision',

@@ -71,10 +71,14 @@ function getProgress(task: SystemTask): number | null {
 
 type SystemTasksTableProps = {
   tasks: SystemTask[]
+  total: number | undefined
 }
 
 export function SystemTasksTable(props: SystemTasksTableProps) {
   const { t, i18n } = useTranslation()
+  const partial = props.total !== props.tasks.length
+  const hasExecutor =
+    partial || props.tasks.some((task) => task.locked_by?.trim())
   const hasDetails = props.tasks.some((task) => task.error)
 
   return (
@@ -90,7 +94,9 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
             {t('Status')}
           </TableHead>
           <TableHead className='h-9 w-[17%] text-xs'>{t('Progress')}</TableHead>
-          <TableHead className='h-9 text-xs'>{t('Executor')}</TableHead>
+          {hasExecutor && (
+            <TableHead className='h-9 text-xs'>{t('Executor')}</TableHead>
+          )}
           <TableHead className='h-9 w-[15%] text-xs'>{t('Updated')}</TableHead>
           {hasDetails && (
             <TableHead className='h-9 text-xs'>{t('Detail')}</TableHead>
@@ -150,17 +156,19 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   </span>
                 </div>
               </TableCell>
+              {hasExecutor && (
+                <TableCell
+                  data-half
+                  data-label={t('Executor')}
+                  className='text-muted-foreground py-3 align-middle font-mono text-xs wrap-anywhere whitespace-normal'
+                >
+                  <LongText lines={2} contentClassName='font-mono'>
+                    {task.locked_by?.trim() || '-'}
+                  </LongText>
+                </TableCell>
+              )}
               <TableCell
-                data-half
-                data-label={t('Executor')}
-                className='text-muted-foreground py-3 align-middle font-mono text-xs wrap-anywhere whitespace-normal'
-              >
-                <LongText lines={2} contentClassName='font-mono'>
-                  {task.locked_by || '-'}
-                </LongText>
-              </TableCell>
-              <TableCell
-                data-half
+                data-half={hasExecutor || undefined}
                 data-label={t('Updated')}
                 className='text-muted-foreground py-3 align-middle text-xs whitespace-normal'
                 title={formatTimestampToDate(task.updated_at)}

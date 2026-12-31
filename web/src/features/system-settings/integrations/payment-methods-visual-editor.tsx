@@ -219,6 +219,8 @@ export function PaymentMethodsVisualEditor({
               {
                 id: 'icon',
                 header: t('Icon'),
+                hasContent: (method) =>
+                  Boolean(getEffectiveIconName(method).trim()),
                 cell: (method) => {
                   const iconName = getEffectiveIconName(method)
 
@@ -241,6 +243,7 @@ export function PaymentMethodsVisualEditor({
               {
                 id: 'min-top-up',
                 header: t('Min Top-up'),
+                hasContent: (method) => Boolean(method.min_topup?.trim()),
                 cell: (method) =>
                   method.min_topup ? (
                     <span className='font-mono text-sm'>
@@ -300,11 +303,11 @@ export function PaymentMethodsVisualEditor({
                     />
                   </div>
                   <div className='space-y-2 text-sm'>
-                    <div className='flex items-center gap-2'>
-                      <span className='text-muted-foreground min-w-20'>
-                        {t('Icon')}
-                      </span>
-                      {iconName ? (
+                    {iconName.trim() && (
+                      <div className='flex items-center gap-2'>
+                        <span className='text-muted-foreground min-w-20'>
+                          {t('Icon')}
+                        </span>
                         <div className='flex min-w-0 items-center gap-2'>
                           <ReactIconByName
                             name={iconName}
@@ -315,11 +318,9 @@ export function PaymentMethodsVisualEditor({
                             {iconName}
                           </span>
                         </div>
-                      ) : (
-                        <span className='text-muted-foreground text-xs'>—</span>
-                      )}
-                    </div>
-                    {method.min_topup && (
+                      </div>
+                    )}
+                    {method.min_topup?.trim() && (
                       <div className='flex items-center gap-2'>
                         <span className='text-muted-foreground min-w-20'>
                           {t('Min Top-up:')}

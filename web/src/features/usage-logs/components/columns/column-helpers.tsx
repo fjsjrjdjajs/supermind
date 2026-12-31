@@ -123,18 +123,18 @@ export function createDurationColumn<T>(config: {
     warningThresholdSec = 60,
   } = config
 
+  const getDuration = (row: T) => {
+    const log = row as Record<string, number | undefined>
+    return formatDuration(log[submitTimeKey], log[finishTimeKey], unit)
+  }
+
   return {
     id: 'duration',
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={headerLabel} />
     ),
     cell: ({ row }) => {
-      const log = row.original as Record<string, unknown>
-      const duration = formatDuration(
-        log[submitTimeKey] as number | undefined,
-        log[finishTimeKey] as number | undefined,
-        unit
-      )
+      const duration = getDuration(row.original)
 
       if (!duration) {
         return <span className='text-subtle-foreground text-xs'>-</span>
@@ -145,7 +145,11 @@ export function createDurationColumn<T>(config: {
 
       return <DurationBadge seconds={duration.durationSec} variant={variant} />
     },
-    meta: { label: headerLabel, detailsBelow: 1024 },
+    meta: {
+      label: headerLabel,
+      detailsBelow: 1024,
+      hasContent: (row) => getDuration(row) !== null,
+    },
   }
 }
 
@@ -205,7 +209,11 @@ export function createChannelColumn<T>(config: {
         />
       )
     },
-    meta: { label: headerLabel, detailsBelow: 1152 },
+    meta: {
+      label: headerLabel,
+      detailsBelow: 1152,
+      hasContent: (row) => !!(row as Record<string, unknown>)[accessorKey],
+    },
   }
 }
 
@@ -256,7 +264,10 @@ export function createFailReasonColumn<T>(config: {
         </>
       )
     },
-    meta: { label: headerLabel },
+    meta: {
+      label: headerLabel,
+      hasContent: (row) => !!(row as Record<string, unknown>)[accessorKey],
+    },
   }
 }
 
@@ -285,6 +296,10 @@ export function createProgressColumn<T>(config: {
         </span>
       )
     },
-    meta: { label: headerLabel, detailsBelow: 832 },
+    meta: {
+      label: headerLabel,
+      detailsBelow: 832,
+      hasContent: (row) => !!(row as Record<string, unknown>)[accessorKey],
+    },
   }
 }

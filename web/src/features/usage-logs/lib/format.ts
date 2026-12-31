@@ -165,7 +165,20 @@ export function hasToolSurcharge(other: LogOtherData | null): boolean {
 export function parseLogOther(other: string): LogOtherData | null {
   if (!other) return null
   try {
-    return JSON.parse(other) as LogOtherData
+    const data = JSON.parse(other) as LogOtherData | null
+    // Legacy records may contain an object or null entries instead of a list.
+    // Ignore only the invalid steps so the row and its details stay usable.
+    if (data?.request_plugins !== undefined) {
+      data.request_plugins = Array.isArray(data.request_plugins)
+        ? data.request_plugins.filter(
+            (item) =>
+              item !== null &&
+              typeof item === 'object' &&
+              ('plugin' in item || 'truncated' in item)
+          )
+        : undefined
+    }
+    return data
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to parse log other field:', error)

@@ -35,6 +35,7 @@ import { formatBytes, formatNumber } from '@/lib/format'
 import { resolveLocalizedText } from '@/lib/localized-text'
 import { cn } from '@/lib/utils'
 
+import { isProcessedPluginEntry } from '../lib/utils'
 import type {
   RequestPluginAdminStep,
   RequestPluginRecordAttachment,
@@ -498,21 +499,7 @@ export function RequestPluginLogMarker(props: {
   // plugin that could not read it.
   const names = new Set(
     props.items
-      .filter(
-        (item): item is RequestPluginRecordEntry =>
-          'plugin' in item &&
-          Boolean(
-            item.changes?.length ||
-            item.headers ||
-            item.reasoning_effort ||
-            item.media?.length ||
-            item.masked ||
-            item.findings?.length ||
-            item.notice ||
-            item.rejected ||
-            item.attachments?.some((attachment) => attachment.rewritten)
-          )
-      )
+      .filter(isProcessedPluginEntry)
       .map(
         (entry) =>
           resolveLocalizedText(entry.name, i18n.language) || entry.plugin

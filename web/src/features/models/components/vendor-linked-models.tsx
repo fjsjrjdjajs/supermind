@@ -115,6 +115,7 @@ export function VendorLinkedModels({
     {
       accessorKey: 'matched_count',
       header: t('Matches'),
+      meta: { hasContent: (model) => model.name_rule !== 0 },
       cell: ({ row }) =>
         row.original.name_rule === 0 ? '—' : (row.original.matched_count ?? 0),
     },

@@ -282,6 +282,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     totalCount,
     pageCount: explicitPageCount,
     ensurePageInRange,
+    getSubRows,
     isPlaceholderData,
     manualFiltering,
     manualPagination,
@@ -378,6 +379,48 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
       Boolean(options.sorting) ||
       Boolean(options.onSortingChange))
 
+  // A single server page cannot prove that a field is empty on other pages.
+  // Keep the user's saved choices separate from this data-dependent default.
+  const complete =
+    !manualPagination ||
+    (totalCount === undefined
+      ? explicitPageCount === 1
+      : data.length === totalCount)
+  const effectiveColumnVisibility = React.useMemo(() => {
+    if (!complete || !data.length) return columnVisibility
+
+    let visibility = columnVisibility
+    for (const column of columns) {
+      const hasContent = column.meta?.hasContent
+      if (!hasContent) continue
+      const id = getColumnId(column)
+      if (
+        !id ||
+        columnVisibility[id] !== undefined ||
+        sorting.some((sort) => sort.id === id) ||
+        options.columnFilters?.some((filter) => filter.id === id)
+      ) {
+        continue
+      }
+
+      const populated = data.some(function hasValue(row, index): boolean {
+        return hasContent(row) || !!getSubRows?.(row, index)?.some(hasValue)
+      })
+      if (populated) continue
+      if (visibility === columnVisibility) visibility = { ...columnVisibility }
+      visibility[id] = false
+    }
+    return visibility
+  }, [
+    columns,
+    columnVisibility,
+    complete,
+    data,
+    getSubRows,
+    options.columnFilters,
+    sorting,
+  ])
+
   const table = useReactTable({
     data,
     columns,
@@ -386,7 +429,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     pageCount: resolvedPageCount,
     state: {
       sorting,
-      columnVisibility,
+      columnVisibility: effectiveColumnVisibility,
       columnSizing,
       rowSelection,
       expanded,
@@ -397,7 +440,7 @@ export function useDataTable<TData>(options: UseDataTableOptions<TData>) {
     enableRowSelection: options.enableRowSelection,
     enableSorting: resolvedEnableSorting,
     getRowId: options.getRowId,
-    getSubRows: options.getSubRows,
+    getSubRows,
     globalFilterFn: options.globalFilterFn,
     autoResetPageIndex: options.autoResetPageIndex,
     manualFiltering,

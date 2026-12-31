@@ -41,10 +41,12 @@ const SENSITIVE_MASK = '••••'
 function ChannelCardComponent({
   row,
   isSelected,
+  showLastTest,
   reorderEnabled = false,
 }: {
   row: Row<Channel>
   isSelected: boolean
+  showLastTest: boolean
   reorderEnabled?: boolean
 }) {
   const { t } = useTranslation()
@@ -72,7 +74,6 @@ function ChannelCardComponent({
   const weightCell = renderCell('weight')
   const balanceCell = renderCell('balance')
   const responseCell = renderCell('response_time')
-  const testCell = renderCell('test_time')
 
   const labelClass =
     'text-muted-foreground text-2xs font-medium wrap-anywhere select-none'
@@ -139,7 +140,12 @@ function ChannelCardComponent({
           </div>
           {/* Equal columns: a long label or value wraps or truncates inside
             its own column instead of running into the next one. */}
-          <dl className='grid grid-cols-3 gap-x-2 gap-y-1 border-t pt-3 tabular-nums @xs/channel:gap-x-3'>
+          <dl
+            className={cn(
+              'grid gap-x-2 gap-y-1 border-t pt-3 tabular-nums @xs/channel:gap-x-3',
+              showLastTest ? 'grid-cols-3' : 'grid-cols-2'
+            )}
+          >
             <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
               <dt className={labelClass}>
                 {isTagRow ? t('Used') : t('Used / Remaining')}
@@ -158,32 +164,30 @@ function ChannelCardComponent({
                 )}
               </dd>
             </div>
-            <div className='row-span-2 grid min-w-0 grid-rows-subgrid @xs/channel:border-s @xs/channel:ps-3'>
-              <dt className={labelClass}>{t('Last Tested')}</dt>
-              <dd className='min-w-0 text-xs [&_[data-slot=status-badge]]:!ml-0'>
-                {testCell ?? <span className='text-muted-foreground'>-</span>}
-              </dd>
-            </div>
+            {showLastTest && (
+              <div className='row-span-2 grid min-w-0 grid-rows-subgrid @xs/channel:border-s @xs/channel:ps-3'>
+                <dt className={labelClass}>{t('Last Tested')}</dt>
+                <dd className='min-w-0 text-xs [&_[data-slot=status-badge]]:!ml-0'>
+                  {renderCell('test_time')}
+                </dd>
+              </div>
+            )}
           </dl>
         </StatusBadgeTypeContext.Provider>
 
         {/* Groups retain their compact, full-width footer. */}
-        <div className='mt-auto min-w-0'>
-          {groups.length > 0 ? (
-            <div className='flex min-w-0 flex-wrap gap-1.5'>
-              {groups.map((g) => (
-                <GroupBadge
-                  key={g}
-                  group={g}
-                  label={sensitiveVisible ? undefined : SENSITIVE_MASK}
-                  size='sm'
-                />
-              ))}
-            </div>
-          ) : (
-            <span className='text-muted-foreground text-sm'>-</span>
-          )}
-        </div>
+        {groups.length > 0 && (
+          <div className='mt-auto flex min-w-0 flex-wrap gap-1.5'>
+            {groups.map((g) => (
+              <GroupBadge
+                key={g}
+                group={g}
+                label={sensitiveVisible ? undefined : SENSITIVE_MASK}
+                size='sm'
+              />
+            ))}
+          </div>
+        )}
       </div>
     </ChannelRowActionsLayoutContext.Provider>
   )

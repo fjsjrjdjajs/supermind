@@ -29,6 +29,7 @@ import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { resolveTaskPreviewMode } from '../../lib/task-artifacts'
 import type { TaskLog } from '../../types'
 import { TaskDetailsDialog } from '../dialogs/task-details-dialog'
 import { PluginAuthorLink } from '../plugin-author-link'
@@ -163,7 +164,10 @@ export function useTaskLogsColumns(
         {
           id: 'plugin',
           header: t('Plugin'),
-          meta: { detailsBelow: 1248 },
+          meta: {
+            detailsBelow: 1248,
+            hasContent: (log) => !!log.admin_info?.task_plugin,
+          },
           accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
           cell: ({ row }) => {
             const plugin = row.original.admin_info?.task_plugin
@@ -218,7 +222,7 @@ export function useTaskLogsColumns(
             </div>
           )
         },
-        meta: { mobileTitle: true },
+        meta: { mobileTitle: true, hasContent: (log) => !!log.task_id },
       },
       createDurationColumn<TaskLog>({
         submitTimeKey: 'submit_time',
@@ -247,6 +251,7 @@ export function useTaskLogsColumns(
       createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
       {
         id: 'artifacts',
+        meta: { hasContent: (log) => resolveTaskPreviewMode(log) !== 'none' },
         header: t('Artifacts'),
         cell: ({ row }) => (
           <TaskArtifactsCell key={row.original.task_id} log={row.original} />

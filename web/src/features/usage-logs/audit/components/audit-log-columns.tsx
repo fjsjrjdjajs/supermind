@@ -62,7 +62,11 @@ export function useAuditLogColumns(
               {row.original.username}
             </TruncatedCell>
           ),
-          meta: { label: t('Username'), detailsBelow: 544 },
+          meta: {
+            label: t('Username'),
+            hasContent: (entry) => !!entry.username?.trim(),
+            detailsBelow: 544,
+          },
         },
         {
           id: 'event',
@@ -128,7 +132,11 @@ export function useAuditLogColumns(
             {row.original.ip || '—'}
           </TruncatedCell>
         ),
-        meta: { label: 'IP', detailsBelow: accessOnly ? undefined : 800 },
+        meta: {
+          label: 'IP',
+          hasContent: (entry) => !!entry.ip?.trim(),
+          detailsBelow: accessOnly ? undefined : 800,
+        },
       },
       {
         accessorKey: 'user_agent',
@@ -141,6 +149,7 @@ export function useAuditLogColumns(
         ),
         meta: {
           label: t('Client'),
+          hasContent: (entry) => !!entry.user_agent?.trim(),
           mobileHidden: !accessOnly,
           detailsBelow: 1160,
         },
@@ -154,7 +163,11 @@ export function useAuditLogColumns(
             {row.original.method || '—'}
           </span>
         ),
-        meta: { label: t('Method'), detailsBelow: 704 },
+        meta: {
+          label: t('Method'),
+          hasContent: (entry) => !!entry.method?.trim(),
+          detailsBelow: 704,
+        },
       },
       {
         accessorKey: 'route',
@@ -165,7 +178,11 @@ export function useAuditLogColumns(
             {row.original.route || '—'}
           </TruncatedCell>
         ),
-        meta: { label: t('Route'), detailsBelow: 960 },
+        meta: {
+          label: t('Route'),
+          hasContent: (entry) => !!entry.route?.trim(),
+          detailsBelow: 960,
+        },
       },
       {
         accessorKey: 'status',
@@ -176,7 +193,11 @@ export function useAuditLogColumns(
             {row.original.status || '—'}
           </span>
         ),
-        meta: { label: 'HTTP', detailsBelow: 608 },
+        meta: {
+          label: 'HTTP',
+          hasContent: (entry) => !!entry.status,
+          detailsBelow: 608,
+        },
       },
       {
         accessorKey: 'success',

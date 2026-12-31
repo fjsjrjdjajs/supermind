@@ -148,6 +148,7 @@ export function MultiKeyManageDialog({
   })
   const pageSize = data?.page_size ?? 10
   const keys = data?.keys ?? []
+  const allFilteredKeysLoaded = keys.length === data?.total
   const totalPages = data?.total_pages ?? 0
   const enabledCount = data?.enabled_count ?? 0
   const manualDisabledCount = data?.manual_disabled_count ?? 0
@@ -579,6 +580,9 @@ export function MultiKeyManageDialog({
                         {
                           id: 'balance',
                           header: t('Balance'),
+                          hasContent: (key: KeyStatus) =>
+                            !allFilteredKeysLoaded ||
+                            !!keyBalances[String(key.index)],
                           className: 'w-48',
                           cellClassName: 'text-sm',
                           cell: (key: KeyStatus) => {
@@ -608,6 +612,8 @@ export function MultiKeyManageDialog({
                   {
                     id: 'reason',
                     header: t('Disabled Reason'),
+                    hasContent: (key) =>
+                      !allFilteredKeysLoaded || Boolean(key.reason?.trim()),
                     className: 'min-w-[200px]',
                     cellClassName: (key) =>
                       key.reason
@@ -628,6 +634,8 @@ export function MultiKeyManageDialog({
                   {
                     id: 'disabled-time',
                     header: t('Disabled Time'),
+                    hasContent: (key) =>
+                      !allFilteredKeysLoaded || Boolean(key.disabled_time),
                     className: 'w-44',
                     cellClassName: (key) =>
                       key.disabled_time

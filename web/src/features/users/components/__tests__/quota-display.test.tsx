@@ -374,7 +374,7 @@ it('keeps full dates, compact relative times and sorting in the same time column
   const row = screen.getByRole('row', {
     name: /long-user-name-for-table-layout/,
   })
-  expect(within(row).getByText('—')).toBeInTheDocument()
+  expect(screen.queryByRole('columnheader', { name: 'Invites' })).toBeNull()
   const times = within(row).getAllByRole('time')
   expect(times).toHaveLength(2)
   expect(times[0]).toHaveTextContent(

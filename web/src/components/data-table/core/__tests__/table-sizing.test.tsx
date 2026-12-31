@@ -20,7 +20,7 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, renderHook, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { compile } from 'tailwindcss'
 import { assert, expect, it, vi } from 'vitest'
@@ -229,6 +229,55 @@ it('does not offer an inert sort menu when the caller provides already ordered r
   render(<OrderedTable />)
   expect(nameHeader()).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Name' })).toBeNull()
+})
+
+it('checks all pages and collapsed rows before hiding an optional field, without saving that choice', (ctx) => {
+  type Entry = Row & { children?: Entry[] }
+  const key = 'table-visibility-test'
+  ctx.onTestFinished(() => localStorage.removeItem(key))
+  const fields: ColumnDef<Entry>[] = [
+    { accessorKey: 'name' },
+    { accessorKey: 'note', meta: { hasContent: (row) => !!row.note.trim() } },
+    { id: 'actions', cell: () => 'Edit' },
+  ]
+  const blank = { name: 'Blank', note: ' ' }
+  const filled = { name: 'Other', note: 'Available' }
+  const initialProps: { data: Entry[]; total?: number } = { data: [blank] }
+  const { result, rerender } = renderHook(
+    ({ data, total }) =>
+      useDataTable({
+        data,
+        columns: fields,
+        columnVisibilityStorageKey: key,
+        getSubRows: (row) => row.children,
+        initialPagination: { pageIndex: 0, pageSize: 1 },
+        manualPagination: total !== undefined,
+        totalCount: total,
+      }).table,
+    { initialProps }
+  )
+  const visible = () =>
+    result.current.getVisibleLeafColumns().map((column) => column.id)
+  expect(visible()).toEqual(['name', 'actions'])
+  act(() => result.current.getColumn('name')?.toggleVisibility(false))
+  expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual({ name: false })
+  rerender({ data: [blank, filled] })
+  expect(visible()).toEqual(['note', 'actions'])
+  rerender({ data: [{ ...blank, children: [filled] }] })
+  expect(visible()).toContain('note')
+  rerender({ data: [blank], total: 2 })
+  expect(visible()).toContain('note')
+  rerender({ data: [blank], total: 1 })
+  expect(visible()).not.toContain('note')
+  act(() => result.current.setSorting([{ id: 'note', desc: false }]))
+  expect(visible()).toContain('note')
+  act(() => result.current.resetSorting())
+  expect(visible()).not.toContain('note')
+  act(() => result.current.getColumn('note')?.toggleVisibility(true))
+  expect(visible()).toContain('note')
+  act(() => result.current.getColumn('note')?.toggleVisibility(false))
+  rerender({ data: [filled] })
+  expect(visible()).not.toContain('note')
 })
 
 it('keeps the column width accessible while resizing with the keyboard', async () => {

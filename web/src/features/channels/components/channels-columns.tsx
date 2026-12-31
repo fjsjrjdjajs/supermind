@@ -1054,7 +1054,10 @@ export function useChannelsColumns(
       {
         accessorKey: 'group',
         header: t('Groups'),
-        meta: { mobileHidden: true },
+        meta: {
+          mobileHidden: true,
+          hasContent: (channel) => parseGroupsList(channel.group).length > 0,
+        },
         cell: ({ row }) => {
           const group = row.getValue('group') as string
           const groupArray = parseGroupsList(group)
@@ -1157,11 +1160,13 @@ export function useChannelsColumns(
       {
         accessorKey: 'test_time',
         header: t('Last Tested'),
-        meta: { mobileHidden: true },
+        meta: {
+          mobileHidden: true,
+          hasContent: (channel) => channel.test_time > 0,
+        },
         cell: ({ row }) => {
           const testTime = row.getValue('test_time') as number
 
-          // For invalid timestamps, show "Never" badge
           if (!testTime || testTime === 0) {
             return <span className='text-muted-foreground text-xs'>-</span>
           }

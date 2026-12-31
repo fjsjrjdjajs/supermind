@@ -232,7 +232,10 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
         {!historyQuery.isLoading && !historyQuery.isError && (
           <>
             {tasks.length > 0 ? (
-              <SystemTasksTable tasks={tasks} />
+              <SystemTasksTable
+                tasks={tasks}
+                total={historyQuery.data?.total}
+              />
             ) : (
               <EmptyState
                 title={t('No historical system tasks.')}

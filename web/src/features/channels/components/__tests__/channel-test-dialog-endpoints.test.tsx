@@ -232,10 +232,11 @@ test.each([
         </ChannelsProvider>
       </QueryClientProvider>
     )
-    await user.click(
-      await screen.findByRole('button', { name: 'Test Connection' })
-    )
+    const check = await screen.findByRole('button', { name: 'Test Connection' })
+    expect(screen.queryByRole('columnheader', { name: 'Result' })).toBeNull()
+    await user.click(check)
     expect(await screen.findByText(summary)).toBeVisible()
+    expect(screen.getByRole('columnheader', { name: 'Result' })).toBeVisible()
     expect(alert).toHaveBeenCalledTimes(1)
     expect(alert).toHaveBeenCalledWith(
       'Channel Test channel model model-a test failed',

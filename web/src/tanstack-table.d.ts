@@ -15,16 +15,18 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import '@tanstack/react-table'
+import type { RowData } from '@tanstack/react-table'
 
 declare module '@tanstack/react-table' {
   interface TableMeta<_TData> {
     isPlaceholderData?: boolean
   }
 
-  interface ColumnMeta<_TData, _TValue> {
+  interface ColumnMeta<TData extends RowData, TValue> {
     label?: string
     description?: string
+    // Optional fields only. Return true for a real value, including 0 or false.
+    hasContent?: (row: TData) => boolean
     className?: string
     pinned?: 'left' | 'right'
     // Reference time shared by age, limit and expiry displays.

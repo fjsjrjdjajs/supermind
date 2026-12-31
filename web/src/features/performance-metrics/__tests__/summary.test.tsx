@@ -105,7 +105,7 @@ function OverviewMetrics() {
   return <PerformanceHealthPanel query={query} />
 }
 
-function renderModelDetails() {
+function renderModelDetails(measurements = groups) {
   client.setQueryData(['perf-metrics', 'test-model'], {
     success: true,
     data: {
@@ -122,7 +122,7 @@ function renderModelDetails() {
       ],
       window_start: windowStart,
       window_end: windowEnd,
-      groups,
+      groups: measurements,
     },
   })
   return render(
@@ -139,6 +139,20 @@ function renderModelDetails() {
 }
 
 describe('server performance summaries', () => {
+  it('omits unmeasured group metrics but preserves a measured zero success rate', () => {
+    renderModelDetails([groups[1]])
+    expect(screen.queryByRole('columnheader', { name: 'TPS' })).toBeNull()
+    expect(
+      screen.queryByRole('columnheader', { name: 'Average TTFT' })
+    ).toBeNull()
+    expect(
+      screen.getByRole('columnheader', { name: 'Average latency' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('columnheader', { name: 'Success rate' })
+    ).toBeVisible()
+  })
+
   it.each([OverviewMetrics, PerformanceOverview])(
     'shows the site-wide weighted summary on the administrator dashboard',
     async (Component) => {

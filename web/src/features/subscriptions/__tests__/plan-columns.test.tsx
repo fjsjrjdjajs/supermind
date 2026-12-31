@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { flexRender, type CellContext } from '@tanstack/react-table'
-import { render, renderHook, screen } from '@testing-library/react'
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -65,31 +72,65 @@ test('the plan price uses the success text color that is readable in both themes
   expect(screen.getByText('$9.99')).toHaveClass('text-success')
 })
 
-test('phone plan cards distinguish price from allowance and keep details with their plan after sorting', async (ctx) => {
-  vi.stubGlobal('innerWidth', 320)
+test('only shows a payment column while at least one plan has a payment channel', async (ctx) => {
+  const plans = [
+    {
+      plan: {
+        id: 1,
+        title: 'Free',
+        price_amount: 0,
+        enabled: false,
+        sort_order: 0,
+      },
+    },
+    {
+      plan: {
+        id: 2,
+        title: 'Standard',
+        stripe_price_id: ' ',
+        creem_product_id: '',
+        waffo_pancake_product_id: '',
+      },
+    },
+  ]
+  const client = renderPlans(plans)
+  ctx.onTestFinished(() => client.clear())
+  const payment = () =>
+    screen.queryByRole('columnheader', { name: 'Payment Channel' })
+  await screen.findByText('Standard')
+  expect(payment()).toBeNull()
+  expect(screen.getAllByText('Unlimited')).toHaveLength(2)
+  expect(screen.getByRole('columnheader', { name: 'Price' })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: 'Status' })).toBeVisible()
+  expect(screen.getByRole('columnheader', { name: 'Priority' })).toBeVisible()
+
+  const key = ['admin-subscription-plans', 0]
+  for (const [field, channel] of [
+    ['stripe_price_id', 'Stripe'],
+    ['creem_product_id', 'Creem'],
+    ['waffo_pancake_product_id', 'Waffo Pancake'],
+  ]) {
+    act(() => {
+      client.setQueryData(key, [
+        plans[0],
+        { plan: { ...plans[1].plan, [field]: 'product' } },
+      ])
+    })
+    expect(await screen.findByText(channel)).toBeVisible()
+    expect(payment()).toBeVisible()
+    const free = screen.getByRole('row', { name: /Free/ })
+    expect(within(free).getByText('—')).toBeVisible()
+    act(() => {
+      client.setQueryData(key, plans)
+    })
+    await waitFor(() => expect(payment()).toBeNull())
+  }
+})
+
+function renderPlans(plans: { plan: Partial<PlanRecord['plan']> }[]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  ctx.onTestFinished(() => {
-    vi.unstubAllGlobals()
-    client.clear()
-  })
-  const user = userEvent.setup()
-  const plans = [50, 10].map((price, id) => ({
-    plan: {
-      id: id + 5,
-      title: `Tier ${price}`,
-      price_amount: price,
-      total_amount: id === 0 ? 2500000 : 0,
-      duration_unit: 'month',
-      duration_value: 1,
-      quota_reset_period: 'never',
-      sort_order: 2,
-      enabled: true,
-      upgrade_group: '',
-      stripe_price_id: id === 0 ? 'local-only' : '',
-    },
-  }))
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: plans },
   })
@@ -102,6 +143,63 @@ test('phone plan cards distinguish price from allowance and keep details with th
       </TooltipProvider>
     </QueryClientProvider>
   )
+  return client
+}
+
+test('keeps the upgrade group clear of pinned actions with three payment providers at laptop width', async (ctx) => {
+  // A 1536px window leaves a 1238px pane with the console sidebar open.
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1238)
+  const client = renderPlans([
+    {
+      plan: {
+        id: 1,
+        title: 'Priority Enterprise Studio',
+        quota_reset_period: 'custom',
+        quota_reset_custom_seconds: 1_000_000,
+        stripe_price_id: 'price-1',
+        creem_product_id: 'product-1',
+        waffo_pancake_product_id: 'pancake-1',
+      },
+    },
+  ])
+  ctx.onTestFinished(() => client.clear())
+  await screen.findByText('Priority Enterprise Studio')
+  expect(screen.getByText('No Upgrade')).toBeVisible()
+  expect(screen.getByText('11 days 13:46:40')).toBeVisible()
+  expect(
+    screen.queryByRole('columnheader', { name: 'Payment Channel' })
+  ).toBeNull()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Details for row 1' })
+  )
+  for (const channel of ['Stripe', 'Creem', 'Waffo Pancake']) {
+    expect(screen.getByText(channel)).toBeVisible()
+  }
+})
+
+test('phone plan cards distinguish price from allowance and keep details with their plan after sorting', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  const user = userEvent.setup()
+  const plans = [50, 10].map((price, id) => ({
+    plan: {
+      id: id + 5,
+      title: `Tier ${price}`,
+      price_amount: price,
+      total_amount: id === 0 ? 2500000 : 0,
+      duration_unit: 'month' as const,
+      duration_value: 1,
+      quota_reset_period: 'never' as const,
+      sort_order: 2,
+      enabled: true,
+      upgrade_group: '',
+      stripe_price_id: id === 0 ? 'local-only' : '',
+    },
+  }))
+  const client = renderPlans(plans)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+    client.clear()
+  })
   await screen.findByText('Tier 50')
   expect(screen.getByText('$50')).toBeVisible()
   expect(screen.getAllByText('Plan allowance')).toHaveLength(2)
@@ -128,6 +226,14 @@ test('phone plan cards distinguish price from allowance and keep details with th
     'true'
   )
   expect(screen.getByText('Stripe')).toBeVisible()
+  act(() => {
+    client.setQueryData(
+      ['admin-subscription-plans', 0],
+      plans.map(({ plan }) => ({ plan: { ...plan, stripe_price_id: '' } }))
+    )
+  })
+  await waitFor(() => expect(screen.queryByText('Payment Channel')).toBeNull())
+  expect(screen.getByText('No Upgrade')).toBeVisible()
 })
 
 test('custom reset intervals keep their exact seconds in the compact table cell', () => {

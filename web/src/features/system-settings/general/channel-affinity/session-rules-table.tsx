@@ -84,6 +84,13 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
     )
   }
 
+  const hasScope = props.rules.some(
+    (rule) =>
+      rule.include_using_group ||
+      rule.include_model_name ||
+      rule.include_rule_name
+  )
+
   return (
     <StaticDataTable
       className='@container/records rounded-none border-0'
@@ -160,7 +167,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         {
           id: 'session',
           header: t('Session behavior'),
-          cellClassName: 'tablet-record:col-span-3!',
+          cellClassName: hasScope ? 'tablet-record:col-span-3!' : undefined,
           cell: (rule) => {
             let mode =
               rule.session_mode ||
@@ -199,7 +206,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         },
         {
           id: 'ttl',
-          mobileHalf: true,
+          mobileHalf: hasScope,
           header: t('TTL'),
           className: 'w-28',
           cellClassName:
@@ -214,6 +221,7 @@ export function SessionRulesTable(props: SessionRulesTableProps) {
         },
         {
           id: 'scope',
+          hasContent: () => hasScope,
           mobileHalf: true,
           header: t('Scope'),
           className: 'w-24',

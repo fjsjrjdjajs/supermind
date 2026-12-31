@@ -260,8 +260,17 @@ describe('channel card layout', () => {
     }
   })
 
-  it('puts the balance, response time and last test in one list of three equal columns, apart from priority and weight', async () => {
+  it('shares the card width between balance and response when no channel has been tested', async () => {
     const card = await renderChannelCard()
+    expect(within(card).queryByText('Last Tested')).toBeNull()
+    expect(within(card).getByText('Not tested')).toBeVisible()
+    expect(within(card).getByText('Response').closest('dl')).toHaveClass(
+      'grid-cols-2'
+    )
+  })
+
+  it('puts the balance, response time and last test in one list of three equal columns, apart from priority and weight', async () => {
+    const card = await renderChannelCard({ test_time: 1788840000 })
 
     const terms = ['Used / Remaining', 'Response', 'Last Tested'].map((label) =>
       within(card).getByText(label, { selector: 'dt' })

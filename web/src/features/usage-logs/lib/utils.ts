@@ -40,6 +40,8 @@ import type {
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
   LogCategory,
+  RequestPluginRecordItem,
+  RequestPluginRecordEntry,
 } from '../types'
 
 export { buildQueryParams } from './query-params'
@@ -47,6 +49,26 @@ export { buildQueryParams } from './query-params'
 // ============================================================================
 // Type Checkers & Utilities
 // ============================================================================
+
+export function isProcessedPluginEntry(
+  item: RequestPluginRecordItem
+): item is RequestPluginRecordEntry {
+  return (
+    'plugin' in item &&
+    Boolean(
+      item.changes?.length ||
+      item.headers ||
+      item.reasoning_effort ||
+      item.media?.length ||
+      item.masked ||
+      item.findings?.length ||
+      item.notice ||
+      item.rejected ||
+      (Array.isArray(item.attachments) &&
+        item.attachments.some((attachment) => attachment?.rewritten))
+    )
+  )
+}
 
 /**
  * Check if log type is displayable (has detailed info)
