@@ -39,7 +39,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -49,8 +48,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
+import { formatCurrencyFromUSD } from '@/lib/currency'
+import { formatNumber, formatWalletAmount } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -102,6 +101,12 @@ function AccountBillingHistory({
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
 
+  const pageSizes = [
+    { value: '10', label: t('10 / page') },
+    { value: '20', label: t('20 / page') },
+    { value: '50', label: t('50 / page') },
+    { value: '100', label: t('100 / page') },
+  ]
   const totalPages = Math.ceil(total / pageSize)
 
   const handleConfirmComplete = async () => {
@@ -140,12 +145,7 @@ function AccountBillingHistory({
               />
             </div>
             <Select
-              items={[
-                { value: '10', label: t('10 / page') },
-                { value: '20', label: t('20 / page') },
-                { value: '50', label: t('50 / page') },
-                { value: '100', label: t('100 / page') },
-              ]}
+              items={pageSizes}
               value={pageSize.toString()}
               onValueChange={(value) =>
                 value !== null && handlePageSizeChange(Number.parseInt(value))
@@ -155,14 +155,15 @@ function AccountBillingHistory({
                 aria-label={t('Rows per page')}
                 className='shrink-0 tabular-nums data-[size=default]:h-9 max-sm:w-full'
               >
-                <SelectValue />
+                <SelectValue className='min-w-max' />
               </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
+              <SelectContent className='min-w-max' alignItemWithTrigger={false}>
                 <SelectGroup>
-                  <SelectItem value='10'>{t('10 / page')}</SelectItem>
-                  <SelectItem value='20'>{t('20 / page')}</SelectItem>
-                  <SelectItem value='50'>{t('50 / page')}</SelectItem>
-                  <SelectItem value='100'>{t('100 / page')}</SelectItem>
+                  {pageSizes.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      <span className='whitespace-nowrap'>{label}</span>
+                    </SelectItem>
+                  ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
@@ -218,9 +219,33 @@ function AccountBillingHistory({
                     record.payment_currency || (platega ? 'RUB' : undefined),
                     locale
                   )
-                  const formatAmount = platega
-                    ? formatQuotaWithCurrency
-                    : formatCurrencyFromUSD
+                  // Creem and Platega store the wallet credit in quota units.
+                  // The captured payment has its own currency, even when a
+                  // subscription settled without adding money to the wallet.
+                  const exactCredit =
+                    platega || record.payment_provider === 'creem'
+                      ? formatWalletAmount(record.amount, locale, 6)
+                      : formatCurrencyFromUSD(record.amount, {
+                          locale,
+                          digitsLarge: 2,
+                          digitsSmall: 2,
+                          abbreviate: false,
+                        })
+                  // Platega's preview rounds the ruble conversion. Keep its
+                  // display consistent and expose the exact wallet value too.
+                  const credit = platega
+                    ? formatWalletAmount(record.amount, locale)
+                    : exactCredit
+                  let creditLabel = t('Topup Amount')
+                  if (record.status === 'success') {
+                    creditLabel = t('Balance credit')
+                  } else if (
+                    record.status === 'refunded' ||
+                    record.status === 'partially_refunded' ||
+                    record.status === 'refund_review'
+                  ) {
+                    creditLabel = t('Original credit')
+                  }
                   return (
                     <div
                       key={record.id}
@@ -261,43 +286,42 @@ function AccountBillingHistory({
                         />
                       </div>
 
-                      {/* Details Grid */}
-                      <div className='mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:grid-cols-3 sm:gap-4'>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
+                      <dl className='mt-3 grid grid-cols-2 gap-x-3 gap-y-1 wrap-anywhere sm:mt-4 sm:grid-cols-3 sm:gap-x-4'>
+                        <div className='min-w-0 max-sm:col-span-full max-sm:mb-1.5 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-between max-sm:gap-x-2 sm:row-span-2 sm:grid sm:grid-rows-subgrid'>
+                          <dt className='text-muted-foreground text-xs'>
                             {t('Payment Method')}
-                          </Label>
-                          <div className='text-sm font-medium'>
+                          </dt>
+                          <dd className='text-sm font-medium'>
                             {getPaymentMethodName(record.payment_method, t)}
-                          </div>
+                          </dd>
                         </div>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
-                            {t('Amount')}
-                          </Label>
-                          <div className='text-sm font-semibold'>
-                            {formatAmount(record.amount, {
-                              locale,
-                              digitsLarge: 2,
-                              digitsSmall: platega ? 4 : 2,
-                              abbreviate: false,
-                            })}
-                          </div>
+                        <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+                          <dt className='text-muted-foreground text-xs'>
+                            {creditLabel}
+                          </dt>
+                          <dd
+                            className='text-sm font-semibold tabular-nums'
+                            title={
+                              credit !== exactCredit ? exactCredit : undefined
+                            }
+                          >
+                            {credit}
+                          </dd>
                         </div>
-                        <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
+                        <div className='row-span-2 grid min-w-0 grid-rows-subgrid'>
+                          <dt className='text-muted-foreground text-xs'>
                             {t('Payment')}
-                          </Label>
-                          <div className='text-destructive text-sm font-semibold'>
+                          </dt>
+                          <dd className='text-sm font-semibold tabular-nums'>
                             {payment ?? formatNumber(record.money, locale)}
                             {payment === null && (
                               <span className='text-muted-foreground block text-xs font-normal'>
                                 {t('Currency not recorded')}
                               </span>
                             )}
-                          </div>
+                          </dd>
                         </div>
-                      </div>
+                      </dl>
 
                       {/* Admin Actions */}
                       {platega && !isAdmin && record.status === 'pending' && (

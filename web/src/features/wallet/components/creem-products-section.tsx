@@ -64,7 +64,8 @@ export function CreemProductsSection({
         >
           <span className='font-medium'>{product.name}</span>
           <span className='text-muted-foreground text-xs font-normal'>
-            {t('Added to balance')}: {formatWalletAmount(product.quota, locale)}
+            {t('Added to balance')}:{' '}
+            {formatWalletAmount(product.quota, locale, 6)}
           </span>
           <span className='font-mono text-sm font-semibold tabular-nums'>
             {formatCreemPrice(product.price, product.currency)}

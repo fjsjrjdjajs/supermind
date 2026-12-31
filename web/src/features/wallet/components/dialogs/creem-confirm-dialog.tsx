@@ -93,7 +93,7 @@ export function CreemConfirmDialog({
         <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'>
           <span className='text-muted-foreground'>{t('Added to balance')}</span>
           <span className='font-medium tabular-nums'>
-            {formatWalletAmount(product.quota, locale)}
+            {formatWalletAmount(product.quota, locale, 6)}
           </span>
         </div>
       </div>
