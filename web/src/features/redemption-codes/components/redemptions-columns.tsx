@@ -89,7 +89,11 @@ function buildRedemptionColumns(
     {
       accessorKey: 'id',
       header: t('No.'),
-      meta: { mobileHidden: mobile },
+      meta: {
+        mobileTitle: mobile,
+        rowDetailsLabel: ({ row }) =>
+          t('Details for row {{number}}', { number: offset + row.index + 1 }),
+      },
       cell: ({ row }) => (
         <RecordNumber id={row.original.id} number={offset + row.index + 1} />
       ),
@@ -99,28 +103,11 @@ function buildRedemptionColumns(
       accessorKey: 'name',
       header: t('Name'),
       meta: { mobileTitle: true },
-      cell: ({ row }) => {
-        const name = (
-          <span className='min-w-0 font-medium wrap-anywhere'>
-            {row.getValue('name')}
-          </span>
-        )
-        if (
-          !mobile ||
-          !row.getVisibleCells().some((c) => c.column.id === 'id')
-        ) {
-          return name
-        }
-        return (
-          <div className='flex items-center gap-2'>
-            <RecordNumber
-              id={row.original.id}
-              number={offset + row.index + 1}
-            />
-            {name}
-          </div>
-        )
-      },
+      cell: ({ row }) => (
+        <span className='min-w-0 font-medium wrap-anywhere'>
+          {row.getValue('name')}
+        </span>
+      ),
       size: 180,
     },
     {

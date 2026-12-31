@@ -244,6 +244,14 @@ test('phone cards keep code details and target only the checked codes', async (c
   clients.push(client)
   await renderCodePage(client, '/redemption-codes/')
   await screen.findByText('code-22')
+  // The number and name share the heading, without a separate field for either.
+  expect(screen.queryAllByText('No.')).toHaveLength(0)
+  expect(screen.queryAllByText('Name')).toHaveLength(0)
+  const columnsButton = screen.getByRole('button', { name: 'Columns' })
+  await user.click(columnsButton)
+  await user.click(screen.getByRole('menuitemcheckbox', { name: 'Name' }))
+  await user.keyboard('{Escape}')
+  expect(screen.queryByText('code-22')).toBeNull()
   const number = screen.getByRole('button', { name: 'Show ID for row 2' })
   number.focus()
   await user.keyboard(' ')
@@ -252,6 +260,12 @@ test('phone cards keep code details and target only the checked codes', async (c
   await user.click(popover.getByRole('button', { name: 'Copy ID' }))
   expect(await navigator.clipboard.readText()).toBe('22')
   await user.keyboard('{Escape}')
+  await user.click(columnsButton)
+  await user.click(screen.getByRole('menuitemcheckbox', { name: 'Name' }))
+  await user.click(screen.getByRole('menuitemcheckbox', { name: 'No.' }))
+  await user.keyboard('{Escape}')
+  expect(screen.getByText('code-22')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Show ID for row 2' })).toBeNull()
   const filters = screen.getByRole('button', {
     name: 'Filters',
     expanded: false,
@@ -445,49 +459,60 @@ test.each(['server', 'network'])(
   }
 )
 
-test('redemption row numbers follow the displayed server page while the next page loads', async (ctx) => {
-  vi.stubGlobal('innerWidth', 320)
-  ctx.onTestFinished(() => {
-    vi.unstubAllGlobals()
-  })
-  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  let finish!: () => void
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve
-  })
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/redemption/invalid') {
-      return { data: { success: true, data: { has_invalid: false } } }
-    }
-    const next = new URL(url, 'http://localhost').searchParams.get('p') === '2'
-    if (next) await pending
-    return {
-      data: {
-        success: true,
-        data: { items: [codes[next ? 1 : 0]], total: 25 },
-      },
-    }
-  })
-  const client = new QueryClient()
-  clients.push(client)
-  const router = await renderCodePage(client, '/redemption-codes/?pageSize=10')
-  const user = userEvent.setup()
-  await screen.findByText('code-11')
-  await act(async () => {
-    router.history.push('/redemption-codes/?page=2&pageSize=10')
-  })
-  await waitFor(() =>
-    expect(api.get).toHaveBeenCalledWith('/api/redemption/?p=2&page_size=10')
-  )
-  expect(
-    screen.getByRole('button', { name: 'Show ID for row 1' })
-  ).toBeVisible()
-  expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeVisible()
-  finish()
-  await screen.findByText('code-22')
-  expect(screen.getByRole('checkbox', { name: 'Select row 11' })).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Show ID for row 11' }))
-  expect(
-    within(await screen.findByRole('dialog', { name: 'ID' })).getByText('22')
-  ).toBeVisible()
-})
+test.for([
+  { width: 320, role: 'checkbox', action: 'Select row' },
+  { width: 790, role: 'button', action: 'Details for row' },
+])(
+  'row numbers follow the displayed server page at $width px',
+  async ({ width, role, action }, ctx) => {
+    vi.stubGlobal('innerWidth', width)
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    ctx.onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/redemption/invalid') {
+        return { data: { success: true, data: { has_invalid: false } } }
+      }
+      const next =
+        new URL(url, 'http://localhost').searchParams.get('p') === '2'
+      if (next) await pending
+      return {
+        data: {
+          success: true,
+          data: { items: [codes[next ? 1 : 0]], total: 25 },
+        },
+      }
+    })
+    const client = new QueryClient()
+    clients.push(client)
+    const router = await renderCodePage(
+      client,
+      '/redemption-codes/?pageSize=10'
+    )
+    const user = userEvent.setup()
+    await screen.findByText('code-11')
+    await act(async () => {
+      router.history.push('/redemption-codes/?page=2&pageSize=10')
+    })
+    await waitFor(() =>
+      expect(api.get).toHaveBeenCalledWith('/api/redemption/?p=2&page_size=10')
+    )
+    expect(
+      screen.getByRole('button', { name: 'Show ID for row 1' })
+    ).toBeVisible()
+    expect(screen.getByRole(role, { name: `${action} 1` })).toBeVisible()
+    finish()
+    await screen.findByText('code-22')
+    expect(screen.getByRole(role, { name: `${action} 11` })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Show ID for row 11' }))
+    expect(
+      within(await screen.findByRole('dialog', { name: 'ID' })).getByText('22')
+    ).toBeVisible()
+  }
+)
