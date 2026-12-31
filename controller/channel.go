@@ -330,6 +330,9 @@ func buildFetchModelsHeaders(channel *model.Channel, key string) (http.Header, e
 		headers = GetAuthHeader(key)
 	}
 
+	if channel.Type == constant.ChannelTypeOpenAI && channel.OpenAIOrganization != nil && *channel.OpenAIOrganization != "" {
+		headers.Set("OpenAI-Organization", *channel.OpenAIOrganization)
+	}
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
 		return nil, err
 	}
@@ -368,7 +371,7 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	ids, err := fetchChannelModelPage(channel)
+	ids, err := fetchChannelModelPage(channel, true)
 	if err != nil && !errors.Is(err, errPartialModelList) {
 		common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
 		return

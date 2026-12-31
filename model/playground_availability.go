@@ -13,7 +13,6 @@ import (
 	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/samber/hot"
-	"github.com/samber/lo"
 )
 
 // A Responses-only channel is usable through chat only when the relay
@@ -56,14 +55,15 @@ func RecordPlaygroundCatalog(ch *Channel, local, upstream, removed []string) {
 	}
 	// A partial page can restore the IDs it contains. It cannot remove
 	// or extend a previous rejection for anything else.
-	for _, name := range upstream {
+	listed := ch.catalogModelNames(upstream)
+	for name := range listed {
 		missingPlaygroundModels.Delete(playgroundCatalogEntry{ch.Id, name})
 	}
-	if len(removed) == 0 || len(lo.Intersect(local, upstream)) == 0 {
+	if len(removed) == 0 || !slices.ContainsFunc(local, func(name string) bool { return listed[name] }) {
 		return
 	}
 	for _, name := range removed {
-		if !ch.usesLocalModelVariant(name) {
+		if !listed[name] && !ch.usesLocalModelVariant(name) {
 			missingPlaygroundModels.Set(playgroundCatalogEntry{ch.Id, name}, struct{}{})
 		}
 	}
@@ -127,6 +127,7 @@ func clearPlaygroundChannels(channelIDs ...int) {
 	if len(channelIDs) == 0 {
 		return
 	}
+	clearCatalogChecks(channelIDs)
 	edited := make(map[int]bool, len(channelIDs))
 	for _, id := range channelIDs {
 		edited[id] = true

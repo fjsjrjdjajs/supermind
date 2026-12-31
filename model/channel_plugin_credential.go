@@ -122,6 +122,7 @@ func UpdateChannelLocked(channelID int, update func(channel *Channel) error) (*C
 		}
 	}
 	if written {
+		clearCatalogChecks([]int{channelID})
 		defer BumpSyncTopic(SyncTopicChannels)
 	}
 	if keyChanged {
@@ -188,6 +189,7 @@ func UpdateTaskPluginChannelLocked(channelID int, update func(channel *Channel, 
 	if err != nil {
 		return err
 	}
+	clearCatalogChecks([]int{channelID})
 	defer BumpSyncTopic(SyncTopicChannels)
 	if statusChanged {
 		return UpdateAbilityStatus(channelID, enabled)
@@ -290,6 +292,9 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 	}
 	if !written {
 		return &channel, nil
+	}
+	if keyChanged || infoChanged {
+		clearCatalogChecks([]int{channelID})
 	}
 	defer BumpSyncTopic(SyncTopicChannels)
 	if keyChanged {
