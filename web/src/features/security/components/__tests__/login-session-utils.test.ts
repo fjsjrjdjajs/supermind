@@ -49,6 +49,38 @@ describe('login session presentation', () => {
     )
   })
 
+  test.each([
+    ['iPhone', 'CriOS/130.1 Mobile/15E148 Safari/604.1', 'Chrome · iOS'],
+    ['iPhone', 'FxiOS/132.0 Mobile/15E148 Safari/605.1', 'Firefox · iOS'],
+    [
+      'Android',
+      'Chrome/134.0 Mobile Safari/537.36 EdgA/134.0',
+      'Edge · Android',
+    ],
+    [
+      'Android',
+      'SamsungBrowser/25.0 Chrome/121.0',
+      'Samsung Internet · Android',
+    ],
+    [
+      'Linux',
+      'Chrome/128.0 YaBrowser/24.10 Safari/537.36',
+      'Yandex Browser · Linux',
+    ],
+    ['Linux', 'Chrome/128.0 Safari/537.36 OPR/114.0', 'Opera · Linux'],
+  ])(
+    'keeps %s clients with a shared engine in separate groups (%s)',
+    (system, agent, expected) => {
+      expect(
+        sessionDevice(
+          `Mozilla/5.0 (${system}) ${agent}`,
+          'Unknown device',
+          'Browser'
+        )
+      ).toBe(expected)
+    }
+  )
+
   test('labels iPad Safari as iOS when its user agent also mentions Mac OS X', () => {
     const userAgent =
       'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'

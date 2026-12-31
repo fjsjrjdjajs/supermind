@@ -18,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { SignOutIcon, DeviceMobileIcon } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -38,7 +38,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '@/components/ui/empty'
-import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { clearPlaygroundData } from '@/features/playground/lib/storage/storage'
 import {
@@ -52,7 +51,7 @@ import type { LoginSession } from '@/stores/auth-store'
 
 import { loginSessionsQueryOptions } from '../lib/queries'
 import { LoginSessionDialogs } from './login-session-dialogs'
-import { LoginSessionItem } from './login-session-item'
+import { LoginSessionList } from './login-session-list'
 
 const sessionQueryKey = loginSessionsQueryOptions.queryKey
 
@@ -62,6 +61,9 @@ export function LoginSessionsCard() {
   const queryClient = useQueryClient()
   const [revokeTarget, setRevokeTarget] = useState<LoginSession | null>(null)
   const [confirmOthers, setConfirmOthers] = useState(false)
+
+  const heading = useRef<HTMLHeadingElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
 
   const sessionsQuery = useQuery(loginSessionsQueryOptions)
 
@@ -83,6 +85,7 @@ export function LoginSessionsCard() {
     },
     onSuccess: async (_, { target, session }) => {
       session.checkSession()
+      returnFocus.current = heading.current
       setRevokeTarget(null)
       if (target.current) {
         clearAuthenticatedClientState(queryClient)
@@ -106,6 +109,7 @@ export function LoginSessionsCard() {
       }
     },
     onSuccess: async () => {
+      returnFocus.current = heading.current
       setConfirmOthers(false)
       toast.success(t('Other sessions signed out'))
       await queryClient.invalidateQueries({ queryKey: sessionQueryKey })
@@ -157,14 +161,13 @@ export function LoginSessionsCard() {
     )
   } else {
     sessionsContent = (
-      <div className='flex flex-col'>
-        {sessions.map((session, index) => (
-          <div key={session.sid}>
-            {index > 0 && <Separator />}
-            <LoginSessionItem session={session} onRevoke={setRevokeTarget} />
-          </div>
-        ))}
-      </div>
+      <LoginSessionList
+        sessions={sessions}
+        onRevoke={(session, trigger) => {
+          returnFocus.current = trigger
+          setRevokeTarget(session)
+        }}
+      />
     )
   }
 
@@ -172,9 +175,13 @@ export function LoginSessionsCard() {
     <>
       <Card className='@container/sessions'>
         <CardHeader className='@max-lg/sessions:flex @max-lg/sessions:flex-col'>
-          <CardTitle>{t('Login sessions')}</CardTitle>
+          <CardTitle>
+            <h2 className='focus-ring rounded-sm' tabIndex={-1} ref={heading}>
+              {t('Login sessions')}
+            </h2>
+          </CardTitle>
           <CardDescription>
-            {t('Review and sign out devices currently using your account.')}
+            {t('Review active sessions and sign out any you don’t recognize.')}
           </CardDescription>
           <CardAction className='@max-lg/sessions:mt-2 @max-xs/sessions:w-full @max-xs/sessions:*:w-full'>
             <Button
@@ -182,7 +189,10 @@ export function LoginSessionsCard() {
               variant='outline'
               size='sm'
               disabled={!hasOtherSessions || revokeOthersMutation.isPending}
-              onClick={() => setConfirmOthers(true)}
+              onClick={(event) => {
+                returnFocus.current = event.currentTarget
+                setConfirmOthers(true)
+              }}
             >
               <SignOutIcon data-icon='inline-start' />
               {t('Sign out other sessions')}
@@ -195,6 +205,11 @@ export function LoginSessionsCard() {
       <LoginSessionDialogs
         revokeTarget={revokeTarget}
         confirmOthers={confirmOthers}
+        finalFocus={() =>
+          returnFocus.current?.isConnected
+            ? returnFocus.current
+            : heading.current
+        }
         revoking={revokeMutation.isPending}
         revokingOthers={revokeOthersMutation.isPending}
         onRevokeTargetChange={setRevokeTarget}
