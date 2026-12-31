@@ -27,7 +27,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Toaster, toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -183,7 +183,10 @@ test('invalid-code cleanup stays disabled until the server finds a match and ref
 
 async function renderCodePage(client: QueryClient, entry: string) {
   const root = createRootRoute()
-  const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
+  const auth = createRoute({
+    getParentRoute: () => root,
+    id: '_authenticated',
+  })
   const page = createRoute({
     getParentRoute: () => auth,
     path: 'redemption-codes/',
@@ -206,6 +209,7 @@ async function renderCodePage(client: QueryClient, entry: string) {
       </TooltipProvider>
     </QueryClientProvider>
   )
+  return router
 }
 
 test('phone cards keep code details and target only the checked codes', async (ctx) => {
@@ -240,6 +244,14 @@ test('phone cards keep code details and target only the checked codes', async (c
   clients.push(client)
   await renderCodePage(client, '/redemption-codes/')
   await screen.findByText('code-22')
+  const number = screen.getByRole('button', { name: 'Show ID for row 2' })
+  number.focus()
+  await user.keyboard(' ')
+  const popover = within(await screen.findByRole('dialog', { name: 'ID' }))
+  expect(popover.getByText('22')).toBeVisible()
+  await user.click(popover.getByRole('button', { name: 'Copy ID' }))
+  expect(await navigator.clipboard.readText()).toBe('22')
+  await user.keyboard('{Escape}')
   const filters = screen.getByRole('button', {
     name: 'Filters',
     expanded: false,
@@ -432,3 +444,50 @@ test.each(['server', 'network'])(
     expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
   }
 )
+
+test('redemption row numbers follow the displayed server page while the next page loads', async (ctx) => {
+  vi.stubGlobal('innerWidth', 320)
+  ctx.onTestFinished(() => {
+    vi.unstubAllGlobals()
+  })
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/redemption/invalid') {
+      return { data: { success: true, data: { has_invalid: false } } }
+    }
+    const next = new URL(url, 'http://localhost').searchParams.get('p') === '2'
+    if (next) await pending
+    return {
+      data: {
+        success: true,
+        data: { items: [codes[next ? 1 : 0]], total: 25 },
+      },
+    }
+  })
+  const client = new QueryClient()
+  clients.push(client)
+  const router = await renderCodePage(client, '/redemption-codes/?pageSize=10')
+  const user = userEvent.setup()
+  await screen.findByText('code-11')
+  await act(async () => {
+    router.history.push('/redemption-codes/?page=2&pageSize=10')
+  })
+  await waitFor(() =>
+    expect(api.get).toHaveBeenCalledWith('/api/redemption/?p=2&page_size=10')
+  )
+  expect(
+    screen.getByRole('button', { name: 'Show ID for row 1' })
+  ).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'Select row 1' })).toBeVisible()
+  finish()
+  await screen.findByText('code-22')
+  expect(screen.getByRole('checkbox', { name: 'Select row 11' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Show ID for row 11' }))
+  expect(
+    within(await screen.findByRole('dialog', { name: 'ID' })).getByText('22')
+  ).toBeVisible()
+})

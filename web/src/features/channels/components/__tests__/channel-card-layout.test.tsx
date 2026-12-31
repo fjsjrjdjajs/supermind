@@ -36,7 +36,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PHONE_LAYOUT_QUERY } from '@/hooks/use-mobile'
 import { api } from '@/lib/api'
@@ -126,17 +126,19 @@ function mockPhoneLayout() {
 
 async function renderChannels(
   overrides: Partial<Channel> = {},
-  others: Channel[] = []
+  others: Channel[] = [],
+  entry = '/channels/',
+  total = 1 + others.length
 ) {
   served = { ...channel, ...overrides }
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/channel') {
+    if (url === '/api/channel' || url === '/api/channel/search') {
       return {
         data: {
           success: true,
           data: {
             items: [served, ...others],
-            total: 1 + others.length,
+            total,
             type_counts: {},
           },
         },
@@ -161,7 +163,7 @@ async function renderChannels(
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([channelsRoute])]),
-    history: createMemoryHistory({ initialEntries: ['/channels/'] }),
+    history: createMemoryHistory({ initialEntries: [entry] }),
   })
   await router.load()
   render(
@@ -246,7 +248,22 @@ describe('channel card layout', () => {
         }),
       })
     )
-    expect(card.getByText('#2147483647')).toBeVisible()
+    expect(card.queryByText(/2147483647/)).toBeNull()
+    const user = userEvent.setup()
+    const number = card.getByRole('button', { name: 'Show ID for row 1' })
+    expect(number).toHaveTextContent('#1')
+    number.focus()
+    await user.keyboard('{Enter}')
+    const popover = within(await screen.findByRole('dialog', { name: 'ID' }))
+    expect(popover.getByText('2147483647')).toBeVisible()
+    await user.click(popover.getByRole('button', { name: 'Copy ID' }))
+    expect(await navigator.clipboard.readText()).toBe('2147483647')
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Hide' }))
+    expect(card.getByText('#1')).toBeVisible()
+    expect(card.queryByRole('button', { name: /Show ID/ })).toBeNull()
+    expect(screen.queryByText('2147483647')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Show' }))
     const title = card.getByText(channel.name).parentElement
     expect(title).toHaveClass('in-data-[slot=data-table-card]:basis-32')
     expect(title?.parentElement).toHaveClass(
@@ -542,9 +559,12 @@ describe('channel card state and actions', () => {
     localStorage.setItem('enable-tag-mode', 'true')
     localStorage.setItem('channels:view-mode', 'table')
     const tag = 'A long group label with two channels'
-    const name = await renderChannels({ tag, used_quota: 500_000 }, [
-      { ...channel, id: 42, tag, used_quota: 1_000_000 },
-    ])
+    const name = await renderChannels(
+      { tag, used_quota: 500_000 },
+      [{ ...channel, id: 42, tag, used_quota: 1_000_000 }],
+      '/channels/?page=2&pageSize=10',
+      11
+    )
     const row = name.closest('tr')
     if (!row) throw new Error('Expected the channel group to be a table row')
     expect(row.querySelector('[data-record-field=id]')).toBeEmptyDOMElement()
@@ -552,7 +572,33 @@ describe('channel card state and actions', () => {
     expect(within(row).getByText('Used: $3')).toBeVisible()
     const user = userEvent.setup()
     await user.click(within(row).getByRole('button', { name: tag }))
-    expect(await screen.findByText('42', { selector: 'span' })).toBeVisible()
+    const number = await screen.findByRole('button', {
+      name: 'Show ID for row 11.2',
+    })
+    await user.click(number)
+    expect(
+      within(await screen.findByRole('dialog', { name: 'ID' })).getByText('42')
+    ).toBeVisible()
+  })
+
+  it('numbers channel search results across tags on the second page', async () => {
+    localStorage.setItem('enable-tag-mode', 'true')
+    await renderChannels(
+      { tag: 'West' },
+      [
+        { ...channel, id: 41, tag: 'West' },
+        { ...channel, id: 72, tag: 'East' },
+      ],
+      '/channels/?page=2&pageSize=10&filter=EU',
+      13
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'East' }))
+    const number = screen.getByRole('button', { name: 'Show ID for row 13' })
+    await user.click(number)
+    expect(
+      within(await screen.findByRole('dialog', { name: 'ID' })).getByText('72')
+    ).toBeVisible()
   })
 
   it('confirms an explicit zero for a mixed tag once, even after rotation', async () => {
@@ -717,7 +763,7 @@ describe('channel card state and actions', () => {
     expect(name).toHaveClass('truncate')
   })
 
-  it('gives a long ID its intrinsic width and puts changes below the name in a phone table', async () => {
+  it('keeps a long ID behind the row number and puts changes below the name in a phone table', async () => {
     const setPhone = mockPhoneLayout()
     setPhone(true)
     localStorage.setItem('channels:view-mode', 'table')
@@ -728,7 +774,8 @@ describe('channel card state and actions', () => {
         upstream_model_update_last_detected_models: ['a'],
       }),
     })
-    const id = screen.getByText('9007199254700041')
+    expect(screen.queryByText('9007199254700041')).toBeNull()
+    const id = screen.getByRole('button', { name: 'Show ID for row 1' })
     expect(id.closest('.channel-table .table-records')).not.toBeNull()
     expect(id.closest('td')).toHaveAttribute('data-record-field', 'id')
     expect(name.closest('td')).toHaveAttribute('data-record-field', 'name')
@@ -736,6 +783,116 @@ describe('channel card state and actions', () => {
       'in-data-[record-field=name]:basis-full'
     )
     expect(screen.getByRole('button', { name: 'New Models (1)' })).toBeVisible()
+  })
+
+  it('fits saved widths and routing controls to the pane without interrupting resizing or tag expansion', async () => {
+    localStorage.setItem('channels:view-mode', 'table')
+    localStorage.setItem('enable-tag-mode', 'true')
+    localStorage.setItem(
+      'channels:column-sizing',
+      JSON.stringify({ name: 220 })
+    )
+    let width = 780
+    let resize = () => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly callback: () => void) {}
+        observe(target: Element) {
+          if (target.matches('[data-slot=data-table-scroll]')) {
+            resize = this.callback
+            Object.defineProperty(target, 'clientWidth', {
+              configurable: true,
+              get: () => width,
+            })
+            resize()
+          }
+        }
+        disconnect() {}
+        unobserve() {}
+      }
+    )
+    try {
+      const tag = 'West'
+      const name = await renderChannels(
+        { tag, priority: 12, weight: 7 },
+        [{ ...channel, id: 42, tag, priority: 12, weight: 7 }],
+        '/channels/?page=2&pageSize=10',
+        11
+      )
+      const table = screen.getByRole('table')
+      const row = name.closest('tr')
+      assert.isNotNull(row)
+      const header = (id: string) =>
+        table.querySelector<HTMLElement>(`th[data-column-id="${id}"]`)
+      expect(header('name')?.style.width).toBe('220px')
+      expect(header('priority')).toBeVisible()
+      expect(header('weight')).toBeVisible()
+      expect(header('balance')).toBeNull()
+      const nameHeader = header('name')
+      assert.isNotNull(nameHeader)
+      const resizer = within(nameHeader).getByRole('separator')
+      fireEvent.mouseDown(resizer, { clientX: 100 })
+      fireEvent.mouseMove(document, { clientX: 160 })
+      fireEvent.mouseMove(document, { clientX: 180 })
+      expect(resizer).toBeInTheDocument()
+      const priorityHeader = header('priority')
+      assert.isNotNull(priorityHeader)
+      const headerRow = priorityHeader.closest('tr')
+      within(priorityHeader).getByRole('separator').focus()
+      fireEvent.mouseUp(document, { clientX: 180 })
+      expect(header('priority')).toBeNull()
+      expect(header('weight')).toBeNull()
+      expect(headerRow).toHaveFocus()
+      const user = userEvent.setup()
+      const disclosure = within(row).getByRole('button', {
+        name: 'Details · West',
+      })
+      await user.click(disclosure)
+      const details = row.nextElementSibling
+      assert.isNotNull(details)
+      expect(disclosure).toHaveAttribute('aria-controls', details.id)
+      expect(
+        details.querySelector('[data-column-id=priority]')
+      ).toHaveTextContent('12')
+      expect(
+        details.querySelector('[data-column-id=weight]')
+      ).toHaveTextContent('7')
+      const expandTag = within(row).getByRole('button', { name: tag })
+      expect(expandTag).toHaveAttribute('aria-expanded', 'false')
+      await user.click(expandTag)
+      expect(
+        await screen.findByRole('button', { name: 'Show ID for row 11.2' })
+      ).toBeVisible()
+      expect(expandTag).toHaveAttribute('aria-expanded', 'true')
+      expect(
+        screen.getByRole('button', { name: 'Details for row 11.2' })
+      ).toBeVisible()
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+      await user.click(expandTag)
+      expect(expandTag).toHaveAttribute('aria-expanded', 'false')
+      expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+      await user.click(expandTag)
+      await user.click(screen.getByRole('button', { name: 'Columns' }))
+      await user.click(
+        await screen.findByRole('menuitemcheckbox', { name: 'No.' })
+      )
+      await user.keyboard('{Escape}')
+      expect(
+        screen.queryByRole('button', { name: 'Show ID for row 11.2' })
+      ).toBeNull()
+      expect(
+        screen.getByRole('button', { name: 'Details for row 11.2' })
+      ).toBeVisible()
+      width = 2000
+      act(() => resize())
+      expect(header('priority')).toBeVisible()
+      expect(header('weight')).toBeVisible()
+      expect(header('name')?.style.width).toBe('300px')
+      expect(disclosure).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps the inline switch in the table view', async () => {

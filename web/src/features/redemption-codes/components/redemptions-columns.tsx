@@ -23,8 +23,8 @@ import { useTranslation } from 'react-i18next'
 import { TimestampCell } from '@/components/activity-time-cell'
 import { DataTableSelectAllCheckbox } from '@/components/data-table'
 import { MaskedValueDisplay } from '@/components/masked-value-display'
+import { RecordNumber } from '@/components/record-number'
 import { StatusBadge } from '@/components/status-badge'
-import { TableId } from '@/components/table-id'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Tooltip,
@@ -47,21 +47,22 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 const REDEMPTION_ACTIONS_WIDTH = 88
 
-export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
+export function useRedemptionsColumns(offset = 0): ColumnDef<Redemption>[] {
   const { t, i18n } = useTranslation()
   const mobile = useIsMobile()
   const language = i18n.resolvedLanguage || i18n.language
   // Keep the cell components mounted when the cleanup poll refreshes the list.
   return useMemo(
-    () => buildRedemptionColumns(t, language, mobile),
-    [t, language, mobile]
+    () => buildRedemptionColumns(t, language, mobile, offset),
+    [t, language, mobile, offset]
   )
 }
 
 function buildRedemptionColumns(
   t: TFunction,
   language: string,
-  mobile: boolean
+  mobile: boolean,
+  offset: number
 ): ColumnDef<Redemption>[] {
   const locale = toIntlLocale(language)
   return [
@@ -87,22 +88,39 @@ function buildRedemptionColumns(
     },
     {
       accessorKey: 'id',
-      header: t('ID'),
-      meta: { mobileDetail: true, detailsBelow: 688 },
-      cell: ({ row }) => {
-        return <TableId value={row.getValue('id') as number} />
-      },
+      header: t('No.'),
+      meta: { mobileHidden: mobile },
+      cell: ({ row }) => (
+        <RecordNumber id={row.original.id} number={offset + row.index + 1} />
+      ),
       size: 80,
     },
     {
       accessorKey: 'name',
       header: t('Name'),
       meta: { mobileTitle: true },
-      cell: ({ row }) => (
-        <span className='font-medium wrap-anywhere'>
-          {row.getValue('name')}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const name = (
+          <span className='min-w-0 font-medium wrap-anywhere'>
+            {row.getValue('name')}
+          </span>
+        )
+        if (
+          !mobile ||
+          !row.getVisibleCells().some((c) => c.column.id === 'id')
+        ) {
+          return name
+        }
+        return (
+          <div className='flex items-center gap-2'>
+            <RecordNumber
+              id={row.original.id}
+              number={offset + row.index + 1}
+            />
+            {name}
+          </div>
+        )
+      },
       size: 180,
     },
     {

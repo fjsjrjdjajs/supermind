@@ -47,8 +47,10 @@ import type { useChannelPriorityOrder } from '../hooks/use-channel-priority-orde
 import type { ChannelSortBy } from '../types'
 import { ChannelPriorityContext } from './channel-priority-context'
 import { ChannelPriorityGuide } from './channel-priority-guide'
+import { useChannels } from './channels-provider'
 
-export function ChannelPriorityHandle(props: { id: number }) {
+export function ChannelPriorityHandle(props: { id: number; number: number }) {
+  const { sensitiveVisible } = useChannels()
   const controls = useContext(ChannelPriorityContext)
   const { t } = useTranslation()
   if (!controls) return null
@@ -63,6 +65,9 @@ export function ChannelPriorityHandle(props: { id: number }) {
     hint = t('You do not have permission to edit channels')
   }
   if (controls.reason === 'busy') hint = t('Saving...')
+  const label = sensitiveVisible
+    ? t('Reorder channel {{id}}', { id: props.number })
+    : t('Reorder row {{number}}', { number: props.number })
   return (
     <Tooltip>
       <TooltipTrigger render={<span className='inline-flex shrink-0' />}>
@@ -72,11 +77,7 @@ export function ChannelPriorityHandle(props: { id: number }) {
           size='icon-sm'
           className='text-muted-foreground cursor-grab touch-none active:cursor-grabbing'
           disabled={!!controls.reason}
-          aria-label={
-            controls.reason === 'tag'
-              ? hint
-              : t('Reorder channel {{id}}', { id: props.id })
-          }
+          aria-label={controls.reason === 'tag' ? hint : label}
           onPointerDown={(event) => controls.start(event, props.id)}
           onKeyDown={(event) => controls.keyDown(event, props.id)}
         >

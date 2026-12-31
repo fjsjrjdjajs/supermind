@@ -229,81 +229,48 @@ export function ChannelsTable() {
 
   const groupOptions = useChannelGroupOptions()
 
-  // Fetch channels data
-  // eslint-disable-next-line @tanstack/query/exhaustive-deps
+  const listParams = {
+    group:
+      groupFilter.length > 0 && !groupFilter.includes('all')
+        ? groupFilter[0]
+        : undefined,
+    status:
+      statusFilter.length > 0 && !statusFilter.includes('all')
+        ? statusFilter[0]
+        : undefined,
+    type:
+      typeFilter.length > 0 && !typeFilter.includes('all')
+        ? Number(typeFilter[0])
+        : undefined,
+    tag_mode: enableTagMode,
+    id_sort: idSort,
+    ...sortParams,
+    p: pagination.pageIndex + 1,
+    page_size: pagination.pageSize,
+  }
   const listQuery = useQuery({
-    // The table shows a failed load with a Retry action; keep the console
-    // layout instead of switching to the full-page 500 screen.
     retry: 1,
     meta: { redirectOn500: false },
     queryKey: channelsQueryKeys.list({
+      ...listParams,
       keyword: globalFilter,
       model: modelFilter,
-      group:
-        groupFilter.length > 0 && !groupFilter.includes('all')
-          ? groupFilter[0]
-          : undefined,
-      status:
-        statusFilter.length > 0 && !statusFilter.includes('all')
-          ? statusFilter[0]
-          : undefined,
-      type:
-        typeFilter.length > 0 && !typeFilter.includes('all')
-          ? Number(typeFilter[0])
-          : undefined,
-      tag_mode: enableTagMode,
-      id_sort: idSort,
-      ...sortParams,
-      p: pagination.pageIndex + 1,
-      page_size: pagination.pageSize,
     }),
     queryFn: async () => {
-      if (shouldSearch) {
-        return requireServerSuccess(
-          await searchChannels({
-            keyword: globalFilter,
-            model: modelFilter,
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        )
-      } else {
-        return requireServerSuccess(
-          await getChannels({
-            group:
-              groupFilter.length > 0 && !groupFilter.includes('all')
-                ? groupFilter[0]
-                : undefined,
-            status:
-              statusFilter.length > 0 && !statusFilter.includes('all')
-                ? statusFilter[0]
-                : undefined,
-            type:
-              typeFilter.length > 0 && !typeFilter.includes('all')
-                ? Number(typeFilter[0])
-                : undefined,
-            tag_mode: enableTagMode,
-            id_sort: idSort,
-            ...sortParams,
-            p: pagination.pageIndex + 1,
-            page_size: pagination.pageSize,
-          })
-        )
+      const result = requireServerSuccess(
+        shouldSearch
+          ? await searchChannels({
+              ...listParams,
+              keyword: globalFilter,
+              model: modelFilter,
+            })
+          : await getChannels(listParams)
+      )
+      return {
+        ...result,
+        offset: (listParams.p - 1) * listParams.page_size,
+        tagMode: listParams.tag_mode,
+        paginatedTags: listParams.tag_mode && !shouldSearch,
       }
     },
     placeholderData: (previousData) => previousData,
@@ -315,12 +282,12 @@ export function ChannelsTable() {
   const channels = useMemo(() => {
     const rawChannels = data?.data?.items || []
 
-    if (enableTagMode && rawChannels.length > 0) {
+    if (data?.tagMode && rawChannels.length > 0) {
       return aggregateChannelsByTag(rawChannels)
     }
 
     return rawChannels
-  }, [data, enableTagMode])
+  }, [data])
 
   const totalCount = data?.data?.total || 0
   const typeCounts = data?.data?.type_counts
@@ -382,7 +349,12 @@ export function ChannelsTable() {
   )
 
   // Reuse the same handle cell in the table and channel cards.
-  const baseColumns = useChannelsColumns({ enableSelection: batchMode })
+  const offset = data?.offset ?? 0
+  const baseColumns = useChannelsColumns({
+    enableSelection: batchMode,
+    offset,
+    paginatedTags: data?.paginatedTags,
+  })
   const columns = useMemo<ColumnDef<Channel>[]>(
     () =>
       reorderActive
@@ -397,12 +369,17 @@ export function ChannelsTable() {
               enableHiding: false,
               enableResizing: false,
               meta: { mobileHidden: true },
-              cell: ({ row }) => <ChannelPriorityHandle id={row.original.id} />,
+              cell: ({ row }) => (
+                <ChannelPriorityHandle
+                  id={row.original.id}
+                  number={offset + row.index + 1}
+                />
+              ),
             },
             ...baseColumns,
           ]
         : baseColumns,
-    [baseColumns, reorderActive]
+    [baseColumns, reorderActive, offset]
   )
 
   // React Table instance

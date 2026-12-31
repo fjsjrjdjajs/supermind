@@ -160,6 +160,7 @@ export type DataTablePageProps<TData> = {
    */
   mobileProps?: {
     enableRowSelection?: boolean
+    rowNumberOffset?: number
     getRowKey?: (row: Row<TData>) => string | number
     getRowClassName?: (row: Row<TData>) => string | undefined
   }
@@ -585,6 +586,7 @@ function renderMobile<TData>(
       mobileContent = (
         <MobileCardList
           enableRowSelection={props.mobileProps?.enableRowSelection}
+          rowNumberOffset={props.mobileProps?.rowNumberOffset}
           table={props.table}
           isLoading={props.isLoading}
           emptyTitle={props.emptyTitle}

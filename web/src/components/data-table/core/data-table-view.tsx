@@ -266,11 +266,22 @@ function getTableSizing<TData>(props: DataTableViewProps<TData>): {
   const resizable = props.table.options.enableColumnResizing === true
   const declaredWidth = props.table
     .getVisibleLeafColumns()
-    .reduce((sum, column) => sum + column.getSize(), 0)
+    .reduce(
+      (sum, column) =>
+        props.detailColumns?.has(column.id) ? sum : sum + column.getSize(),
+      0
+    )
   const hasRows = props.table.getRowModel().rows.length > 0
   return {
     colgroup: <DataTableColgroup table={props.table} />,
-    style: resizable && hasRows ? { minWidth: declaredWidth } : undefined,
+    style:
+      resizable && hasRows
+        ? {
+            minWidth: props.detailColumns?.size
+              ? `calc(${declaredWidth}px + 2.25rem)`
+              : declaredWidth,
+          }
+        : undefined,
   }
 }
 

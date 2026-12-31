@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { RowData } from '@tanstack/react-table'
+import type { CellContext, RowData } from '@tanstack/react-table'
 
 declare module '@tanstack/react-table' {
   interface TableMeta<_TData> {
@@ -31,7 +31,10 @@ declare module '@tanstack/react-table' {
     pinned?: 'left' | 'right'
     // Reference time shared by age, limit and expiry displays.
     asOfMs?: number
+    rowDetailsLabel?: (cell: CellContext<TData, TValue>) => string
     detailsBelow?: number
+    // In a resizable table, keep higher priorities in the row first. Equal priorities move together.
+    detailPriority?: number
     // The toolbar preserves sorting when the header moves to row details.
     hasToolbarSort?: boolean
     // Mobile card list layout hints (used by MobileCardList)

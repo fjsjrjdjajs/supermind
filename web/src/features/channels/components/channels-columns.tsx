@@ -29,7 +29,7 @@ import {
   useMutationState,
   useQueryClient,
 } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
+import type { CellContext, ColumnDef } from '@tanstack/react-table'
 import { useContext, useState, useMemo, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -41,8 +41,8 @@ import {
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { ProviderBadge } from '@/components/provider-badge'
+import { RecordNumber } from '@/components/record-number'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
-import { TableId } from '@/components/table-id'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -623,16 +623,33 @@ export function BalanceCell({ channel }: { channel: Channel }) {
   )
 }
 
-/**
- * Generate channels columns configuration
- */
+function channelRowNumber(
+  { row, table }: CellContext<Channel, unknown>,
+  offset: number,
+  paginatedTags: boolean
+): number | string {
+  let number = offset + row.index + 1
+  const tag = row.getParentRow()
+  if (!tag) return number
+  // Browsing pages tags, while search pages up to 100 channels.
+  if (paginatedTags) return `${offset + tag.index + 1}.${row.index + 1}`
+  for (const group of table.getCoreRowModel().rows) {
+    if (group.id === tag.id) break
+    number += group.subRows.length
+  }
+  return number
+}
+
 export function useChannelsColumns(
   options: {
     enableSelection?: boolean
+    offset?: number
+    paginatedTags?: boolean
   } = {}
 ): ColumnDef<Channel>[] {
   const { t, i18n } = useTranslation()
   const { sensitiveVisible } = useChannels()
+  const { offset = 0, paginatedTags = false } = options
   const enableSelection = options.enableSelection ?? true
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   // The column definitions only depend on the translation function, the active
@@ -676,12 +693,29 @@ export function useChannelsColumns(
       // ID column
       {
         accessorKey: 'id',
-        header: t('ID'),
-        meta: { mobileHidden: true },
-        cell: ({ row }) => {
+        header: t('No.'),
+        meta: {
+          mobileHidden: true,
+          rowDetailsLabel: (cell) => {
+            if (isTagAggregateRow(cell.row.original)) {
+              return [t('Details'), cell.row.original.tag]
+                .filter(Boolean)
+                .join(' · ')
+            }
+            return t('Details for row {{number}}', {
+              number: channelRowNumber(cell, offset, paginatedTags),
+            })
+          },
+        },
+        cell: (cell) => {
+          const { row } = cell
           if (isTagAggregateRow(row.original)) return null
-          const id = row.getValue('id') as number
-          return <TableId value={sensitiveVisible ? id : SENSITIVE_MASK} />
+          return (
+            <RecordNumber
+              number={channelRowNumber(cell, offset, paginatedTags)}
+              id={sensitiveVisible ? row.original.id : undefined}
+            />
+          )
         },
         size: 56,
       },
@@ -813,6 +847,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'type',
         header: t('Connection type'),
+        meta: { detailPriority: 7 },
         cell: ({ row }) => {
           const isTagRow = isTagAggregateRow(row.original)
 
@@ -1028,7 +1063,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'models',
         header: t('Models'),
-        meta: { mobileHidden: true },
+        meta: { detailPriority: 1, mobileHidden: true },
         cell: ({ row }) => {
           const models = row.getValue('models') as string
           const modelArray = parseModelsList(models)
@@ -1055,6 +1090,7 @@ export function useChannelsColumns(
         accessorKey: 'group',
         header: t('Groups'),
         meta: {
+          detailPriority: 6,
           mobileHidden: true,
           hasContent: (channel) => parseGroupsList(channel.group).length > 0,
         },
@@ -1090,7 +1126,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'tag',
         header: t('Tag'),
-        meta: { mobileHidden: true },
+        meta: { detailPriority: 2, mobileHidden: true },
         cell: ({ row }) => {
           const tag = row.getValue('tag') as string | null
           if (!tag) {
@@ -1107,7 +1143,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'priority',
         header: t('Priority'),
-        meta: { mobileHidden: true },
+        meta: { detailPriority: 8, hasToolbarSort: true, mobileHidden: true },
         cell: ({ row }) => (
           <RoutingFieldCell channel={row.original} field='priority' />
         ),
@@ -1118,7 +1154,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'weight',
         header: t('Weight'),
-        meta: { mobileHidden: true },
+        meta: { detailPriority: 8, mobileHidden: true },
         cell: ({ row }) => (
           <RoutingFieldCell channel={row.original} field='weight' />
         ),
@@ -1130,6 +1166,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'balance',
         header: t('Used / Remaining'),
+        meta: { detailPriority: 4, hasToolbarSort: true },
         cell: ({ row }) => <BalanceCell channel={row.original} />,
         size: 180,
       },
@@ -1138,7 +1175,7 @@ export function useChannelsColumns(
       {
         accessorKey: 'response_time',
         header: t('Response'),
-        meta: { mobileHidden: true },
+        meta: { detailPriority: 5, hasToolbarSort: true, mobileHidden: true },
         cell: ({ row }) => {
           const responseTime = row.getValue('response_time') as number
           const config = getResponseTimeConfig(responseTime)
@@ -1161,6 +1198,8 @@ export function useChannelsColumns(
         accessorKey: 'test_time',
         header: t('Last Tested'),
         meta: {
+          detailPriority: 3,
+          hasToolbarSort: true,
           mobileHidden: true,
           hasContent: (channel) => channel.test_time > 0,
         },
@@ -1229,6 +1268,6 @@ export function useChannelsColumns(
         meta: { pinned: 'right' as const },
       },
     ],
-    [enableSelection, t, locale, sensitiveVisible]
+    [enableSelection, t, locale, sensitiveVisible, offset, paginatedTags]
   )
 }
