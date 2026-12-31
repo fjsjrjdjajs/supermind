@@ -31,6 +31,7 @@ import { getEndpointTypeLabel } from '../constants'
 import { parseTags } from '../lib/filters'
 import type { PricingModel } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
+import { ModelAvailabilityBadge } from './model-availability-badge'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 
@@ -92,7 +93,7 @@ function buildPricingColumns(
         const model = row.original
 
         return (
-          <div className='grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-2'>
+          <div className='grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5'>
             <ModelIcon
               name={model.model_name}
               vendorIcon={model.icon || model.vendor_icon}
@@ -117,6 +118,14 @@ function buildPricingColumns(
             ) : (
               <span className='font-mono text-sm font-medium text-balance wrap-anywhere'>
                 {model.model_name}
+              </span>
+            )}
+            {model.availability && (
+              <span className='col-start-2 text-start'>
+                <ModelAvailabilityBadge
+                  model={model}
+                  selectedGroup={options.selectedGroup}
+                />
               </span>
             )}
           </div>

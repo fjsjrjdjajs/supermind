@@ -54,9 +54,12 @@ export type LatencyTimePoint = {
   ttft_ms: number
 }
 
-export type UptimeDayPoint = {
+export type UptimeSample = {
   date: string
   uptime_pct: number
+}
+
+export type UptimeDayPoint = UptimeSample & {
   incidents: number
   outage_minutes: number
 }

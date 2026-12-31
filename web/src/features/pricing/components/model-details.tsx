@@ -112,6 +112,7 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import { ModelAvailabilityBadge } from './model-availability-badge'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
@@ -274,6 +275,9 @@ function OverviewSummaryGrid(props: { model: PricingModel }) {
   const summary = metricsQuery.data?.data?.summary
   const warning = <ModelMetricsWarning query={metricsQuery} />
   if (hasMetricsError(metricsQuery) && !summary) return warning
+  if (props.model.availability && !summary && !metricsQuery.isLoading) {
+    return null
+  }
   const successRate = summary?.success_rate ?? Number.NaN
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
@@ -604,7 +608,7 @@ function ModelBackendDetailsSection(props: { model: PricingModel }) {
 // Model header (always visible above the detail sections)
 // ----------------------------------------------------------------------------
 
-function ModelHeader(props: { model: PricingModel }) {
+function ModelHeader(props: { model: PricingModel; selectedGroup?: string }) {
   const { t } = useTranslation()
   const model = props.model
   const modelIconKey = model.icon || model.vendor_icon
@@ -638,6 +642,11 @@ function ModelHeader(props: { model: PricingModel }) {
         )}
         <ModelBillingModeBadge model={model} />
       </div>
+      <ModelAvailabilityBadge
+        model={model}
+        selectedGroup={props.selectedGroup}
+        explain
+      />
       {description && (
         <p className='text-muted-foreground mt-2 text-sm leading-relaxed'>
           {description}
@@ -1295,6 +1304,7 @@ const TAB_META: Record<
 
 export interface ModelDetailsContentProps {
   model: PricingModel
+  selectedGroup?: string
   groupRatio: Record<string, number>
   usableGroup: Record<string, { desc: string; ratio: number }>
   endpointMap: PricingData['supported_endpoint']
@@ -1334,7 +1344,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
   return (
     <div className='@container/details space-y-4'>
-      <ModelHeader model={props.model} />
+      <ModelHeader model={props.model} selectedGroup={props.selectedGroup} />
 
       <Tabs defaultValue='overview' className='gap-4'>
         <TabsList
@@ -1472,7 +1482,7 @@ export function ModelDetails() {
     refetch,
     priceRate,
     usdExchangeRate,
-  } = usePricingData()
+  } = usePricingData(true, { refreshAvailability: true })
 
   const tokenUnit: TokenUnit =
     search.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
@@ -1552,6 +1562,7 @@ export function ModelDetails() {
 
         <ModelDetailsContent
           model={model}
+          selectedGroup={search.group}
           groupRatio={groupRatio || {}}
           usableGroup={usableGroup || {}}
           autoGroups={autoGroups || []}

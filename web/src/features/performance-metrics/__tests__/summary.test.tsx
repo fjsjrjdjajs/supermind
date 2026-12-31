@@ -389,11 +389,12 @@ describe('server performance summaries', () => {
     }
   })
 
-  it('shows the server summary and series incident count for model details instead of averaging groups', () => {
+  it('shows the weighted success rate and counts measured error intervals without inferring incidents', () => {
     renderModelDetails()
     expect(screen.getByText('99.01%')).toBeVisible()
     expect(screen.queryByText('50.00%')).not.toBeInTheDocument()
-    expect(screen.getByText('1 incidents in the last 24 hours')).toBeVisible()
+    expect(screen.getByText('Intervals with errors in 24h: 1')).toBeVisible()
+    expect(screen.queryByText(/incidents?/i)).not.toBeInTheDocument()
   })
 
   it('feeds the uptime chart from the backend series rather than group averages', async () => {
@@ -404,6 +405,8 @@ describe('server performance summaries', () => {
     const uptimeValues = uptime?.data[0].values.map((value) => value.uptime)
     expect(uptimeValues).toContain(99.01)
     expect(uptimeValues).not.toContain(50)
+    expect(uptime).not.toHaveProperty('data.0.values.0.outage')
+    expect(uptime).not.toHaveProperty('data.0.values.0.incidents')
   })
 
   it('shows each group success rate in its own sparkline label', () => {

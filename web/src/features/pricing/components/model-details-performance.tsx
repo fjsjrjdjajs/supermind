@@ -15,7 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { WarningIcon, HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
+import { HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -33,15 +33,13 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
-import type {
-  PerformanceGroup,
-  PerformanceSeriesPoint,
-} from '@/features/performance-metrics/types'
+import type { PerformanceSeriesPoint } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { useModelPerformance } from '../hooks/use-model-performance'
-import type { UptimeDayPoint } from '../lib/mock-stats'
+import type { UptimeSample } from '../lib/mock-stats'
 import type { PricingModel } from '../types'
 import { LatencyTrendChart, UptimeTrendChart } from './model-details-charts'
 import { UptimeSparkline } from './model-details-uptime-sparkline'
@@ -99,25 +97,13 @@ function toLatencySeries(series: PerformanceSeriesPoint[]) {
     }))
 }
 
-function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeDayPoint[] {
-  return series.map((point) => ({
-    date: new Date(point.ts * 1000).toISOString(),
-    uptime_pct: toUptimePct(point.success_rate),
-    incidents: point.success_rate < 100 ? 1 : 0,
-    outage_minutes: 0,
-  }))
-}
-
-function toGroupUptimeSeries(group: PerformanceGroup): UptimeDayPoint[] {
-  return group.series.map((point) => {
-    const successRate = toUptimePct(point.success_rate)
-    return {
+function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeSample[] {
+  return series
+    .filter((point) => Number.isFinite(point.success_rate))
+    .map((point) => ({
       date: new Date(point.ts * 1000).toISOString(),
-      uptime_pct: successRate,
-      incidents: successRate < 100 ? 1 : 0,
-      outage_minutes: 0,
-    }
-  })
+      uptime_pct: toUptimePct(point.success_rate),
+    }))
 }
 
 export function ModelDetailsPerformance(props: { model: PricingModel }) {
@@ -141,13 +127,13 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   )
   const latencySeries = useMemo(() => toLatencySeries(series), [series])
   const uptimeSeries = useMemo(() => toUptimeSeries(series), [series])
-  const uptimeByGroup = useMemo<Record<string, UptimeDayPoint[]>>(() => {
-    const map: Record<string, UptimeDayPoint[]> = {}
-    for (const group of groups) {
-      map[group.group] = toGroupUptimeSeries(group)
-    }
-    return map
-  }, [groups])
+  const uptimeByGroup = useMemo(
+    () =>
+      new Map(
+        groups.map((group) => [group.group, toUptimeSeries(group.series)])
+      ),
+    [groups]
+  )
 
   const warning = <ModelMetricsWarning query={metricsQuery} />
   if (hasMetricsError(metricsQuery) && !performances.length) return warning
@@ -163,7 +149,11 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   if (performances.length === 0) {
     return (
       <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
-        {t('Performance data is not yet available for this model.')}
+        {props.model.availability
+          ? t(
+              'No requests were measured in the last 24 hours. Provider checks do not count toward latency, throughput or success rate.'
+            )
+          : t('Performance data is not yet available for this model.')}
       </div>
     )
   }
@@ -171,7 +161,11 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
   const successRate = summary?.success_rate ?? Number.NaN
-  const incidentCount = uptimeSeries.reduce((s, p) => s + p.incidents, 0)
+  // The API aggregates requests by interval. It does not measure incidents
+  // or the duration of a provider outage.
+  const failedIntervals = series.filter(
+    (point) => Number.isFinite(point.success_rate) && point.success_rate < 100
+  ).length
 
   return (
     <div className='flex flex-col gap-4'>
@@ -193,11 +187,11 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
           label={t('Success rate')}
           value={formatUptimePct(successRate, locale)}
           hint={
-            incidentCount > 0
-              ? t('{{count}} incidents in the last 24 hours', {
-                  count: incidentCount,
+            uptimeSeries.length
+              ? t('Intervals with errors in 24h: {{number}}', {
+                  number: formatNumber(failedIntervals, locale),
                 })
-              : t('No incidents in the last 24 hours')
+              : undefined
           }
           valueClassName={getSuccessRateTextClass(successRate)}
         />
@@ -263,7 +257,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
                 <UptimeSparkline
                   periodLabel={t('Availability (last 24h)')}
                   size='sm'
-                  series={uptimeByGroup[perf.group] ?? []}
+                  series={uptimeByGroup.get(perf.group) ?? []}
                   overallSuccessRate={perf.success_rate}
                 />
               ),
@@ -284,20 +278,10 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
       <section>
         <SectionHeader
           icon={HeartbeatIcon}
-          title={t('Availability (last 24h)')}
+          title={t('Success rate (last 24h)')}
           description={t(
             'Success rate excludes business rejections and includes the current partial hour.'
           )}
-          accent={
-            incidentCount > 0 ? (
-              <span className='text-warning-text inline-flex items-center gap-1'>
-                <WarningIcon className='size-3.5' />
-                {t('{{count}} incidents', {
-                  count: incidentCount,
-                })}
-              </span>
-            ) : null
-          }
         />
         <UptimeTrendChart series={uptimeSeries} />
       </section>
@@ -309,7 +293,6 @@ function SectionHeader(props: {
   icon: React.ComponentType<{ className?: string }>
   title: string
   description?: string
-  accent?: React.ReactNode
 }) {
   const Icon = props.icon
   return (
@@ -327,9 +310,6 @@ function SectionHeader(props: {
           )}
         </div>
       </div>
-      {props.accent && (
-        <div className='shrink-0 text-xs font-medium'>{props.accent}</div>
-      )}
     </div>
   )
 }

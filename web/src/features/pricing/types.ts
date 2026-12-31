@@ -53,7 +53,20 @@ export type BillingPluginVariant = {
   billing_usage_examples?: BillingUsageExample[]
 }
 
+export type ModelAvailability = {
+  state:
+    | 'responding'
+    | 'listed'
+    | 'connected'
+    | 'failed'
+    | 'unlisted'
+    | 'unavailable'
+  checked_at?: number
+}
+
 export type PricingModel = {
+  availability?: ModelAvailability
+  availability_by_group?: Record<string, ModelAvailability>
   billing_plugin_variants?: BillingPluginVariant[]
   // Requests outside the plugin variants still pay the model-level price.
   ordinary_pricing?: boolean
