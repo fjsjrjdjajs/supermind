@@ -49,6 +49,8 @@ export type SubscriptionPlan = z.infer<typeof subscriptionPlanSchema>
 
 export interface PlanRecord {
   epay_money?: string
+  has_subscriptions?: boolean
+  has_open_orders?: boolean
   plan: SubscriptionPlan
 }
 
@@ -155,5 +157,6 @@ export interface SelfSubscriptionData {
 export type SubscriptionsDialogType =
   | 'create'
   | 'update'
+  | 'delete-plan'
   | 'toggle-status'
   | 'reset-subscriptions'

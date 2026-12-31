@@ -41,11 +41,13 @@ export const walletUserQueryOptions = queryOptions({
 export const subscriptionPlansQueryOptions = queryOptions({
   queryKey: ['wallet', 'subscription-plans'],
   queryFn: async () => requireServerSuccess(await getPublicPlans()).data ?? [],
+  refetchOnWindowFocus: 'always',
   meta: { redirectOn500: false },
 })
 
 export const selfSubscriptionQueryOptions = queryOptions({
   queryKey: ['wallet', 'subscription-self'],
+  refetchOnWindowFocus: 'always',
   queryFn: async () =>
     requireServerSuccess(await getSelfSubscriptionFull()).data ?? null,
   meta: { redirectOn500: false },

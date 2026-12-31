@@ -25,9 +25,8 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { useIsMobile } from '@/hooks/use-mobile'
-import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { getAdminPlans } from '../api'
+import { adminPlansQueryOptions } from '../api'
 import { useSubscriptionsColumns } from './subscriptions-columns'
 import { useSubscriptions } from './subscriptions-provider'
 
@@ -38,15 +37,8 @@ export function SubscriptionsTable() {
   const { refreshTrigger } = useSubscriptions()
 
   const { data, isLoading, isError, refetch } = useQuery({
-    // The table shows a failed load with a Retry action; keep the console
-    // layout instead of switching to the full-page 500 screen.
-    retry: 1,
-    meta: { redirectOn500: false },
-    queryKey: ['admin-subscription-plans', refreshTrigger],
-    queryFn: async () => {
-      const result = requireServerSuccess(await getAdminPlans())
-      return result.data || []
-    },
+    ...adminPlansQueryOptions,
+    queryKey: [...adminPlansQueryOptions.queryKey, refreshTrigger],
     placeholderData: (prev) => prev,
   })
 

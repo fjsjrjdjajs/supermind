@@ -79,6 +79,7 @@ var auditRouteActions = map[string]string{
 	// Subscriptions (administrator)
 	"POST /api/subscription/admin/plans":           "subscription.plan_create",
 	"PUT /api/subscription/admin/plans/:id":        "subscription.plan_update",
+	"DELETE /api/subscription/admin/plans/:id":     "subscription.plan_delete",
 	"POST /api/subscription/admin/bind":            "subscription.bind",
 	"POST /api/subscription/admin/orders/complete": "subscription.order_complete",
 

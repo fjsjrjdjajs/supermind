@@ -305,9 +305,10 @@ it.each(['desktop', 'mobile'])(
     const { get } = await renderUsers()
     expect(screen.getByText('Team monthly')).toBeVisible()
     expect(screen.getByText('#4')).toBeVisible()
-    expect(get).not.toHaveBeenCalledWith(
-      '/api/subscription/admin/users/2/subscriptions'
-    )
+    const subscriptions = '/api/subscription/admin/users/2/subscriptions'
+    const subscriptionReads = () =>
+      get.mock.calls.filter(([url]) => url === subscriptions)
+    expect(subscriptionReads()).toHaveLength(0)
     await userEvent.click(
       screen.getByRole('button', { name: 'Manage Subscriptions' })
     )
@@ -316,9 +317,7 @@ it.each(['desktop', 'mobile'])(
         name: 'User Subscription Management',
       })
     ).toBeVisible()
-    expect(get).toHaveBeenCalledWith(
-      '/api/subscription/admin/users/2/subscriptions'
-    )
+    expect(subscriptionReads()).toHaveLength(1)
   }
 )
 

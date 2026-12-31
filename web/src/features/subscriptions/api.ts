@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   ApiResponse,
@@ -36,9 +37,22 @@ import type {
 // ============================================================================
 
 export async function getAdminPlans(): Promise<ApiResponse<PlanRecord[]>> {
-  const res = await api.get('/api/subscription/admin/plans')
+  const res = await api.get('/api/subscription/admin/plans', {
+    disableDuplicate: true,
+  })
   return res.data
 }
+
+// Another administrator can archive a plan or remove its last assignment
+// while the list or grant picker is open in a background tab.
+export const adminPlansQueryOptions = {
+  queryKey: ['admin-subscription-plans'],
+  queryFn: async () => requireServerSuccess(await getAdminPlans()).data ?? [],
+  retry: 1,
+  meta: { redirectOn500: false },
+  refetchOnMount: 'always',
+  refetchOnWindowFocus: 'always',
+} as const
 
 export async function createPlan(
   data: PlanPayload
@@ -52,6 +66,11 @@ export async function updatePlan(
   data: PlanPayload
 ): Promise<ApiResponse<PlanRecord>> {
   const res = await api.put(`/api/subscription/admin/plans/${id}`, data)
+  return res.data
+}
+
+export async function deletePlan(id: number): Promise<ApiResponse> {
+  const res = await api.delete(`/api/subscription/admin/plans/${id}`)
   return res.data
 }
 
@@ -73,7 +92,8 @@ export async function getUserSubscriptions(
   userId: number
 ): Promise<ApiResponse<UserSubscriptionRecord[]>> {
   const res = await api.get(
-    `/api/subscription/admin/users/${userId}/subscriptions`
+    `/api/subscription/admin/users/${userId}/subscriptions`,
+    { disableDuplicate: true }
   )
   return res.data
 }

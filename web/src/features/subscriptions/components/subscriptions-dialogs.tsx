@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { DeletePlanDialog } from './dialogs/delete-plan-dialog'
 import { ResetSubscriptionsDialog } from './dialogs/reset-subscriptions-dialog'
 import { ToggleStatusDialog } from './dialogs/toggle-status-dialog'
 import { SubscriptionsMutateDrawer } from './subscriptions-mutate-drawer'
@@ -31,6 +32,12 @@ export function SubscriptionsDialogs() {
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}
         currentRow={isUpdate ? currentRow || undefined : undefined}
       />
+      {open === 'delete-plan' && currentRow && (
+        <DeletePlanDialog
+          plan={currentRow.plan}
+          onClose={() => setOpen(null)}
+        />
+      )}
       <ToggleStatusDialog />
       <ResetSubscriptionsDialog />
     </>

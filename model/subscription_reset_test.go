@@ -216,7 +216,11 @@ func useMatrixDatabase(t *testing.T, dialect string, tablePrefix string, models 
 	var driver gorm.Dialector
 	switch dialect {
 	case "sqlite":
-		driver = sqlite.Open(filepath.Join(t.TempDir(), tablePrefix+"matrix.db"))
+		dsn := os.Getenv("TEST_SQLITE_DSN")
+		if dsn == "" {
+			dsn = filepath.Join(t.TempDir(), tablePrefix+"matrix.db")
+		}
+		driver = sqlite.Open(dsn)
 	case "mysql":
 		dsn := os.Getenv("TEST_MYSQL_DSN")
 		if dsn == "" {
@@ -412,6 +416,141 @@ func TestResetDueSubscriptionsRetiresStaleScheduleAfterPlanEdit(t *testing.T) {
 			n, err := ResetDueSubscriptions(1)
 			require.NoError(t, err)
 			assert.Zero(t, n, "the maintenance loop must finish after processing a full batch")
+		})
+	}
+}
+
+func TestDeleteSubscriptionPlanDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			if dialect == "sqlite" && os.Getenv("TEST_SQLITE_DSN") == "" {
+				t.Setenv("TEST_SQLITE_DSN", filepath.Join(t.TempDir(), "plans.db")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate")
+			}
+			db := useMatrixDatabase(t, dialect, "plan_del_", &SubscriptionPlan{}, &SubscriptionOrder{}, &UserSubscription{}, &SystemTask{}, &User{}, &TopUp{}, &Log{})
+			require.NoError(t, PurgeSubscriptionPlanCache())
+			t.Cleanup(func() { assert.NoError(t, PurgeSubscriptionPlanCache()) })
+
+			racing := SubscriptionPlan{Title: "Concurrent checkout", StripePriceId: "price_race"}
+			require.NoError(t, db.Create(&racing).Error)
+			checkout := SubscriptionOrder{UserId: 1, PlanId: racing.Id, TradeNo: "racing", PaymentProvider: PaymentProviderStripe}
+			start := make(chan struct{})
+			ordered := make(chan error, 1)
+			go func() {
+				<-start
+				_, err := checkout.CreatePending(nil, nil)
+				ordered <- err
+			}()
+			close(start)
+			deleted := DeleteSubscriptionPlan(racing.Id)
+			purchased := <-ordered
+			var plans, orders int64
+			require.NoError(t, db.Model(&SubscriptionPlan{}).Where("id = ?", racing.Id).Count(&plans).Error)
+			require.NoError(t, db.Model(&SubscriptionOrder{}).Where("plan_id = ?", racing.Id).Count(&orders).Error)
+			if deleted == nil {
+				assert.ErrorIs(t, purchased, ErrSubscriptionPlanDisabled)
+				assert.Zero(t, plans)
+				assert.Zero(t, orders)
+			} else {
+				assert.ErrorIs(t, deleted, ErrSubscriptionPlanInUse)
+				assert.NoError(t, purchased)
+				assert.EqualValues(t, 1, plans)
+				assert.EqualValues(t, 1, orders)
+			}
+
+			for _, enabled := range []bool{true, false} {
+				plan := SubscriptionPlan{Title: "Unused"}
+				require.NoError(t, db.Create(&plan).Error)
+				require.NoError(t, UpdateSubscriptionPlan(db, plan.Id, map[string]any{"enabled": enabled}))
+				cached, err := GetSubscriptionPlanById(plan.Id)
+				require.NoError(t, err)
+				assert.Equal(t, enabled, cached.Enabled)
+				require.NoError(t, DeleteSubscriptionPlan(plan.Id))
+				_, err = GetSubscriptionPlanById(plan.Id)
+				assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+				assert.ErrorIs(t, DeleteSubscriptionPlan(plan.Id), ErrSubscriptionPlanNotFound)
+				assert.ErrorIs(t, UpdateSubscriptionPlan(db, plan.Id, map[string]any{"title": "Stale edit"}), ErrSubscriptionPlanNotFound)
+				order := SubscriptionOrder{UserId: 1, PlanId: plan.Id, TradeNo: "stale", PaymentProvider: PaymentProviderStripe}
+				_, err = order.CreatePending(nil, nil)
+				assert.ErrorIs(t, err, ErrSubscriptionPlanDisabled)
+				assert.ErrorIs(t, PurchaseSubscriptionWithBalance(1, plan.Id, nil), ErrSubscriptionPlanDisabled)
+				_, err = AdminBindSubscription(1, plan.Id, "")
+				assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			}
+			expiredPlan := SubscriptionPlan{Title: "Expired subscription"}
+			require.NoError(t, db.Create(&expiredPlan).Error)
+			require.NoError(t, db.Create(&UserSubscription{UserId: 42, PlanId: expiredPlan.Id, Status: "expired"}).Error)
+			assert.ErrorIs(t, DeleteSubscriptionPlan(expiredPlan.Id), ErrSubscriptionPlanInUse)
+			require.NoError(t, db.First(&SubscriptionPlan{}, expiredPlan.Id).Error)
+
+			user := User{Username: "del-paid", AffCode: "del-paid", Group: "default", Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(&user).Error)
+			assigned := SubscriptionPlan{Title: "Admin grant", DurationUnit: SubscriptionDurationDay, DurationValue: 1}
+			require.NoError(t, db.Create(&assigned).Error)
+			for range 2 {
+				_, err := AdminBindSubscription(user.Id, assigned.Id, "")
+				require.NoError(t, err)
+			}
+			subscriptions, err := GetAllUserSubscriptions(user.Id)
+			require.NoError(t, err)
+			require.Len(t, subscriptions, 2)
+			for _, row := range subscriptions {
+				require.ErrorIs(t, DeleteSubscriptionPlan(assigned.Id), ErrSubscriptionPlanInUse)
+				_, err = AdminDeleteUserSubscription(row.Subscription.Id)
+				require.NoError(t, err)
+			}
+			require.NoError(t, DeleteSubscriptionPlan(assigned.Id))
+			_, err = AdminBindSubscription(user.Id, assigned.Id, "")
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+			paid := SubscriptionPlan{Title: "Checkout", StripePriceId: "price_plan", DurationUnit: SubscriptionDurationDay, DurationValue: 1, TotalAmount: 100}
+			require.NoError(t, db.Create(&paid).Error)
+			order := SubscriptionOrder{UserId: user.Id, PlanId: paid.Id, TradeNo: "pending", PaymentProvider: PaymentProviderStripe}
+			_, err = order.CreatePending(nil, nil)
+			require.NoError(t, err)
+			require.ErrorIs(t, DeleteSubscriptionPlan(paid.Id), ErrSubscriptionPlanInUse)
+			listed, err := ListAdminSubscriptionPlans()
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(listed), 2)
+			assert.Equal(t, paid.Id, listed[0].Plan.Id)
+			assert.True(t, listed[0].Plan.Enabled)
+			assert.True(t, listed[0].HasOpenOrders)
+			assert.False(t, listed[0].HasSubscriptions)
+			assert.Equal(t, expiredPlan.Id, listed[1].Plan.Id)
+			assert.True(t, listed[1].HasSubscriptions)
+			assert.False(t, listed[1].HasOpenOrders)
+			require.NoError(t, UpdateSubscriptionPlan(db, paid.Id, map[string]any{"enabled": false}))
+			require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "", order.PaymentProvider, ""))
+			var grant UserSubscription
+			require.NoError(t, db.Where("plan_id = ? AND user_id = ?", paid.Id, user.Id).First(&grant).Error)
+			assert.Equal(t, paid.TotalAmount, grant.AmountTotal)
+			require.ErrorIs(t, DeleteSubscriptionPlan(paid.Id), ErrSubscriptionPlanInUse)
+			_, err = AdminDeleteUserSubscription(grant.Id)
+			require.NoError(t, err)
+			require.NoError(t, DeleteSubscriptionPlan(paid.Id))
+			_, err = GetSubscriptionPlanById(paid.Id)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			require.NoError(t, db.First(&order, order.Id).Error)
+			assert.Equal(t, common.TopUpStatusSuccess, order.Status)
+			original, err := order.PlanForPaymentVerification()
+			require.NoError(t, err)
+			assert.Equal(t, paid.Title, original.Title)
+			assert.False(t, original.Enabled)
+			require.NoError(t, CompleteSubscriptionOrder(order.TradeNo, "", order.PaymentProvider, ""))
+			subscriptions, err = GetAllUserSubscriptions(user.Id)
+			require.NoError(t, err)
+			assert.Empty(t, subscriptions)
+			listed, err = ListAdminSubscriptionPlans()
+			require.NoError(t, err)
+			require.NotEmpty(t, listed)
+			assert.Equal(t, expiredPlan.Id, listed[0].Plan.Id)
+
+			legacy := SubscriptionPlan{Title: "Unknown order state"}
+			require.NoError(t, db.Create(&legacy).Error)
+			unknown := SubscriptionOrder{PlanId: legacy.Id, TradeNo: "unknown", Status: "SUCCESS"}
+			require.NoError(t, db.Create(&unknown).Error)
+			assert.ErrorIs(t, DeleteSubscriptionPlan(legacy.Id), ErrSubscriptionPlanInUse)
+			require.NoError(t, db.Model(&unknown).Update("status", common.TopUpStatusFailed).Error)
+			require.NoError(t, DeleteSubscriptionPlan(legacy.Id))
 		})
 	}
 }

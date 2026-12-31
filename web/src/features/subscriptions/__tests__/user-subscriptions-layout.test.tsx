@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -46,15 +52,49 @@ function renderSubscriptions(title: string, onSuccess = vi.fn()) {
           ],
     },
   }))
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { refetchOnWindowFocus: false, staleTime: 10_000 },
+    },
+  })
   render(
-    <UserSubscriptionsDialog
-      open
-      onOpenChange={vi.fn()}
-      user={{ id: 2 }}
-      onSuccess={onSuccess}
-    />
+    <QueryClientProvider client={client}>
+      <UserSubscriptionsDialog
+        open
+        onOpenChange={vi.fn()}
+        user={{ id: 2 }}
+        onSuccess={onSuccess}
+      />
+    </QueryClientProvider>
   )
 }
+
+test.each(['return to tab', 'rejected grant'])(
+  '%s clears a plan archived by another administrator',
+  async (trigger) => {
+    const user = userEvent.setup()
+    renderSubscriptions('Starter')
+    await screen.findByText('Starter')
+    const field = screen.getByRole('combobox')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: /Starter/ }))
+    const add = screen.getByRole('button', { name: 'Add subscription' })
+    expect(add).toBeEnabled()
+    vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: [] } })
+    if (trigger === 'return to tab') {
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }))
+    } else {
+      const grant = vi.spyOn(api, 'post').mockResolvedValue({
+        data: { success: false, message: 'Subscription plan not found' },
+      })
+      await user.click(add)
+      expect(grant).toHaveBeenCalledOnce()
+    }
+    await waitFor(() => expect(field).toHaveValue(''))
+    await waitFor(() => expect(add).toBeDisabled())
+    expect(screen.queryByText('Starter')).not.toBeInTheDocument()
+  }
+)
 
 test('long plan names stay on one line while the actions menu keeps its own space', async () => {
   const title = 'Корпоративный'.repeat(10)
