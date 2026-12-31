@@ -59,8 +59,8 @@ func TestParseOpenAIModelIDsStrictResponseContract(t *testing.T) {
 		{name: "empty data", body: `{"data":[]}`, wantError: "no valid model IDs"},
 		{name: "all IDs empty", body: `{"data":[{"id":""},{"id":"   "}]}`, wantError: "no valid model IDs"},
 		{
-			name: "filters empty IDs and normalizes valid IDs",
-			body: `{"data":[{"id":" gpt-4.1 "},{"id":""},{"id":"gpt-4.1"},{"id":"o3"}]}`,
+			name: "normalizes duplicate IDs without implying a partial list",
+			body: `{"data":[{"id":" gpt-4.1 "},{"id":"gpt-4.1"},{"id":"o3"}]}`,
 			want: []string{"gpt-4.1", "o3"},
 		},
 	}
@@ -77,6 +77,11 @@ func TestParseOpenAIModelIDsStrictResponseContract(t *testing.T) {
 			require.Equal(t, test.want, models)
 		})
 	}
+
+	body := []byte(`{"data":[{"id":" gpt-4.1 "},{"id":""},{"id":"gpt-4.1"},{"id":"o3"}]}`)
+	models, err := parseOpenAIModelIDs(body)
+	require.ErrorIs(t, err, errPartialModelList)
+	assert.Equal(t, []string{"gpt-4.1", "o3"}, models)
 }
 
 func TestFetchAdvancedCustomModelsAppliesHeaderOverrideAfterRouteAuth(t *testing.T) {
@@ -725,6 +730,7 @@ func TestCatalogProbePreservesUnknownModels(t *testing.T) {
 		name, status string
 	}{
 		{"partial", "listed"},
+		{"mixed", "listed"},
 		{"multikey", "listed"},
 		{"oversize", "connected"},
 		{"redirect", "connected"},
@@ -739,6 +745,8 @@ func TestCatalogProbePreservesUnknownModels(t *testing.T) {
 				switch tc.name {
 				case "partial":
 					_, _ = w.Write([]byte(`{"data":[{"id":"partial"}],"has_more":true}`))
+				case "mixed":
+					_, _ = w.Write([]byte(`{"data":[{},{"id":"mixed"}]}`))
 				case "multikey":
 					_, _ = w.Write([]byte(`{"data":[{"id":"multikey"}]}`))
 				case "oversize":
@@ -779,6 +787,31 @@ func TestCatalogProbePreservesUnknownModels(t *testing.T) {
 			assert.Equal(t, "connected", prices[tc.name+"-other"].Availability.State)
 		})
 	}
+}
+
+func TestSavedDiscoveryKeepsModelsWhenSomeRecordsAreInvalid(t *testing.T) {
+	service.InitHttpClient()
+	db := modelManagementDB(t, "sqlite", "")
+	t.Cleanup(model.InvalidatePricingCache)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"one"},null,{"id":"  "},{"id":"new"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	channel := model.Channel{Id: 869560, Type: constant.ChannelTypeOpenAI, Name: "incomplete", Group: "default",
+		Models: "one,two", Status: common.ChannelStatusEnabled, BaseURL: &server.URL, Key: "saved"}
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	model.InvalidatePricingCache()
+	settings := channel.GetOtherSettings()
+	_, _, err := checkAndPersistChannelUpstreamModelUpdates(&channel, &settings, true, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"new"}, settings.UpstreamModelUpdateLastDetectedModels)
+	assert.Empty(t, settings.UpstreamModelUpdateLastRemovedModels)
+	prices := pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", channel.Group))
+	require.NotNil(t, prices["one"].Availability)
+	require.NotNil(t, prices["two"].Availability)
+	assert.Equal(t, "listed", prices["one"].Availability.State)
+	assert.Equal(t, "connected", prices["two"].Availability.State)
 }
 
 func TestCatalogPassPrioritizesConfiguredDiscoveryAndResumes(t *testing.T) {
@@ -872,6 +905,7 @@ func TestCatalogProbeNativeInventory(t *testing.T) {
 		{"repeated-token", constant.ChannelTypeGemini, `{"models":[{"name":"models/one"}],"nextPageToken":"a&key=secret"}`,
 			`{"models":[{"name":"models/two"}],"nextPageToken":"a&key=secret"}`, "one,two,three", map[string]string{"one": "listed", "two": "listed", "three": "connected"}},
 		{"ollama", constant.ChannelTypeOllama, `{"models":[{"name":"local:latest"}]}`, "", "local,local:latest,missing", map[string]string{"local": "listed", "local:latest": "listed", "missing": "unlisted"}},
+		{"blank-before-valid", constant.ChannelTypeOllama, `{"models":[{},{"name":"local:latest"}]}`, "", "local,missing", map[string]string{"local": "listed", "missing": "connected"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := modelManagementDB(t, "sqlite", "")
@@ -919,6 +953,15 @@ func TestCatalogProbeNativeInventory(t *testing.T) {
 		})
 	}
 	assert.False(t, probeChannelModelCatalog(t.Context(), &model.Channel{Type: constant.ChannelTypeOllama, Models: "local"}))
+
+	t.Run("native discovery cannot confirm a different tenant", func(t *testing.T) {
+		for _, kind := range []int{constant.ChannelTypeCodex, constant.ChannelTypeGemini, constant.ChannelTypeOllama} {
+			channel := model.Channel{Type: kind}
+			assert.True(t, discoveryMatchesCatalogRoute(&channel), "type %d", kind)
+			channel.HeaderOverride = common.GetPointer(`{"X-Tenant":"alternate"}`)
+			assert.False(t, discoveryMatchesCatalogRoute(&channel), "type %d", kind)
+		}
+	})
 
 	t.Run("saved Ollama names and overridden accounts", func(t *testing.T) {
 		db := modelManagementDB(t, "sqlite", "")
@@ -972,9 +1015,14 @@ func TestCatalogProbeNativeInventory(t *testing.T) {
 		channel.HeaderOverride = common.GetPointer(`{"X-Inventory":"other-account"}`)
 		channel.SetOtherSettings(dto.ChannelOtherSettings{UpstreamModelUpdateCheckEnabled: true, UpstreamModelUpdateLastCheckTime: common.GetTimestamp()})
 		require.NoError(t, channel.Update())
-		_, err = fetchChannelModelPage(&channel, true)
+		settings := channel.GetOtherSettings()
+		_, _, err = checkAndPersistChannelUpstreamModelUpdates(&channel, &settings, true, false)
 		require.NoError(t, err)
 		assert.Equal(t, "connected", prices()["local"].Availability.State, "the native list omitted the account header")
+		usable, _ := model.ChannelSatisfiesFilters(&channel, "alternate", []gatewaydto.ChannelFilter{
+			{Kind: gatewaydto.FilterPlaygroundAvailability, PlaygroundUserID: 1, PlaygroundGroup: channel.Group},
+		})
+		assert.True(t, usable, "another account's list cannot disable a chat model")
 		// Even when this is the only channel and discovery is enabled, the
 		// scheduled pass must check the account selected by the override.
 		runChannelUpstreamModelUpdateTaskOnce(t.Context(), false, true, nil)

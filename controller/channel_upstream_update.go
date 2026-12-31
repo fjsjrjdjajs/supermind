@@ -262,6 +262,25 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 // that an existing ID is missing.
 var errPartialModelList = errors.New("incomplete upstream model list")
 
+// A blank or missing ID may stand for a configured model. Keep the other
+// IDs, but never stage removals or report omissions from a damaged page.
+func normalizeOpenAIModelPage(data []OpenAIModel, partial bool) ([]string, error) {
+	ids := make([]string, 0, len(data))
+	for _, entry := range data {
+		id := strings.TrimSpace(entry.ID)
+		if id == "" {
+			partial = true
+			continue
+		}
+		ids = append(ids, id)
+	}
+	ids = lo.Uniq(ids)
+	if partial {
+		return ids, errPartialModelList
+	}
+	return ids, nil
+}
+
 func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	var result struct {
 		Data          *[]OpenAIModel `json:"data"`
@@ -274,16 +293,11 @@ func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	if result.Data == nil {
 		return nil, fmt.Errorf("invalid OpenAI Models response: data is required")
 	}
-	ids := normalizeModelNames(lo.Map(*result.Data, func(item OpenAIModel, _ int) string {
-		return item.ID
-	}))
+	ids, err := normalizeOpenAIModelPage(*result.Data, result.HasMore || result.NextPageToken != "")
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("OpenAI Models response contains no valid model IDs")
 	}
-	if result.HasMore || result.NextPageToken != "" {
-		return ids, errPartialModelList
-	}
-	return ids, nil
+	return ids, err
 }
 
 func sanitizeFetchModelsError(err error, key string) error {
@@ -402,9 +416,9 @@ func fetchChannelModelPage(channel *model.Channel, saved bool) ([]string, error)
 	checkedAt := time.Now()
 	ids, err := fetchProviderModelPage(channel, plugin)
 	if saved && (err == nil || errors.Is(err, errPartialModelList)) && discoveryMatchesCatalogRoute(channel) {
-		// Gemini caps the page count without signalling truncation. Only
-		// the IDs actually returned by that discovery are confirmed.
-		partial := errors.Is(err, errPartialModelList) || channel.Type == constant.ChannelTypeGemini
+		// Native Gemini discovery caps the page count and Codex skips
+		// entries without a slug. Neither reports an incomplete list.
+		partial := errors.Is(err, errPartialModelList) || channel.Type == constant.ChannelTypeGemini || channel.Type == constant.ChannelTypeCodex
 		model.RecordModelCatalog(channel, ids, partial, checkedAt)
 	}
 	return ids, err
@@ -470,13 +484,7 @@ func fetchProviderModelPage(channel *model.Channel, plugin *jsplugin.LoadedPlugi
 	if err := common.Unmarshal(body, &result); err != nil {
 		return nil, err
 	}
-	ids := normalizeModelNames(lo.Map(result.Data, func(item OpenAIModel, _ int) string {
-		return item.ID
-	}))
-	if result.HasMore || result.NextPageToken != "" {
-		return ids, errPartialModelList
-	}
-	return ids, nil
+	return normalizeOpenAIModelPage(result.Data, result.HasMore || result.NextPageToken != "")
 }
 
 func channelModelListURL(channel *model.Channel, baseURL string) string {
@@ -711,7 +719,9 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	}
 	// Only a successful scheduled or administrator-initiated check supplies
 	// evidence. LastCheckTime alone also advances after failed checks.
-	model.RecordPlaygroundCatalog(channel, localModels, upstreamModels, pendingRemoveModels)
+	if discoveryMatchesCatalogRoute(channel) {
+		model.RecordPlaygroundCatalog(channel, localModels, upstreamModels, pendingRemoveModels)
+	}
 	if modelsChanged {
 		err = channel.UpdateAbilities(nil)
 		model.BumpSyncTopic(model.SyncTopicChannels)

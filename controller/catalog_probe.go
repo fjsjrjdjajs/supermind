@@ -141,9 +141,9 @@ func scanCatalogInventory(ctx context.Context, cursor int, yieldAt time.Time) (i
 }
 
 // Native discovery does not use all of the relay's settings. In those cases
-// use the route-aware GET instead of attributing another account's listing.
+// use the route-aware GET when supported, otherwise leave the route unverified.
 func discoveryMatchesCatalogRoute(channel *model.Channel) bool {
-	if channel.Type != constant.ChannelTypeOllama && channel.Type != constant.ChannelTypeGemini {
+	if channel.Type != constant.ChannelTypeOllama && channel.Type != constant.ChannelTypeGemini && channel.Type != constant.ChannelTypeCodex {
 		return true
 	}
 	if channel.HeaderOverride != nil {
@@ -151,7 +151,7 @@ func discoveryMatchesCatalogRoute(channel *model.Channel) bool {
 			return false
 		}
 	}
-	if channel.Type == constant.ChannelTypeGemini {
+	if channel.Type != constant.ChannelTypeOllama {
 		return true
 	}
 	return !channel.ChannelInfo.IsMultiKey && channel.ValidateSettings() == nil && channel.GetSetting().Proxy == ""
@@ -260,6 +260,7 @@ func readCatalogInventory(client *http.Client, req *http.Request, channelType in
 	const maxPages = 4
 	remaining := int64(2 << 20)
 	ids := []string{}
+	partial := false
 	seenTokens := map[string]bool{}
 	for range maxPages {
 		// #nosec G704 -- fixed discovery path on the administrator's saved channel, with the guarded channel transport.
@@ -293,15 +294,16 @@ func readCatalogInventory(client *http.Client, req *http.Request, channelType in
 		for _, entry := range page.Models {
 			name := strings.TrimSpace(entry.Name)
 			if channelType == constant.ChannelTypeGemini {
-				name = strings.TrimPrefix(name, "models/")
+				name = strings.TrimSpace(strings.TrimPrefix(name, "models/"))
 			}
 			if name == "" {
-				return ids, true
+				partial = true
+				continue
 			}
 			ids = append(ids, name)
 		}
 		if page.NextPageToken == "" {
-			return ids, false
+			return ids, partial
 		}
 		if channelType != constant.ChannelTypeGemini || seenTokens[page.NextPageToken] || remaining == 0 {
 			return ids, true
