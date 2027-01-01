@@ -324,6 +324,7 @@ func migrateDB() error {
 	err := DB.AutoMigrate(
 		&Channel{},
 		&ChannelCatalogSnapshot{},
+		&ChannelTestMetric{},
 		&Token{},
 		&User{},
 		&UserSession{},

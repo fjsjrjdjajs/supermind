@@ -252,7 +252,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:border-border-strong focus-within:border-brand-border h-full min-w-0 gap-3 transition-colors duration-(--motion-feedback)'>
+    <Card className='hover:border-border-strong focus-within:border-brand-border h-full min-w-0 gap-3 transition-colors duration-(--motion-feedback) @min-[35rem]/model-cards:row-span-3 @min-[35rem]/model-cards:grid @min-[35rem]/model-cards:grid-rows-subgrid'>
       <CardHeader className='grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1'>
         <div
           aria-hidden
@@ -380,7 +380,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto py-2'>
+      <CardFooter className='mt-auto py-2 @min-[35rem]/model-cards:mt-0'>
         <ModelPerfBadge
           perf={props.perf}
           loading={props.perfLoading}

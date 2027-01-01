@@ -582,6 +582,11 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
+	// Channel tests run under a task lease or a manual request. Cancelling
+	// that context must interrupt the network read as well as the next test.
+	if info.IsChannelTest && c.Request != nil {
+		req = req.WithContext(c.Request.Context())
+	}
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	// #nosec G704 -- relaying to the administrator-configured channel URL is the gateway's purpose
 	resp, err := relayClient.Do(req)

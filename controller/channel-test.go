@@ -32,6 +32,7 @@ import (
 	"github.com/SuperMind/supermind/service"
 	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/samber/lo"
@@ -40,9 +41,12 @@ import (
 )
 
 type testResult struct {
-	context     *gin.Context
-	localErr    error
-	newAPIError *types.SuperMindError
+	context         *gin.Context
+	localErr        error
+	newAPIError     *types.SuperMindError
+	measured        bool
+	success         bool
+	metricWriteTime time.Duration
 }
 
 func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
@@ -129,6 +133,16 @@ type channelTestRecorder struct {
 func (w *channelTestRecorder) CloseNotify() <-chan bool { return w.disconnected }
 
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
+	return runChannelTest(ctx, channel, testUserID, testModel, endpointType, isStream, false)
+}
+
+// The optional catalog sweep uses the existing channel-test request and
+// validation path. It never invokes the channel disable/recovery policy.
+func testModelPerformance(ctx context.Context, channel *model.Channel, testUserID int, name string, endpoint constant.EndpointType) testResult {
+	return runChannelTest(ctx, channel, testUserID, name, string(endpoint), shouldUseStreamForAutomaticChannelTest(channel), true)
+}
+
+func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream, performanceProbe bool) (out testResult) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -282,6 +296,18 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
+	if performanceProbe {
+		switch req := request.(type) {
+		case *dto.OpenAIResponsesRequest:
+			req.MaxOutputTokens = lo.ToPtr(uint(16))
+		case *dto.GeminiChatRequest:
+			req.GenerationConfig.MaxOutputTokens = lo.ToPtr(uint(16))
+		case *dto.GeneralOpenAIRequest, *dto.ClaudeRequest, *dto.EmbeddingRequest, *dto.RerankRequest:
+			// Explicit chat endpoints already request at most 16 tokens.
+		default:
+			return testResult{localErr: errors.New("unsupported performance test endpoint")}
+		}
+	}
 
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
 
@@ -296,12 +322,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	info.IsChannelTest = true
 	info.InitChannelMeta(c)
 
-	err = attachTestBillingRequestInput(info, request)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewError(err, types.ErrorCodeJsonMarshalFailed),
+	if !performanceProbe {
+		err = attachTestBillingRequestInput(info, request)
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewError(err, types.ErrorCodeJsonMarshalFailed),
+			}
 		}
 	}
 
@@ -346,17 +374,19 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
-	// Copy info for logging and remove ApiKey.
-	//logInfo := info
-	//logInfo.ApiKey = ""
-	common.SysLog(common.LogText("testing channel %d with model %s , info %+v ", channel.Id, testModel, info.ToString()))
+	// The separate monitoring job measures provider performance even before
+	// an administrator has configured a retail price. Other tests retain
+	// their existing price checks and usage accounting.
+	if !performanceProbe {
+		common.SysLog(common.LogText("testing channel %d with model %s , info %+v ", channel.Id, testModel, info.ToString()))
 
-	_, err = helper.ModelPriceHelper(c, info, 0)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest)),
+		_, err = helper.ModelPriceHelper(c, info, 0)
+		if err != nil {
+			return testResult{
+				context:     c,
+				localErr:    err,
+				newAPIError: types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithStatusCode(http.StatusBadRequest)),
+			}
 		}
 	}
 
@@ -491,44 +521,74 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		modelOverridden = ojson.GetBytes(jsonData, "model").Str != originalModel
 	}
 
-	requestBody := bytes.NewBuffer(jsonData)
-	c.Request.Body = io.NopCloser(bytes.NewBuffer(jsonData))
-	resp, err := adaptor.DoRequest(c, info, requestBody)
-	if err != nil {
-		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+	// A pass-through relay keeps the caller's ID, while the channel test
+	// applies both channel mapping and parameter overrides.
+	differentRoute := (catalogModel != testModel || modelOverridden) && (info.ChannelSetting.PassThroughBodyEnabled || catalogPassThrough)
+	if performanceProbe {
+		if !(modelPerformanceTestHandler{}).Enabled() || ctx.Err() != nil {
+			return testResult{localErr: errors.New("model performance test stopped")}
+		}
+		if differentRoute || modelOverridden || !boundedPerformanceRequest(jsonData, relayFormat) {
+			return testResult{localErr: errors.New("model performance test cannot limit this request")}
 		}
 	}
+	requestBody := bytes.NewBuffer(jsonData)
+	c.Request.Body = io.NopCloser(bytes.NewBuffer(jsonData))
+	sentAt := time.Now()
+	resp, err := adaptor.DoRequest(c, info, requestBody)
+	finishedAt := time.Now()
 	var httpResp *http.Response
 	var providerErr *types.SuperMindError
 	var confirmed, rejected bool
+	var outputTokens int
+	// SDK-based adaptors may make their upstream call inside DoResponse,
+	// with no intermediate HTTP response to inspect.
+	defer func() {
+		if ctx.Err() == context.Canceled || differentRoute {
+			return
+		}
+		outcome := perfmetrics.ClassifyRelayOutcome(ctx, info, providerErr)
+		if outcome == perfmetrics.OutcomeIgnored {
+			return
+		}
+		failed := outcome == perfmetrics.OutcomeFailure || rejected
+		if !failed && !confirmed {
+			return
+		}
+		revision, current := model.RecordModelTest(channel, catalogModel, !failed, tik, catalogPassThrough)
+		if !current || !perf_metrics_setting.GetSetting().Enabled {
+			return
+		}
+		sample := channelTestMeasurement(info, sentAt, finishedAt, !failed, outputTokens)
+		sample.ModelName, sample.ChannelID = catalogModel, channel.Id
+		sample.CatalogEditedAt, sample.PassThrough = revision, catalogPassThrough
+		// A timed-out upstream call is itself a measurement. Bound the
+		// independent database write rather than losing that failure.
+		writeStart := time.Now()
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		err := sample.Record(writeCtx)
+		// Monitoring storage must not affect channel response times or the
+		// automatic disable threshold used by the existing health policy.
+		out.metricWriteTime = time.Since(writeStart)
+		if err != nil {
+			common.SysError(common.LogText("failed to record channel %d performance test: %v", channel.Id, err))
+			return
+		}
+		out.measured, out.success = true, !failed
+	}()
+	if err != nil {
+		reqErr := types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
+		if channelTestTransportFailure(err) {
+			providerErr = reqErr
+		}
+		return testResult{context: c, localErr: err, newAPIError: reqErr}
+	}
 	if resp != nil {
 		httpResp = resp.(*http.Response)
-		// Record only a provider response to this test. Setup, pricing and
-		// client cancellation failures say nothing about model availability.
-		defer func() {
-			if ctx.Err() != nil {
-				return
-			}
-			// A pass-through request keeps the caller's ID, while the
-			// test applies both channel mapping and parameter overrides.
-			if (catalogModel != testModel || modelOverridden) && (info.ChannelSetting.PassThroughBodyEnabled || catalogPassThrough) {
-				return
-			}
-			outcome := perfmetrics.ClassifyRelayOutcome(ctx, info, providerErr)
-			if outcome == perfmetrics.OutcomeIgnored {
-				return
-			}
-			if outcome == perfmetrics.OutcomeFailure || rejected {
-				model.RecordModelTest(channel, catalogModel, false, tik, catalogPassThrough)
-			} else if confirmed {
-				model.RecordModelTest(channel, catalogModel, true, tik, catalogPassThrough)
-			}
-		}()
 		if httpResp.StatusCode != http.StatusOK {
 			err := service.RelayErrorHandler(c.Request.Context(), httpResp, true)
+			finishedAt = time.Now()
 			if httpResp.StatusCode >= http.StatusBadRequest {
 				providerErr = err
 			}
@@ -550,11 +610,13 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
+	finishedAt = time.Now()
 	if respErr != nil {
 		// Compatible upstreams can return their error envelope with HTTP 200.
 		// The adaptor preserves that status on the parsed provider error.
 		providerError, ok := respErr.RelayError.(types.OpenAIError)
-		if httpResp != nil && respErr.StatusCode == http.StatusOK && ok && providerError.Type != "" && providerError.Message != "" {
+		embedded := httpResp != nil && respErr.StatusCode == http.StatusOK && ok && providerError.Type != "" && providerError.Message != ""
+		if embedded || respErr.GetErrorCode() == types.ErrorCodeAwsInvokeError || channelTestTransportFailure(respErr) {
 			providerErr = respErr
 		}
 		return testResult{
@@ -588,7 +650,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
 		}
 	}
-	confirmed = catalogTestResponseConfirmed(info, respBody, usage.CompletionTokens)
+	outputTokens = usage.CompletionTokens
+	confirmed = catalogTestResponseConfirmed(info, respBody, outputTokens)
+	if performanceProbe {
+		// The catalog sweep borrows a relay context, not a customer's wallet.
+		// Its outcomes go to the test series and system task history only.
+		// Keep the existing accounting for manual and channel health tests.
+		return testResult{context: c}
+	}
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 
 	quota, tieredResult := settleTestQuota(info, usage)
@@ -1042,8 +1111,7 @@ func TestChannel(c *gin.Context) {
 		c.JSON(http.StatusOK, manualChannelTestFailure(result))
 		return
 	}
-	tok := time.Now()
-	milliseconds := tok.Sub(tik).Milliseconds()
+	milliseconds := (time.Since(tik) - result.metricWriteTime).Milliseconds()
 	go channel.UpdateResponseTime(milliseconds)
 	consumedTime := float64(milliseconds) / 1000.0
 	if result.newAPIError != nil {
@@ -1077,7 +1145,7 @@ func testChannelForHealthCheck(ctx context.Context, channel *model.Channel, test
 	isChannelEnabled := channel.Status == common.ChannelStatusEnabled
 	tik := time.Now()
 	result := testChannel(ctx, channel, testUserID, "", "", shouldUseStreamForAutomaticChannelTest(channel))
-	milliseconds := time.Since(tik).Milliseconds()
+	milliseconds := (time.Since(tik) - result.metricWriteTime).Milliseconds()
 	if ctx.Err() != nil {
 		return summary
 	}

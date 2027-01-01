@@ -59,7 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('filters history on the server and resets pagination without hiding active tasks', async () => {
+it('filters scheduled model test history on the server and resets pagination without hiding active tasks', async () => {
   const get = vi
     .spyOn(api, 'get')
     .mockImplementation(async (_url, config?: ApiRequestConfig) => {
@@ -70,6 +70,7 @@ it('filters history on the server and resets pagination without hiding active ta
             data: [
               {
                 ...task,
+                type: 'model_performance_test',
                 task_id: 'active',
                 status: 'running',
                 locked_by: 'active-runner',
@@ -94,13 +95,18 @@ it('filters history on the server and resets pagination without hiding active ta
       })
     )
   )
+  expect(
+    screen.getByRole('cell', { name: /Scheduled model performance test/ })
+  ).toBeVisible()
   const type = screen.getByRole('combobox', { name: 'Type' })
   type.focus()
   await userEvent.keyboard('{Enter}')
   await userEvent.click(
-    await screen.findByRole('option', { name: 'Batch upstream model update' })
+    await screen.findByRole('option', {
+      name: 'Scheduled model performance test',
+    })
   )
-  expect(type).toHaveTextContent('Batch upstream model update')
+  expect(type).toHaveTextContent('Scheduled model performance test')
   await userEvent.click(screen.getByRole('combobox', { name: 'Status' }))
   await userEvent.click(await screen.findByRole('option', { name: 'failed' }))
   await waitFor(() =>
@@ -109,7 +115,7 @@ it('filters history on the server and resets pagination without hiding active ta
       expect.objectContaining({
         params: expect.objectContaining({
           scope: 'history',
-          type: 'model_update',
+          type: 'model_performance_test',
           status: 'failed',
           offset: 0,
         }),
@@ -117,6 +123,37 @@ it('filters history on the server and resets pagination without hiding active ta
     )
   )
   expect(screen.getByText('active-runner')).toBeVisible()
+  client.clear()
+})
+
+it('distinguishes a completed sweep from the outcome of its individual model tests', async () => {
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => {
+      const data =
+        config?.params?.scope === 'history'
+          ? [
+              {
+                ...task,
+                type: 'model_performance_test',
+                result: {
+                  attempted: 29,
+                  succeeded: 27,
+                  failed: 1,
+                  unmeasured: 1,
+                  skipped: 2,
+                },
+              },
+            ]
+          : []
+      return { data: { success: true, data, total: data.length } }
+    }
+  )
+  const client = renderPanel()
+  expect(
+    await screen.findByText(
+      'Passed: 27 · Failed: 1 · No measurement: 1 · Skipped: 2'
+    )
+  ).toBeVisible()
   client.clear()
 })
 

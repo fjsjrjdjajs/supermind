@@ -51,6 +51,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { invalidateChannelMeasurements } from '@/features/performance-metrics/api'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -114,7 +115,10 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
     setIsTesting(true)
     try {
       await handleTestChannel(channel.id, { channelName: channel.name }, () => {
-        queryClient.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+        invalidateChannelMeasurements(queryClient)
+        void queryClient.invalidateQueries({
+          queryKey: channelsQueryKeys.lists(),
+        })
       })
     } finally {
       setIsTesting(false)

@@ -63,6 +63,12 @@ type MeasurementWindow = {
 
 type TrendPoint = { time: number; group?: string }
 
+// Standalone measurements have no line to anchor the eye.
+function measurementMarkerSize(count: number) {
+  if (count === 1) return 11
+  return count > 48 ? 3 : 6
+}
+
 const HOUR_MS = 60 * 60 * 1000
 
 function measurementTrend(
@@ -106,7 +112,8 @@ function measurementTrend(
     windowEnd !== undefined &&
     windowStart * 1000 <= start &&
     windowEnd * 1000 >= end &&
-    (windowEnd - windowStart) * 1000 <= 24 * HOUR_MS
+    // A rolling day of tests starts in a partially measured UTC hour.
+    (windowEnd - windowStart) * 1000 < 25 * HOUR_MS
   ) {
     start = windowStart * 1000
     end = windowEnd * 1000
@@ -181,7 +188,7 @@ export function LatencyTrendChart(
       point: {
         visible: true,
         style: {
-          size: points.length > 48 ? 3 : 6,
+          size: measurementMarkerSize(points.length),
           stroke: colors.surface,
           lineWidth: points.length > 48 ? 0 : 1.5,
         },
@@ -280,6 +287,7 @@ export function LatencyTrendChart(
 export function UptimeTrendChart(
   props: MeasurementWindow & {
     series: UptimeSample[]
+    successLabel?: string
     className?: string
   }
 ) {
@@ -317,7 +325,7 @@ export function UptimeTrendChart(
       point: {
         visible: true,
         style: {
-          size: points.length > 48 ? 3 : 6,
+          size: measurementMarkerSize(points.length),
           stroke: colors.surface,
           lineWidth: points.length > 48 ? 0 : 1.5,
           fill: (datum: { uptime: number }) => {
@@ -337,7 +345,7 @@ export function UptimeTrendChart(
           },
           content: [
             {
-              key: t('Success rate'),
+              key: props.successLabel ?? t('Success rate'),
               value: (d: { uptime: number }) =>
                 formatUptimePct(d.uptime, locale),
             },
@@ -373,6 +381,7 @@ export function UptimeTrendChart(
     props.windowStart,
     props.windowEnd,
     props.bucketSeconds,
+    props.successLabel,
     t,
   ])
 

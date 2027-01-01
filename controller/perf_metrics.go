@@ -63,6 +63,10 @@ func getPerfMetricsSummary(c *gin.Context, groups []string) {
 		return
 	}
 
+	if err := result.IncludeChannelTests(c.Request.Context(), groups); err != nil {
+		result.ChannelTestsUnavailable = true
+		common.SysError(common.LogText("unable to read channel test performance: %v", err))
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    result,
@@ -86,11 +90,12 @@ func GetPerfMetrics(c *gin.Context) {
 		}
 	}
 
+	groups := usablePerfMetricGroups(c)
 	result, err := perfmetrics.Query(c.Request.Context(), perfmetrics.QueryParams{
 		Model:         modelName,
 		Group:         c.Query("group"),
 		Hours:         hours,
-		AllowedGroups: usablePerfMetricGroups(c),
+		AllowedGroups: groups,
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -100,6 +105,10 @@ func GetPerfMetrics(c *gin.Context) {
 		return
 	}
 
+	if err := result.IncludeChannelTests(c.Request.Context(), groups); err != nil {
+		result.ChannelTestsUnavailable = true
+		common.SysError(common.LogText("unable to read channel test performance: %v", err))
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    result,

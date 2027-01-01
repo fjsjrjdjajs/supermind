@@ -196,15 +196,15 @@ test.each([false, true])(
   }
 )
 
+const monitoringDefaults = {
+  'perf_metrics_setting.enabled': true,
+  'perf_metrics_setting.bucket_time': 'hour',
+  'perf_metrics_setting.flush_interval': 5,
+  'perf_metrics_setting.retention_days': 23,
+} as const
+
 const monitoring = (
-  <MonitoringSettingsSection
-    defaultValues={{
-      'perf_metrics_setting.enabled': true,
-      'perf_metrics_setting.bucket_time': 'hour',
-      'perf_metrics_setting.flush_interval': 5,
-      'perf_metrics_setting.retention_days': 23,
-    }}
-  />
+  <MonitoringSettingsSection defaultValues={monitoringDefaults} />
 )
 
 const sidebarPath = '/system-settings/site/sidebar-modules'
@@ -336,6 +336,10 @@ test.each([
   ['Retention days', '106752'],
   ['Flush interval (minutes)', '0'],
   ['Flush interval (minutes)', '1.5'],
+  ['Model test interval (minutes)', ''],
+  ['Model test interval (minutes)', '4'],
+  ['Model test interval (minutes)', '1441'],
+  ['Model test interval (minutes)', '5.5'],
 ])(
   'rejects invalid %s input %s without writing any settings',
   async (name, value) => {
@@ -347,6 +351,120 @@ test.each([
     expect(put).not.toHaveBeenCalled()
   }
 )
+
+test('catalog tests default off, disclose provider charges, and wait for the interval to save before enabling', async () => {
+  await renderSection(monitoring)
+  const toggle = await screen.findByRole('switch', {
+    name: 'Automatically test catalog models',
+  })
+  const interval = screen.getByRole('spinbutton', {
+    name: 'Model test interval (minutes)',
+  })
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAccessibleDescription(/providers may charge/i)
+  expect(interval).toHaveValue(60)
+  expect(interval).toHaveAccessibleDescription(
+    'The interval starts after each run. Estimated daily requests per model — up to 24.'
+  )
+
+  await userEvent.click(toggle)
+  fireEvent.change(interval, { target: { value: '47' } })
+  expect(interval).toHaveAccessibleDescription(/up to 31\.$/)
+  fireEvent.change(interval, { target: { value: '5' } })
+  expect(interval).toHaveAccessibleDescription(
+    'The interval starts after each run. Estimated daily requests per model — up to 288.'
+  )
+  expect(put).not.toHaveBeenCalled()
+
+  put.mockResolvedValueOnce({
+    data: { success: false, message: 'Save refused' },
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Save refused')).toBeVisible()
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+    key: 'perf_metrics_setting.model_test_interval',
+    value: '5',
+  })
+  expect(interval).toHaveValue(5)
+  expect(toggle).toBeChecked()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Setting updated successfully')).toBeVisible()
+  expect(put).toHaveBeenCalledTimes(3)
+  expect(put).toHaveBeenNthCalledWith(2, '/api/option/', {
+    key: 'perf_metrics_setting.model_test_interval',
+    value: '5',
+  })
+  expect(put).toHaveBeenNthCalledWith(3, '/api/option/', {
+    key: 'perf_metrics_setting.auto_test_models',
+    value: 'true',
+  })
+})
+
+test('loads a saved model schedule and allows turning it off before enabling metrics', async () => {
+  await renderSection(
+    <MonitoringSettingsSection
+      defaultValues={{
+        ...monitoringDefaults,
+        'perf_metrics_setting.enabled': false,
+        'perf_metrics_setting.auto_test_models': true,
+        'perf_metrics_setting.model_test_interval': 1440,
+      }}
+    />
+  )
+  const toggle = await screen.findByRole('switch', {
+    name: 'Automatically test catalog models',
+  })
+  const interval = screen.getByRole('spinbutton', {
+    name: 'Model test interval (minutes)',
+  })
+  expect(toggle).toBeChecked()
+  expect(interval).toBeDisabled()
+  expect(interval).toHaveValue(1440)
+  await userEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Enable model performance metrics' })
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Setting updated successfully')).toBeVisible()
+  expect(put).toHaveBeenCalledTimes(2)
+  expect(put).toHaveBeenNthCalledWith(1, '/api/option/', {
+    key: 'perf_metrics_setting.auto_test_models',
+    value: 'false',
+  })
+  expect(put).toHaveBeenNthCalledWith(2, '/api/option/', {
+    key: 'perf_metrics_setting.enabled',
+    value: 'true',
+  })
+})
+
+test('an unfinished interval cannot prevent stopping paid model tests', async () => {
+  await renderSection(
+    <MonitoringSettingsSection
+      defaultValues={{
+        ...monitoringDefaults,
+        'perf_metrics_setting.auto_test_models': true,
+        'perf_metrics_setting.model_test_interval': 45,
+      }}
+    />
+  )
+  const interval = await screen.findByRole('spinbutton', {
+    name: 'Model test interval (minutes)',
+  })
+  fireEvent.change(interval, { target: { value: '' } })
+  await userEvent.click(
+    screen.getByRole('switch', { name: 'Automatically test catalog models' })
+  )
+  expect(interval).toHaveValue(45)
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Setting updated successfully')).toBeVisible()
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+    key: 'perf_metrics_setting.auto_test_models',
+    value: 'false',
+  })
+})
 
 test('leaving metrics protects the draft until an explicit zero was saved', async () => {
   const router = await renderSection(monitoring)

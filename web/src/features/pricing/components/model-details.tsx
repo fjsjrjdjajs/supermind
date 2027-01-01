@@ -279,7 +279,10 @@ function OverviewSummaryGrid(props: {
     props.selectedGroup
   )
 
-  const summary = metricsQuery.data?.data?.summary
+  const metrics = metricsQuery.data?.data
+  const tests = metrics?.channel_tests
+  const showTests = !metrics?.summary && (tests?.sample_count ?? 0) > 0
+  const summary = showTests ? tests?.summary : metrics?.summary
   const warning = <ModelMetricsWarning query={metricsQuery} />
   if (hasMetricsError(metricsQuery) && !summary) return warning
   if (metricsQuery.isPending) {
@@ -304,24 +307,30 @@ function OverviewSummaryGrid(props: {
       <div
         role='group'
         aria-label={t('Performance metrics for the last 24 hours')}
-        className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'
       >
-        <OverviewMetric
-          icon={GaugeIcon}
-          label={t('Throughput short')}
-          value={formatThroughputValue(avgTps, locale)}
-        />
-        <OverviewMetric
-          icon={TimerIcon}
-          label={t('Average latency')}
-          value={formatLatency(avgLatency, locale)}
-        />
-        <OverviewMetric
-          icon={HeartbeatIcon}
-          label={t('Success rate')}
-          value={formatUptimePct(successRate, locale)}
-          valueClassName={getSuccessRateTextClass(successRate)}
-        />
+        {showTests && (
+          <p className='text-muted-foreground mb-1.5 text-xs font-medium'>
+            {t('Tests')}
+          </p>
+        )}
+        <div className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'>
+          <OverviewMetric
+            icon={GaugeIcon}
+            label={t('Throughput short')}
+            value={formatThroughputValue(avgTps, locale, showTests)}
+          />
+          <OverviewMetric
+            icon={TimerIcon}
+            label={t('Average latency')}
+            value={formatLatency(avgLatency, locale)}
+          />
+          <OverviewMetric
+            icon={HeartbeatIcon}
+            label={showTests ? t('Test success rate') : t('Success rate')}
+            value={formatUptimePct(successRate, locale)}
+            valueClassName={getSuccessRateTextClass(successRate)}
+          />
+        </div>
       </div>
     </>
   )

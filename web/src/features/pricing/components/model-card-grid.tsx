@@ -90,19 +90,35 @@ export const ModelCardGrid = memo(function ModelCardGrid(
         window_end: metrics?.window_end,
       })
     }
+    const tests = metrics?.channel_tests
+    for (const model of tests?.models ?? []) {
+      if (map.has(model.model_name) || model.sample_count <= 0) continue
+      map.set(model.model_name, {
+        ...model,
+        channelTest: true,
+        window_start: tests?.window_start,
+        window_end: tests?.window_end,
+        recent_success_series:
+          model.recent_success_series ??
+          tests?.recent_success_series?.[model.model_name],
+      })
+    }
     for (const [name, series] of Object.entries(
       metrics?.recent_success_series ?? {}
     )) {
       // Keep the hourly samples from the same window as the percentage.
       // The independent seven-day lookup is useful for idle models.
-      if (map.get(name)?.recent_success_series?.length) continue
+      const current = map.get(name)
+      if (current?.channelTest || current?.recent_success_series?.length) {
+        continue
+      }
       map.set(name, {
         window_start: metrics?.window_start,
         window_end: metrics?.window_end,
         avg_latency_ms: Number.NaN,
         avg_tps: Number.NaN,
         success_rate: Number.NaN,
-        ...map.get(name),
+        ...current,
         recent_success_series: series,
       })
     }

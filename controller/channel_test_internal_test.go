@@ -7,8 +7,10 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -17,7 +19,9 @@ import (
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/service"
+	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 	"github.com/SuperMind/supermind/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -547,4 +551,157 @@ func TestTestAllChannelsRejectsExistingActiveTask(t *testing.T) {
 	require.Equal(t, http.StatusConflict, recorder.Code)
 	require.Contains(t, recorder.Body.String(), existing.TaskID)
 	require.Contains(t, recorder.Body.String(), "A channel test task is already running or queued")
+}
+
+func TestScheduledModelPerformanceTests(t *testing.T) {
+	for _, tc := range []struct {
+		channelType int
+		modelName   string
+		want        constant.EndpointType
+	}{
+		{constant.ChannelTypeAws, "nova-micro-v1:0", constant.EndpointTypeOpenAI},
+		{constant.ChannelTypeAws, "claude-sonnet-4-6", constant.EndpointTypeAnthropic},
+		{constant.ChannelTypeVertexAi, "claude-sonnet-4-6", constant.EndpointTypeOpenAI},
+		{constant.ChannelTypeVertexAi, "llama-3", constant.EndpointTypeOpenAI},
+		{constant.ChannelTypeVertexAi, "gemini-2.5-flash", constant.EndpointTypeGemini},
+		{constant.ChannelTypeXunfei, "spark", ""},
+		{constant.ChannelTypeTaskPlugin, "custom-chat", ""},
+	} {
+		got := modelTestEndpoint(&model.Channel{Type: tc.channelType}, model.Pricing{ModelName: tc.modelName})
+		assert.Equal(t, tc.want, got, tc.modelName)
+	}
+	for _, d := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(d.kind, func(t *testing.T) {
+			if d.env != "" && os.Getenv(d.env) == "" {
+				t.Skip("set " + d.env + " to run this database")
+			}
+			testScheduledModelPerformance(t, d.kind, os.Getenv(d.env))
+		})
+	}
+}
+
+func testScheduledModelPerformance(t *testing.T, dialect, dsn string) {
+	h := modelPerformanceTestHandler{}
+	require.False(t, h.Enabled())
+	require.Equal(t, time.Hour, h.Interval())
+	old := perf_metrics_setting.GetSetting()
+	settings := config.GlobalConfig.Get("perf_metrics_setting").(*perf_metrics_setting.PerfMetricsSetting)
+	oldInterval := common.RequestInterval
+	t.Cleanup(func() {
+		common.RequestInterval = oldInterval
+		common.OptionMapRWMutex.Lock()
+		*settings = old
+		common.OptionMapRWMutex.Unlock()
+	})
+	common.RequestInterval = 0
+	common.OptionMapRWMutex.Lock()
+	settings.ModelTestInterval = -1
+	common.OptionMapRWMutex.Unlock()
+	require.Equal(t, time.Hour, h.Interval())
+
+	for _, option := range []struct{ key, value string }{
+		{"model_test_interval", "4"}, {"model_test_interval", "1441"}, {"model_test_interval", "5.5"}, {"auto_test_models", "yes"},
+	} {
+		require.Error(t, model.UpdateOption("perf_metrics_setting."+option.key, option.value))
+	}
+
+	db := modelManagementDB(t, dialect, dsn)
+	const intervalKey = "perf_metrics_setting.model_test_interval"
+	for _, bound := range []int{5, 1440} {
+		require.NoError(t, model.UpdateOption(intervalKey, fmt.Sprint(bound)))
+		require.Equal(t, time.Duration(bound)*time.Minute, h.Interval())
+	}
+	require.NoError(t, db.Model(&model.Option{Key: intervalKey}).Update("value", "5.5").Error)
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	require.Equal(t, 24*time.Hour, h.Interval())
+	require.NoError(t, db.Create(&model.User{Id: 7, Username: "scheduler-root", Role: common.RoleRootUser}).Error)
+	require.NoError(t, db.Create(&[]model.Channel{
+		{Id: 1, Models: "probe-chat", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(0))},
+		{Id: 2, Models: "probe-chat,probe-embedding,probe-alias,deepseek-fetch,gpt-image-1,probe-hidden,opaque-media", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(1)), ModelMapping: common.GetPointer(`{"probe-alias":"gpt-image-1"}`)},
+		{Id: 3, Models: "probe-chat", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusManuallyDisabled, Priority: common.GetPointer(int64(5))},
+		{Id: 4, Models: "PROBE-CHAT", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(5))},
+		{Id: 5, Models: "probe-chat", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Priority: common.GetPointer(int64(10)), ModelMapping: common.GetPointer(`{"probe-chat":"alias"}`), Setting: common.GetPointer(`{"pass_through_body_enabled":true}`)},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{ChannelId: 1, Group: "a", Model: "probe-chat", Enabled: true},
+		{ChannelId: 2, Group: "b", Model: "probe-chat", Enabled: true},
+		{ChannelId: 2, Group: "a", Model: "probe-chat", Enabled: true},
+		{ChannelId: 3, Group: "a", Model: "probe-chat", Enabled: true},
+		{ChannelId: 4, Group: "a", Model: "probe-chat", Enabled: true},
+		{ChannelId: 5, Group: "a", Model: "probe-chat", Enabled: true},
+		{ChannelId: 2, Group: "internal", Model: "probe-embedding", Enabled: true},
+		{ChannelId: 2, Group: "internal", Model: "probe-alias", Enabled: true},
+		{ChannelId: 2, Group: "a", Model: "deepseek-fetch", Enabled: true},
+		{ChannelId: 2, Group: "a", Model: "gpt-image-1", Enabled: true},
+		{ChannelId: 2, Group: "a", Model: "probe-hidden", Enabled: true},
+		{ChannelId: 2, Group: "a", Model: "opaque-media", Enabled: true},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.Model{
+		{ModelName: "probe-hidden", Status: 2},
+		{ModelName: "opaque-media", Endpoints: `{"image-generation":"/v1/images/generations"}`},
+	}).Error)
+	model.InvalidatePricingCache()
+	t.Cleanup(model.InvalidatePricingCache)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"enabled", 2}, {"automatic tests disabled", 0}, {"metrics disabled", 0},
+		{"disable after first probe", 1}, {"cancel after first probe", 1},
+		{"adaptor panic", 2}, {"channel disabled during pass", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.OptionMapRWMutex.Lock()
+			settings.AutoTestModels = tc.name != "automatic tests disabled"
+			settings.Enabled = tc.name != "metrics disabled"
+			common.OptionMapRWMutex.Unlock()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var names []string
+			counts, err := h.run(ctx, func(reqCtx context.Context, ch *model.Channel, userID int, name string, endpoint constant.EndpointType) testResult {
+				_, bounded := reqCtx.Deadline()
+				assert.True(t, bounded)
+				assert.Equal(t, 7, userID)
+				assert.Equal(t, 2, ch.Id)
+				switch name {
+				case "probe-chat":
+					assert.Equal(t, constant.EndpointTypeOpenAI, endpoint)
+				case "probe-embedding":
+					assert.Equal(t, constant.EndpointTypeEmbeddings, endpoint)
+				default:
+					t.Fatalf("unexpected probe %q", name)
+				}
+				names = append(names, name)
+				if tc.name == "adaptor panic" && len(names) == 1 {
+					panic("simulated adaptor panic")
+				}
+				if tc.name == "channel disabled during pass" {
+					require.NoError(t, db.Model(ch).Update("status", common.ChannelStatusManuallyDisabled).Error)
+				}
+				if tc.name == "disable after first probe" {
+					common.OptionMapRWMutex.Lock()
+					settings.AutoTestModels = false
+					common.OptionMapRWMutex.Unlock()
+				}
+				if tc.name == "cancel after first probe" {
+					cancel()
+				}
+				return testResult{measured: true, success: true}
+			}, func(int, int) {})
+			if tc.name == "cancel after first probe" {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Len(t, names, tc.want)
+			assert.Equal(t, tc.want, counts.Attempted)
+			if tc.name == "adaptor panic" {
+				assert.Equal(t, 1, counts.Unmeasured)
+			}
+			assert.Equal(t, tc.want-counts.Unmeasured, counts.Succeeded)
+			if tc.want == 2 {
+				assert.Equal(t, []string{"probe-chat", "probe-embedding"}, names)
+			}
+		})
+	}
 }

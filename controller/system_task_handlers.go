@@ -19,6 +19,7 @@ import (
 // as one task row. Call this before service.StartSystemTaskRunner.
 func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(channelTestHandler{})
+	service.RegisterSystemTaskHandler(modelPerformanceTestHandler{})
 	service.RegisterSystemTaskHandler(channelBalanceHandler{})
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
 	service.RegisterSystemTaskHandler(catalogInventoryTask{})
@@ -42,7 +43,7 @@ func (systemTaskCleanupHandler) NewPayload() any { return nil }
 func (systemTaskCleanupHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	days := max(operation_setting.GetSystemTaskSetting().RetentionDays, 1)
 	deleted, err := model.DeleteFinishedSystemTasks(ctx, common.GetTimestamp()-int64(days)*24*60*60)
-	err = errors.Join(err, model.DeleteExpiredCatalogChecks(ctx))
+	err = errors.Join(err, model.DeleteExpiredCatalogChecks(ctx), model.DeleteExpiredChannelTestMetrics(ctx))
 	status := model.SystemTaskStatusSucceeded
 	if err != nil {
 		status = model.SystemTaskStatusFailed

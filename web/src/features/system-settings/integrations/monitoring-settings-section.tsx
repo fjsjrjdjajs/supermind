@@ -38,9 +38,12 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { FormNavigationGuard } from '../components/form-navigation-guard'
 import {
+  SettingsFieldRow,
   SettingsForm,
   SettingsSwitchContent,
   SettingsSwitchItem,
@@ -55,9 +58,18 @@ import { safeNumberFieldProps } from '../utils/numeric-field'
 const MAX_DAYS = 106751
 const MAX_MINUTES = 153722867
 
+const testIntervalError = 'Enter a whole number from 5 to 1440'
+const testIntervalSchema = z
+  .number(testIntervalError)
+  .int(testIntervalError)
+  .min(5, testIntervalError)
+  .max(1440, testIntervalError)
+
 const monitoringSchema = z.object({
   perf_metrics_setting: z.object({
     enabled: z.boolean(),
+    auto_test_models: z.boolean(),
+    model_test_interval: testIntervalSchema,
     flush_interval: z
       .number('Enter a positive integer')
       .int('Enter a positive integer')
@@ -76,6 +88,8 @@ type MonitoringFormValues = z.infer<typeof monitoringSchema>
 
 type FlatMonitoringDefaults = {
   'perf_metrics_setting.enabled': boolean
+  'perf_metrics_setting.auto_test_models'?: boolean
+  'perf_metrics_setting.model_test_interval'?: number
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'minute' | '5min' | 'hour'
   'perf_metrics_setting.retention_days': number
@@ -90,6 +104,10 @@ const buildFormDefaults = (
 ): MonitoringFormValues => ({
   perf_metrics_setting: {
     enabled: defaults['perf_metrics_setting.enabled'],
+    auto_test_models:
+      defaults['perf_metrics_setting.auto_test_models'] ?? false,
+    model_test_interval:
+      defaults['perf_metrics_setting.model_test_interval'] ?? 60,
     flush_interval: defaults['perf_metrics_setting.flush_interval'],
     bucket_time: defaults['perf_metrics_setting.bucket_time'],
     retention_days: defaults['perf_metrics_setting.retention_days'],
@@ -99,15 +117,24 @@ const buildFormDefaults = (
 export function MonitoringSettingsSection({
   defaultValues,
 }: MonitoringSettingsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const updateOption = useUpdateOption()
   const { form, handleSubmit, isDirty, isSubmitting } =
     useSettingsForm<MonitoringFormValues>({
       resolver: zodResolver(monitoringSchema),
       defaultValues: buildFormDefaults(defaultValues),
       onSubmit: async (_, changed, onSaved) => {
+        // Each option is a separate PUT. Stop tests first and enable them only
+        // after the interval and the other requested changes are confirmed.
+        const entries = Object.entries(changed)
+        const ordered = [
+          ...entries.filter(([, value]) => value === false),
+          ...entries.filter(([, value]) => typeof value !== 'boolean'),
+          ...entries.filter(([, value]) => value === true),
+        ]
         await updateOption.saveOptions(
-          Object.entries(changed).map(([key, value]) => ({
+          ordered.map(([key, value]) => ({
             key,
             value: String(value),
           })),
@@ -116,6 +143,8 @@ export function MonitoringSettingsSection({
       },
     })
   const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
+  const interval = form.watch('perf_metrics_setting.model_test_interval')
+  const validInterval = testIntervalSchema.safeParse(interval).success
 
   return (
     <SettingsSection title={t('Model performance metrics')}>
@@ -128,7 +157,7 @@ export function MonitoringSettingsSection({
           />
           <p className='text-muted-foreground text-xs'>
             {t(
-              'Collect relay latency and success-rate metrics for the model square.'
+              'Requests and channel tests are shown separately. Test results cover the last 24 hours. The retention setting applies to request metrics.'
             )}
           </p>
 
@@ -146,7 +175,14 @@ export function MonitoringSettingsSection({
                   <FormControl>
                     <Switch
                       checked={field.value}
-                      onCheckedChange={field.onChange}
+                      onCheckedChange={(checked) => {
+                        if (!checked && !validInterval) {
+                          form.resetField(
+                            'perf_metrics_setting.model_test_interval'
+                          )
+                        }
+                        field.onChange(checked)
+                      }}
                     />
                   </FormControl>
                 </SettingsSwitchItem>
@@ -229,6 +265,69 @@ export function MonitoringSettingsSection({
               )}
             />
           </div>
+          <FormField
+            control={form.control}
+            name='perf_metrics_setting.auto_test_models'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>
+                    {t('Automatically test catalog models')}
+                  </FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Each run sends one short request per supported text, embedding or rerank model, even without a configured price. Providers may charge for these requests.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={(checked) => {
+                      if (!checked && !validInterval) {
+                        form.resetField(
+                          'perf_metrics_setting.model_test_interval'
+                        )
+                      }
+                      field.onChange(checked)
+                    }}
+                    disabled={!perfMetricsEnabled && !field.value}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name='perf_metrics_setting.model_test_interval'
+            render={({ field }) => (
+              <SettingsFieldRow
+                label={t('Model test interval (minutes)')}
+                description={
+                  validInterval
+                    ? t(
+                        'The interval starts after each run. Estimated daily requests per model — up to {{number}}.',
+                        {
+                          number: formatNumber(
+                            Math.ceil(1440 / interval),
+                            locale
+                          ),
+                        }
+                      )
+                    : ''
+                }
+              >
+                <Input
+                  type='number'
+                  min={5}
+                  max={1440}
+                  step={1}
+                  {...safeNumberFieldProps(field)}
+                  disabled={!perfMetricsEnabled}
+                />
+              </SettingsFieldRow>
+            )}
+          />
         </SettingsForm>
       </Form>
     </SettingsSection>

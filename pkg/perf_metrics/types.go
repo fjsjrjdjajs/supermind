@@ -56,15 +56,18 @@ type GroupResult struct {
 }
 
 type QueryResult struct {
-	ModelName     string        `json:"model_name"`
-	SeriesSchema  string        `json:"series_schema"`
-	BucketSeconds int64         `json:"bucket_seconds"`
-	Summary       *Summary      `json:"summary"`
-	Series        []BucketPoint `json:"series"`
-	HourlySeries  []BucketPoint `json:"hourly_series,omitempty"`
-	WindowStart   int64         `json:"window_start"`
-	WindowEnd     int64         `json:"window_end"`
-	Groups        []GroupResult `json:"groups"`
+	ChannelTestsUnavailable bool          `json:"channel_tests_unavailable,omitempty"`
+	ChannelTests            *QueryResult  `json:"channel_tests,omitempty"`
+	SampleCount             int64         `json:"sample_count,omitempty"`
+	ModelName               string        `json:"model_name"`
+	SeriesSchema            string        `json:"series_schema"`
+	BucketSeconds           int64         `json:"bucket_seconds"`
+	Summary                 *Summary      `json:"summary"`
+	Series                  []BucketPoint `json:"series"`
+	HourlySeries            []BucketPoint `json:"hourly_series,omitempty"`
+	WindowStart             int64         `json:"window_start"`
+	WindowEnd               int64         `json:"window_end"`
+	Groups                  []GroupResult `json:"groups"`
 }
 
 type SuccessRatePoint struct {
@@ -73,6 +76,7 @@ type SuccessRatePoint struct {
 }
 
 type ModelSummary struct {
+	SampleCount         int64              `json:"sample_count,omitempty"`
 	ModelName           string             `json:"model_name"`
 	AvgLatencyMs        int64              `json:"avg_latency_ms"`
 	SuccessRate         float64            `json:"success_rate"`
@@ -82,10 +86,12 @@ type ModelSummary struct {
 }
 
 type SummaryAllResult struct {
-	Summary     *Summary       `json:"summary"`
-	WindowStart int64          `json:"window_start"`
-	WindowEnd   int64          `json:"window_end"`
-	Models      []ModelSummary `json:"models"`
+	ChannelTestsUnavailable bool              `json:"channel_tests_unavailable,omitempty"`
+	ChannelTests            *SummaryAllResult `json:"channel_tests,omitempty"`
+	Summary                 *Summary          `json:"summary"`
+	WindowStart             int64             `json:"window_start"`
+	WindowEnd               int64             `json:"window_end"`
+	Models                  []ModelSummary    `json:"models"`
 	// RecentSuccessSeries contains up to 24 nonempty hours from the last 7 days,
 	// including requested models with no traffic in the summary window.
 	RecentSuccessSeries map[string][]SuccessRatePoint `json:"recent_success_series,omitempty"`

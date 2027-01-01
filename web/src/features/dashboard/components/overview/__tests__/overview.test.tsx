@@ -114,6 +114,7 @@ async function renderOverview(options: {
   self?: Promise<unknown> | Error
   emptyUsage?: boolean
   usage?: typeof CURRENT_USAGE
+  performance?: Record<string, unknown>
   recentLogs?: Promise<unknown>
   laterUsage?: Promise<unknown>
   path?: string
@@ -138,7 +139,9 @@ async function renderOverview(options: {
       if (url.startsWith('/api/log/self?')) {
         return options.recentLogs ?? { items: [RECENT_LOG], total: 1 }
       }
-      if (url === '/api/data/perf-metrics/summary') return { models: [] }
+      if (url === '/api/data/perf-metrics/summary') {
+        return options.performance ?? { models: [] }
+      }
       throw new Error(`unexpected read of ${url}`)
     }
     return { data: { success: true, data: await answer() } }
@@ -623,4 +626,28 @@ test('switching the period keeps the figures on screen until the new ones arrive
   expect(
     document.querySelector('dl [data-slot=skeleton]')
   ).not.toBeInTheDocument()
+})
+
+test('shows channel tests on the admin overview without adding them to request traffic', async () => {
+  const summary = { success_rate: 75, avg_latency_ms: 500, avg_tps: 4 }
+  await renderOverview({
+    role: ROLE.SUPER_ADMIN,
+    emptyUsage: true,
+    performance: {
+      models: [],
+      summary: null,
+      channel_tests: {
+        summary,
+        models: [{ ...summary, model_name: 'tested-model', sample_count: 4 }],
+      },
+    },
+  })
+  const panel = within(
+    await screen.findByRole('region', { name: 'Performance health' })
+  )
+  expect(panel.getByText('Test success rates by model')).toBeVisible()
+  expect(panel.getByText('tested-model')).toBeVisible()
+  expect(panel.getByText(/≈.*4.00/)).toBeVisible()
+  expect(panel.queryByText('Success rates for the most-used models')).toBeNull()
+  expect(kpi('Requests').getByText('0')).toBeVisible()
 })

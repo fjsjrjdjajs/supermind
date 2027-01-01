@@ -29,7 +29,7 @@ export function PerformanceOverview() {
     <PerformanceHealthPanel
       query={query}
       emptyMessage={t(
-        'No measurements yet. Check that model performance metrics are enabled, then send a model request.'
+        'No measurements yet. The first model request or channel test will appear here when metrics are enabled.'
       )}
     />
   )

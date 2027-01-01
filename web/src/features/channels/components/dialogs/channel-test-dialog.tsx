@@ -81,6 +81,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { invalidateChannelMeasurements } from '@/features/performance-metrics/api'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { toIntlLocale } from '@/i18n/languages'
@@ -581,6 +582,7 @@ function ChannelTestDialogContent({
   const refreshChannelLists = useCallback(
     (patch?: ChannelTestCachePatch) => {
       updateChannelTestCache(patch)
+      invalidateChannelMeasurements(queryClient)
       void queryClient
         .invalidateQueries({ queryKey: channelsQueryKeys.lists() })
         .then(() => updateChannelTestCache(patch))
@@ -1095,7 +1097,9 @@ function ChannelTestDialogContent({
               <div className='min-w-0 space-y-2'>
                 <p className='text-ui font-semibold'>{t('Channel models')}</p>
                 <p className='text-muted-foreground text-xs'>
-                  {t('Select models to run batch tests.')}
+                  {t(
+                    'Select models to test. When metrics are enabled, results appear in the model catalog.'
+                  )}
                 </p>
                 <div className='flex flex-wrap items-center gap-2'>
                   {isBatchTesting ? (

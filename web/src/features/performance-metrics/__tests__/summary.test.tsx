@@ -159,7 +159,9 @@ describe('server performance summaries', () => {
           />
         </QueryClientProvider>
       )
-      expect(screen.queryByText(/No requests were measured/)).toBeNull()
+      expect(
+        screen.queryByText(/No measurements in the last 24 hours/)
+      ).toBeNull()
       expect(
         screen.getByRole('region', { name: 'Performance health' })
       ).toHaveAttribute('aria-busy', 'true')
@@ -308,6 +310,34 @@ describe('server performance summaries', () => {
       )
     }
   )
+
+  it('keeps current traffic visible when only the channel tests failed to load', async () => {
+    const data = {
+      models: [{ ...summary, model_name: 'customer-model' }],
+      summary,
+    }
+    client.setQueryData(['dashboard-perf-metrics-summary', 24], {
+      success: true,
+      data: { ...data, channel_tests_unavailable: true },
+    })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({
+      data: { success: true, data },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <OverviewMetrics />
+      </QueryClientProvider>
+    )
+
+    expect(screen.getByText('customer-model')).toBeVisible()
+    const warning = screen.getByRole('alert')
+    expect(warning).toHaveTextContent('Could not load channel test results.')
+    await userEvent.click(
+      within(warning).getByRole('button', { name: 'Retry' })
+    )
+    await waitFor(() => expect(warning).not.toBeInTheDocument())
+    expect(screen.getByText('customer-model')).toBeVisible()
+  })
 
   it.each([OverviewMetrics, PerformanceOverview])(
     'keeps the previous measurements on a transient error but hides them if access is denied',
@@ -482,7 +512,9 @@ describe('server performance summaries', () => {
         </QueryClientProvider>
       )
       expect(
-        screen.getByText(/Performance data is not yet available/)
+        screen.getByText(
+          /Model requests and channel tests provide measurements/
+        )
       ).toBeVisible()
       await act(() => vi.advanceTimersByTimeAsync(60_001))
       expect(screen.getByText('99.01%')).toBeVisible()
@@ -826,6 +858,84 @@ describe('server performance summaries', () => {
         screen.getByRole('toolbar', {
           name: `Success rate (last 24h), ${fallbackPercent}`,
         })
+      ).toBeVisible()
+    } finally {
+      await act(() => i18next.changeLanguage('en'))
+      i18next.removeResourceBundle('ru', 'translation')
+      i18next.removeResourceBundle('invalid_language', 'translation')
+    }
+  })
+
+  it('keeps test outcomes separate when the dashboard also has customer traffic', async () => {
+    const user = userEvent.setup()
+    client.setQueryData(['dashboard-perf-metrics-summary', 24], {
+      success: true,
+      data: {
+        summary,
+        models: [{ ...summary, model_name: 'customer-model' }],
+        channel_tests: {
+          summary: { ...summary, success_rate: 0 },
+          models: [
+            {
+              ...summary,
+              model_name: 'probe-model',
+              success_rate: 0,
+              sample_count: 2,
+            },
+          ],
+        },
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <OverviewMetrics />
+      </QueryClientProvider>
+    )
+    expect(screen.getByText('customer-model')).toBeVisible()
+    expect(screen.queryByText('probe-model')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Tests' }))
+    expect(screen.getByText('Test success rate')).toBeVisible()
+    expect(screen.getByText('probe-model')).toBeVisible()
+    expect(screen.queryByText('customer-model')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Requests' }))
+    expect(screen.getByText('customer-model')).toBeVisible()
+  })
+
+  it('localizes test success and estimated throughput independently of user traffic', async () => {
+    i18next.addResourceBundle('ru', 'translation', ru.translation)
+    i18next.addResourceBundle('invalid_language', 'translation', {
+      'Test success rate': 'Test success rate',
+    })
+    client.setQueryData(['dashboard-perf-metrics-summary', 24], {
+      success: true,
+      data: {
+        models: [],
+        channel_tests: {
+          summary,
+          models: [{ ...summary, model_name: 'tested-model', sample_count: 7 }],
+        },
+      },
+    })
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <OverviewMetrics />
+        </QueryClientProvider>
+      )
+      expect(screen.getByText('Test success rate')).toBeVisible()
+      expect(screen.getByText(/≈\s*5\.00/)).toBeVisible()
+      await act(() => i18next.changeLanguage('ru'))
+      expect(screen.getByText('Доля успешных тестов')).toBeVisible()
+      expect(screen.queryByText('Доля успешных запросов')).toBeNull()
+      expect(screen.getByText(/≈\s*5,00/)).toBeVisible()
+      await act(() => i18next.changeLanguage('invalid_language'))
+      const fallback = new Intl.NumberFormat(undefined, {
+        minimumFractionDigits: 2,
+      }).format(5)
+      expect(
+        screen.getByText(
+          (text) => text.includes('≈') && text.includes(fallback)
+        )
       ).toBeVisible()
     } finally {
       await act(() => i18next.changeLanguage('en'))

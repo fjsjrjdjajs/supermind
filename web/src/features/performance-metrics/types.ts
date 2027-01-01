@@ -39,19 +39,24 @@ export type PerformanceGroup = {
   hourly_success_series?: SuccessRatePoint[]
 }
 
+type ModelMeasurements = {
+  summary?: PerformanceSummary | null
+  series?: PerformanceSeriesPoint[]
+  hourly_series?: PerformanceSeriesPoint[]
+  window_start?: number
+  window_end?: number
+  model_name: string
+  series_schema?: string
+  bucket_seconds?: number
+  groups: PerformanceGroup[]
+}
+
 export type PerformanceMetricsData = {
   success: boolean
   message?: string
-  data: {
-    summary?: PerformanceSummary | null
-    series?: PerformanceSeriesPoint[]
-    hourly_series?: PerformanceSeriesPoint[]
-    window_start?: number
-    window_end?: number
-    model_name: string
-    series_schema?: string
-    bucket_seconds?: number
-    groups: PerformanceGroup[]
+  data: ModelMeasurements & {
+    channel_tests_unavailable?: boolean
+    channel_tests?: ModelMeasurements & { sample_count: number }
   }
 }
 
@@ -66,14 +71,21 @@ export type PerfModelSummary = {
   request_count?: number
 }
 
+type SummaryMeasurements<T extends PerfModelSummary> = {
+  summary?: PerformanceSummary | null
+  window_start?: number
+  window_end?: number
+  models: T[]
+  recent_success_series?: Record<string, SuccessRatePoint[]>
+}
+
 export type PerfSummaryAllData = {
   success: boolean
   message?: string
-  data: {
-    summary?: PerformanceSummary | null
-    window_start?: number
-    window_end?: number
-    models: PerfModelSummary[]
-    recent_success_series?: Record<string, SuccessRatePoint[]>
+  data: SummaryMeasurements<PerfModelSummary> & {
+    channel_tests_unavailable?: boolean
+    channel_tests?: SummaryMeasurements<
+      PerfModelSummary & { sample_count: number }
+    >
   }
 }
