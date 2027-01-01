@@ -429,7 +429,7 @@ export function formatTokens(tokens: number): string {
   return `${(tokens / 1000000).toFixed(2)}M`
 }
 
-function formatTimeUnit(
+export function formatTimeUnit(
   value: number,
   unit: 'millisecond' | 'second',
   fractionDigits: number,

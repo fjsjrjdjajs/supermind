@@ -18,17 +18,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { HelpPopover } from '@/components/help-popover'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import {
   formatLatency,
   formatThroughputValue,
   getSuccessRateDotClass,
   getSuccessRateLevel,
+  measurementClock,
   type SuccessRateLevel,
 } from '@/features/performance-metrics/lib/format'
 import type { SuccessRatePoint } from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatPercent } from '@/lib/format'
+import { formatPercent, formatTimestamp } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export type ModelPerfBadgeData = {
@@ -56,6 +59,30 @@ const STATUS_TONES = {
   unknown: 'neutral',
 } as const satisfies Record<SuccessRateLevel, StatusVariant>
 
+function HourlyRates({ samples }: { samples: SuccessRatePoint[] }) {
+  const { i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const hour = measurementClock(locale)
+  return (
+    <ul className='grid gap-1 tabular-nums'>
+      {samples.map((sample) => (
+        <li key={sample.ts} className='flex flex-wrap justify-between gap-x-3'>
+          <time
+            dateTime={new Date(sample.ts * 1000).toISOString()}
+            title={formatTimestamp(sample.ts)}
+            className='text-muted-foreground'
+          >
+            {hour.format(sample.ts * 1000)}
+          </time>
+          <span className='font-mono'>
+            {formatPercent(sample.success_rate, locale, 2)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export const ModelPerfBadge = memo(function ModelPerfBadge(
   props: ModelPerfBadgeProps
 ) {
@@ -69,19 +96,26 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
     Number.isFinite(successRate) &&
     successRate >= 0 &&
     successRate <= 100
+  // Only an idle card has a separate strip for earlier activity. Bars above
+  // a measured percentage always describe its own reporting window.
+  const windowStart = hasSuccessRate ? props.perf?.window_start : undefined
+  const windowEnd = props.perf?.window_end
   const statusSamples = useMemo(
     () =>
       (props.perf?.recent_success_series ?? [])
         .filter(
           (point) =>
             Number.isFinite(point.ts) &&
+            Number.isFinite(new Date(point.ts * 1000).getTime()) &&
+            (windowStart == null || point.ts >= windowStart) &&
+            (windowEnd == null || point.ts <= windowEnd) &&
             Number.isFinite(point.success_rate) &&
             point.success_rate >= 0 &&
             point.success_rate <= 100
         )
         .sort((a, b) => a.ts - b.ts)
         .slice(-STATUS_SAMPLE_LIMIT),
-    [props.perf?.recent_success_series]
+    [props.perf?.recent_success_series, windowStart, windowEnd]
   )
   const rateText = hasSuccessRate ? formatPercent(successRate, locale, 2) : null
   const statusTone = hasSuccessRate
@@ -94,23 +128,77 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
     ? t('Loading')
     : t('No performance data available')
   const noSamples =
-    props.hasAvailability && !hasSuccessRate && !hasMeasurements && !hasHistory
+    (props.hasAvailability || hasHistory) && !hasSuccessRate && !hasMeasurements
+  const historyLabel = noSamples
+    ? t('Hourly success rates over the last 7 days')
+    : t('Success rate')
+  const historyTitle = noSamples ? historyLabel : t('Success rate (last 24h)')
+  const history = hasHistory && (
+    <HelpPopover
+      label={historyTitle}
+      trigger={
+        <Button
+          variant='ghost'
+          size='xs'
+          aria-label={historyTitle}
+          className={cn(
+            'text-muted-foreground text-2xs h-6 max-w-full min-w-0 gap-1 rounded-md border-0 px-1.5 focus-visible:outline-offset-0',
+            noSamples &&
+              '-ms-1.5 h-auto min-h-6 justify-start gap-x-1.5 @max-[14rem]/perf:flex-wrap'
+          )}
+        >
+          <span>{noSamples ? t('Success over 7 days') : t('24h')}</span>
+          <span
+            role='img'
+            aria-label={historyLabel}
+            className={cn(
+              'flex h-4 min-w-0 items-center gap-px',
+              !noSamples &&
+                'max-w-12 @min-[18rem]/perf:max-w-14 @min-[22rem]/perf:max-w-24'
+            )}
+          >
+            {statusSamples.map((sample) => (
+              <span
+                key={sample.ts}
+                aria-hidden
+                className={cn(
+                  'h-3 w-0.5 min-w-px rounded-xs @min-[18rem]/perf:w-[3px]',
+                  getSuccessRateDotClass(sample.success_rate)
+                )}
+              />
+            ))}
+          </span>
+        </Button>
+      }
+    >
+      <div className='mb-2 font-medium'>{historyTitle}</div>
+      <HourlyRates samples={statusSamples} />
+    </HelpPopover>
+  )
   return (
     <div
-      aria-label={t('Performance metrics for the last 24 hours')}
+      role='group'
+      aria-label={
+        noSamples && hasHistory
+          ? t('Request history')
+          : t('Performance metrics for the last 24 hours')
+      }
       className={cn(
-        '@container/perf flex min-h-10 w-full min-w-0 flex-wrap items-center justify-between gap-1.5',
+        '@container/perf flex min-h-12 w-full min-w-0 flex-wrap items-center justify-between gap-1',
         props.className
       )}
     >
       {noSamples ? (
-        <span className='text-muted-foreground min-w-0 flex-1 text-xs'>
-          {props.error || props.loading
-            ? emptyHint
-            : t('No measurements in 24h')}
-        </span>
+        <div className='text-muted-foreground flex min-w-0 flex-1 flex-col items-start gap-1 text-xs'>
+          {props.error || props.loading ? (
+            emptyHint
+          ) : (
+            <span>{t('No measurements in 24h')}</span>
+          )}
+          {!props.error && !props.loading && history}
+        </div>
       ) : (
-        <dl className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-center text-xs tabular-nums @min-[20rem]/perf:gap-3'>
+        <dl className='flex min-w-0 flex-1 flex-wrap items-center gap-1 text-center text-xs tabular-nums @min-[18rem]/perf:gap-1.5 @min-[20rem]/perf:gap-3'>
           <div
             className={cn(
               'flex shrink-0 flex-col items-center gap-1',
@@ -129,28 +217,15 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
                 hasHistory && 'sr-only'
               )}
             >
-              {props.hasAvailability ? t('Request success') : t('Status')}
+              <span>
+                {props.hasAvailability ? t('Request success') : t('Status')}
+              </span>
+              {!hasHistory && (hasSuccessRate || hasMeasurements) && (
+                <span> · {t('24h')}</span>
+              )}
             </dt>
             <dd className='flex flex-col items-center gap-1'>
-              {hasHistory && (
-                <span
-                  role='img'
-                  aria-label={t('Success rate')}
-                  title={t('Success rate')}
-                  className='flex h-4 max-w-full items-center gap-px'
-                >
-                  {statusSamples.map((sample) => (
-                    <span
-                      key={sample.ts}
-                      aria-hidden
-                      className={cn(
-                        'h-3 w-0.5 shrink-0 rounded-xs @min-[18rem]/perf:w-[3px]',
-                        getSuccessRateDotClass(sample.success_rate)
-                      )}
-                    />
-                  ))}
-                </span>
-              )}
+              {history}
               {hasHistory && !rateText ? (
                 <span className='text-muted-foreground'>—</span>
               ) : (
@@ -173,12 +248,12 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
           {latencyText !== '—' && (
             <div
               title={t('Average latency')}
-              className='flex-auto @min-[18rem]/perf:flex-none'
+              className='flex flex-auto flex-col gap-1 @min-[18rem]/perf:flex-none'
             >
-              <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
+              <dt className='text-muted-foreground text-2xs flex h-6 items-center justify-center whitespace-nowrap'>
                 {t('Latency short')}
               </dt>
-              <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
+              <dd className='@max-[18rem]/perf:text-2xs flex min-h-5 items-center justify-center whitespace-nowrap'>
                 {latencyText}
               </dd>
             </div>
@@ -186,12 +261,12 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
           {throughputText !== '—' && (
             <div
               title={t('Throughput')}
-              className='flex-auto @min-[18rem]/perf:flex-none'
+              className='flex flex-auto flex-col gap-1 @min-[18rem]/perf:flex-none'
             >
-              <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
+              <dt className='text-muted-foreground text-2xs flex h-6 items-center justify-center whitespace-nowrap'>
                 {t('Throughput short')}
               </dt>
-              <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
+              <dd className='@max-[18rem]/perf:text-2xs flex min-h-5 items-center justify-center whitespace-nowrap'>
                 {throughputText}
               </dd>
             </div>

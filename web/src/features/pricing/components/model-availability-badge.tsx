@@ -36,9 +36,9 @@ const availabilityStates = {
     hint: 'The provider lists this model. Checking the list does not test generation.',
   },
   connected: {
-    label: 'Not verified',
+    label: 'No recent check',
     variant: 'neutral',
-    hint: 'An active channel is configured. A recent response has not been verified.',
+    hint: 'An active channel is configured. There is no recent model test or provider list result.',
   },
   failed: {
     label: 'Test error',

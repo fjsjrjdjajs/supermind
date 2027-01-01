@@ -51,7 +51,7 @@ export function PerformanceHealthPanel(props: {
   const summary = metrics?.summary
 
   const topModels = useMemo(() => models.slice(0, TOP_MODEL_LIMIT), [models])
-  const loading = metricsQuery.isLoading
+  const loading = metricsQuery.isPending
   const hasData = models.length > 0
 
   return (
@@ -100,6 +100,7 @@ export function PerformanceHealthPanel(props: {
               icon={GaugeIcon}
               label={t('Throughput')}
               value={formatThroughput(summary?.avg_tps ?? 0, locale)}
+              valueClassName='text-balance'
               loading={loading}
               tone='neutral'
             />

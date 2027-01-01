@@ -22,9 +22,10 @@ import {
   formatThroughput,
   formatUptimePct,
   getSuccessRateLevel,
+  measurementClock,
 } from '@/features/performance-metrics/lib/format'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatDurationMs, formatNumber } from '@/lib/format'
+import { formatDurationMs, formatPercent, formatTimeUnit } from '@/lib/format'
 import { useThemeRadiusPx } from '@/lib/theme-radius'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
@@ -54,72 +55,176 @@ function getUptimeAxisMin(values: number[]): number {
   return Math.max(0, Math.floor((minValue - 5) / 10) * 10)
 }
 
-function stripUptimePointSuffix(value: string): string {
-  return value.replace(/__(start|end)$/, '')
+type MeasurementWindow = {
+  windowStart?: number
+  windowEnd?: number
+  bucketSeconds?: number
+}
+
+type TrendPoint = { time: number; group?: string }
+
+const HOUR_MS = 60 * 60 * 1000
+
+function measurementTrend(
+  points: TrendPoint[],
+  windowStart: number | undefined,
+  windowEnd: number | undefined,
+  bucketSeconds: number | undefined,
+  locale: string | undefined
+) {
+  const ordered = points
+    .filter((point) => Number.isFinite(point.time))
+    .sort((a, b) => a.time - b.time)
+  if (ordered.length === 0) return null
+
+  // Changing the bucket size leaves older observations on their original
+  // grid. Use the finest grid evidenced by the timestamps or configuration
+  // when deciding whether two observations can share a line.
+  const step =
+    [3600, 300, 60].find(
+      (seconds) =>
+        seconds <= (bucketSeconds ?? 3600) &&
+        ordered.every((point) => point.time % (seconds * 1000) === 0)
+    ) ?? 60
+  const interval = step * 1000
+  const values: TrendPoint[] = []
+  const previous = new Map<string | undefined, number>()
+  for (const point of ordered) {
+    const last = previous.get(point.group)
+    if (last !== undefined && point.time - last > interval) {
+      // Only one mark without a y value is needed to break a gap of any length.
+      values.push({ time: last + interval, group: point.group })
+    }
+    values.push(point)
+    previous.set(point.group, point.time)
+  }
+
+  let start = ordered[0].time
+  let end = ordered.at(-1)?.time ?? start
+  if (
+    windowStart !== undefined &&
+    windowEnd !== undefined &&
+    windowStart * 1000 <= start &&
+    windowEnd * 1000 >= end &&
+    (windowEnd - windowStart) * 1000 <= 24 * HOUR_MS
+  ) {
+    start = windowStart * 1000
+    end = windowEnd * 1000
+  }
+  // Give edge markers room and keep the tick count bounded on small screens.
+  const padding = Math.max((end - start) * 0.02, interval / 2)
+  const tickUnit = end - start >= 4 * HOUR_MS ? HOUR_MS : interval
+  const tickStep =
+    Math.max(1, Math.ceil((end - start) / (4 * tickUnit))) * tickUnit
+  const ticks = Array.from(
+    { length: Math.floor((end - start) / tickStep) + 1 },
+    (_, index) => start + index * tickStep
+  )
+  const clock = new Intl.DateTimeFormat(locale, { timeStyle: 'short' })
+  return {
+    values,
+    axis: {
+      orient: 'bottom',
+      type: 'linear',
+      zero: false,
+      nice: false,
+      min: start - padding,
+      max: end + padding,
+      label: {
+        formatMethod: (time: number | string) => clock.format(Number(time)),
+        style: { fontSize: 10 },
+        autoHide: true,
+      },
+      tick: { visible: false, tickMode: () => ticks },
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Latency trend chart (24h, multi-group point-line chart)
 // ---------------------------------------------------------------------------
 
-export function LatencyTrendChart(props: {
-  series: LatencyTimePoint[]
-  className?: string
-}) {
+export function LatencyTrendChart(
+  props: MeasurementWindow & {
+    series: LatencyTimePoint[]
+    className?: string
+  }
+) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
 
   const spec = useMemo(() => {
     if (props.series.length === 0) return null
-    const clock = new Intl.DateTimeFormat(locale, { timeStyle: 'short' })
-    const data = props.series.map((point) => ({
-      time: point.timestamp,
+    const clock = measurementClock(locale)
+    const points = props.series.map((point) => ({
+      time: Date.parse(point.timestamp),
       group: point.group,
       ttft: point.ttft_ms,
     }))
+    const trend = measurementTrend(
+      points,
+      props.windowStart,
+      props.windowEnd,
+      props.bucketSeconds,
+      locale
+    )
+    if (!trend) return null
+    const inSeconds = points.some((point) => point.ttft >= 1000)
     return {
       type: 'line' as const,
-      data: [{ id: 'latency', values: data }],
+      data: [{ id: 'latency', values: trend.values }],
       xField: 'time',
       yField: 'ttft',
       seriesField: 'group',
-      smooth: true,
+      invalidType: 'break',
       point: {
         visible: true,
-        style: { size: 5, stroke: colors.surface, lineWidth: 1.5 },
+        style: {
+          size: points.length > 48 ? 3 : 6,
+          stroke: colors.surface,
+          lineWidth: points.length > 48 ? 0 : 1.5,
+        },
       },
       line: {
         style: { lineWidth: 2 },
       },
       legends: { visible: false },
       tooltip: {
+        activeType: 'mark',
         mark: {
           title: {
-            value: (d: { time: string }) => clock.format(new Date(d.time)),
+            value: (d: { time: number }) => clock.format(d.time),
           },
           content: [
             {
-              key: t('Average TTFT'),
+              key: t('First response chunk'),
               value: (d: { ttft: number }) => formatDurationMs(d.ttft, locale),
             },
           ],
         },
       },
       axes: [
-        {
-          orient: 'bottom',
-          label: {
-            formatMethod: (time: string) => clock.format(new Date(time)),
-            style: { fontSize: 10 },
-          },
-          tick: { visible: false },
-        },
+        trend.axis,
         {
           orient: 'left',
           label: {
-            formatMethod: (val: number | string) =>
-              t('{{value}} ms', { value: formatNumber(Number(val), locale) }),
+            formatMethod: (val: number | string) => {
+              const value = Number(val)
+              return inSeconds
+                ? formatTimeUnit(
+                    value / 1000,
+                    'second',
+                    value % 1000 === 0 ? 0 : 2,
+                    locale
+                  )
+                : formatTimeUnit(
+                    value,
+                    'millisecond',
+                    Number.isInteger(value) ? 0 : 1,
+                    locale
+                  )
+            },
             style: { fontSize: 10 },
           },
           grid: {
@@ -129,9 +234,17 @@ export function LatencyTrendChart(props: {
         },
       ],
     }
-  }, [colors, locale, props.series, t])
+  }, [
+    colors,
+    locale,
+    props.series,
+    props.windowStart,
+    props.windowEnd,
+    props.bucketSeconds,
+    t,
+  ])
 
-  if (props.series.length === 0) {
+  if (!spec) {
     return (
       <div
         className={cn(
@@ -164,10 +277,12 @@ export function LatencyTrendChart(props: {
 // Uptime trend chart (24h, point-line chart)
 // ---------------------------------------------------------------------------
 
-export function UptimeTrendChart(props: {
-  series: UptimeSample[]
-  className?: string
-}) {
+export function UptimeTrendChart(
+  props: MeasurementWindow & {
+    series: UptimeSample[]
+    className?: string
+  }
+) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
@@ -175,42 +290,36 @@ export function UptimeTrendChart(props: {
   const spec = useMemo(() => {
     if (props.series.length === 0) return null
 
-    const clock = new Intl.DateTimeFormat(locale, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-    const formatPointTime = (date: string) =>
-      clock.format(new Date(stripUptimePointSuffix(date)))
-    const rawData = props.series.map((point) => ({
-      date: point.date,
+    const clock = measurementClock(locale)
+    const points = props.series.map((point) => ({
+      time: Date.parse(point.date),
       uptime: toUptimeChartValue(point.uptime_pct),
     }))
-    const data =
-      rawData.length === 1
-        ? [
-            { ...rawData[0], date: `${rawData[0].date}__start` },
-            { ...rawData[0], date: `${rawData[0].date}__end` },
-          ]
-        : rawData
-    const axisMin = getUptimeAxisMin(rawData.map((point) => point.uptime))
+    const trend = measurementTrend(
+      points,
+      props.windowStart,
+      props.windowEnd,
+      props.bucketSeconds,
+      locale
+    )
+    if (!trend) return null
+    const axisMin = getUptimeAxisMin(points.map((point) => point.uptime))
 
     return {
       type: 'line' as const,
-      data: [{ id: 'uptime', values: data }],
-      xField: 'date',
+      data: [{ id: 'uptime', values: trend.values }],
+      xField: 'time',
       yField: 'uptime',
-      smooth: true,
+      invalidType: 'break',
       line: {
         style: { stroke: colors.success, lineWidth: 2 },
       },
       point: {
         visible: true,
         style: {
-          size: 5,
+          size: points.length > 48 ? 3 : 6,
           stroke: colors.surface,
-          lineWidth: 1.5,
+          lineWidth: points.length > 48 ? 0 : 1.5,
           fill: (datum: { uptime: number }) => {
             const level = getSuccessRateLevel(datum.uptime)
             if (level === 'critical') return colors.danger
@@ -221,9 +330,10 @@ export function UptimeTrendChart(props: {
         },
       },
       tooltip: {
+        activeType: 'mark',
         mark: {
           title: {
-            value: (d: { date: string }) => formatPointTime(d.date),
+            value: (d: { time: number }) => clock.format(d.time),
           },
           content: [
             {
@@ -235,22 +345,18 @@ export function UptimeTrendChart(props: {
         },
       },
       axes: [
-        {
-          orient: 'bottom',
-          label: {
-            formatMethod: (val: number | string) =>
-              formatPointTime(String(val)),
-            style: { fontSize: 10 },
-            autoLimit: true,
-          },
-          tick: { visible: false },
-        },
+        trend.axis,
         {
           orient: 'left',
           min: axisMin,
           max: UPTIME_AXIS_MAX,
           label: {
-            formatMethod: (val: number | string) => `${val}%`,
+            formatMethod: (val: number | string) =>
+              formatPercent(
+                Number(val),
+                locale,
+                Number.isInteger(Number(val)) ? 0 : 1
+              ),
             style: { fontSize: 10 },
           },
           grid: {
@@ -260,9 +366,17 @@ export function UptimeTrendChart(props: {
         },
       ],
     }
-  }, [colors, locale, props.series, t])
+  }, [
+    colors,
+    locale,
+    props.series,
+    props.windowStart,
+    props.windowEnd,
+    props.bucketSeconds,
+    t,
+  ])
 
-  if (props.series.length === 0) {
+  if (!spec) {
     return (
       <div
         className={cn(
@@ -270,7 +384,7 @@ export function UptimeTrendChart(props: {
           props.className
         )}
       >
-        {t('No uptime data available')}
+        {t('No performance data available')}
       </div>
     )
   }

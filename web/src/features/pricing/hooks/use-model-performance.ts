@@ -22,10 +22,15 @@ import {
   performanceQueryOptions,
 } from '@/features/performance-metrics/api'
 
-export function useModelPerformance(modelName: string) {
+import { FILTER_ALL } from '../constants'
+
+export function useModelPerformance(modelName: string, selectedGroup?: string) {
+  const group =
+    selectedGroup === FILTER_ALL ? undefined : selectedGroup || undefined
   return useQuery(
-    performanceQueryOptions(['perf-metrics', modelName], (signal) =>
-      getPerfMetrics(modelName, 24, signal)
+    performanceQueryOptions(
+      ['perf-metrics', modelName, ...(group ? [group] : [])],
+      (signal) => getPerfMetrics(modelName, 24, signal, group)
     )
   )
 }

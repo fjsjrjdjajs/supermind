@@ -75,6 +75,7 @@ export function performanceQueryOptions<T>(
     },
     staleTime: 60_000,
     refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
     retry: false,
     meta: { redirectOn500: false, errorToast: false },
   })
@@ -98,10 +99,11 @@ export async function getDashboardPerfMetricsSummary(
 export async function getPerfMetricsSummary(
   hours = 24,
   recentModels?: string[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  group?: string
 ): Promise<PerfSummaryAllData> {
   const res = await api.get<PerfSummaryAllData>('/api/perf-metrics/summary', {
-    params: { hours, recent_model: recentModels },
+    params: { hours, recent_model: recentModels, ...(group && { group }) },
     signal,
     disableDuplicate: true,
     paramsSerializer: { indexes: null },
@@ -112,7 +114,8 @@ export async function getPerfMetricsSummary(
 export async function getPerfMetrics(
   modelName: string,
   hours = 24,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  group?: string
 ): Promise<PerformanceMetricsData> {
   const res = await api.get<PerformanceMetricsData>('/api/perf-metrics', {
     signal,
@@ -120,6 +123,7 @@ export async function getPerfMetrics(
     params: {
       model: modelName,
       hours,
+      ...(group && { group }),
     },
   })
   return res.data

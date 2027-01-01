@@ -28,7 +28,7 @@ import {
 } from '@/features/performance-metrics/api'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
+import { DEFAULT_TOKEN_UNIT, FILTER_ALL } from '../constants'
 import { useCatalogPageAnchor } from '../hooks/use-catalog-page-anchor'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
@@ -65,14 +65,19 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     return props.models.slice(start, start + CARDS_PER_PAGE)
   }, [currentPage, props.models])
   const recentModels = pagedModels.map((model) => model.model_name || '')
+  const group =
+    props.selectedGroup === FILTER_ALL
+      ? undefined
+      : props.selectedGroup || undefined
   const perfQuery = useQuery({
     ...performanceQueryOptions(
-      ['perf-metrics-summary', 24, recentModels],
-      (signal) => getPerfMetricsSummary(24, recentModels, signal)
+      ['perf-metrics-summary', 24, recentModels, ...(group ? [group] : [])],
+      (signal) => getPerfMetricsSummary(24, recentModels, signal, group)
     ),
     enabled: recentModels.length > 0,
-    // The map below uses model names, so only matching cards can reuse a previous result.
-    placeholderData: (previous) => previous,
+    // Reuse matching model names across pages within the same group.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[3] === group ? previous : undefined,
   })
 
   const metrics = perfQuery.data?.data
@@ -88,7 +93,12 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     for (const [name, series] of Object.entries(
       metrics?.recent_success_series ?? {}
     )) {
+      // Keep the hourly samples from the same window as the percentage.
+      // The independent seven-day lookup is useful for idle models.
+      if (map.get(name)?.recent_success_series?.length) continue
       map.set(name, {
+        window_start: metrics?.window_start,
+        window_end: metrics?.window_end,
         avg_latency_ms: Number.NaN,
         avg_tps: Number.NaN,
         success_rate: Number.NaN,

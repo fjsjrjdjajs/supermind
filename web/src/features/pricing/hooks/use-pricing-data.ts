@@ -37,6 +37,7 @@ export function usePricingData(
     // are saved, so every visit to the page fetches them instead of trusting
     // a cached snapshot.
     refetchOnMount: 'always',
+    ...(options?.refreshAvailability && { refetchOnWindowFocus: true }),
     refetchInterval: options?.refreshAvailability ? 60_000 : false,
     enabled,
   })

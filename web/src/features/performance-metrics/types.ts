@@ -36,6 +36,7 @@ export type PerformanceGroup = {
   success_rate: number
   avg_tps: number
   series: PerformanceSeriesPoint[]
+  hourly_success_series?: SuccessRatePoint[]
 }
 
 export type PerformanceMetricsData = {
@@ -44,10 +45,12 @@ export type PerformanceMetricsData = {
   data: {
     summary?: PerformanceSummary | null
     series?: PerformanceSeriesPoint[]
+    hourly_series?: PerformanceSeriesPoint[]
     window_start?: number
     window_end?: number
     model_name: string
     series_schema?: string
+    bucket_seconds?: number
     groups: PerformanceGroup[]
   }
 }

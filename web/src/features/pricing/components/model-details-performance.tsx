@@ -15,8 +15,14 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
-import { useMemo } from 'react'
+import {
+  CaretLeftIcon,
+  CaretRightIcon,
+  GaugeIcon,
+  HeartbeatIcon,
+  TimerIcon,
+} from '@phosphor-icons/react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -24,16 +30,30 @@ import {
   staticDataTableClassNames as tableStyles,
 } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
+import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { hasMetricsError } from '@/features/performance-metrics/api'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
-  formatThroughput,
+  formatThroughputValue,
   formatUptimePct,
   getSuccessRateTextClass,
+  measurementClock,
 } from '@/features/performance-metrics/lib/format'
-import type { PerformanceSeriesPoint } from '@/features/performance-metrics/types'
+import type {
+  PerformanceSeriesPoint,
+  SuccessRatePoint,
+} from '@/features/performance-metrics/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -97,7 +117,7 @@ function toLatencySeries(series: PerformanceSeriesPoint[]) {
     }))
 }
 
-function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeSample[] {
+function toUptimeSeries(series: SuccessRatePoint[]): UptimeSample[] {
   return series
     .filter((point) => Number.isFinite(point.success_rate))
     .map((point) => ({
@@ -106,14 +126,47 @@ function toUptimeSeries(series: PerformanceSeriesPoint[]): UptimeSample[] {
     }))
 }
 
-export function ModelDetailsPerformance(props: { model: PricingModel }) {
+export function ModelDetailsPerformance(props: {
+  model: PricingModel
+  selectedGroup?: string
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useModelPerformance(props.model.model_name)
+  const metricsQuery = useModelPerformance(
+    props.model.model_name,
+    props.selectedGroup
+  )
   const metrics = metricsQuery.data?.data
   const groups = useMemo(() => metrics?.groups ?? [], [metrics])
   const summary = metrics?.summary
+  const [selectedHour, setSelectedHour] = useState<number>()
   const series = useMemo(() => metrics?.series ?? [], [metrics])
+  // A full day of minute samples can produce more than six points per pixel.
+  // Keep the weighted day view and zoom both charts to the same measured hour.
+  const hours = useMemo(() => {
+    if (!metrics?.hourly_series?.length) return []
+    // Keep the offset only when the clock changes within the displayed day.
+    // The two occurrences of a repeated local hour must remain distinct.
+    const firstOffset = new Date(
+      metrics.hourly_series[0].ts * 1000
+    ).getTimezoneOffset()
+    const offsetChanges = metrics.hourly_series.some(
+      ({ ts }) => new Date(ts * 1000).getTimezoneOffset() !== firstOffset
+    )
+    const clock = measurementClock(locale, offsetChanges)
+    return metrics.hourly_series.map(({ ts }) => ({
+      value: ts,
+      label: clock.format(ts * 1000),
+    }))
+  }, [locale, metrics?.hourly_series])
+  const hourIndex = hours.findIndex((hour) => hour.value === selectedHour)
+  const hour = hours[hourIndex]
+  const chartSeries = useMemo(() => {
+    if (!hour) {
+      return metrics?.hourly_series?.length ? metrics.hourly_series : series
+    }
+    return series.filter(({ ts }) => ts >= hour.value && ts < hour.value + 3600)
+  }, [hour, metrics?.hourly_series, series])
   const performances = useMemo<PerformanceRow[]>(
     () =>
       groups.map((group) => ({
@@ -125,19 +178,25 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
       })),
     [groups]
   )
-  const latencySeries = useMemo(() => toLatencySeries(series), [series])
-  const uptimeSeries = useMemo(() => toUptimeSeries(series), [series])
+  const latencySeries = useMemo(
+    () => toLatencySeries(chartSeries),
+    [chartSeries]
+  )
+  const uptimeSeries = useMemo(() => toUptimeSeries(chartSeries), [chartSeries])
   const uptimeByGroup = useMemo(
     () =>
       new Map(
-        groups.map((group) => [group.group, toUptimeSeries(group.series)])
+        groups.map((group) => [
+          group.group,
+          toUptimeSeries(group.hourly_success_series ?? group.series),
+        ])
       ),
     [groups]
   )
 
   const warning = <ModelMetricsWarning query={metricsQuery} />
   if (hasMetricsError(metricsQuery) && !performances.length) return warning
-  if (metricsQuery.isLoading) {
+  if (metricsQuery.isPending) {
     return (
       <Skeleton
         role='status'
@@ -158,6 +217,13 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
     )
   }
 
+  const chartWindow = {
+    windowStart: hour?.value ?? metrics?.window_start,
+    windowEnd: hour
+      ? Math.min(hour.value + 3600, metrics?.window_end ?? Infinity)
+      : metrics?.window_end,
+    bucketSeconds: !hour && hours.length ? 3600 : metrics?.bucket_seconds,
+  }
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
   const successRate = summary?.success_rate ?? Number.NaN
@@ -168,14 +234,14 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   ).length
 
   return (
-    <div className='flex flex-col gap-4'>
+    <div className='@container/charts flex flex-col gap-4'>
       {warning}
       <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
         <StatCard
-          icon={TimerIcon}
-          label='TPS'
-          value={formatThroughput(avgTps, locale)}
-          hint={t('Sustained tokens per second')}
+          icon={GaugeIcon}
+          label={t('Throughput short')}
+          value={formatThroughputValue(avgTps, locale)}
+          hint={t('Average output tokens per second')}
         />
         <StatCard
           icon={TimerIcon}
@@ -201,7 +267,6 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
         <SectionHeader
           icon={HeartbeatIcon}
           title={t('Per-group performance')}
-          description={t('Average latency, TTFT, TPS, and success rate')}
         />
         <StaticDataTable
           className='rounded-lg'
@@ -222,17 +287,17 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
               hasContent: (perf) =>
                 Number.isFinite(perf.avg_tps) && perf.avg_tps > 0,
               mobileHalf: true,
-              header: 'TPS',
+              header: t('Throughput short'),
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactNumericCell,
-              cell: (perf) => formatThroughput(perf.avg_tps, locale),
+              cell: (perf) => formatThroughputValue(perf.avg_tps, locale),
             },
             {
               id: 'ttft',
               hasContent: (perf) =>
                 Number.isFinite(perf.avg_ttft_ms) && perf.avg_ttft_ms > 0,
               mobileHalf: true,
-              header: t('Average TTFT'),
+              header: t('First response chunk'),
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactNumericCell,
               cell: (perf) => formatLatency(perf.avg_ttft_ms, locale),
@@ -255,7 +320,7 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
               cellClassName: tableStyles.compactCell,
               cell: (perf) => (
                 <UptimeSparkline
-                  periodLabel={t('Availability (last 24h)')}
+                  periodLabel={t('Success rate (last 24h)')}
                   size='sm'
                   series={uptimeByGroup.get(perf.group) ?? []}
                   overallSuccessRate={perf.success_rate}
@@ -266,24 +331,119 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
         />
       </section>
 
-      <section>
-        <SectionHeader
-          icon={TimerIcon}
-          title={t('Latency trend (last 24h)')}
-          description={t('Average TTFT')}
-        />
-        <LatencyTrendChart series={latencySeries} />
-      </section>
+      {hours.length > 0 && (
+        <div className='flex flex-wrap items-center justify-between gap-2 @min-[37rem]/charts:justify-start @min-[37rem]/charts:gap-3'>
+          <span className='text-muted-foreground text-xs'>
+            {t('Time Granularity')}
+          </span>
+          <ToggleGroup
+            variant='outline'
+            size='sm'
+            aria-label={t('Time Granularity')}
+            value={[hour ? 'interval' : 'hour']}
+            onValueChange={(values) => {
+              if (values[0] === 'hour') setSelectedHour(undefined)
+              if (values[0] === 'interval') setSelectedHour(hours.at(-1)?.value)
+            }}
+            className='[&>button[aria-pressed=true]]:bg-brand-subtle [&>button[aria-pressed=true]]:text-signal [&>button]:h-8'
+          >
+            <ToggleGroupItem value='hour'>{t('By hour')}</ToggleGroupItem>
+            <ToggleGroupItem value='interval'>
+              {t('By interval')}
+            </ToggleGroupItem>
+          </ToggleGroup>
+          {hour && (
+            <div
+              role='group'
+              aria-label={t('All intervals')}
+              className='flex w-full min-w-0 items-center justify-center gap-1.5 @min-[37rem]/charts:ms-auto @min-[37rem]/charts:w-72 @min-[37rem]/charts:justify-end'
+            >
+              {hours.length === 1 ? (
+                <span className='text-muted-foreground text-xs tabular-nums'>
+                  {hour.label}
+                </span>
+              ) : (
+                <>
+                  <Button
+                    size='icon'
+                    variant='outline'
+                    aria-label={t('Previous hour with measurements')}
+                    disabled={hourIndex === 0}
+                    onClick={() => setSelectedHour(hours[hourIndex - 1].value)}
+                  >
+                    <CaretLeftIcon />
+                  </Button>
+                  <Select
+                    items={hours}
+                    value={hour.value}
+                    onValueChange={(value) => {
+                      if (value !== null) setSelectedHour(value)
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label={t('Hour')}
+                      className='min-w-0 flex-1 text-xs tabular-nums'
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    {/* Fit up to ten 1.5rem rows inside the popup's two borders. */}
+                    <SelectContent className='max-h-[min(15rem,var(--available-height))] supports-[height:round(1rem,1rem)]:max-h-[calc(round(down,min(15rem,var(--available-height)-2px),1.5rem)+2px)]'>
+                      <SelectGroup className='py-0'>
+                        {hours.map(({ value, label }) => (
+                          <SelectItem
+                            className='text-xs tabular-nums'
+                            key={value}
+                            value={value}
+                          >
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    size='icon'
+                    variant='outline'
+                    aria-label={t('Next hour with measurements')}
+                    disabled={hourIndex === hours.length - 1}
+                    onClick={() => setSelectedHour(hours[hourIndex + 1].value)}
+                  >
+                    <CaretRightIcon />
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {latencySeries.length > 0 && (
+        <section>
+          <SectionHeader
+            icon={TimerIcon}
+            title={
+              hour
+                ? t('Time to first response chunk')
+                : t('Time to first response chunk (last 24h)')
+            }
+            description={t('Measured for streaming requests only')}
+          />
+          <LatencyTrendChart series={latencySeries} {...chartWindow} />
+        </section>
+      )}
 
       <section>
         <SectionHeader
           icon={HeartbeatIcon}
-          title={t('Success rate (last 24h)')}
-          description={t(
-            'Success rate excludes business rejections and includes the current partial hour.'
-          )}
+          title={hour ? t('Success rate') : t('Success rate (last 24h)')}
+          description={
+            hour
+              ? t('Business rejections are not counted.')
+              : t(
+                  'Success rate excludes business rejections and includes the current partial hour.'
+                )
+          }
         />
-        <UptimeTrendChart series={uptimeSeries} />
+        <UptimeTrendChart series={uptimeSeries} {...chartWindow} />
       </section>
     </div>
   )

@@ -256,7 +256,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       <CardHeader className='grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1'>
         <div
           aria-hidden
-          className='bg-muted row-span-2 flex size-9 items-center justify-center overflow-hidden rounded-md'
+          className='bg-muted row-span-2 flex size-9 items-center justify-center overflow-hidden rounded-md @max-[18rem]/card-header:row-span-1'
         >
           {modelIcon || (
             <span className='bg-muted text-muted-foreground flex size-full items-center justify-center font-mono text-sm font-semibold'>
@@ -274,10 +274,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           iconClassName='size-3.5'
         />
         {(props.model.vendor_name || props.model.availability) && (
-          <div className='col-span-2 flex min-w-0 items-center gap-2'>
+          <div className='col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @max-[18rem]/card-header:col-span-full @max-[18rem]/card-header:justify-between'>
             {props.model.vendor_name && (
               <span
-                className='text-muted-foreground min-w-0 text-xs max-md:wrap-anywhere md:truncate'
+                className='text-muted-foreground min-w-0 text-xs wrap-anywhere'
                 title={props.model.vendor_name}
               >
                 {props.model.vendor_name}
@@ -392,7 +392,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             size='sm'
             aria-label={t('Details')}
             title={t('Details')}
-            className='@max-[16.25rem]/perf:bg-brand-subtle @max-[16.25rem]/perf:hover:bg-brand/20 ml-auto shrink-0 px-0 has-data-[icon=inline-end]:pr-0 @max-[16.25rem]/perf:size-8 @max-[16.25rem]/perf:gap-0'
+            className='@max-[16.25rem]/perf:bg-brand-subtle @max-[16.25rem]/perf:hover:bg-brand/20 ml-auto shrink-0 px-1.5 has-data-[icon=inline-end]:pr-1.5 @max-[16.25rem]/perf:size-8 @max-[16.25rem]/perf:gap-0 @min-[16.25rem]/perf:-mr-1.5'
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true })
               props.onClick(props.model.model_name || '')

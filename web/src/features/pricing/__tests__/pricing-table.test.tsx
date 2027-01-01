@@ -66,11 +66,13 @@ it('keeps the availability of the selected group next to the correct model in ta
     <PricingTable models={[model]} selectedGroup='default' />
   )
   expect(
-    within(screen.getByRole('row', { name: /orbit/ })).getByText('Not verified')
+    within(screen.getByRole('row', { name: /orbit/ })).getByText(
+      'No recent check'
+    )
   ).toBeVisible()
   rerender(<PricingTable models={[model]} selectedGroup='team' />)
   expect(screen.getByText('Responding')).toBeVisible()
-  expect(screen.queryByText('Not verified')).toBeNull()
+  expect(screen.queryByText('No recent check')).toBeNull()
 })
 
 it('restores optional catalog fields when another model supplies them, including a free cache read', () => {
