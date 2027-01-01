@@ -1,7 +1,6 @@
 package cohere
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -81,6 +80,19 @@ func stopReasonCohere2OpenAI(reason string) string {
 	}
 }
 
+func observeCohereFinish(info *relaycommon.RelayInfo, reason string) {
+	switch reason {
+	case "ERROR", "TIMEOUT":
+		info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeFailed
+	case "ERROR_TOXIC", "ERROR_LIMIT":
+		info.PerformanceBusinessRejection = true
+	case "USER_CANCEL":
+		info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeCancelled
+	default:
+		info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeCompleted
+	}
+}
+
 func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.SuperMindError) {
 	responseId := helper.GetResponseID(c)
 	createdTime := common.GetTimestamp()
@@ -100,7 +112,7 @@ func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 		return 0, nil, nil
 	})
 	dataChan := make(chan string)
-	stopChan := make(chan bool)
+	readEnd := make(chan error)
 	// c.Stream returns when the client leaves; done and the closed body then
 	// release the reader goroutine instead of leaving it blocked on a send.
 	done := make(chan struct{})
@@ -114,17 +126,19 @@ func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 				return
 			}
 		}
-		if err := scanner.Err(); err != nil {
+		err := scanner.Err()
+		if err != nil {
 			common.SysLog(common.LogText("error reading stream: %s", err.Error()))
 		}
 		select {
-		case stopChan <- true:
+		case readEnd <- err:
 		case <-done:
 		}
 	}()
 	helper.SetEventStreamHeaders(c)
 	isFirst := true
-	c.Stream(func(w io.Writer) bool {
+	info.PerformanceOutcome.ExpectsTerminal = true
+	disconnected := c.Stream(func(w io.Writer) bool {
 		select {
 		case data := <-dataChan:
 			if isFirst {
@@ -133,7 +147,7 @@ func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			}
 			data = strings.TrimSuffix(data, "\r")
 			var cohereResp CohereResponse
-			err := json.Unmarshal([]byte(data), &cohereResp)
+			err := common.UnmarshalJsonStr(data, &cohereResp)
 			if err != nil {
 				common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
 				return true
@@ -143,6 +157,15 @@ func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			openaiResp.Created = createdTime
 			openaiResp.Object = "chat.completion.chunk"
 			openaiResp.Model = info.UpstreamModelName
+			// A v1 stream-end event need not include the legacy is_finished
+			// flag. Observe it independently of usage and response conversion.
+			if cohereResp.IsFinished || cohereResp.EventType == "stream-end" {
+				reason := cohereResp.FinishReason
+				if reason == "" && cohereResp.Response != nil {
+					reason = cohereResp.Response.FinishReason
+				}
+				observeCohereFinish(info, reason)
+			}
 			if cohereResp.IsFinished {
 				finishReason := stopReasonCohere2OpenAI(cohereResp.FinishReason)
 				openaiResp.Choices = []dto.ChatCompletionsStreamResponseChoice{
@@ -168,18 +191,24 @@ func cohereStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 				}
 				responseText += cohereResp.Text
 			}
-			jsonStr, err := json.Marshal(openaiResp)
+			jsonStr, err := common.Marshal(openaiResp)
 			if err != nil {
 				common.SysLog(common.LogText("error marshalling stream response: %s", err.Error()))
 				return true
 			}
 			c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonStr)})
 			return true
-		case <-stopChan:
+		case err := <-readEnd:
+			if err != nil {
+				info.PerformanceOutcome.EndReason = relaycommon.StreamEndReasonScannerErr
+			}
 			c.Render(-1, common.CustomEvent{Data: "data: [DONE]"})
 			return false
 		}
 	})
+	if disconnected && info.PerformanceOutcome.Response != relaycommon.ResponseOutcomeCompleted {
+		info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeCancelled
+	}
 	if usage.PromptTokens == 0 {
 		usage = service.ResponseText2Usage(c, responseText, info.UpstreamModelName, info.GetEstimatePromptTokens())
 	}
@@ -194,10 +223,11 @@ func cohereHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 	service.CloseResponseBodyGracefully(resp)
 	var cohereResp CohereResponseResult
-	err = json.Unmarshal(responseBody, &cohereResp)
+	err = common.Unmarshal(responseBody, &cohereResp)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
+	observeCohereFinish(info, cohereResp.FinishReason)
 	usage := dto.Usage{}
 	usage.PromptTokens = cohereResp.Meta.BilledUnits.InputTokens
 	usage.CompletionTokens = cohereResp.Meta.BilledUnits.OutputTokens
@@ -218,7 +248,7 @@ func cohereHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		},
 	}
 
-	jsonResponse, err := json.Marshal(openaiResp)
+	jsonResponse, err := common.Marshal(openaiResp)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
@@ -235,7 +265,7 @@ func cohereRerankHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	}
 	service.CloseResponseBodyGracefully(resp)
 	var cohereResp CohereRerankResponseResult
-	err = json.Unmarshal(responseBody, &cohereResp)
+	err = common.Unmarshal(responseBody, &cohereResp)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
@@ -254,7 +284,7 @@ func cohereRerankHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	rerankResp.Results = cohereResp.Results
 	rerankResp.Usage = usage
 
-	jsonResponse, err := json.Marshal(rerankResp)
+	jsonResponse, err := common.Marshal(rerankResp)
 	if err != nil {
 		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}

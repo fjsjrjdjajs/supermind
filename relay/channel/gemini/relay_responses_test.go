@@ -11,6 +11,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	relayconstant "github.com/SuperMind/supermind/relay/constant"
 	"github.com/SuperMind/supermind/relaykit/dto"
@@ -22,6 +23,74 @@ import (
 
 func init() {
 	gin.SetMode(gin.TestMode)
+}
+
+func TestGeminiNonStreamHealth(t *testing.T) {
+	const filtered = `{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"SAFETY"}]}`
+	for _, tc := range []struct {
+		name       string
+		mode       int
+		format     types.RelayFormat
+		body       string
+		httpStatus int
+		outcome    perfmetrics.Outcome
+	}{
+		{"empty chat emits 500", relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, `{"candidates":[]}`, 500, perfmetrics.OutcomeFailure},
+		{"empty native", relayconstant.RelayModeGemini, types.RelayFormatGemini, `{"candidates":[]}`, 200, perfmetrics.OutcomeFailure},
+		{"filtered chat", relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, filtered, 200, perfmetrics.OutcomeIgnored},
+		{"filtered native", relayconstant.RelayModeGemini, types.RelayFormatGemini, filtered, 200, perfmetrics.OutcomeIgnored},
+		{"filtered responses", relayconstant.RelayModeResponses, types.RelayFormatOpenAIResponses, filtered, 200, perfmetrics.OutcomeIgnored},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+			info := newGeminiResponsesRelayInfo(false)
+			info.RelayMode, info.RelayFormat = tc.mode, tc.format
+			usage, apiErr := (&Adaptor{}).DoResponse(c, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, info)
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, tc.httpStatus, recorder.Code)
+			assert.Equal(t, tc.outcome, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+		})
+	}
+}
+
+func TestGeminiCandidateFinishHealth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want perfmetrics.Outcome
+	}{
+		{"malformed tool", `{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}`, perfmetrics.OutcomeFailure},
+		{"malformed response", `{"candidates":[{"finishReason":"MALFORMED_RESPONSE"}]}`, perfmetrics.OutcomeFailure},
+		{"unsupported language", `{"candidates":[{"finishReason":"LANGUAGE"}]}`, perfmetrics.OutcomeIgnored},
+		{"other filtered finish", `{"candidates":[{"finishReason":"OTHER"}]}`, perfmetrics.OutcomeIgnored},
+		{"output length limit", `{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"short"}]}}]}`, perfmetrics.OutcomeSuccess},
+		{"all filtered", `{"candidates":[{"finishReason":"SAFETY"}]}`, perfmetrics.OutcomeIgnored},
+		{"one usable candidate", `{"candidates":[{"finishReason":"SAFETY"},{"finishReason":"STOP","content":{"parts":[{"text":"answer"}]}}]}`, perfmetrics.OutcomeSuccess},
+	} {
+		for _, stream := range []bool{false, true} {
+			mode := "json"
+			body := tc.body
+			if stream {
+				mode = "stream"
+				body = "data: " + tc.body + "\n\n"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+				info := newGeminiResponsesRelayInfo(stream)
+				info.RelayMode, info.RelayFormat = relayconstant.RelayModeGemini, types.RelayFormatGemini
+				usage, apiErr := (&Adaptor{}).DoResponse(c, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, info)
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
+				assert.Contains(t, recorder.Body.String(), tc.body)
+				assert.Equal(t, tc.want, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+			})
+		}
+	}
 }
 
 func TestGeminiResponsesHandlerReturnsOpenAIResponsesJSON(t *testing.T) {

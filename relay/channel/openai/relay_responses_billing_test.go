@@ -16,6 +16,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	relayconstant "github.com/SuperMind/supermind/relay/constant"
 	"github.com/SuperMind/supermind/relaykit/dto"
@@ -100,6 +101,50 @@ func (w *responsesLifecycleWriter) Flush() {
 
 func (w *responsesLifecycleWriter) FlushError() error {
 	return w.flushErr
+}
+
+func TestOaiResponsesNonStreamHealth(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		outcome perfmetrics.Outcome
+	}{
+		{`{"status":"cancelled"}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"canceled"}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"queued"}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"in_progress"}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}`, perfmetrics.OutcomeSuccess},
+		{`{"status":"failed","error":{"code":"server_error"}}`, perfmetrics.OutcomeFailure},
+		{`{"status":"failed","error":{"code":"context_length_exceeded"}}`, perfmetrics.OutcomeIgnored},
+		{`{"status":"completed"}`, perfmetrics.OutcomeSuccess},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}
+			usage, apiErr := OaiResponsesHandler(c, info, &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))})
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, tc.body, recorder.Body.String())
+			assert.Equal(t, tc.outcome, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+		})
+	}
+}
+
+func TestResponsesCanceledDonePreservesTerminalUsage(t *testing.T) {
+	const done = `data: {"type":"response.done","response":{"status":"canceled","usage":{"input_tokens":3,"output_tokens":2}}}`
+	const trailing = `data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":9,"output_tokens":8}}}`
+	c, recorder, resp, info := newResponsesChatTestContext(t, done+"\n\n"+trailing+"\n\n", true)
+	info.RelayFormat = types.RelayFormatOpenAIResponses
+	usage, err := OaiResponsesStreamHandler(c, info, resp)
+	require.Nil(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 3, usage.PromptTokens)
+	assert.Equal(t, 2, usage.CompletionTokens)
+	assert.Contains(t, recorder.Body.String(), done)
+	assert.NotContains(t, recorder.Body.String(), trailing)
+	assert.Equal(t, perfmetrics.OutcomeIgnored, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, nil))
 }
 
 func TestOaiResponsesStreamMalformedEvent(t *testing.T) {

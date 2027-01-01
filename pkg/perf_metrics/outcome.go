@@ -28,7 +28,16 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 		return OutcomeIgnored
 	}
 	stream := info.StreamStatus.OutcomeSnapshot()
-	completedNormally := apiErr == nil
+	if info.StreamStatus == nil && apiErr == nil {
+		stream = info.PerformanceOutcome
+		if stream.Response == relaycommon.ResponseOutcomePending {
+			return OutcomeIgnored
+		}
+	}
+	missingTerminal := stream.ExpectsTerminal && stream.Response == relaycommon.ResponseOutcomeUnknown && stream.EndReason != relaycommon.StreamEndReasonDone
+	failedTerminal := stream.ExpectsTerminal && stream.Response == relaycommon.ResponseOutcomeFailed
+	completedNormally := apiErr == nil && !missingTerminal && !failedTerminal &&
+		stream.EndReason != relaycommon.StreamEndReasonScannerErr
 	if info.StreamStatus != nil {
 		completedNormally = completedNormally &&
 			stream.Response == relaycommon.ResponseOutcomeCompleted &&
@@ -42,6 +51,11 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 		return OutcomeIgnored
 	}
 	if stream.Response == relaycommon.ResponseOutcomeFailed {
+		// The gateway's synthetic 502 for an interrupted stream must not
+		// override the error envelope in a provider's HTTP 200 response.
+		if info.PerformanceOutcome.Response == relaycommon.ResponseOutcomeFailed {
+			stream = info.PerformanceOutcome
+		}
 		return classifyFailure(false, stream.ErrorCode, stream.ErrorType, stream.ErrorStatus)
 	}
 	if apiErr != nil {
@@ -50,11 +64,21 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 		return classifyFailure(local, string(root.GetErrorCode()), root.ToOpenAIError().Type, root.StatusCode)
 	}
 	deadlineExceeded := info.StreamStatus != nil && errors.Is(info.StreamStatus.EndError, context.DeadlineExceeded)
-	if stream.Response == relaycommon.ResponseOutcomeCancelled || stream.EndReason == relaycommon.StreamEndReasonPingFail {
+	if stream.Response == relaycommon.ResponseOutcomeCancelled || info.PerformanceOutcome.Response == relaycommon.ResponseOutcomeCancelled || stream.EndReason == relaycommon.StreamEndReasonPingFail {
 		return OutcomeIgnored
 	}
 	if stream.EndReason == relaycommon.StreamEndReasonClientGone && !deadlineExceeded {
 		return OutcomeIgnored
+	}
+	// Gemini's terminal frame can finish the stream normally while reporting
+	// that generation failed or every candidate was filtered.
+	if stream.Response == relaycommon.ResponseOutcomeCompleted {
+		switch info.PerformanceOutcome.Response {
+		case relaycommon.ResponseOutcomeFailed:
+			return OutcomeFailure
+		case relaycommon.ResponseOutcomeIncomplete:
+			stream.Response, stream.IncompleteReason = info.PerformanceOutcome.Response, info.PerformanceOutcome.IncompleteReason
+		}
 	}
 	if stream.Response == relaycommon.ResponseOutcomeIncomplete {
 		switch stream.IncompleteReason {
@@ -73,7 +97,7 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 	case relaycommon.StreamEndReasonTimeout, relaycommon.StreamEndReasonScannerErr, relaycommon.StreamEndReasonPanic:
 		return OutcomeFailure
 	}
-	if stream.ExpectsTerminal && stream.Response == relaycommon.ResponseOutcomeUnknown && stream.EndReason != relaycommon.StreamEndReasonDone {
+	if missingTerminal {
 		return OutcomeFailure
 	}
 	return OutcomeSuccess
@@ -99,7 +123,7 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 			return OutcomeIgnored
 		}
 		switch types.ErrorCode(code) {
-		case types.ErrorCodeInvalidRequest, types.ErrorCodeSensitiveWordsDetected, types.ErrorCodeReadRequestBodyFailed,
+		case types.ErrorCodeInvalidRequest, types.ErrorCodeRequestRejected, types.ErrorCodeSensitiveWordsDetected, types.ErrorCodeReadRequestBodyFailed,
 			types.ErrorCodeConvertRequestFailed, types.ErrorCodeAccessDenied, types.ErrorCodeBadRequestBody,
 			types.ErrorCodeInsufficientUserQuota, types.ErrorCodePreConsumeTokenQuotaFailed, types.ErrorCodePromptBlocked:
 			return OutcomeIgnored
@@ -108,6 +132,7 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 	}
 	// Specific codes take precedence over broad protocol types, because
 	// providers also report invalid credentials as invalid_request_error.
+	genericRejection := false
 	for _, value := range []string{code, errorType} {
 		switch value {
 		case "invalid_api_key", "api_key_invalid", "api_key_expired", "api_key_service_blocked", "invalid_authentication",
@@ -116,13 +141,19 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 			"overloaded_error", "server_error", "internal_error", "service_unavailable", "model_not_found",
 			"insufficient_user_quota", "pre_consume_token_quota_failed":
 			return OutcomeFailure
-		case "context_length_exceeded", "invalid_request", "invalid_request_error", "invalid_argument",
-			"sensitive_words_detected", "prompt_blocked", "content_filter", "content_policy_violation", "safety":
+		case "invalid_request", "invalid_request_error", "invalid_argument":
+			genericRejection = true
+		case "context_length_exceeded", "sensitive_words_detected", "prompt_blocked", "content_filter", "content_policy_violation", "safety":
 			return OutcomeIgnored
 		}
 		if strings.HasPrefix(value, "violation_fee.") {
 			return OutcomeIgnored
 		}
+	}
+	// A generic error envelope can also represent an invalid upstream
+	// credential or a service outage. Honor the provider's HTTP failure.
+	if genericRejection && status < 400 {
+		return OutcomeIgnored
 	}
 	switch status {
 	case 400, 405, 409, 413, 415, 422:

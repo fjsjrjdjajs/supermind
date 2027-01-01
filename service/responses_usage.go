@@ -122,10 +122,46 @@ func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesSt
 	if info == nil || info.StreamStatus == nil || event == nil {
 		return
 	}
-	var responseStatus string
-	if event.Response != nil {
-		_ = common.Unmarshal(event.Response.Status, &responseStatus)
+	status := responsesStatus(event.Response)
+	outcome := responsesEventOutcome(event, status)
+	// Preserve the protocol terminal used by forwarding and billing. Some
+	// providers spell the embedded cancellation status with a single L.
+	if status == "canceled" && (outcome.Response == relaycommon.ResponseOutcomeCompleted || outcome.Response == relaycommon.ResponseOutcomeUnknown) {
+		info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeCancelled
 	}
+	switch outcome.Response {
+	case relaycommon.ResponseOutcomeFailed:
+		info.StreamStatus.MarkFailed(outcome.ErrorCode, outcome.ErrorType, outcome.ErrorStatus)
+	case relaycommon.ResponseOutcomeIncomplete:
+		info.StreamStatus.MarkIncomplete(outcome.IncompleteReason)
+	case relaycommon.ResponseOutcomeCancelled:
+		info.StreamStatus.MarkCancelled()
+	case relaycommon.ResponseOutcomeCompleted:
+		info.StreamStatus.MarkCompleted()
+	}
+}
+
+func responsesStatus(response *dto.OpenAIResponsesResponse) string {
+	var status string
+	if response != nil {
+		_ = common.Unmarshal(response.Status, &status)
+	}
+	return status
+}
+
+// ResponsesPerformanceOutcome reports the result of a non-streaming response.
+func ResponsesPerformanceOutcome(response *dto.OpenAIResponsesResponse) relaycommon.StreamOutcome {
+	status := responsesStatus(response)
+	switch status {
+	case "queued", "in_progress":
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomePending}
+	case "canceled":
+		status = "cancelled"
+	}
+	return responsesEventOutcome(&dto.ResponsesStreamResponse{Response: response}, status)
+}
+
+func responsesEventOutcome(event *dto.ResponsesStreamResponse, responseStatus string) relaycommon.StreamOutcome {
 	switch {
 	case event.Type == "error" || event.Type == "response.failed" || event.Type == "response.error" || responseStatus == "failed":
 		code, errorType := event.Code, ""
@@ -137,18 +173,19 @@ func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesSt
 				errorType = oaiErr.Type
 			}
 		}
-		info.StreamStatus.MarkFailed(code, errorType, 0)
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeFailed, ErrorCode: code, ErrorType: errorType}
 	case event.Type == "response.incomplete" || responseStatus == "incomplete":
 		reason := ""
 		if event.Response != nil && event.Response.IncompleteDetails != nil {
 			reason = event.Response.IncompleteDetails.Reason
 		}
-		info.StreamStatus.MarkIncomplete(reason)
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeIncomplete, IncompleteReason: reason}
 	case event.Type == "response.cancelled" || event.Type == "response.canceled" || responseStatus == "cancelled":
-		info.StreamStatus.MarkCancelled()
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeCancelled}
 	case event.Type == "response.completed" || event.Type == "response.done" || responseStatus == "completed":
-		info.StreamStatus.MarkCompleted()
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeCompleted}
 	}
+	return relaycommon.StreamOutcome{}
 }
 
 func ApplyResponsesUsage(dst *dto.Usage, src *dto.Usage) {

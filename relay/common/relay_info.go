@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -238,6 +239,9 @@ type RelayInfo struct {
 	// the request boundary, independently of billing success or failure.
 	PerformanceOutputTokens      int64
 	PerformanceBusinessRejection bool
+	// PerformanceOutcome carries provider results that are absent from the returned
+	// relay error and stream status. Only the health classifier consumes it.
+	PerformanceOutcome StreamOutcome
 
 	// convOptions caches the converter settings snapshot (see ConvOptions).
 	convOptions *convmeta.Options
@@ -1118,6 +1122,20 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 		info.convOptions = options
 	}
 	return options
+}
+
+// ObserveChatError retains only classification fields from an error inside
+// an HTTP 200 response. Forwarding and settlement use the original response.
+func (info *RelayInfo) ObserveChatError(value any) {
+	providerErr := dto.GetOpenAIError(value)
+	if providerErr == nil {
+		return
+	}
+	outcome := &info.PerformanceOutcome
+	outcome.Response = ResponseOutcomeFailed
+	outcome.ErrorCode, _ = providerErr.Code.(string)
+	outcome.ErrorType = providerErr.Type
+	outcome.ErrorStatus = http.StatusOK
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {

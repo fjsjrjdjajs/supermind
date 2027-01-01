@@ -11,6 +11,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	relayconstant "github.com/SuperMind/supermind/relay/constant"
 	"github.com/SuperMind/supermind/relaykit/dto"
@@ -54,6 +55,9 @@ func TestChatStreamInterruptedBeforeTerminal(t *testing.T) {
 	const done = "data: [DONE]\n\n"
 	const finish = `data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
 	const upstreamError = `data: {"error":{"message":"provider failed","type":"server_error"}}` + "\n\n"
+	const policyError = `data: {"error":{"message":"provider failed","type":"invalid_request_error","code":"context_length_exceeded"}}` + "\n\n"
+	const validationError = `data: {"error":{"message":"provider failed","type":"invalid_request_error"}}` + "\n\n"
+	const keyError = `data: {"error":{"message":"provider failed","type":"invalid_request_error","code":"invalid_api_key"}}` + "\n\n"
 	const incompatibleError = `data: {"created":"unknown","error":{"message":"provider failed"}}` + "\n\n"
 	const truncated = `data: {"choices":[{"index":` + "\n\n"
 	const continued = `data: {"choices":[{"index":0,"delta":{"content":"continued"}}]}` + "\n\n"
@@ -74,6 +78,11 @@ func TestChatStreamInterruptedBeforeTerminal(t *testing.T) {
 		{name: "unexpected EOF", broken: true, failed: true},
 		{name: "clean EOF but missing terminal", failed: true},
 		{name: "upstream error before last chunk", tail: upstreamError + continued, failed: true, rawError: true},
+		{name: "provider policy refusal", tail: policyError + done, failed: true, rawError: true},
+		{name: "validation error without a code", tail: validationError + done, failed: true, rawError: true},
+		{name: "reformatted validation error", tail: validationError + done, failed: true, force: true},
+		{name: "reformatted policy refusal", tail: policyError + done, failed: true, force: true},
+		{name: "provider credentials mislabeled invalid request", tail: keyError + done, failed: true, rawError: true},
 		{name: "reformatted provider error", tail: upstreamError + done, failed: true, force: true},
 		{name: "filtered error with usage", tail: errorUsage, hideUsage: true, failed: true},
 		{name: "broken JSON tail", tail: `data: {"choices":[{"index":`, broken: true, failed: true},
@@ -137,6 +146,13 @@ func TestChatStreamInterruptedBeforeTerminal(t *testing.T) {
 			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
 			assert.True(t, ok)
 			assert.Equal(t, tc.failed, status.ResponseFailed())
+			if tc.failed {
+				outcome := perfmetrics.OutcomeFailure
+				if strings.Contains(tc.tail, policyError) || strings.Contains(tc.tail, validationError) {
+					outcome = perfmetrics.OutcomeIgnored
+				}
+				assert.Equal(t, outcome, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+			}
 			output := w.Body.String()
 			assert.Equal(t, 1, strings.Count(output, "partial"))
 			if strings.Contains(tc.tail, promptOnly) || strings.HasSuffix(tc.tail, partialCount+done) {
