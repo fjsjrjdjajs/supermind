@@ -43,6 +43,7 @@ func GetPricing(c *gin.Context) {
 	usableGroup := service.GetUserUsableGroups(userGroup)
 	prices, vendors, endpoints := model.GetPricingCatalog()
 	pricing := filterPricingByUsableGroups(prices, usableGroup)
+	model.SetCatalogAvailability(c.Request.Context(), pricing)
 	// GetUserUsableGroups adds the viewer's own group as a routing fallback.
 	// It stays in the filter above, but the group picker offers configured
 	// groups only, so an unconfigured fallback group is not selectable.

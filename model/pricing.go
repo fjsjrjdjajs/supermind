@@ -25,6 +25,9 @@ type PricingPluginVariant struct {
 }
 
 type Pricing struct {
+	Availability           *ModelAvailability           `json:"availability,omitempty"`
+	AvailabilityByGroup    map[string]ModelAvailability `json:"availability_by_group,omitempty"`
+	routes                 []catalogRoute
 	EndpointOverrides      map[string]common.EndpointInfo       `json:"endpoint_overrides,omitempty"`
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
@@ -249,6 +252,7 @@ func updatePricing() {
 	}
 
 	modelGroupsMap := make(map[string]*types.Set[string])
+	routes := make(map[string][]catalogRoute)
 	pluginGeneration := jsplugin.DefaultRegistry.Generation()
 	// Models an ordinary channel serves: neither a task plugin channel nor a
 	// legacy channel type that one of the model's plugins claims.
@@ -261,6 +265,9 @@ func updatePricing() {
 			modelGroupsMap[ability.Model] = groups
 		}
 		groups.Add(ability.Group)
+		if ability.ChannelStatus == common.ChannelStatusEnabled {
+			routes[ability.Model] = append(routes[ability.Model], catalogRoute{ability.ChannelId, ability.Group})
+		}
 		if ability.ChannelType == constant.ChannelTypeTaskPlugin || ordinaryChannelModels[ability.Model] {
 			continue
 		}
@@ -334,6 +341,7 @@ func updatePricing() {
 	pricingMap = make([]Pricing, 0)
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
+			routes:                 routes[model],
 			ModelName:              model,
 			EnableGroup:            groups.Items(),
 			SupportedEndpointTypes: modelSupportEndpointTypes[model],

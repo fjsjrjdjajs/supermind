@@ -37,12 +37,16 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatPercent } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { aggregateUptime, type UptimeDayPoint } from '../lib/mock-stats'
+import {
+  aggregateUptime,
+  type UptimeDayPoint,
+  type UptimeSample,
+} from '../lib/mock-stats'
 
 type SparklineSize = 'sm' | 'md'
 
 type UptimeSparklineProps = {
-  series: UptimeDayPoint[]
+  series: (UptimeSample | UptimeDayPoint)[]
   periodLabel?: string
   overallSuccessRate?: number
   size?: SparklineSize
@@ -88,7 +92,7 @@ export function UptimeSparkline(props: UptimeSparklineProps) {
       }
       const rate = formatPercent(point.uptime_pct, locale, 2)
       const outage =
-        point.outage_minutes > 0
+        'outage_minutes' in point && point.outage_minutes > 0
           ? `${formatNumber(point.outage_minutes, locale)} ${t('min downtime')}`
           : ''
       return {

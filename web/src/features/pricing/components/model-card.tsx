@@ -41,6 +41,7 @@ import { parseTags } from '../lib/filters'
 import { withBasePricing } from '../lib/plugin-pricing'
 import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
+import { ModelAvailabilityBadge } from './model-availability-badge'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 
@@ -54,6 +55,7 @@ export interface ModelCardProps {
   selectedGroup?: string
   perf?: ModelPerfBadgeData
   perfLoading?: boolean
+  perfError?: boolean
 }
 
 export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
@@ -251,10 +253,10 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
 
   return (
     <Card className='hover:border-border-strong focus-within:border-brand-border h-full min-w-0 gap-3 transition-colors duration-(--motion-feedback)'>
-      <CardHeader className='flex flex-row items-center gap-2.5'>
+      <CardHeader className='grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1'>
         <div
           aria-hidden
-          className='bg-muted flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md'
+          className='bg-muted row-span-2 flex size-9 items-center justify-center overflow-hidden rounded-md'
         >
           {modelIcon || (
             <span className='bg-muted text-muted-foreground flex size-full items-center justify-center font-mono text-sm font-semibold'>
@@ -262,27 +264,31 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             </span>
           )}
         </div>
-        <div className='min-w-0 flex-1'>
-          {/* The name is what a request sends, so it is never cut: a long
-              one takes as many lines as it needs. */}
-          <h3 className='font-mono text-sm leading-snug font-medium wrap-anywhere'>
-            {props.model.model_name}
-          </h3>
-          {props.model.vendor_name && (
-            <p
-              className='text-muted-foreground mt-0.5 text-xs max-md:wrap-anywhere md:truncate'
-              title={props.model.vendor_name}
-            >
-              {props.model.vendor_name}
-            </p>
-          )}
-        </div>
+        <h3 className='min-w-0 font-mono text-sm leading-snug font-medium wrap-anywhere'>
+          {props.model.model_name}
+        </h3>
         <CopyButton
           value={props.model.model_name}
           tooltip={t('Copy model name')}
-          className='text-muted-foreground size-7'
+          className='text-muted-foreground -my-1 size-7'
           iconClassName='size-3.5'
         />
+        {(props.model.vendor_name || props.model.availability) && (
+          <div className='col-span-2 flex min-w-0 items-center gap-2'>
+            {props.model.vendor_name && (
+              <span
+                className='text-muted-foreground min-w-0 text-xs max-md:wrap-anywhere md:truncate'
+                title={props.model.vendor_name}
+              >
+                {props.model.vendor_name}
+              </span>
+            )}
+            <ModelAvailabilityBadge
+              model={props.model}
+              selectedGroup={props.selectedGroup}
+            />
+          </div>
+        )}
       </CardHeader>
       <CardContent className='flex flex-1 flex-col gap-3'>
         {(description || tags.length > 0) && (
@@ -375,7 +381,12 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         )}
       </CardContent>
       <CardFooter className='mt-auto py-2'>
-        <ModelPerfBadge perf={props.perf} loading={props.perfLoading}>
+        <ModelPerfBadge
+          perf={props.perf}
+          loading={props.perfLoading}
+          error={props.perfError}
+          hasAvailability={!!props.model.availability}
+        >
           <Button
             variant='link'
             size='sm'

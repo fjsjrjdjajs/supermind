@@ -588,6 +588,7 @@ func BatchDeleteChannels(ids []int) (int64, error) {
 	if err := tx.Commit().Error; err != nil {
 		return 0, err
 	}
+	clearPlaygroundChannels(ids...)
 	BumpSyncTopic(SyncTopicChannels)
 	return deletedCount, nil
 }
@@ -744,6 +745,7 @@ func (channel *Channel) Delete() error {
 	if err != nil {
 		return err
 	}
+	clearPlaygroundChannels(channel.Id)
 	defer BumpSyncTopic(SyncTopicChannels)
 	err = channel.DeleteAbilities()
 	return err
@@ -899,8 +901,12 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	// periodic channel sync: the keys of busy channels change status often, and
 	// each bump reloads the whole channel cache on every node.
 	bump := usingKey == "" && status != common.ChannelStatusAutoDisabled
+	keySetChanged := false
 	// Runs after the ability update deferred below.
 	defer func() {
+		if changed && keySetChanged {
+			clearCatalogChecks([]int{channelId})
+		}
 		if changed && bump {
 			BumpSyncTopic(SyncTopicChannels)
 		}
@@ -986,6 +992,7 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 		}
 
 		if channel.ChannelInfo.IsMultiKey {
+			keySetChanged = true
 			beforeStatus := channel.Status
 			handlerMultiKeyUpdate(channel, usingKey, status, reason)
 			shouldUpdateAbilities = beforeStatus != channel.Status
@@ -1155,8 +1162,8 @@ func updateChannelUsedQuota(id int, quota int) error {
 // the deleted channel's models as available.
 func DeleteDisabledChannel() (int64, error) {
 	var deleted int64
+	var ids []int
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		var ids []int
 		if err := lockForUpdate(tx).Model(&Channel{}).
 			Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).
 			Pluck("id", &ids).Error; err != nil {
@@ -1177,6 +1184,7 @@ func DeleteDisabledChannel() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	clearPlaygroundChannels(ids...)
 	BumpSyncTopic(SyncTopicChannels)
 	return deleted, nil
 }

@@ -70,7 +70,9 @@ function renderWallet(
     data: { success: true, data: '1' },
   })
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: {
+      queries: { retry: false, refetchOnWindowFocus: false, staleTime: 10_000 },
+    },
   })
   const wallet = (
     <QueryClientProvider client={client}>
@@ -200,6 +202,38 @@ test.each([
       expect(put).toHaveBeenCalledWith('/api/subscription/self/preference', {
         billing_preference: 'wallet_only',
       })
+    )
+  }
+)
+
+test.each(['refresh', 'tab return'])(
+  '%s removes an archived plan and keeps the remaining offers',
+  async (trigger) => {
+    renderWallet(['Archived', 'Active'])
+    const offer = await screen.findByRole('heading', { name: 'Archived' })
+    if (trigger === 'tab return') {
+      await userEvent.click(
+        screen.getAllByRole('button', { name: 'Subscribe Now' })[0]
+      )
+      expect(await screen.findByRole('dialog')).toBeVisible()
+    }
+    vi.mocked(api.get).mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data: url.endsWith('/plans')
+          ? [{ plan: { id: 2, title: 'Active', price_amount: 1 } }]
+          : {},
+      },
+    }))
+    if (trigger === 'tab return') {
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }))
+    } else {
+      await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    }
+    await waitFor(() => expect(offer).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'Active' })).toBeVisible()
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     )
   }
 )

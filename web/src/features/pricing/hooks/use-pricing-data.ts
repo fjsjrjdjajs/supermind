@@ -23,7 +23,10 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { getPricing } from '../api'
 
-export function usePricingData(enabled = true) {
+export function usePricingData(
+  enabled = true,
+  options?: { refreshAvailability?: boolean }
+) {
   const { status } = useStatus()
 
   const { data, isLoading, error, refetch } = useQuery({
@@ -34,6 +37,7 @@ export function usePricingData(enabled = true) {
     // are saved, so every visit to the page fetches them instead of trusting
     // a cached snapshot.
     refetchOnMount: 'always',
+    refetchInterval: options?.refreshAvailability ? 60_000 : false,
     enabled,
   })
 

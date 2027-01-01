@@ -150,7 +150,7 @@ export function SubscriptionPlansCard({
   const handleRefresh = async () => {
     setRefreshing(true)
     try {
-      await refetchSubscriptions()
+      await Promise.all([plansQuery.refetch(), refetchSubscriptions()])
     } finally {
       setRefreshing(false)
     }
@@ -234,6 +234,13 @@ export function SubscriptionPlansCard({
     }
     return map
   }, [plans])
+
+  // Keep the accepted quote unchanged, but retire a checkout if the plan
+  // disappeared while the customer was in another tab.
+  if (purchaseOpen && selectedPlan && !planTitleMap.has(selectedPlan.plan.id)) {
+    setPurchaseOpen(false)
+    setSelectedPlan(null)
+  }
 
   const getRemainingDays = (sub: UserSubscriptionRecord) => {
     const endTime = sub?.subscription?.end_time || 0

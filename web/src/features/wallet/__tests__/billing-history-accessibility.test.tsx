@@ -15,6 +15,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -30,6 +31,10 @@ import { api } from '@/lib/api'
 import { formatUSD } from '@/lib/currency'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 const PAGE_SIZE = 10
 const TOTAL_RECORDS = 25
@@ -428,3 +433,99 @@ it('keeps the complete Pancake order number available to copy and labels legacy 
   )
   expect(await navigator.clipboard.readText()).toBe(trade)
 })
+
+it.each([
+  ['creem', 2_500_000, '$5'],
+  ['creem', 500_001, '$1.000002'],
+  ['creem', 0, '$0'],
+  ['stripe', 5, '$5'],
+  ['waffo', 5, '$5'],
+] as const)(
+  'distinguishes a %s balance credit of %d from the captured payment',
+  async (provider, amount, credit) => {
+    const config = useSystemConfigStore.getState()
+    const previous = config.config
+    config.setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'USD',
+        quotaPerUnit: 500_000,
+      },
+    })
+    try {
+      const page = billingPage(1, 1)
+      Object.assign(page.data.data.items[0], {
+        amount,
+        money: 15,
+        payment_currency: 'USD',
+        payment_method: provider,
+        payment_provider: provider,
+      })
+      vi.spyOn(api, 'get').mockResolvedValue(page)
+      renderDialog()
+      await screen.findByText('order-0')
+      expect(screen.getByText(credit)).toBeVisible()
+      expect(
+        screen.getByText('Balance credit').nextElementSibling
+      ).toHaveTextContent(credit)
+      expect(screen.getByText('Payment').nextElementSibling).toHaveTextContent(
+        'USD 15'
+      )
+    } finally {
+      config.setConfig(previous)
+    }
+  }
+)
+
+it.each([
+  ['failed', 'Topup Amount'],
+  ['pending', 'Topup Amount'],
+  ['refunded', 'Original credit'],
+  ['partially_refunded', 'Original credit'],
+])(
+  'labels the original order amount for a %s payment',
+  async (status, caption) => {
+    const page = billingPage(1, 1)
+    Object.assign(page.data.data.items[0], {
+      status,
+      amount: 2_500_000,
+      payment_provider: 'platega',
+      payment_method: 'platega',
+    })
+    vi.spyOn(api, 'get').mockResolvedValue(page)
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        {dialog(true)}
+      </QueryClientProvider>
+    )
+    await screen.findByText('order-0')
+    expect(screen.getByText(caption).nextElementSibling).toHaveTextContent('$5')
+    expect(screen.queryByText('Balance credit')).toBeNull()
+  }
+)
+
+it.each(['en', 'ru'])(
+  'keeps every %s page size label on one line in the menu and selected value',
+  async (lng) => {
+    await i18n.changeLanguage(lng)
+    vi.spyOn(api, 'get').mockResolvedValue(billingPage(1))
+    const user = userEvent.setup()
+    renderDialog()
+    const trigger = screen.getByRole('combobox', {
+      name: i18n.t('Rows per page'),
+    })
+    await user.click(trigger)
+    const menu = screen.getByRole('listbox')
+    expect(menu.closest('[data-slot="select-content"]')).toHaveClass(
+      'min-w-max'
+    )
+    for (const size of [10, 20, 50, 100]) {
+      const label = i18n.t(`${size} / page`)
+      const option = within(menu).getByRole('option', { name: label })
+      expect(within(option).getByText(label)).toHaveClass('whitespace-nowrap')
+    }
+    const label = i18n.t('100 / page')
+    await user.click(within(menu).getByRole('option', { name: label }))
+    expect(within(trigger).getByText(label)).toHaveClass('min-w-max')
+  }
+)

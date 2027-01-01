@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import type { TFunction } from 'i18next'
 
+import type { LoginSession } from '@/stores/auth-store'
+
 export function sessionDevice(
   userAgent: string,
   unknownDevice: string,
@@ -25,9 +27,13 @@ export function sessionDevice(
 ): string {
   if (!userAgent) return unknownDevice
   let browser = browserLabel
-  if (userAgent.includes('Edg/')) browser = 'Edge'
-  else if (userAgent.includes('Chrome/')) browser = 'Chrome'
-  else if (userAgent.includes('Firefox/')) browser = 'Firefox'
+  // Mobile clients often include Chrome or Safari alongside their own name.
+  if (/Edg(?:A|iOS|e)?\//.test(userAgent)) browser = 'Edge'
+  else if (userAgent.includes('SamsungBrowser/')) browser = 'Samsung Internet'
+  else if (userAgent.includes('YaBrowser/')) browser = 'Yandex Browser'
+  else if (userAgent.includes('OPR/')) browser = 'Opera'
+  else if (/Chrome\/|CriOS\//.test(userAgent)) browser = 'Chrome'
+  else if (/Firefox\/|FxiOS\//.test(userAgent)) browser = 'Firefox'
   else if (userAgent.includes('Safari/')) browser = 'Safari'
 
   let system = ''
@@ -80,4 +86,15 @@ export function loginMethodLabel(method: string, t: TFunction): string {
     oidc: 'OIDC',
   }
   return `${t('OAuth')} · ${providerNames[provider] || provider}`
+}
+
+export function sessionLabel(session: LoginSession, t: TFunction): string {
+  return sessionDevice(
+    session.user_agent,
+    t('Unknown device'),
+    t('Browser'),
+    session.current && typeof navigator !== 'undefined'
+      ? navigator.maxTouchPoints
+      : 0
+  )
 }

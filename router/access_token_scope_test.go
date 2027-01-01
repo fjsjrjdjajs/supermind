@@ -489,3 +489,80 @@ func TestPlanSubscriptionResetFollowsRoleHierarchy(t *testing.T) {
 		})
 	}
 }
+
+func TestDeleteSubscriptionPlanAdminAccess(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionOrder{}, &model.SystemTask{}))
+	engine := gin.New()
+	SetApiRouter(engine)
+	plan := model.SubscriptionPlan{Title: "Unused"}
+	require.NoError(t, db.Create(&plan).Error)
+	inUse := model.SubscriptionPlan{Title: "In use"}
+	require.NoError(t, db.Create(&inUse).Error)
+	require.NoError(t, db.Create(&model.UserSubscription{PlanId: inUse.Id}).Error)
+	for _, tc := range []struct {
+		name, scope, id string
+		role, status    int
+		key             string
+	}{
+		{"anonymous", "", strconv.Itoa(plan.Id), 0, http.StatusUnauthorized, ""},
+		{"member", "billing:write", strconv.Itoa(plan.Id), common.RoleCommonUser, http.StatusForbidden, ""},
+		{"reader", "billing:read", strconv.Itoa(plan.Id), common.RoleAdminUser, http.StatusForbidden, ""},
+		{"invalid", "billing:write", "9999999999999999999999999999999", common.RoleAdminUser, http.StatusBadRequest, "Invalid ID"},
+		{"in_use", "billing:write", strconv.Itoa(inUse.Id), common.RoleAdminUser, http.StatusConflict, model.ErrSubscriptionPlanInUse.Key},
+		{"delete", "billing:write", strconv.Itoa(plan.Id), common.RoleAdminUser, http.StatusOK, ""},
+		{"missing", "billing:write", strconv.Itoa(plan.Id), common.RoleAdminUser, http.StatusNotFound, "Subscription plan not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodDelete, "/api/subscription/admin/plans/"+tc.id, nil)
+			if tc.scope != "" {
+				user := model.User{Username: tc.name, AffCode: tc.name, Role: tc.role, Group: "default", Status: common.UserStatusEnabled}
+				require.NoError(t, db.Create(&user).Error)
+				suffix, err := common.GenerateRandomCharsKey(43)
+				require.NoError(t, err)
+				raw := model.AccessTokenPrefix + suffix
+				token := model.UserAccessToken{Name: tc.name, TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+				require.NoError(t, token.SetScopes([]string{tc.scope}))
+				require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+				req.Header.Set("Authorization", "Bearer "+raw)
+			}
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			var reply struct {
+				Success bool
+				Key     string `json:"message_key"`
+				Code    string
+			}
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &reply))
+			assert.Equal(t, tc.status == http.StatusOK, reply.Success)
+			if tc.key != "" {
+				assert.Equal(t, tc.key, reply.Key)
+			}
+			if tc.status == http.StatusConflict {
+				assert.Equal(t, "PLAN_IN_USE", reply.Code)
+			}
+			if tc.status == http.StatusNotFound {
+				for _, edit := range []struct{ method, body string }{
+					{http.MethodPatch, `{"enabled":true}`},
+					{http.MethodPut, `{"plan":{"title":"Stale edit"}}`},
+					{http.MethodPut, `{"plan":{"title":"` + strings.Repeat("x", 41) + `"}}`},
+				} {
+					editReq := httptest.NewRequest(edit.method, req.URL.Path, strings.NewReader(edit.body))
+					editReq.Header.Set("Authorization", req.Header.Get("Authorization"))
+					editReq.Header.Set("Content-Type", "application/json")
+					edited := httptest.NewRecorder()
+					engine.ServeHTTP(edited, editReq)
+					assert.Contains(t, edited.Body.String(), `"message_key":"Subscription plan not found"`)
+				}
+			}
+			if tc.status == http.StatusOK || tc.status == http.StatusConflict {
+				var audit model.AuditLog
+				require.NoError(t, db.Where("action = ? AND status = ?", "subscription.plan_delete", tc.status).First(&audit).Error)
+				assert.Equal(t, reply.Success, audit.Success)
+				assert.Equal(t, tc.id, audit.Other.AuditInfo.Params["id"])
+			}
+		})
+	}
+}

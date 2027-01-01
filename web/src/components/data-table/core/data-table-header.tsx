@@ -45,6 +45,15 @@ type DataTableHeaderProps<TData> = {
   getColumnClassName?: DataTableColumnClassName
 }
 
+function retainHeaderFocus(header: HTMLTableCellElement | null) {
+  if (!header) return
+  return () => {
+    if (header.contains(document.activeElement)) {
+      header.parentElement?.focus({ preventScroll: true })
+    }
+  }
+}
+
 export function DataTableHeader<TData>({
   table,
   applyHeaderSize,
@@ -59,7 +68,18 @@ export function DataTableHeader<TData>({
   return (
     <TableHeader className={className}>
       {table.getHeaderGroups().map((headerGroup) => (
-        <TableRow key={headerGroup.id} className={rowClassName}>
+        <TableRow
+          key={headerGroup.id}
+          className={rowClassName}
+          tabIndex={
+            headerGroup.headers.some(
+              (header) =>
+                header.column.columnDef.meta?.detailPriority !== undefined
+            )
+              ? -1
+              : undefined
+          }
+        >
           {details.size > 0 && (
             <TableHead className='w-9 px-1'>
               <span className='sr-only'>{t('Details')}</span>
@@ -70,6 +90,11 @@ export function DataTableHeader<TData>({
             .map((header) => (
               <TableHead
                 key={header.id}
+                ref={
+                  header.column.columnDef.meta?.detailPriority !== undefined
+                    ? retainHeaderFocus
+                    : undefined
+                }
                 colSpan={header.colSpan}
                 aria-sort={sortDirections[String(header.column.getIsSorted())]}
                 data-column-id={header.column.id}

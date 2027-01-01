@@ -43,6 +43,8 @@ export type ModelPerfBadgeData = {
 export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   perf: ModelPerfBadgeData | undefined
   loading?: boolean
+  error?: boolean
+  hasAvailability?: boolean
 }
 
 const STATUS_SAMPLE_LIMIT = 24
@@ -91,6 +93,8 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
   const emptyHint = props.loading
     ? t('Loading')
     : t('No performance data available')
+  const noSamples =
+    props.hasAvailability && !hasSuccessRate && !hasMeasurements && !hasHistory
   return (
     <div
       aria-label={t('Performance metrics for the last 24 hours')}
@@ -99,93 +103,101 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
         props.className
       )}
     >
-      <dl className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-center text-xs tabular-nums @min-[20rem]/perf:gap-3'>
-        <div
-          className={cn(
-            'flex shrink-0 flex-col items-center gap-1',
-            hasMeasurements || hasHistory
-              ? 'min-w-[4.75rem] @min-[18rem]/perf:min-w-21'
-              : 'flex-row gap-2'
-          )}
-        >
-          <dt
-            title={t(
-              'Success rate excludes business rejections and includes the current partial hour.'
-            )}
+      {noSamples ? (
+        <span className='text-muted-foreground min-w-0 flex-1 text-xs'>
+          {props.error || props.loading
+            ? emptyHint
+            : t('No measurements in 24h')}
+        </span>
+      ) : (
+        <dl className='flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-center text-xs tabular-nums @min-[20rem]/perf:gap-3'>
+          <div
             className={cn(
-              'text-muted-foreground',
-              hasMeasurements && 'text-2xs',
-              hasHistory && 'sr-only'
+              'flex shrink-0 flex-col items-center gap-1',
+              hasMeasurements || hasHistory
+                ? 'min-w-[4.75rem] @min-[18rem]/perf:min-w-21'
+                : 'flex-row gap-2'
             )}
           >
-            {t('Status')}
-          </dt>
-          <dd className='flex flex-col items-center gap-1'>
-            {hasHistory && (
-              <span
-                role='img'
-                aria-label={t('Success rate')}
-                title={t('Success rate')}
-                className='flex h-4 max-w-full items-center gap-px'
-              >
-                {statusSamples.map((sample) => (
-                  <span
-                    key={sample.ts}
-                    aria-hidden
-                    className={cn(
-                      'h-3 w-0.5 shrink-0 rounded-xs @min-[18rem]/perf:w-[3px]',
-                      getSuccessRateDotClass(sample.success_rate)
-                    )}
-                  />
-                ))}
-              </span>
-            )}
-            {hasHistory && !rateText ? (
-              <span className='text-muted-foreground'>—</span>
-            ) : (
-              <StatusBadge
-                variant={statusTone}
-                label={rateText ?? emptyLabel}
-                title={rateText ? t('Success rate') : emptyHint}
-                copyable={false}
-                showDot={hasSuccessRate || !hasMeasurements}
-                className={cn(
-                  'max-w-none shrink-0 rounded-full',
-                  hasMeasurements && '@max-[18rem]/perf:text-2xs',
-                  rateText ? 'font-mono' : 'border-border text-foreground',
-                  !hasMeasurements && !hasHistory && 'h-6 gap-1.5 px-2'
-                )}
-              />
-            )}
-          </dd>
-        </div>
-        {latencyText !== '—' && (
-          <div
-            title={t('Average latency')}
-            className='flex-auto @min-[18rem]/perf:flex-none'
-          >
-            <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
-              {t('Latency short')}
+            <dt
+              title={t(
+                'Success rate excludes business rejections and includes the current partial hour.'
+              )}
+              className={cn(
+                'text-muted-foreground',
+                hasMeasurements && 'text-2xs',
+                hasHistory && 'sr-only'
+              )}
+            >
+              {props.hasAvailability ? t('Request success') : t('Status')}
             </dt>
-            <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
-              {latencyText}
+            <dd className='flex flex-col items-center gap-1'>
+              {hasHistory && (
+                <span
+                  role='img'
+                  aria-label={t('Success rate')}
+                  title={t('Success rate')}
+                  className='flex h-4 max-w-full items-center gap-px'
+                >
+                  {statusSamples.map((sample) => (
+                    <span
+                      key={sample.ts}
+                      aria-hidden
+                      className={cn(
+                        'h-3 w-0.5 shrink-0 rounded-xs @min-[18rem]/perf:w-[3px]',
+                        getSuccessRateDotClass(sample.success_rate)
+                      )}
+                    />
+                  ))}
+                </span>
+              )}
+              {hasHistory && !rateText ? (
+                <span className='text-muted-foreground'>—</span>
+              ) : (
+                <StatusBadge
+                  variant={statusTone}
+                  label={rateText ?? emptyLabel}
+                  title={rateText ? t('Success rate') : emptyHint}
+                  copyable={false}
+                  showDot={hasSuccessRate || !hasMeasurements}
+                  className={cn(
+                    'max-w-none shrink-0 rounded-full',
+                    hasMeasurements && '@max-[18rem]/perf:text-2xs',
+                    rateText ? 'font-mono' : 'border-border text-foreground',
+                    !hasMeasurements && !hasHistory && 'h-6 gap-1.5 px-2'
+                  )}
+                />
+              )}
             </dd>
           </div>
-        )}
-        {throughputText !== '—' && (
-          <div
-            title={t('Throughput')}
-            className='flex-auto @min-[18rem]/perf:flex-none'
-          >
-            <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
-              {t('Throughput short')}
-            </dt>
-            <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
-              {throughputText}
-            </dd>
-          </div>
-        )}
-      </dl>
+          {latencyText !== '—' && (
+            <div
+              title={t('Average latency')}
+              className='flex-auto @min-[18rem]/perf:flex-none'
+            >
+              <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
+                {t('Latency short')}
+              </dt>
+              <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
+                {latencyText}
+              </dd>
+            </div>
+          )}
+          {throughputText !== '—' && (
+            <div
+              title={t('Throughput')}
+              className='flex-auto @min-[18rem]/perf:flex-none'
+            >
+              <dt className='text-muted-foreground text-2xs whitespace-nowrap'>
+                {t('Throughput short')}
+              </dt>
+              <dd className='@max-[18rem]/perf:text-2xs mt-1 flex min-h-5 items-center justify-center whitespace-nowrap'>
+                {throughputText}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
       {props.children}
     </div>
   )

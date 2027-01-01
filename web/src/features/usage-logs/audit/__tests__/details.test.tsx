@@ -638,6 +638,20 @@ it('distinguishes unchanged zero quota from missing or legacy balance metadata',
 
 it.each([
   [
+    'subscription.plan_delete',
+    '/api/subscription/admin/plans/:id',
+    { id: 21 },
+    true,
+    'План подписки удалён',
+  ],
+  [
+    'subscription.plan_delete',
+    '/api/subscription/admin/plans/:id',
+    { id: 21 },
+    false,
+    'Не удалось удалить план подписки',
+  ],
+  [
     'redemption.delete_batch',
     '/api/redemption/batch',
     { count: 15 },
@@ -673,7 +687,7 @@ it.each([
     'Код активации удалён',
   ],
 ])(
-  'renders redemption audit %s at %s with recorded result %j',
+  'renders deletion audit %s at %s with recorded result %j, success %s',
   async (action, route, params, success, summary) => {
     const i18n = createInstance()
     await i18n.init({ lng: 'ru', resources: { ru } })

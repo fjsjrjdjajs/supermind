@@ -29,6 +29,7 @@ import (
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
+	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
 
 	"github.com/MoeForge/moego/ojson"
@@ -305,6 +306,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
+	catalogModel := testModel
 	testModel = info.UpstreamModelName
 	// Use the upstream model name in the request.
 	request.SetModelName(testModel)
@@ -481,8 +483,26 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 	var httpResp *http.Response
+	var confirmed, rejected bool
 	if resp != nil {
 		httpResp = resp.(*http.Response)
+		// Record only a provider response to this test. Setup, pricing and
+		// client cancellation failures say nothing about model availability.
+		defer func() {
+			if ctx.Err() != nil || info.PerformanceBusinessRejection {
+				return
+			}
+			// Pass-through sends the caller's original ID. A test of its
+			// mapped target cannot vouch for a different request body.
+			if catalogModel != testModel && (info.ChannelSetting.PassThroughBodyEnabled || model_setting.GetGlobalSettings().PassThroughRequestEnabled) {
+				return
+			}
+			if httpResp.StatusCode >= 400 || rejected || info.StreamStatus.ResponseFailed() {
+				model.RecordModelTest(channel, catalogModel, false, tik)
+			} else if confirmed {
+				model.RecordModelTest(channel, catalogModel, true, tik)
+			}
+		}()
 		if httpResp.StatusCode != http.StatusOK {
 			err := service.RelayErrorHandler(c.Request.Context(), httpResp, true)
 			common.SysError(common.LogText(
@@ -504,6 +524,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
 	if respErr != nil {
+		// Compatible upstreams can return their error envelope with HTTP 200.
+		// The adaptor preserves that status on the parsed provider error.
+		providerError, ok := respErr.RelayError.(types.OpenAIError)
+		rejected = httpResp != nil && httpResp.StatusCode == http.StatusOK && respErr.StatusCode == http.StatusOK &&
+			ok && providerError.Type != "" && providerError.Message != ""
 		return testResult{
 			context:     c,
 			localErr:    respErr,
@@ -528,12 +553,14 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 	if bodyErr := validateTestResponseBody(respBody, isStream); bodyErr != nil {
+		rejected = detectErrorFromTestResponseBody(respBody) != nil
 		return testResult{
 			context:     c,
 			localErr:    bodyErr,
 			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
 		}
 	}
+	confirmed = catalogTestResponseConfirmed(info, respBody)
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 
 	quota, tieredResult := settleTestQuota(info, usage)
@@ -691,6 +718,51 @@ func validateTestResponseBody(respBody []byte, isStream bool) error {
 		return validateStreamTestResponseBody(respBody)
 	}
 	return nil
+}
+
+// A successful channel test may have only estimated usage or an unrecognised
+// response body. Publish a catalog observation only for a model result.
+func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte) bool {
+	if info.IsStream || info.StreamStatus != nil {
+		outcome := info.StreamStatus.OutcomeSnapshot()
+		return outcome.Response == relaycommon.ResponseOutcomeCompleted &&
+			!outcome.HasErrors && info.StreamStatus.IsNormalEnd()
+	}
+	if !ojson.ValidBytes(body) {
+		return false
+	}
+	result := ojson.ParseBytes(body)
+	switch info.RelayFormat {
+	case types.RelayFormatOpenAI:
+		message := result.Get("choices.0.message")
+		return message.Get("content").Str != "" || message.Get("content.0.text").Str != "" ||
+			message.Get("reasoning_content").Str != "" || message.Get("tool_calls.0.function.name").Str != ""
+	case types.RelayFormatClaude:
+		block := result.Get("content.0")
+		return result.Get("type").Str == "message" && (block.Get("text").Str != "" ||
+			block.Get("thinking").Str != "" || block.Get("type").Str == "tool_use" && block.Get("name").Str != "")
+	case types.RelayFormatGemini:
+		part := result.Get("candidates.0.content.parts.0")
+		return part.Get("text").Str != "" || part.Get("functionCall.name").Str != "" || part.Get("inlineData.data").Str != ""
+	case types.RelayFormatOpenAIResponses:
+		return result.Get("status").Str == "completed" && result.Get("output.0.type").Str != ""
+	case types.RelayFormatOpenAIResponsesCompaction:
+		return result.Get("object").Str == "response.compaction" && result.Get("output.0.type").Str != ""
+	case types.RelayFormatEmbedding:
+		embedding := result.Get("data.0.embedding")
+		return embedding.Str != "" || embedding.IsArray() && embedding.Get("0").Type == ojson.Number
+	case types.RelayFormatRerank:
+		item := result.Get("results.0")
+		return item.Get("index").Type == ojson.Number && item.Get("relevance_score").Type == ojson.Number
+	case types.RelayFormatOpenAIImage:
+		data := result.Get("data")
+		if data.IsArray() {
+			data = data.Get("0")
+		}
+		return data.Get("url").Str != "" || data.Get("b64_json").Str != ""
+	default:
+		return false
+	}
 }
 
 func shouldUseStreamForAutomaticChannelTest(channel *model.Channel) bool {

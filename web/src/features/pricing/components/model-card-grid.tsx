@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import {
   getPerfMetricsSummary,
+  hasMetricsError,
   performanceQueryOptions,
 } from '@/features/performance-metrics/api'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
@@ -123,6 +124,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             selectedGroup={props.selectedGroup}
             perf={perfMap.get(model.model_name || '')}
             perfLoading={perfQuery.isPending || perfQuery.isPlaceholderData}
+            perfError={hasMetricsError(perfQuery)}
             onClick={props.onModelClick}
           />
         ))}

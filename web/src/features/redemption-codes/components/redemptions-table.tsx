@@ -54,7 +54,6 @@ function isDisabledRedemptionRow(redemption: Redemption) {
 
 export function RedemptionsTable() {
   const { t } = useTranslation()
-  const columns = useRedemptionsColumns()
   const { refreshTrigger } = useRedemptions()
   const isMobile = useIsMobile()
 
@@ -117,6 +116,7 @@ export function RedemptionsTable() {
       }
 
       return {
+        offset: pagination.pageIndex * pagination.pageSize,
         items: result.data?.items || [],
         total: result.data?.total || 0,
       }
@@ -132,6 +132,7 @@ export function RedemptionsTable() {
   const { data, isLoading, isFetching, isPlaceholderData, isError, refetch } =
     listQuery
 
+  const columns = useRedemptionsColumns(data?.offset ?? 0)
   const redemptions = data?.items || []
 
   const { table } = useDataTable({
@@ -195,7 +196,7 @@ export function RedemptionsTable() {
           },
         ],
       }}
-      mobileProps={{ enableRowSelection: true }}
+      mobileProps={{ enableRowSelection: true, rowNumberOffset: data?.offset }}
       showMobileBulkActions
       getRowClassName={(row, { isMobile }) => {
         if (!isDisabledRedemptionRow(row.original)) return undefined

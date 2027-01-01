@@ -24,8 +24,10 @@ import (
 	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -177,6 +179,226 @@ func modelSquareData[T any](t *testing.T, handler gin.HandlerFunc, path, userGro
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	require.True(t, response.Success)
 	return response.Data
+}
+
+func TestCatalogAvailabilityBeforeFirstRequest(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			groups := setting.UserUsableGroups2JSONString()
+			t.Cleanup(func() {
+				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(groups))
+				model.InvalidatePricingCache()
+			})
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+			mapping := `{"alias":"redirect","redirect":"vendor-name"}`
+			public := model.Channel{Id: 5701, Type: constant.ChannelTypeOpenAI, Name: "local", Group: "default", Models: "alpha,missing,alias,one-of-two", ModelMapping: &mapping}
+			reserve := model.Channel{Id: 5702, Type: constant.ChannelTypeOpenAI, Name: "reserve", Group: "default", Models: "one-of-two"}
+			private := model.Channel{Id: 5703, Type: constant.ChannelTypeOpenAI, Name: "private", Group: "internal", Models: "missing"}
+			for _, ch := range []*model.Channel{&public, &reserve, &private} {
+				require.NoError(t, db.Create(ch).Error)
+				require.NoError(t, ch.AddAbilities(nil))
+			}
+			model.InvalidatePricingCache()
+			list := func(group string) map[string]model.Pricing {
+				return pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", group))
+			}
+			unprobed := list("default")
+			require.NotNil(t, unprobed["alpha"].Availability)
+			assert.Equal(t, "connected", unprobed["alpha"].Availability.State)
+			now := time.Now()
+			model.RecordModelCatalog(&public, []string{"alpha", "vendor-name"}, true, now)
+			partial := list("default")
+			assert.Equal(t, "listed", partial["alias"].Availability.State)
+			assert.Equal(t, "connected", partial["missing"].Availability.State)
+			model.RecordModelCatalog(&public, []string{"alpha", "vendor-name"}, false, now)
+			model.RecordModelTest(&private, "missing", true, now)
+			member := list("internal")
+			require.NotNil(t, member["missing"].Availability)
+			assert.Equal(t, "responding", member["missing"].Availability.State)
+			assert.Equal(t, "unlisted", member["missing"].AvailabilityByGroup["default"].State)
+			guest := list("default")
+			assert.Equal(t, "unlisted", guest["missing"].Availability.State)
+			assert.NotContains(t, guest["missing"].AvailabilityByGroup, "internal")
+			assert.Equal(t, "connected", guest["one-of-two"].Availability.State)
+			model.RecordModelTest(&reserve, "one-of-two", false, now)
+			model.RecordModelTest(&public, "alpha", true, now)
+			latest := list("default")
+			assert.Equal(t, "failed", latest["one-of-two"].Availability.State)
+			assert.Equal(t, "responding", latest["alpha"].Availability.State)
+			assert.Equal(t, now.Unix(), latest["alpha"].Availability.CheckedAt)
+			model.RecordModelCatalog(&public, []string{"alpha", "missing"}, false, time.Now())
+			model.RecordModelCatalog(&public, []string{"alpha"}, false, now)
+			assert.Equal(t, "listed", list("default")["missing"].Availability.State)
+			inFlight := time.Now()
+			require.NoError(t, public.Update())
+			require.NoError(t, private.Update())
+			require.NoError(t, reserve.Update())
+			model.RecordModelTest(&public, "alpha", true, inFlight)
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			model.RecordModelTest(&public, "alpha", true, time.Now().Add(20*time.Minute))
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			model.RecordModelTest(&public, "alpha", true, time.Now())
+			rotated, err := model.UpdateChannelLocked(public.Id, func(channel *model.Channel) error {
+				channel.Key = "replacement"
+				return nil
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			// A scheduled batch or a cache can still hold the old channel when
+			// starting a request after the key change.
+			model.RecordModelCatalog(&public, []string{"alpha"}, false, time.Now())
+			model.RecordModelTest(&public, "alpha", true, time.Now())
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			model.RecordModelCatalog(rotated, []string{"alpha"}, false, time.Now())
+			assert.Equal(t, "listed", list("default")["alpha"].Availability.State)
+			model.RecordModelCatalog(rotated, []string{"replacement-model"}, false, time.Now())
+			assert.Equal(t, "unlisted", list("default")["alpha"].Availability.State)
+			require.NoError(t, rotated.Update())
+		})
+	}
+}
+
+func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
+	t.Run("protocol results", func(t *testing.T) {
+		for _, tc := range []struct {
+			format types.RelayFormat
+			body   string
+			want   bool
+		}{
+			{types.RelayFormatClaude, `{"type":"message","content":[{"type":"tool_use","name":"lookup"}]}`, true},
+			{types.RelayFormatGemini, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, true},
+			{types.RelayFormatOpenAIResponses, `{"status":"completed","output":[{"type":"message"}]}`, true},
+			{types.RelayFormatOpenAIResponses, `{"status":"failed","output":[{"type":"message"}]}`, false},
+			{types.RelayFormatOpenAIResponsesCompaction, `{"object":"response.compaction","output":[{"type":"compaction"}]}`, true},
+			{types.RelayFormatEmbedding, `{"data":[{"embedding":[0.0]}]}`, true},
+			{types.RelayFormatRerank, `{"results":[{"index":0,"relevance_score":0}]}`, true},
+			{types.RelayFormatOpenAIImage, `{"data":[{"b64_json":"aQ=="}]}`, true},
+			{types.RelayFormatOpenAIImage, `{"data":[{"revised_prompt":"hi"}]}`, false},
+		} {
+			assert.Equal(t, tc.want, catalogTestResponseConfirmed(&relaycommon.RelayInfo{RelayFormat: tc.format}, []byte(tc.body)), tc.body)
+		}
+	})
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	cache := miniredis.RunT(t)
+	previousClient := common.RDB
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: cache.Addr()})
+	t.Cleanup(func() {
+		_ = common.RDB.Close()
+		common.RDB, common.RedisEnabled = previousClient, false
+		model.InvalidatePricingCache()
+	})
+	service.InitHttpClient()
+	withTieredBillingConfig(t, map[string]string{"checked-alias": "tiered_expr"}, map[string]string{"checked-alias": `tier("base", p * 1 + c * 1)`})
+	root := model.User{Username: "tester", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default"}
+	require.NoError(t, db.Create(&root).Error)
+	calls := make(chan string, 9)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model string `json:"model"`
+		}
+		assert.NoError(t, common.DecodeJson(r.Body, &req))
+		calls <- req.Model
+		w.Header().Set("Content-Type", "application/json")
+		switch len(calls) {
+		case 1:
+			_, _ = io.WriteString(w, "{}")
+			return
+		case 2:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"model_not_found","message":"Unavailable"}}`))
+			return
+		case 4, 5:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", strings.Repeat("x", 9<<10))
+			if len(calls) == 4 {
+				// The body excerpt ends inside the first event. The adaptor sees
+				// the following upstream failure in the full stream.
+				_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"stream failed\",\"type\":\"upstream_error\"}}\n\n")
+			} else {
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+			return
+		case 6:
+			_, _ = io.WriteString(w, "{")
+			return
+		case 7:
+			_, _ = io.WriteString(w, `{"error":{"type":"upstream_error","message":"Unavailable"}}`)
+			return
+		case 8:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"test","model":"provider-name","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1,"prompt_tokens":1,"total_tokens":2}}`))
+	}))
+	defer upstream.Close()
+	mapping := `{"checked-alias":"provider-name"}`
+	channel := &model.Channel{Id: 5725, Type: constant.ChannelTypeOpenAI, Name: "inventory", Key: "local", BaseURL: &upstream.URL, Models: "checked-alias,untested", Group: "default", ModelMapping: &mapping}
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	model.InvalidatePricingCache()
+	list := func() map[string]model.Pricing {
+		return pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", "default"))
+	}
+	now := time.Now()
+	model.RecordModelCatalog(channel, []string{"provider-name", "untested"}, false, now.Add(-time.Minute))
+	model.RecordModelTest(channel, "untested", false, now.Add(-3600*time.Second))
+	require.Equal(t, "listed", list()["untested"].Availability.State)
+	assert.Empty(t, calls)
+	first := testChannel(t.Context(), channel, root.Id, "", "", false)
+	require.NoError(t, first.localErr, "preserve the existing channel-test API")
+	require.Len(t, calls, 1)
+	assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
+	rejected := testChannel(t.Context(), channel, root.Id, "", "", false)
+	require.Error(t, rejected.localErr)
+	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
+	last := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+	require.NoError(t, last.localErr)
+	seen := list()
+	assert.Equal(t, "responding", seen["checked-alias"].Availability.State)
+	assert.Equal(t, "listed", seen["untested"].Availability.State)
+	broken := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
+	require.NoError(t, broken.localErr, "the legacy API checks only the first 8 KiB")
+	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
+	completed := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
+	require.NoError(t, completed.localErr)
+	assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	model.RecordModelTest(channel, "checked-alias", false, now)
+	assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	malformed := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+	require.Error(t, malformed.localErr)
+	assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	embeddedError := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+	require.Error(t, embeddedError.localErr)
+	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
+	testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
+	assert.Equal(t, "failed", list()["checked-alias"].Availability.State, "a content filter did not generate an answer")
+	global := model_setting.GetGlobalSettings()
+	previousMode := global.PassThroughRequestEnabled
+	t.Cleanup(func() { global.PassThroughRequestEnabled = previousMode })
+	global.PassThroughRequestEnabled = true
+	assert.Equal(t, "connected", list()["checked-alias"].Availability.State)
+	model.RecordModelCatalog(channel, []string{"provider-name", "untested"}, false, time.Now())
+	assert.Equal(t, "unlisted", list()["checked-alias"].Availability.State)
+	mapped := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+	require.NoError(t, mapped.localErr)
+	assert.Equal(t, "unlisted", list()["checked-alias"].Availability.State, "the test used the mapped name but pass-through sends the alias")
+	require.Len(t, calls, 9)
+	for range 9 {
+		assert.Equal(t, "provider-name", <-calls)
+	}
+	global.PassThroughRequestEnabled = previousMode
+	inFlight := time.Now()
+	require.NoError(t, channel.Update())
+	model.RecordModelCatalog(channel, []string{"provider-name"}, false, inFlight)
+	assert.Equal(t, "connected", list()["checked-alias"].Availability.State)
 }
 
 func TestModelSquareGroupVisibility(t *testing.T) {

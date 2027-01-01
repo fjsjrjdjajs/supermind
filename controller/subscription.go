@@ -150,19 +150,12 @@ func SubscriptionRequestBalancePay(c *gin.Context) {
 // ---- Admin APIs ----
 
 func AdminListSubscriptionPlans(c *gin.Context) {
-	var plans []model.SubscriptionPlan
-	if err := model.DB.Order("sort_order desc, id desc").Find(&plans).Error; err != nil {
+	plans, err := model.ListAdminSubscriptionPlans()
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	result := make([]SubscriptionPlanDTO, 0, len(plans))
-	for _, p := range plans {
-		p.NormalizeDefaults()
-		result = append(result, SubscriptionPlanDTO{
-			Plan: p,
-		})
-	}
-	common.ApiSuccess(c, result)
+	common.ApiSuccess(c, plans)
 }
 
 type AdminUpsertSubscriptionPlanRequest struct {
@@ -188,6 +181,9 @@ func (req *AdminUpsertSubscriptionPlanRequest) validateText(tx *gorm.DB, updates
 	var stored model.SubscriptionPlan
 	if tx != nil && (longTitle || longSubtitle) {
 		if err := tx.Select("title", "subtitle").First(&stored, req.Plan.Id).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return model.ErrSubscriptionPlanNotFound
+			}
 			return err
 		}
 	}
@@ -418,10 +414,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		if req.Plan.AllowWalletOverflow != nil {
 			updateMap["allow_wallet_overflow"] = *req.Plan.AllowWalletOverflow
 		}
-		if err := tx.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Updates(updateMap).Error; err != nil {
-			return err
-		}
-		return nil
+		return model.UpdateSubscriptionPlan(tx, id, updateMap)
 	})
 	if err != nil {
 		common.ApiError(c, err)
@@ -446,12 +439,32 @@ func AdminUpdateSubscriptionPlanStatus(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if err := model.DB.Model(&model.SubscriptionPlan{}).Where("id = ?", id).Update("enabled", *req.Enabled).Error; err != nil {
+	if err := model.UpdateSubscriptionPlan(model.DB, id, map[string]any{"enabled": *req.Enabled}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	model.InvalidateSubscriptionPlanCache(id)
 	common.ApiSuccess(c, nil)
+}
+
+func AdminDeleteSubscriptionPlan(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid ID"))
+		return
+	}
+	err = model.DeleteSubscriptionPlan(id)
+	switch {
+	case err == nil:
+		common.ApiSuccess(c, nil)
+	case errors.Is(err, model.ErrSubscriptionPlanNotFound):
+		common.ApiErrorStatus(c, http.StatusNotFound, err)
+	case errors.Is(err, model.ErrSubscriptionPlanInUse):
+		common.ApiErrorStatus(c, http.StatusConflict, err, gin.H{"code": "PLAN_IN_USE"})
+	default:
+		logger.LogError(c.Request.Context(), common.LogText("Failed to delete subscription plan id=%d error=%q", id, err.Error()))
+		common.ApiErrorStatus(c, http.StatusInternalServerError, common.NewMessage("Failed to delete subscription plan"))
+	}
 }
 
 type AdminBindSubscriptionRequest struct {

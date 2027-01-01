@@ -20,7 +20,11 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import type { LoginSession } from '@/stores/auth-store'
 
+import { LoginSessionDetails } from './login-session-item'
+import { sessionLabel } from './login-session-utils'
+
 interface LoginSessionDialogsProps {
+  finalFocus: () => HTMLElement | null
   revokeTarget: LoginSession | null
   confirmOthers: boolean
   revoking: boolean
@@ -33,6 +37,7 @@ interface LoginSessionDialogsProps {
 
 export function LoginSessionDialogs({
   revokeTarget,
+  finalFocus,
   confirmOthers,
   revoking,
   revokingOthers,
@@ -50,26 +55,37 @@ export function LoginSessionDialogs({
         onOpenChange={(open) => !open && onRevokeTargetChange(null)}
         title={
           revokeTarget?.current
-            ? t('Sign out this device?')
+            ? t('Sign out of this session?')
             : t('Revoke session?')
         }
         desc={t(
           'This session will lose access immediately and must sign in again.'
         )}
         confirmText={revokeTarget?.current ? t('Sign out') : t('Revoke')}
+        finalFocus={finalFocus}
         destructive
         isLoading={revoking}
         handleConfirm={onRevoke}
-      />
+      >
+        {revokeTarget && (
+          <div className='min-w-0 space-y-1 wrap-anywhere'>
+            <p className='text-sm font-medium'>
+              {sessionLabel(revokeTarget, t)}
+            </p>
+            <LoginSessionDetails session={revokeTarget} showSignInTime />
+          </div>
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmOthers}
         onOpenChange={onConfirmOthersChange}
         title={t('Sign out other sessions?')}
         desc={t(
-          'Every other device will lose access immediately. This device will remain signed in.'
+          'All other sessions will be signed out. Your current session will stay active.'
         )}
         confirmText={t('Sign out others')}
+        finalFocus={finalFocus}
         destructive
         isLoading={revokingOthers}
         handleConfirm={onRevokeOthers}

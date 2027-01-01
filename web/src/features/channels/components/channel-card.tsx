@@ -117,7 +117,7 @@ function ChannelCardComponent({
             >
               {!isTagRow && (
                 <div className='text-muted-foreground text-2xs shrink-0 font-mono tabular-nums select-none'>
-                  #{sensitiveVisible ? row.original.id : SENSITIVE_MASK}
+                  {renderCell('id')}
                 </div>
               )}
               {nameCell}

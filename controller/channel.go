@@ -330,6 +330,9 @@ func buildFetchModelsHeaders(channel *model.Channel, key string) (http.Header, e
 		headers = GetAuthHeader(key)
 	}
 
+	if channel.Type == constant.ChannelTypeOpenAI && channel.OpenAIOrganization != nil && *channel.OpenAIOrganization != "" {
+		headers.Set("OpenAI-Organization", *channel.OpenAIOrganization)
+	}
 	if err := applyFetchModelsHeaderOverrides(channel, key, headers); err != nil {
 		return nil, err
 	}
@@ -368,18 +371,20 @@ func FetchUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	ids, err := fetchChannelModelPage(channel)
+	ids, err := fetchChannelModelPage(channel, true)
 	if err != nil && !errors.Is(err, errPartialModelList) {
 		common.ApiErrorT(c, "Failed to fetch models: {{error}}", map[string]any{"error": err.Error()})
 		return
 	}
-	// This is the saved channel. A form preview may use a different upstream.
-	local := channel.GetModels()
-	var removed []string
-	if err == nil {
-		_, removed = collectPendingUpstreamModelChangesFromModels(local, ids, nil, normalizeChannelModelMapping(channel))
+	// Native discovery can omit the account headers used for chat.
+	if discoveryMatchesCatalogRoute(channel) {
+		local := channel.GetModels()
+		var removed []string
+		if err == nil {
+			_, removed = collectPendingUpstreamModelChangesFromModels(local, ids, nil, normalizeChannelModelMapping(channel))
+		}
+		model.RecordPlaygroundCatalog(channel, local, ids, removed)
 	}
-	model.RecordPlaygroundCatalog(channel, local, ids, removed)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -54,6 +54,8 @@ import { CardRowContent } from './card-row-content'
 interface MobileCardListProps<TData> {
   table: Table<TData>
   enableRowSelection?: boolean
+  /** Offset of the displayed response, including while another page loads. */
+  rowNumberOffset?: number
   isLoading?: boolean
   emptyTitle?: string
   emptyDescription?: string
@@ -117,6 +119,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
   const {
     table,
     enableRowSelection = false,
+    rowNumberOffset = 0,
     isLoading = false,
     emptyTitle,
     emptyDescription,
@@ -181,7 +184,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
                     row.toggleSelected(Boolean(value))
                   }
                   aria-label={t('Select row {{number}}', {
-                    number: row.index + 1,
+                    number: rowNumberOffset + row.index + 1,
                   })}
                 />
               )}

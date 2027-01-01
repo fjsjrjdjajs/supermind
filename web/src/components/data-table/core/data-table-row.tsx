@@ -45,6 +45,7 @@ type DataTableRowProps<TData> = {
 
 type DataTableRowInnerProps<TData> = DataTableRowProps<TData> & {
   isSelected: boolean
+  isExpanded: boolean
   /**
    * Stable signature of currently visible leaf columns for this row.
    * Captured outside the memo comparator so visibility toggles re-render
@@ -68,6 +69,7 @@ function retainFocusOnRow(field: HTMLElement | null) {
 function DataTableRowInner<TData>({
   row,
   isSelected,
+  isExpanded,
   className,
   detailListClassName,
   getColumnClassName,
@@ -80,6 +82,7 @@ function DataTableRowInner<TData>({
   // and to feed the memo comparator below; intentionally unused here.
   void cellRenderColumns
   void visibleColumnIds
+  void isExpanded
 
   const { t } = useTranslation()
   const details = React.useContext(DetailColumnsContext)
@@ -88,6 +91,14 @@ function DataTableRowInner<TData>({
   if (open && !details.size) setOpen(false)
   const expanded = details.size > 0 && open
   const cells = row.getVisibleCells()
+  const labelCell = details.size
+    ? row
+        .getAllCells()
+        .find((cell) => cell.column.columnDef.meta?.rowDetailsLabel)
+    : undefined
+  const detailsLabel = labelCell?.column.columnDef.meta?.rowDetailsLabel?.(
+    labelCell.getContext()
+  )
 
   return (
     <>
@@ -105,9 +116,12 @@ function DataTableRowInner<TData>({
               variant='ghost'
               size='icon-sm'
               className='aria-expanded:bg-accent aria-expanded:text-signal'
-              aria-label={t('Details for row {{number}}', {
-                number: row.index + 1,
-              })}
+              aria-label={
+                detailsLabel ??
+                t('Details for row {{number}}', {
+                  number: row.index + 1,
+                })
+              }
               aria-expanded={expanded}
               aria-controls={expanded ? detailId : undefined}
               onClick={() => setOpen(!expanded)}
@@ -126,7 +140,8 @@ function DataTableRowInner<TData>({
             <TableCell
               key={cell.id}
               ref={
-                cell.column.columnDef.meta?.detailsBelow
+                cell.column.columnDef.meta?.detailsBelow ||
+                cell.column.columnDef.meta?.detailPriority !== undefined
                   ? retainFocusOnRow
                   : undefined
               }
@@ -168,6 +183,7 @@ function DataTableRowInner<TData>({
                   <div
                     key={cell.id}
                     ref={retainFocusOnRow}
+                    data-column-id={cell.column.id}
                     className='flex min-w-0 flex-col items-center gap-1 text-center'
                   >
                     <dt className='text-muted-foreground text-xs'>
@@ -187,11 +203,9 @@ function DataTableRowInner<TData>({
 }
 
 const MemoizedDataTableRow = React.memo(DataTableRowInner, (prev, next) => {
-  // Do not read row.getIsSelected() / row.getVisibleCells() inside the
-  // comparator: TanStack row objects keep a stable reference while selection
-  // and columnVisibility mutate on the table instance. Reading them here would
-  // compare identical live values and miss those updates. Both are lifted to
-  // explicit props, captured per render in DataTableRow.
+  // TanStack retains each row object through selection, expansion and
+  // visibility changes. Compare the values captured at render time so
+  // a parent row's disclosure follows its children opening and closing.
   //
   // Column cell renderers (and getColumnClassName) can close over external
   // state while the row stays stable, so column definitions and the class
@@ -202,6 +216,7 @@ const MemoizedDataTableRow = React.memo(DataTableRowInner, (prev, next) => {
     prev.detailListClassName === next.detailListClassName &&
     prev.recordLayout === next.recordLayout &&
     prev.isSelected === next.isSelected &&
+    prev.isExpanded === next.isExpanded &&
     prev.visibleColumnIds === next.visibleColumnIds &&
     prev.getColumnClassName === next.getColumnClassName &&
     prev.cellRenderColumns === next.cellRenderColumns
@@ -218,6 +233,7 @@ export function DataTableRow<TData>(props: DataTableRowProps<TData>) {
     <MemoizedDataTableRow
       {...props}
       isSelected={props.row.getIsSelected()}
+      isExpanded={props.row.getIsExpanded()}
       visibleColumnIds={visibleColumnIds}
     />
   )

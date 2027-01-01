@@ -26,12 +26,13 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 
 import { useSubscriptionsColumns } from '../components/subscriptions-columns'
+import { SubscriptionsDialogs } from '../components/subscriptions-dialogs'
 import { SubscriptionsProvider } from '../components/subscriptions-provider'
 import { SubscriptionsTable } from '../components/subscriptions-table'
 import type { PlanRecord } from '../types'
@@ -127,7 +128,14 @@ test('only shows a payment column while at least one plan has a payment channel'
   }
 })
 
-function renderPlans(plans: { plan: Partial<PlanRecord['plan']> }[]) {
+function renderPlans(
+  plans: {
+    plan: Partial<PlanRecord['plan']>
+    has_subscriptions?: boolean
+    has_open_orders?: boolean
+  }[],
+  withDialogs = false
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -139,6 +147,7 @@ function renderPlans(plans: { plan: Partial<PlanRecord['plan']> }[]) {
       <TooltipProvider>
         <SubscriptionsProvider>
           <SubscriptionsTable />
+          {withDialogs && <SubscriptionsDialogs />}
         </SubscriptionsProvider>
       </TooltipProvider>
     </QueryClientProvider>
@@ -254,4 +263,125 @@ test('custom reset intervals keep their exact seconds in the compact table cell'
   expect(
     screen.getByText('11 days 13 hours 46 minutes 40 seconds')
   ).toHaveClass('sr-only')
+})
+
+test.each([
+  ['has_subscriptions', 'This plan has subscriptions'],
+  ['has_open_orders', 'This plan has pending orders'],
+] as const)(
+  'explains why deletion is blocked with %s and keeps Disable available',
+  async (field, reason) => {
+    const client = renderPlans(
+      [{ plan: { id: 8, title: 'Active', enabled: true }, [field]: true }],
+      true
+    )
+    onTestFinished(() => client.clear())
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Actions' }))
+    const remove = screen.getByRole('menuitem', { name: 'Delete plan' })
+    expect(remove).toHaveAttribute('aria-disabled', 'true')
+    expect(remove).toHaveAccessibleDescription(reason)
+    expect(screen.getByText(reason)).toBeVisible()
+    await user.click(screen.getByRole('menuitem', { name: 'Disable' }))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      'Confirm disable'
+    )
+  }
+)
+
+test.each([true, false])(
+  'confirms deletion of the selected plan (enabled=%s) and refreshes the catalogs',
+  async (enabled) => {
+    const plans = [{ plan: { id: 35, title: 'Studio', enabled } }]
+    const client = renderPlans(plans, true)
+    onTestFinished(() => client.clear())
+    const catalogKey = ['wallet', 'subscription-plans']
+    client.setQueryData(catalogKey, [
+      ...plans,
+      { plan: { id: 8, title: 'Basic' } },
+    ])
+    const sourceKey = ['usage-log-billing-source', true, 1]
+    client.setQueryData(sourceKey, true)
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const request = vi.spyOn(api, 'delete').mockImplementation(async () => {
+      await pending
+      return { data: { success: true } }
+    })
+    const user = userEvent.setup()
+    await screen.findByText('Studio')
+    const openDelete = async () => {
+      await user.click(screen.getByRole('button', { name: 'Actions' }))
+      expect(
+        screen.getByRole('menuitem', { name: enabled ? 'Disable' : 'Enable' })
+      ).toBeVisible()
+      await user.click(screen.getByRole('menuitem', { name: 'Delete plan' }))
+      return within(
+        await screen.findByRole('alertdialog', { name: 'Delete plan' })
+      )
+    }
+    let dialog = await openDelete()
+    expect(
+      dialog.getByText(
+        '“Studio” will be removed from all lists. Order history will be preserved.'
+      )
+    ).toBeVisible()
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+    expect(request).not.toHaveBeenCalled()
+    dialog = await openDelete()
+    vi.mocked(api.get).mockResolvedValue({ data: { success: true, data: [] } })
+    const confirm = dialog.getByRole('button', { name: 'Delete' })
+    await user.dblClick(confirm)
+    expect(confirm).toBeDisabled()
+    await user.keyboard('{Escape}')
+    expect(confirm).toBeVisible()
+    expect(request).toHaveBeenCalledTimes(1)
+    finish()
+    expect(request).toHaveBeenCalledWith('/api/subscription/admin/plans/35')
+    expect(await screen.findByText('No subscription plans yet')).toBeVisible()
+    expect(client.getQueryData(catalogKey)).toEqual([
+      { plan: { id: 8, title: 'Basic' } },
+    ])
+    expect(client.getQueryState(catalogKey)?.isInvalidated).toBe(true)
+    expect(client.getQueryState(sourceKey)?.isInvalidated).toBe(true)
+  }
+)
+
+test('a plan with dependent records stays listed and can still be disabled separately', async (ctx) => {
+  const message =
+    'This plan has subscriptions or pending orders. Disable it to stop new purchases.'
+  const client = renderPlans(
+    [{ plan: { id: 7, title: 'Standard', enabled: true } }],
+    true
+  )
+  ctx.onTestFinished(() => client.clear())
+  vi.spyOn(api, 'delete').mockRejectedValue({
+    isAxiosError: true,
+    response: { status: 409, data: { success: false, message } },
+  })
+  const patch = vi
+    .spyOn(api, 'patch')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  await screen.findByText('Standard')
+  await user.click(screen.getByRole('button', { name: 'Actions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Delete plan' }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await user.click(dialog.getByRole('button', { name: 'Delete' }))
+  expect(await dialog.findByText(message)).toBeVisible()
+  expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled()
+  expect(patch).not.toHaveBeenCalled()
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }))
+  await user.click(screen.getByRole('button', { name: 'Actions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Disable' }))
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Disable',
+    })
+  )
+  expect(patch).toHaveBeenCalledWith('/api/subscription/admin/plans/7', {
+    enabled: false,
+  })
 })

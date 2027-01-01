@@ -21,7 +21,8 @@ import {
   ArrowCounterClockwiseIcon,
   TrashIcon,
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -57,10 +58,13 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { getServerMessage } from '@/lib/server-error-message'
+import {
+  getServerMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import {
-  getAdminPlans,
+  adminPlansQueryOptions,
   getUserSubscriptions,
   createUserSubscription,
   invalidateUserSubscription,
@@ -68,7 +72,7 @@ import {
   resetUserSubscriptionsByPlan,
 } from '../../api'
 import { formatTimestamp } from '../../lib'
-import type { PlanRecord, UserSubscriptionRecord } from '../../types'
+import type { UserSubscriptionRecord } from '../../types'
 
 interface Props {
   open: boolean
@@ -115,10 +119,24 @@ function SubscriptionStatusBadge(props: {
 export function UserSubscriptionsDialog(props: Props) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [plans, setPlans] = useState<PlanRecord[]>([])
-  const [subs, setSubs] = useState<UserSubscriptionRecord[]>([])
+  const userId = props.user?.id
+  const enabled = props.open && !!userId
+  const plansQuery = useQuery({ ...adminPlansQueryOptions, enabled })
+  const subscriptionsQuery = useQuery({
+    queryKey: ['admin-user-subscriptions', userId],
+    enabled,
+    queryFn: async () => {
+      if (!userId) return []
+      return requireServerSuccess(await getUserSubscriptions(userId)).data ?? []
+    },
+    retry: 1,
+    meta: { redirectOn500: false },
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+  })
+  const loading = subscriptionsQuery.isLoading || plansQuery.isLoading
+  const plans = plansQuery.data
   const [selectedPlanId, setSelectedPlanId] = useState<string>('')
   const [resetting, setResetting] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -136,64 +154,42 @@ export function UserSubscriptionsDialog(props: Props) {
 
   const planTitleMap = useMemo(() => {
     const map = new Map<number, string>()
-    plans.forEach((p) => {
+    plans?.forEach((p) => {
       if (p.plan.id) map.set(p.plan.id, p.plan.title || `#${p.plan.id}`)
     })
     return map
   }, [plans])
 
-  const loadData = useCallback(async () => {
-    if (!props.user?.id) return
-    setLoading(true)
-    try {
-      const [plansRes, subsRes] = await Promise.all([
-        getAdminPlans(),
-        getUserSubscriptions(props.user.id),
-      ])
-      if (plansRes.success) {
-        setPlans(plansRes.data || [])
-      } else {
-        handleServerError(plansRes)
-      }
-      if (subsRes.success) {
-        setSubs(subsRes.data || [])
-      } else {
-        handleServerError(subsRes)
-      }
-    } catch (error) {
-      handleServerError(error, t('Loading failed'))
-    } finally {
-      setLoading(false)
-    }
-  }, [props.user?.id, t])
+  const selected = planTitleMap.has(Number(selectedPlanId))
+    ? selectedPlanId
+    : ''
+  const loadData = () =>
+    Promise.all([plansQuery.refetch(), subscriptionsQuery.refetch()])
 
   useEffect(() => {
-    if (props.open && props.user?.id) {
-      setSelectedPlanId('')
-      loadData()
-    }
-  }, [props.open, props.user?.id, loadData])
+    setSelectedPlanId('')
+  }, [props.open, userId])
 
   const handleCreate = async () => {
-    if (!props.user?.id || !selectedPlanId) {
+    if (!props.user?.id || !selected) {
       toast.error(t('Please select a subscription plan'))
       return
     }
     setCreating(true)
     try {
-      const res = await createUserSubscription(props.user.id, {
-        plan_id: Number(selectedPlanId),
-      })
-      if (res.success) {
-        toast.success(getServerMessage(res.data) || t('Added successfully'))
-        setSelectedPlanId('')
-        await loadData()
-        props.onSuccess?.()
-      } else {
-        handleServerError(res)
-      }
+      const res = requireServerSuccess(
+        await createUserSubscription(props.user.id, {
+          plan_id: Number(selected),
+        })
+      )
+      toast.success(getServerMessage(res.data) || t('Added successfully'))
+      setSelectedPlanId('')
+      await loadData()
+      props.onSuccess?.()
     } catch (error) {
       handleServerError(error, t('Request failed'))
+      // The plan could have been removed while this drawer stayed in focus.
+      await loadData()
     } finally {
       setCreating(false)
     }
@@ -273,19 +269,17 @@ export function UserSubscriptionsDialog(props: Props) {
           <div className={sideDrawerFormClassName()}>
             <div className='flex flex-col gap-2 sm:flex-row'>
               <Combobox
-                options={plans.map((p) => ({
+                aria-label={t('Select subscription plan')}
+                options={(plans ?? []).map((p) => ({
                   value: String(p.plan.id),
                   label: `${p.plan.title} (${formatUSD(Number(p.plan.price_amount || 0), locale)})`,
                 }))}
-                value={selectedPlanId}
+                value={selected}
                 onValueChange={(v) => v !== null && setSelectedPlanId(v)}
                 className='min-w-0 sm:flex-1'
                 placeholder={t('Select subscription plan')}
               />
-              <Button
-                onClick={handleCreate}
-                disabled={creating || !selectedPlanId}
-              >
+              <Button onClick={handleCreate} disabled={creating || !selected}>
                 <PlusIcon className='mr-1 size-4' />
                 {t('Add subscription')}
               </Button>
@@ -295,7 +289,7 @@ export function UserSubscriptionsDialog(props: Props) {
               stackOnMobile={false}
               className='shrink-0'
               tableClassName='md:table-fixed max-md:block max-md:[&_thead]:sr-only max-md:[&_tbody]:block max-md:[&_tbody_tr]:grid max-md:[&_tbody_tr]:h-auto max-md:[&_tbody_tr]:grid-cols-[minmax(0,1fr)_auto] max-md:[&_tbody_tr]:p-2 max-md:[&_tbody_td]:block max-md:[&_tbody_td]:min-w-0 [&_th]:whitespace-normal [&_td]:whitespace-normal'
-              data={loading ? [] : subs}
+              data={loading ? [] : (subscriptionsQuery.data ?? [])}
               getRowKey={(record) => record.subscription.id}
               emptyClassName={loading ? 'py-8' : 'text-muted-foreground py-8'}
               emptyContent={

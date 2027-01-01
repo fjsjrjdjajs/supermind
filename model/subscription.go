@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Subscription duration units
@@ -39,6 +41,8 @@ const (
 var (
 	ErrSubscriptionOrderNotFound      = errors.New("subscription order not found")
 	ErrSubscriptionOrderStatusInvalid = errors.New("subscription order status invalid")
+	ErrSubscriptionPlanNotFound       = common.NewMessage("Subscription plan not found")
+	ErrSubscriptionPlanInUse          = common.NewMessage("This plan has subscriptions or pending orders. Disable it to stop new purchases.")
 	ErrSubscriptionPlanDisabled       = common.NewMessage("Subscription plan is not enabled")
 	ErrSubscriptionPriceChanged       = common.NewMessage("The payment amount changed. Review the new price and confirm again.")
 )
@@ -202,8 +206,9 @@ type SubscriptionPlan struct {
 	QuotaResetPeriod        string `json:"quota_reset_period" gorm:"type:varchar(16);default:'never'"`
 	QuotaResetCustomSeconds int64  `json:"quota_reset_custom_seconds" gorm:"type:bigint;default:0"`
 
-	CreatedAt int64 `json:"created_at" gorm:"bigint"`
-	UpdatedAt int64 `json:"updated_at" gorm:"bigint"`
+	CreatedAt int64          `json:"created_at" gorm:"bigint"`
+	UpdatedAt int64          `json:"updated_at" gorm:"bigint"`
+	DeletedAt gorm.DeletedAt `json:"-"`
 }
 
 func (p *SubscriptionPlan) BeforeCreate(tx *gorm.DB) error {
@@ -360,7 +365,9 @@ func (o *SubscriptionOrder) CreatePending(expectedPrice *float64, expectedMoney 
 // checkout has no order binding and its product must match the plan.
 // Disabled plans remain valid for settling existing orders.
 func (o *SubscriptionOrder) PlanForPaymentVerification() (*SubscriptionPlan, error) {
-	return getSubscriptionPlanByIdTx(DB, o.PlanId)
+	// A repeated callback can arrive after the plan left the catalog.
+	// Only the existing order may resolve the original payment product.
+	return getSubscriptionPlanByIdTx(DB.Unscoped(), o.PlanId)
 }
 
 func GetSubscriptionOrderByTradeNo(tradeNo string) *SubscriptionOrder {
@@ -581,6 +588,90 @@ func calcNextResetTime(base time.Time, plan *SubscriptionPlan, endUnix int64) in
 	return next.Unix()
 }
 
+type AdminSubscriptionPlan struct {
+	Plan             SubscriptionPlan `gorm:"embedded" json:"plan"`
+	HasSubscriptions bool             `json:"has_subscriptions"`
+	HasOpenOrders    bool             `json:"has_open_orders"`
+}
+
+// Read both conditions in a single snapshot. Completion of a pending order
+// replaces one blocker with the other in the same transaction.
+func adminSubscriptionPlans(db *gorm.DB) *gorm.DB {
+	planID := clause.Column{Table: db.NamingStrategy.TableName("SubscriptionPlan"), Name: "id"}
+	subscriptions := db.Model(&UserSubscription{}).Select("1").Where("plan_id = ?", planID)
+	// Match the exact terminal states accepted by the payment handlers even
+	// when the MySQL column has a case-insensitive collation.
+	unresolved := "status IS NULL OR status NOT IN ?"
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		unresolved = "status IS NULL OR CAST(status AS BINARY) NOT IN ?"
+	}
+	openOrders := db.Model(&SubscriptionOrder{}).Select("1").Where("plan_id = ?", planID).
+		Where(unresolved, []string{common.TopUpStatusSuccess, common.TopUpStatusExpired, common.TopUpStatusFailed})
+	return db.Model(&SubscriptionPlan{}).Select("*, EXISTS (?) AS has_subscriptions, EXISTS (?) AS has_open_orders", subscriptions, openOrders)
+}
+
+func ListAdminSubscriptionPlans() ([]AdminSubscriptionPlan, error) {
+	var plans []AdminSubscriptionPlan
+	err := adminSubscriptionPlans(DB).Order("sort_order desc, id desc").Find(&plans).Error
+	for i := range plans {
+		plans[i].Plan.NormalizeDefaults()
+	}
+	return plans, err
+}
+
+// UpdateSubscriptionPlan detects stale editor requests after a plan was deleted.
+// MySQL also reports zero changed rows for an existing, unmodified plan.
+func UpdateSubscriptionPlan(tx *gorm.DB, id int, updates map[string]any) error {
+	result := tx.Model(&SubscriptionPlan{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil || result.RowsAffected > 0 {
+		return result.Error
+	}
+	err := lockForUpdate(tx).Select("id").First(&SubscriptionPlan{}, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrSubscriptionPlanNotFound
+	}
+	return err
+}
+
+func DeleteSubscriptionPlan(id int) error {
+	if id <= 0 {
+		return common.NewMessage("Invalid ID")
+	}
+	opts := &sql.TxOptions{}
+	// PostgreSQL must see references committed while the UPDATE waited.
+	// InnoDB takes the first consistent read after that write. Reject dirty
+	// reads while retaining compatibility with statement-based binlogs.
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		opts.Isolation = sql.LevelReadCommitted
+	} else if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		opts.Isolation = sql.LevelRepeatableRead
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Take the writer lock before checking references. Grants and checkouts
+		// lock the same plan. Preserve its ID and original terms for order history.
+		deleted := tx.Model(&SubscriptionPlan{}).Where("id = ?", id).
+			Updates(map[string]any{"enabled": false, "deleted_at": time.Now()})
+		if deleted.Error != nil {
+			return deleted.Error
+		}
+		if deleted.RowsAffected == 0 {
+			return ErrSubscriptionPlanNotFound
+		}
+		var plan AdminSubscriptionPlan
+		if err := adminSubscriptionPlans(tx).Unscoped().Take(&plan, id).Error; err != nil {
+			return err
+		}
+		if plan.HasSubscriptions || plan.HasOpenOrders {
+			return ErrSubscriptionPlanInUse
+		}
+		return nil
+	}, opts)
+	if err == nil {
+		InvalidateSubscriptionPlanCache(id)
+	}
+	return err
+}
+
 func GetSubscriptionPlanById(id int) (*SubscriptionPlan, error) {
 	return getSubscriptionPlanByIdTx(nil, id)
 }
@@ -620,6 +711,10 @@ func getSubscriptionPlanByIdTx(tx *gorm.DB, id int) (*SubscriptionPlan, error) {
 // never supply the price charged to the buyer.
 func subscriptionPlanForPurchaseTx(tx *gorm.DB, id int, expectedPrice *float64) (*SubscriptionPlan, error) {
 	plan, err := getSubscriptionPlanByIdTx(lockForUpdate(tx), id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// A checkout opened before removal must refresh its plan list.
+		return nil, ErrSubscriptionPlanDisabled
+	}
 	if err != nil {
 		return nil, err
 	}

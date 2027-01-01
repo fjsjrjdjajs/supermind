@@ -75,7 +75,12 @@ test.each([
       onRevoke={() => undefined}
     />
   )
-  expect(screen.getByText(/^Last active just now · Expires /)).toBeVisible()
+  expect(screen.getByText('Last active').nextElementSibling).toHaveTextContent(
+    'Just now'
+  )
+  expect(screen.getByText('Expires').nextElementSibling).toHaveTextContent(
+    /\d{4}-\d{2}-\d{2} \d{2}:\d{2}/
+  )
   expect(screen.queryByText(/seconds? ago|in \d+ seconds?/)).toBeNull()
 })
 
@@ -87,7 +92,8 @@ test('writes how long ago a session was active once a minute has passed', () => 
       onRevoke={() => undefined}
     />
   )
-  expect(
-    screen.getByText(/^Last active 5 minutes ago · Expires /)
-  ).toBeVisible()
+  expect(screen.getByText('Last active').nextElementSibling).toHaveTextContent(
+    '5 minutes ago'
+  )
+  expect(screen.getByText('Expires').nextElementSibling).toBeVisible()
 })

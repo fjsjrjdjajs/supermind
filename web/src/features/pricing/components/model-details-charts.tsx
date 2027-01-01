@@ -20,6 +20,7 @@ import { useTranslation } from 'react-i18next'
 
 import {
   formatThroughput,
+  formatUptimePct,
   getSuccessRateLevel,
 } from '@/features/performance-metrics/lib/format'
 import { toIntlLocale } from '@/i18n/languages'
@@ -29,28 +30,7 @@ import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VChart } from '@/lib/vchart'
 
-import type { LatencyTimePoint, UptimeDayPoint } from '../lib/mock-stats'
-
-function formatHourLabel(iso: string): string {
-  const date = new Date(iso)
-  const hours = date.getHours()
-  return `${String(hours).padStart(2, '0')}:00`
-}
-
-function formatDayLabel(date: string): string {
-  const parsed = new Date(date)
-  if (date.includes('T')) {
-    return parsed.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-    })
-  }
-  return parsed.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })
-}
+import type { LatencyTimePoint, UptimeSample } from '../lib/mock-stats'
 
 const UPTIME_AXIS_MAX = 100
 const UPTIME_FOCUSED_AXIS_MIN = 95
@@ -92,8 +72,9 @@ export function LatencyTrendChart(props: {
 
   const spec = useMemo(() => {
     if (props.series.length === 0) return null
+    const clock = new Intl.DateTimeFormat(locale, { timeStyle: 'short' })
     const data = props.series.map((point) => ({
-      time: formatHourLabel(point.timestamp),
+      time: point.timestamp,
       group: point.group,
       ttft: point.ttft_ms,
     }))
@@ -114,7 +95,9 @@ export function LatencyTrendChart(props: {
       legends: { visible: false },
       tooltip: {
         mark: {
-          title: { value: (d: { time: string }) => d.time },
+          title: {
+            value: (d: { time: string }) => clock.format(new Date(d.time)),
+          },
           content: [
             {
               key: t('Average TTFT'),
@@ -127,6 +110,7 @@ export function LatencyTrendChart(props: {
         {
           orient: 'bottom',
           label: {
+            formatMethod: (time: string) => clock.format(new Date(time)),
             style: { fontSize: 10 },
           },
           tick: { visible: false },
@@ -181,20 +165,27 @@ export function LatencyTrendChart(props: {
 // ---------------------------------------------------------------------------
 
 export function UptimeTrendChart(props: {
-  series: UptimeDayPoint[]
+  series: UptimeSample[]
   className?: string
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { resolvedTheme, themeName, themeReady, colors } = useChartTheme()
 
   const spec = useMemo(() => {
     if (props.series.length === 0) return null
 
+    const clock = new Intl.DateTimeFormat(locale, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    const formatPointTime = (date: string) =>
+      clock.format(new Date(stripUptimePointSuffix(date)))
     const rawData = props.series.map((point) => ({
-      date: formatDayLabel(point.date),
+      date: point.date,
       uptime: toUptimeChartValue(point.uptime_pct),
-      incidents: point.incidents,
-      outage: point.outage_minutes,
     }))
     const data =
       rawData.length === 1
@@ -232,20 +223,13 @@ export function UptimeTrendChart(props: {
       tooltip: {
         mark: {
           title: {
-            value: (d: { date: string }) => stripUptimePointSuffix(d.date),
+            value: (d: { date: string }) => formatPointTime(d.date),
           },
           content: [
             {
-              key: t('Uptime'),
-              value: (d: { uptime: number }) => `${d.uptime.toFixed(2)}%`,
-            },
-            {
-              key: t('Incidents'),
-              value: (d: { incidents: number }) => `${d.incidents}`,
-            },
-            {
-              key: t('Outage'),
-              value: (d: { outage: number }) => `${d.outage} ${t('minutes')}`,
+              key: t('Success rate'),
+              value: (d: { uptime: number }) =>
+                formatUptimePct(d.uptime, locale),
             },
           ],
         },
@@ -255,7 +239,7 @@ export function UptimeTrendChart(props: {
           orient: 'bottom',
           label: {
             formatMethod: (val: number | string) =>
-              stripUptimePointSuffix(String(val)),
+              formatPointTime(String(val)),
             style: { fontSize: 10 },
             autoLimit: true,
           },
@@ -276,7 +260,7 @@ export function UptimeTrendChart(props: {
         },
       ],
     }
-  }, [colors, props.series, t])
+  }, [colors, locale, props.series, t])
 
   if (props.series.length === 0) {
     return (

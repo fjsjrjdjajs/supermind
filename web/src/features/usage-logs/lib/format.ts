@@ -572,6 +572,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // Subscriptions
   'subscription.plan_create': 'Created a subscription plan',
   'subscription.plan_update': 'Updated a subscription plan',
+  'subscription.plan_delete': 'Deleted a subscription plan',
   'subscription.bind': 'Bound a subscription',
   'subscription.order_complete': 'Completed subscription order for the user',
   'subscription.user_quota_reset':
@@ -657,6 +658,12 @@ export function renderAuditContent(
 ): string | null {
   const op = other?.op
   if (!op?.action) return null
+  if (
+    op.action === 'subscription.plan_delete' &&
+    other?.audit_info?.success === false
+  ) {
+    return t('Failed to delete subscription plan')
+  }
   if (
     op.action === 'redemption.delete_batch' ||
     (op.action === 'redemption.delete' &&

@@ -46,6 +46,7 @@ import {
 import { withBasePricing } from '../lib/plugin-pricing'
 import type { PricingModel, TokenUnit } from '../types'
 import { CachedPriceCell } from './cached-price-cell'
+import { ModelAvailabilityBadge } from './model-availability-badge'
 import { ModelPriceCell } from './model-price-cell'
 import { usePricingColumns } from './pricing-columns'
 
@@ -64,6 +65,7 @@ const headerWidths: Record<string, string> = {
 
 export interface PricingTableProps {
   models: PricingModel[]
+  filterKey?: string
   isLoading?: boolean
   priceRate?: number
   usdExchangeRate?: number
@@ -91,6 +93,14 @@ export function PricingTable(props: PricingTableProps) {
     pageIndex: 0,
     pageSize: DEFAULT_PRICING_PAGE_SIZE,
   })
+  const [previousFilterKey, setPreviousFilterKey] = useState(props.filterKey)
+  const pageCount = Math.ceil(models.length / pagination.pageSize)
+  if (previousFilterKey !== props.filterKey) {
+    setPreviousFilterKey(props.filterKey)
+    setPagination({ ...pagination, pageIndex: 0 })
+  } else if (pagination.pageIndex >= Math.max(1, pageCount)) {
+    setPagination({ ...pagination, pageIndex: Math.max(0, pageCount - 1) })
+  }
 
   const { list, requestPage } = useCatalogPageAnchor(pagination.pageIndex)
   const columns = usePricingColumns({
@@ -132,7 +142,8 @@ export function PricingTable(props: PricingTableProps) {
     getRowId: (model) => model.model_name,
     columns,
     columnVisibility,
-    pageCount: Math.ceil(models.length / pagination.pageSize),
+    pageCount,
+    autoResetPageIndex: false,
     pagination,
     onPaginationChange: setPagination,
     manualPagination: false,
@@ -195,9 +206,13 @@ export function PricingTable(props: PricingTableProps) {
                     className='text-muted-foreground size-3.5'
                   />
                 </Button>
-                {model.vendor_name && (
-                  <div className='text-muted-foreground text-xs wrap-anywhere'>
+                {(model.vendor_name || model.availability) && (
+                  <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere'>
                     {model.vendor_name}
+                    <ModelAvailabilityBadge
+                      model={model}
+                      selectedGroup={selectedGroup}
+                    />
                   </div>
                 )}
               </div>

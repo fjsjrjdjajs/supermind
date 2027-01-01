@@ -21,6 +21,58 @@ import { expect, it, vi } from 'vitest'
 
 import { PricingTable } from '../components/pricing-table'
 
+it('keeps the page on an availability refresh, clamps a shorter catalog and resets for new filters', async () => {
+  const original = Array.from({ length: 41 }, (_, index) => ({
+    id: index + 1,
+    model_name: `model-${index + 1}`,
+    enable_groups: ['default'],
+    availability: { state: 'connected' as const },
+  }))
+  const updated = original.map((model) => ({
+    ...model,
+    availability: { state: 'responding' as const },
+  }))
+  const { rerender } = render(
+    <PricingTable models={original} filterKey='default' />
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Go to last page' }))
+  expect(screen.getByText('model-41')).toBeVisible()
+  await act(async () =>
+    rerender(<PricingTable models={updated} filterKey='default' />)
+  )
+  expect(
+    within(screen.getByRole('row', { name: /model-41/ })).getByText(
+      'Responding'
+    )
+  ).toBeVisible()
+  rerender(<PricingTable models={updated.slice(0, 40)} filterKey='default' />)
+  expect(screen.getByText('model-21')).toBeVisible()
+  rerender(<PricingTable models={updated} filterKey='premium' />)
+  expect(screen.getByText('model-1')).toBeVisible()
+})
+
+it('keeps the availability of the selected group next to the correct model in table view', () => {
+  const model = {
+    id: 8,
+    model_name: 'orbit',
+    enable_groups: ['default', 'team'],
+    availability: { state: 'responding' as const },
+    availability_by_group: {
+      default: { state: 'connected' as const },
+      team: { state: 'responding' as const },
+    },
+  }
+  const { rerender } = render(
+    <PricingTable models={[model]} selectedGroup='default' />
+  )
+  expect(
+    within(screen.getByRole('row', { name: /orbit/ })).getByText('Not verified')
+  ).toBeVisible()
+  rerender(<PricingTable models={[model]} selectedGroup='team' />)
+  expect(screen.getByText('Responding')).toBeVisible()
+  expect(screen.queryByText('Not verified')).toBeNull()
+})
+
 it('restores optional catalog fields when another model supplies them, including a free cache read', () => {
   const first = {
     id: 1,

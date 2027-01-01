@@ -83,8 +83,14 @@ export function Wallet(props: WalletProps) {
   const { topupInfo, presetAmounts, query: topupQuery } = useTopupInfo()
   // Requested here so that every read starts at once; the cards read the
   // same cache entries. A hidden referral section never asks for its code.
-  const plansQuery = useQuery(subscriptionPlansQueryOptions)
-  const subscriptionQuery = useQuery(selfSubscriptionQueryOptions)
+  const plansQuery = useQuery({
+    ...subscriptionPlansQueryOptions,
+    refetchOnMount: 'always',
+  })
+  const subscriptionQuery = useQuery({
+    ...selfSubscriptionQueryOptions,
+    refetchOnMount: 'always',
+  })
   const affiliateQuery = useQuery({
     ...affiliateCodeQueryOptions,
     enabled: showReferrals,

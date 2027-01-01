@@ -22,6 +22,7 @@ export const SYSTEM_TASK_TYPE_LABEL: Record<string, string> = {
   channel_test: 'Batch channel test',
   channel_balance: 'Batch balance update',
   model_update: 'Batch upstream model update',
+  catalog_inventory: 'Channel model inventory',
   midjourney_poll: 'Drawing task polling',
   async_task_poll: 'Async task polling',
   system_task_cleanup: 'Task history cleanup',

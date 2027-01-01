@@ -465,6 +465,16 @@ func TestSubscriptionEpayUsesPersistedRateAndRequiresOrder(t *testing.T) {
 	assert.EqualValues(t, 1, count)
 }
 
+func TestSubscriptionCheckoutRefreshesAnArchivedPlan(t *testing.T) {
+	db, _, plan, pay := setupSubscriptionEpay(t)
+	cacheSubscriptionPlan(t, plan.Id)
+	require.NoError(t, model.DeleteSubscriptionPlan(plan.Id))
+	assert.Equal(t, "PLAN_DISABLED", pay(`,"expected_price":0.95`).Code)
+	var count int64
+	require.NoError(t, db.Model(&model.SubscriptionOrder{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
 func TestSubscriptionEpayConfirmsCurrentPlanAndHonorsExistingOrder(t *testing.T) {
 	db, user, plan, pay := setupSubscriptionEpay(t)
 	cacheSubscriptionPlan(t, plan.Id)

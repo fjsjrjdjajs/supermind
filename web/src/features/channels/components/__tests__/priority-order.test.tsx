@@ -344,6 +344,22 @@ test('card and table views share the saved order', async () => {
     'false'
   )
   expect(orderInView()).toEqual(['channel:1', 'channel:3', 'channel:2'])
+  const moved = screen.getByRole('row', { name: /Channel 3/ })
+  expect(
+    within(moved).getByRole('button', { name: 'Reorder channel 2' })
+  ).toBeEnabled()
+  await user.click(
+    within(moved).getByRole('button', { name: 'Show ID for row 2' })
+  )
+  expect(
+    within(await screen.findByRole('dialog', { name: 'ID' })).getByText('3')
+  ).toBeVisible()
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(screen.queryByRole('button', { name: 'Reorder channel 3' })).toBeNull()
+  expect(
+    within(moved).getByRole('button', { name: 'Reorder row 2' })
+  ).toBeEnabled()
 })
 
 test('mobile view controls stay available with the filter panel collapsed', async () => {
@@ -461,15 +477,17 @@ test.each([
   }
 )
 
-test('the compact table preview respects masked channel names', async () => {
+test('the compact table preview respects masked channel names and IDs', async () => {
   await mount('table')
   await userEvent.setup().click(screen.getByRole('button', { name: /^Hide$/ }))
   pointerGeometry()
   const scope = screen.getByRole('region', { name: 'Channels' })
-  fireEvent.pointerDown(
-    screen.getByRole('button', { name: 'Reorder channel 3' }),
-    { pointerId: 1, button: 0, clientX: 20, clientY: 250 }
-  )
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Reorder row 3' }), {
+    pointerId: 1,
+    button: 0,
+    clientX: 20,
+    clientY: 250,
+  })
   fireEvent.pointerMove(scope, { pointerId: 1, clientX: 20, clientY: 190 })
   await screen.findByText('Release to join priority 80')
   const ghost = document.querySelector('[data-origin-x]')

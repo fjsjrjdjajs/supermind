@@ -89,7 +89,7 @@ export function Pricing() {
     refetch,
     priceRate,
     usdExchangeRate,
-  } = usePricingData()
+  } = usePricingData(true, { refreshAvailability: true })
 
   const {
     searchInput,
@@ -229,6 +229,7 @@ export function Pricing() {
     return (
       <PricingTable
         models={filteredModels}
+        filterKey={cardPageKey}
         priceRate={priceRate}
         usdExchangeRate={usdExchangeRate}
         tokenUnit={tokenUnit}
@@ -335,6 +336,7 @@ export function Pricing() {
                   })
                 }}
                 model={selectedModel}
+                selectedGroup={groupFilter}
                 groupRatio={groupRatio || {}}
                 usableGroup={usableGroup || {}}
                 endpointMap={endpointMap}

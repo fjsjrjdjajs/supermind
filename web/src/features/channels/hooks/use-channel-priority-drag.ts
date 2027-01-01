@@ -399,7 +399,11 @@ export function useChannelPriorityDrag(options: DragOptions) {
           value.textContent =
             current.source.querySelector(
               '[data-column-id="priority"] [data-slot="numeric-spinner-value"]'
-            )?.textContent ?? ''
+            )?.textContent ??
+            String(
+              current.items.find((item) => item.id === current.id)?.priority ??
+                0
+            )
           priority.append(value)
           identity.append(name, priority)
           clone.append(identity)

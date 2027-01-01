@@ -87,6 +87,73 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
+  it('distinguishes model availability from measured success, including a change of group', () => {
+    const now = Math.floor(Date.now() / 1000)
+    const model = pricingModel({
+      enable_groups: ['default', 'premium'],
+      availability: { state: 'responding', checked_at: now },
+      availability_by_group: {
+        default: { state: 'listed', checked_at: now },
+        premium: { state: 'failed', checked_at: now },
+      },
+    })
+    const props = { model, onClick: vi.fn() }
+    const { rerender } = render(<ModelCard {...props} />)
+    expect(screen.getByText('Responding')).toBeVisible()
+    expect(screen.queryByText('No data')).toBeNull()
+    expect(screen.queryByText(/100[.,]00/)).toBeNull()
+    rerender(<ModelCard {...props} selectedGroup='default' />)
+    expect(screen.getByText('Listed by provider')).toBeVisible()
+    expect(screen.queryByText('Responding')).toBeNull()
+    rerender(
+      <ModelCard
+        {...props}
+        selectedGroup='premium'
+        perf={{ avg_latency_ms: 1350, avg_tps: 0, success_rate: 75 }}
+      />
+    )
+    expect(screen.getByText('Test error')).toBeVisible()
+    expect(screen.getByText('75.00%')).toBeVisible()
+    expect(screen.getByText('1.35s')).toBeVisible()
+    expect(screen.queryByText('Listed by provider')).toBeNull()
+    rerender(<ModelCard {...props} selectedGroup='removed' />)
+    expect(screen.getByText('No active route')).toBeVisible()
+    expect(screen.queryByText('Responding')).toBeNull()
+    rerender(
+      <ModelCard
+        {...props}
+        model={{
+          ...model,
+          enable_groups: ['all'],
+          availability_by_group: undefined,
+        }}
+        selectedGroup='default'
+      />
+    )
+    expect(screen.getByText('No active route')).toBeVisible()
+  })
+
+  it.each([
+    ['connected', 'Not verified'],
+    ['unavailable', 'No active route'],
+    ['unlisted', 'Not in provider list'],
+  ] as const)(
+    'shows %s without inventing performance figures',
+    (state, label) => {
+      render(
+        <ModelCard
+          model={pricingModel({ availability: { state } })}
+          onClick={vi.fn()}
+        />
+      )
+      expect(screen.getByText(label)).toBeVisible()
+      expect(screen.queryByText('No data')).toBeNull()
+      expect(screen.queryByText('Latency short')).toBeNull()
+      expect(screen.queryByText('Throughput short')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
+    }
+  )
+
   it('wraps performance metrics and the details action when a catalog card is narrow', () => {
     render(<ModelCard model={pricingModel()} onClick={vi.fn()} />)
     const metrics = screen.getByLabelText(
@@ -777,40 +844,50 @@ describe('model cards', () => {
     expect(onModelClick).toHaveBeenCalledWith('example-model')
   })
 
-  it('keeps the catalog usable when its optional statistics endpoint returns HTTP 500 and can retry', async () => {
-    const navigateToError = vi.fn()
-    queryClient = createAppQueryClient(navigateToError)
-    vi.spyOn(api, 'get')
-      .mockRejectedValueOnce(
-        Object.assign(new Error('Unavailable'), { response: { status: 500 } })
-      )
-      .mockResolvedValueOnce({
-        data: {
-          success: true,
+  it.each([403, 500])(
+    'keeps the catalog usable after a metrics error %i and can retry',
+    async (status) => {
+      const navigateToError = vi.fn()
+      queryClient = createAppQueryClient(navigateToError)
+      vi.spyOn(api, 'get')
+        .mockRejectedValueOnce(
+          Object.assign(new Error('Unavailable'), { response: { status } })
+        )
+        .mockResolvedValueOnce({
           data: {
-            models: [
-              {
-                model_name: 'example-model',
-                avg_latency_ms: 1200,
-                success_rate: 100,
-                avg_tps: 42,
-              },
-            ],
+            success: true,
+            data: {
+              models: [
+                {
+                  model_name: 'example-model',
+                  avg_latency_ms: 1200,
+                  success_rate: 100,
+                  avg_tps: 42,
+                },
+              ],
+            },
           },
-        },
-      })
-    render(
-      <QueryClientProvider client={queryClient}>
-        <ModelCardGrid models={[pricingModel()]} onModelClick={vi.fn()} />
-      </QueryClientProvider>
-    )
-    const retry = await screen.findByRole('button', { name: 'Retry' })
-    expect(navigateToError).not.toHaveBeenCalled()
-    expect(screen.getByRole('heading', { name: 'example-model' })).toBeVisible()
-    await userEvent.click(retry)
-    expect(await screen.findByText('100.00%')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-  })
+        })
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ModelCardGrid
+            models={[pricingModel({ availability: { state: 'listed' } })]}
+            onModelClick={vi.fn()}
+          />
+        </QueryClientProvider>
+      )
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      expect(screen.getByText('No performance data available')).toBeVisible()
+      expect(screen.queryByText('No measurements in 24h')).toBeNull()
+      expect(navigateToError).not.toHaveBeenCalled()
+      expect(
+        screen.getByRole('heading', { name: 'example-model' })
+      ).toBeVisible()
+      await userEvent.click(retry)
+      expect(await screen.findByText('100.00%')).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    }
+  )
 
   it('fills rows of two or three cards and fetches metrics for exactly the visible models', async () => {
     const request = vi.spyOn(api, 'get').mockResolvedValue({
@@ -881,7 +958,8 @@ describe('model cards', () => {
     )
     const grid = screen
       .getByRole('heading', { name: 'example-model' })
-      .closest('.grid')
+      .closest('[data-slot="card"]')?.parentElement
+    expect(grid).toHaveClass('grid')
     expect(grid?.parentElement).toHaveClass('@container/model-cards')
     expect(grid).toHaveClass(
       'grid-cols-1',

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { CaretDownIcon } from '@phosphor-icons/react'
 import type { Cell, Row } from '@tanstack/react-table'
+import { Fragment } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadgeTypeContext } from '@/components/status-badge'
@@ -53,7 +54,7 @@ function orderCardCells<TData>(
  * per-row content here guarantees the two stay visually consistent.
  *
  * Column meta extensions (see `card-cell-utils.ts`):
- * - `mobileTitle`  — card header (left, larger text)
+ * - `mobileTitle`  — visible title cells share the left side of the header
  * - `mobileBadge`  — inline with title (right, e.g. status badge)
  * - `mobileHidden` — hidden in card content
  */
@@ -74,7 +75,7 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
     .getVisibleCells()
     .filter((cell) => cell.column.id !== 'select')
 
-  const titleCell = allCells.find(
+  const titleCells = allCells.filter(
     (cell) => cell.column.columnDef.meta?.mobileTitle
   )
   const badgeCell = allCells.find(
@@ -84,7 +85,7 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
   const fieldCells = orderCardCells(
     allCells.filter(
       (c) =>
-        c !== titleCell &&
+        !c.column.columnDef.meta?.mobileTitle &&
         c !== badgeCell &&
         c !== actionsCell &&
         !c.column.columnDef.meta?.mobileHidden
@@ -98,9 +99,16 @@ function CompactContent<TData>({ row }: { row: Row<TData> }) {
     <>
       {/* Row 1: Title + Badge */}
       <div className='flex flex-wrap items-center justify-between gap-2'>
-        {titleCell && (
-          <div className='min-w-0 flex-[1_1_10rem] text-sm font-medium [&_[data-slot=status-badge]]:max-w-full [&_[data-slot=status-badge]]:whitespace-normal'>
-            {renderCellContent(titleCell)}
+        {titleCells.length > 0 && (
+          <div
+            className={cn(
+              'min-w-0 flex-[1_1_10rem] text-sm font-medium [&_[data-slot=status-badge]]:max-w-full [&_[data-slot=status-badge]]:whitespace-normal',
+              titleCells.length > 1 && 'flex items-center gap-2'
+            )}
+          >
+            {titleCells.map((cell) => (
+              <Fragment key={cell.id}>{renderCellContent(cell)}</Fragment>
+            ))}
           </div>
         )}
         {badgeCell && (

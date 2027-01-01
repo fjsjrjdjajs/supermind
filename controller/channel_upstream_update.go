@@ -30,6 +30,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
+	"gorm.io/gorm"
 )
 
 const (
@@ -60,6 +61,8 @@ var channelUpstreamModelUpdateSelectFields = []string{
 	"tag",
 	"channel_info",
 	"header_override",
+	"open_ai_organization",
+	"param_override",
 }
 
 type upstreamModelUpdateNotice struct {
@@ -259,6 +262,25 @@ func getUpstreamModelUpdateMinCheckIntervalSeconds() int64 {
 // that an existing ID is missing.
 var errPartialModelList = errors.New("incomplete upstream model list")
 
+// A blank or missing ID may stand for a configured model. Keep the other
+// IDs, but never stage removals or report omissions from a damaged page.
+func normalizeOpenAIModelPage(data []OpenAIModel, partial bool) ([]string, error) {
+	ids := make([]string, 0, len(data))
+	for _, entry := range data {
+		id := strings.TrimSpace(entry.ID)
+		if id == "" {
+			partial = true
+			continue
+		}
+		ids = append(ids, id)
+	}
+	ids = lo.Uniq(ids)
+	if partial {
+		return ids, errPartialModelList
+	}
+	return ids, nil
+}
+
 func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	var result struct {
 		Data          *[]OpenAIModel `json:"data"`
@@ -271,16 +293,11 @@ func parseOpenAIModelIDs(body []byte) ([]string, error) {
 	if result.Data == nil {
 		return nil, fmt.Errorf("invalid OpenAI Models response: data is required")
 	}
-	ids := normalizeModelNames(lo.Map(*result.Data, func(item OpenAIModel, _ int) string {
-		return item.ID
-	}))
+	ids, err := normalizeOpenAIModelPage(*result.Data, result.HasMore || result.NextPageToken != "")
 	if len(ids) == 0 {
 		return nil, fmt.Errorf("OpenAI Models response contains no valid model IDs")
 	}
-	if result.HasMore || result.NextPageToken != "" {
-		return ids, errPartialModelList
-	}
-	return ids, nil
+	return ids, err
 }
 
 func sanitizeFetchModelsError(err error, key string) error {
@@ -374,23 +391,42 @@ func sendFetchModelsRequest(method string, requestURL string, channel *model.Cha
 }
 
 func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
-	ids, err := fetchChannelModelPage(channel)
+	ids, err := fetchChannelModelPage(channel, false)
 	if errors.Is(err, errPartialModelList) {
 		return ids, nil
 	}
 	return ids, err
 }
 
-func fetchChannelModelPage(channel *model.Channel) ([]string, error) {
+// A saved channel's remote list supplies an observation. Previews and static
+// plugin manifests can describe a different catalog from the live provider.
+func fetchChannelModelPage(channel *model.Channel, saved bool) ([]string, error) {
+	var plugin *jsplugin.LoadedPlugin
 	if channel.Type == constant.ChannelTypeTaskPlugin {
-		plugin, ok := jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
+		var ok bool
+		plugin, ok = jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 		if !ok {
 			return nil, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
 		}
-		if _, ok := plugin.Meta.ModelListRoute(); ok {
-			return fetchProviderPluginUpstreamModelIDs(channel, plugin)
+		if _, ok := plugin.Meta.ModelListRoute(); !ok {
+			return normalizeModelNames(plugin.Meta.Models), nil
 		}
-		return normalizeModelNames(plugin.Meta.Models), nil
+	}
+
+	checkedAt := time.Now()
+	ids, err := fetchProviderModelPage(channel, plugin)
+	if saved && (err == nil || errors.Is(err, errPartialModelList)) && discoveryMatchesCatalogRoute(channel) {
+		// Native Gemini discovery caps the page count and Codex skips
+		// entries without a slug. Neither reports an incomplete list.
+		partial := errors.Is(err, errPartialModelList) || channel.Type == constant.ChannelTypeGemini || channel.Type == constant.ChannelTypeCodex
+		model.RecordModelCatalog(channel, ids, partial, checkedAt)
+	}
+	return ids, err
+}
+
+func fetchProviderModelPage(channel *model.Channel, plugin *jsplugin.LoadedPlugin) ([]string, error) {
+	if plugin != nil {
+		return fetchProviderPluginUpstreamModelIDs(channel, plugin)
 	}
 	baseURL := constant.GetChannelBaseURL(channel.Type)
 	if channel.GetBaseURL() != "" {
@@ -403,9 +439,19 @@ func fetchChannelModelPage(channel *model.Channel) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		return normalizeModelNames(lo.Map(models, func(item ollama.OllamaModel, _ int) string {
-			return item.Name
-		})), nil
+		names := make([]string, 0, len(models))
+		partial := models == nil
+		for _, item := range models {
+			if strings.TrimSpace(item.Name) == "" {
+				partial = true
+				continue
+			}
+			names = append(names, item.Name)
+		}
+		if partial {
+			return normalizeModelNames(names), errPartialModelList
+		}
+		return normalizeModelNames(names), nil
 	}
 
 	if channel.Type == constant.ChannelTypeGemini {
@@ -438,19 +484,10 @@ func fetchChannelModelPage(channel *model.Channel) ([]string, error) {
 	if err := common.Unmarshal(body, &result); err != nil {
 		return nil, err
 	}
-	ids := normalizeModelNames(lo.Map(result.Data, func(item OpenAIModel, _ int) string {
-		return item.ID
-	}))
-	if result.HasMore || result.NextPageToken != "" {
-		return ids, errPartialModelList
-	}
-	return ids, nil
+	return normalizeOpenAIModelPage(result.Data, result.HasMore || result.NextPageToken != "")
 }
 
-// fetchChannelModelsBody reads the raw OpenAI-style model list of a channel.
-// openAIAuth sends Bearer auth even to Anthropic channels, because compatible
-// relays only include prices in the OpenAI-format list.
-func fetchChannelModelsBody(channel *model.Channel, baseURL string, openAIAuth bool) ([]byte, error) {
+func channelModelListURL(channel *model.Channel, baseURL string) string {
 	var url string
 	switch channel.Type {
 	case constant.ChannelTypeAli:
@@ -479,6 +516,14 @@ func fetchChannelModelsBody(channel *model.Channel, baseURL string, openAIAuth b
 	default:
 		url = fmt.Sprintf("%s/v1/models", baseURL)
 	}
+	return url
+}
+
+// fetchChannelModelsBody reads the raw OpenAI-style model list of a channel.
+// openAIAuth sends Bearer auth even to Anthropic channels, because compatible
+// relays only include prices in the OpenAI-format list.
+func fetchChannelModelsBody(channel *model.Channel, baseURL string, openAIAuth bool) ([]byte, error) {
+	url := channelModelListURL(channel, baseURL)
 
 	key, _, apiErr := channel.GetNextEnabledKey()
 	if apiErr != nil {
@@ -632,7 +677,7 @@ func checkAndPersistChannelUpstreamModelUpdates(
 		}
 	}
 
-	upstreamModels, fetchErr := fetchChannelModelPage(channel)
+	upstreamModels, fetchErr := fetchChannelModelPage(channel, true)
 	partial := errors.Is(fetchErr, errPartialModelList)
 	if partial {
 		fetchErr = nil
@@ -674,7 +719,9 @@ func checkAndPersistChannelUpstreamModelUpdates(
 	}
 	// Only a successful scheduled or administrator-initiated check supplies
 	// evidence. LastCheckTime alone also advances after failed checks.
-	model.RecordPlaygroundCatalog(channel, localModels, upstreamModels, pendingRemoveModels)
+	if discoveryMatchesCatalogRoute(channel) {
+		model.RecordPlaygroundCatalog(channel, localModels, upstreamModels, pendingRemoveModels)
+	}
 	if modelsChanged {
 		err = channel.UpdateAbilities(nil)
 		model.BumpSyncTopic(model.SyncTopicChannels)
@@ -828,6 +875,7 @@ type upstreamModelUpdateSummary struct {
 // all" trigger calls (force=true, allowAutoApply=false) so it always re-checks
 // and only stages changes for explicit review.
 func runChannelUpstreamModelUpdateTaskOnce(ctx context.Context, force bool, allowAutoApply bool, report func(processed, total int)) upstreamModelUpdateSummary {
+	hasInventoryCandidates := false
 	checkedChannels := 0
 	failedChannels := 0
 	failedChannelIDs := make([]int, 0)
@@ -852,16 +900,7 @@ func runChannelUpstreamModelUpdateTaskOnce(ctx context.Context, force bool, allo
 scanLoop:
 	for ctx == nil || ctx.Err() == nil {
 
-		var channels []*model.Channel
-		query := model.DB.
-			Select(channelUpstreamModelUpdateSelectFields).
-			Where("status = ?", common.ChannelStatusEnabled).
-			Order("id asc").
-			Limit(channelUpstreamModelUpdateTaskBatchSize)
-		if lastID > 0 {
-			query = query.Where("id > ?", lastID)
-		}
-		err := query.Find(&channels).Error
+		channels, err := findEnabledChannelsAfterID(model.DB, lastID, channelUpstreamModelUpdateTaskBatchSize)
 		if err != nil {
 			common.SysLog(common.LogText("upstream model update task query failed: %v", err))
 			break
@@ -885,6 +924,9 @@ scanLoop:
 			}
 
 			settings := channel.GetOtherSettings()
+			if !settings.UpstreamModelUpdateCheckEnabled || !discoveryMatchesCatalogRoute(channel) {
+				hasInventoryCandidates = true
+			}
 			if !settings.UpstreamModelUpdateCheckEnabled {
 				continue
 			}
@@ -990,6 +1032,9 @@ scanLoop:
 					removeModelSamples,
 				)
 		})
+	}
+	if !force && hasInventoryCandidates && common.GetEnvOrDefaultBool("CHANNEL_CATALOG_AVAILABILITY_ENABLED", true) {
+		runCatalogInventoryPass(ctx)
 	}
 	return summary
 }
@@ -1155,9 +1200,9 @@ func collectPendingApplyUpstreamModelChanges(settings dto.ChannelOtherSettings) 
 	return normalizeModelNames(settings.UpstreamModelUpdateLastDetectedModels), normalizeModelNames(settings.UpstreamModelUpdateLastRemovedModels)
 }
 
-func findEnabledChannelsAfterID(lastID int, batchSize int) ([]*model.Channel, error) {
+func findEnabledChannelsAfterID(db *gorm.DB, lastID int, batchSize int) ([]*model.Channel, error) {
 	var channels []*model.Channel
-	query := model.DB.
+	query := db.
 		Select(channelUpstreamModelUpdateSelectFields).
 		Where("status = ?", common.ChannelStatusEnabled).
 		Order("id asc").
@@ -1165,7 +1210,8 @@ func findEnabledChannelsAfterID(lastID int, batchSize int) ([]*model.Channel, er
 	if lastID > 0 {
 		query = query.Where("id > ?", lastID)
 	}
-	return channels, query.Find(&channels).Error
+	err := query.Find(&channels).Error
+	return channels, err
 }
 
 func ApplyAllChannelUpstreamModelUpdates(c *gin.Context) {
@@ -1177,7 +1223,7 @@ func ApplyAllChannelUpstreamModelUpdates(c *gin.Context) {
 
 	lastID := 0
 	for {
-		channels, err := findEnabledChannelsAfterID(lastID, channelUpstreamModelUpdateTaskBatchSize)
+		channels, err := findEnabledChannelsAfterID(model.DB, lastID, channelUpstreamModelUpdateTaskBatchSize)
 		if err != nil {
 			common.ApiError(c, err)
 			return
