@@ -367,6 +367,14 @@ func querySummaryAllAt(ctx context.Context, now time.Time, hours int, groups []s
 		recentSeries[name] = points[max(0, len(points)-recentSuccessSampleLimit):]
 	}
 
+	summary, models := summarizeModels(modelBuckets)
+	return SummaryAllResult{
+		Summary: summary, WindowStart: startTs, WindowEnd: endTs,
+		Models: models, RecentSuccessSeries: recentSeries,
+	}, nil
+}
+
+func summarizeModels(modelBuckets map[string]map[int64]counters) (*Summary, []ModelSummary) {
 	all := counters{}
 	models := make([]ModelSummary, 0, len(modelBuckets))
 	for name, buckets := range modelBuckets {
@@ -392,10 +400,7 @@ func querySummaryAllAt(ctx context.Context, now time.Time, hours int, groups []s
 		return cmp.Or(cmp.Compare(b.RequestCount, a.RequestCount), cmp.Compare(a.ModelName, b.ModelName))
 	})
 
-	return SummaryAllResult{
-		Summary: summarize(all), WindowStart: startTs, WindowEnd: endTs,
-		Models: models, RecentSuccessSeries: recentSeries,
-	}, nil
+	return summarize(all), models
 }
 
 func mergeModelBucket(modelBuckets map[string]map[int64]counters, modelName string, bucketTs int64, value counters) {
@@ -491,13 +496,22 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 		mergeModelBucket(modelBuckets, modelName, key.bucketTs, value)
 	}
 
+	return modelPerformance(modelName, modelBuckets[modelName], groupBuckets)
+}
+
+// A test on a shared route belongs in each matching group but only once
+// in the model total. Always derive the overall figures from model buckets.
+func modelPerformance(modelName string, buckets map[int64]counters, groupBuckets map[string]map[int64]counters) QueryResult {
 	groups := make([]string, 0, len(groupBuckets))
 	for group := range groupBuckets {
 		groups = append(groups, group)
 	}
 	slices.Sort(groups)
 
-	all := counters{}
+	var all counters
+	for _, value := range buckets {
+		all.merge(value)
+	}
 	results := make([]GroupResult, 0, len(groups))
 	for _, group := range groups {
 		buckets := groupBuckets[group]
@@ -505,8 +519,6 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 		for _, value := range buckets {
 			total.merge(value)
 		}
-		all.merge(total)
-
 		results = append(results, GroupResult{
 			Group:        group,
 			AvgTtftMs:    avg(total.ttftSumMs, total.ttftCount),
@@ -520,7 +532,6 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 		})
 	}
 
-	buckets := modelBuckets[modelName]
 	result := QueryResult{
 		ModelName:    modelName,
 		SeriesSchema: seriesSchema,

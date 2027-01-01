@@ -20,6 +20,7 @@ import (
 	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/model_setting"
 	"github.com/SuperMind/supermind/setting/operation_setting"
+	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 	"github.com/SuperMind/supermind/setting/performance_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/SuperMind/supermind/setting/system_setting"
@@ -269,6 +270,8 @@ func metricIntervalBounds(key string) (int, int, bool) {
 	switch key {
 	case "perf_metrics_setting.retention_days":
 		return 0, int(math.MaxInt64 / (24 * time.Hour)), true
+	case "perf_metrics_setting.model_test_interval":
+		return perf_metrics_setting.MinModelTestInterval, perf_metrics_setting.MaxModelTestInterval, true
 	case "perf_metrics_setting.flush_interval":
 		return 1, int(math.MaxInt64 / time.Minute), true
 	}
@@ -344,7 +347,7 @@ func validateNumericOrAddressOption(key string, value string) error {
 }
 
 func validateOptionValue(key string, value string) error {
-	if key == checkinEnabled {
+	if key == checkinEnabled || key == "perf_metrics_setting.auto_test_models" {
 		if _, err := strconv.ParseBool(value); err != nil {
 			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})
 		}
@@ -644,7 +647,11 @@ var removedPricingOptionKeys = []string{
 }
 
 func updateOptionMap(key string, value string) (err error) {
-	if low, high, ok := metricIntervalBounds(key); ok {
+	if key == "perf_metrics_setting.model_test_interval" || key == "perf_metrics_setting.auto_test_models" {
+		if err := validateOptionValue(key, value); err != nil {
+			return err
+		}
+	} else if low, high, ok := metricIntervalBounds(key); ok {
 		// Older consoles saved fractional days and minutes. Round them up on
 		// read so cleanup never runs earlier than the configured duration.
 		n, err := strconv.ParseFloat(value, 64)

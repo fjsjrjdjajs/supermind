@@ -194,20 +194,24 @@ func RecordModelCatalog(channel *Channel, upstream []string, partial bool, start
 
 // RecordModelTest is for completed channel tests only. Never transfer an
 // outcome to the other models of a channel, or a user's own rejection to others.
-func RecordModelTest(channel *Channel, name string, success bool, started time.Time, passThrough bool) {
+// The returned revision binds any timing sample to the same validated route.
+func RecordModelTest(channel *Channel, name string, success bool, started time.Time, passThrough bool) (int64, bool) {
 	if channel == nil || channel.Id <= 0 || name == "" || !slices.Contains(channel.GetModels(), name) {
-		return
+		return 0, false
 	}
-	state := "responding"
-	if !success {
-		if channel.ChannelInfo.IsMultiKey {
-			return
+	revision, current := channel.currentCatalogSource()
+	if !current || started.UnixNano() <= revision || passThrough != model_setting.IsPassThroughRequestEnabled() {
+		return 0, false
+	}
+	// A failed key is a measured attempt, but cannot take the whole pool down.
+	if success || !channel.ChannelInfo.IsMultiKey {
+		state := "responding"
+		if !success {
+			state = "failed"
 		}
-		state = "failed"
-	}
-	if revision, current := channel.currentCatalogSource(); current {
 		storeCatalogChecks(channel.Id, revision, map[string]string{"test:" + name: state}, started, passThrough)
 	}
+	return revision, true
 }
 
 func (snapshot catalogSnapshot) availability(name string, now time.Time, passThrough bool) ModelAvailability {

@@ -5,18 +5,27 @@ import (
 	"github.com/SuperMind/supermind/setting/config"
 )
 
+const (
+	MinModelTestInterval     = 5
+	MaxModelTestInterval     = 1440
+	DefaultModelTestInterval = 60
+)
+
 type PerfMetricsSetting struct {
-	Enabled       bool   `json:"enabled"`
-	FlushInterval int    `json:"flush_interval"`
-	BucketTime    string `json:"bucket_time"`
-	RetentionDays int    `json:"retention_days"`
+	Enabled           bool   `json:"enabled"`
+	AutoTestModels    bool   `json:"auto_test_models"`
+	ModelTestInterval int    `json:"model_test_interval"`
+	FlushInterval     int    `json:"flush_interval"`
+	BucketTime        string `json:"bucket_time"`
+	RetentionDays     int    `json:"retention_days"`
 }
 
 var perfMetricsSetting = PerfMetricsSetting{
-	Enabled:       true,
-	FlushInterval: 5,
-	BucketTime:    "hour",
-	RetentionDays: 0,
+	Enabled:           true,
+	FlushInterval:     5,
+	ModelTestInterval: DefaultModelTestInterval,
+	BucketTime:        "hour",
+	RetentionDays:     0,
 }
 
 func init() {

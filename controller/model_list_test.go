@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
 	gatewaydto "github.com/SuperMind/supermind/dto"
+	"github.com/SuperMind/supermind/i18n"
 	"github.com/SuperMind/supermind/model"
 	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
@@ -357,7 +360,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 		}
 	})
 	db := modelManagementDB(t, "sqlite", "")
-	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.PerfMetric{}, &model.ChannelTestMetric{}))
 	cache := miniredis.RunT(t)
 	previousClient := common.RDB
 	common.RedisEnabled = true
@@ -449,6 +452,8 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	require.NoError(t, first.localErr, "preserve the existing channel-test API")
 	require.Len(t, calls, 1)
 	assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
+	const perfPath = "/api/perf-metrics?model=checked-alias"
+	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default").ChannelTests)
 	rejected := testChannel(t.Context(), channel, root.Id, "", "", false)
 	require.Error(t, rejected.localErr)
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -457,6 +462,13 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	seen := list()
 	assert.Equal(t, "responding", seen["checked-alias"].Availability.State)
 	assert.Equal(t, "listed", seen["untested"].Availability.State)
+	measured := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default")
+	assert.Nil(t, measured.Summary)
+	require.NotNil(t, measured.ChannelTests)
+	assert.Equal(t, int64(2), measured.ChannelTests.SampleCount)
+	assert.Equal(t, 50.0, measured.ChannelTests.Summary.SuccessRate)
+	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=untested", "default").ChannelTests)
+	assert.Len(t, calls, 3)
 	broken := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
 	require.NoError(t, broken.localErr, "the legacy API checks only the first 8 KiB")
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -587,6 +599,263 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	})
 }
 
+func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.PerfMetric{}, &model.ChannelTestMetric{}))
+	settings := perf_metrics_setting.GetSetting()
+	oldInterval := common.RequestInterval
+	t.Cleanup(func() {
+		common.RequestInterval = oldInterval
+		common.OptionMapRWMutex.Lock()
+		*config.GlobalConfig.Get("perf_metrics_setting").(*perf_metrics_setting.PerfMetricsSetting) = settings
+		common.OptionMapRWMutex.Unlock()
+	})
+	common.RequestInterval = 0
+	const enabled = "perf_metrics_setting.auto_test_models"
+	require.NoError(t, model.UpdateOption("perf_metrics_setting.enabled", "true"))
+	require.NoError(t, model.UpdateOption(enabled, "true"))
+	service.InitHttpClient()
+	withTieredBillingConfig(t, map[string]string{"unavailable": "tiered_expr"}, map[string]string{"unavailable": `tier("base", p + c)`})
+	root := model.User{Username: "tester", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", Quota: 500}
+	require.NoError(t, db.Create(&root).Error)
+	var calls atomic.Int32
+	started := make(chan struct{})
+	disconnected := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req dto.GeneralOpenAIRequest
+		assert.NoError(t, common.DecodeJson(r.Body, &req))
+		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+		assert.Equal(t, common.GetPointer(uint(16)), req.MaxTokens)
+		if calls.Add(1) == 3 {
+			close(started)
+			<-r.Context().Done()
+			close(disconnected)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if req.Model == "unavailable" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"code":"server_error","message":"Unavailable"}}`)
+			return
+		}
+		assert.Equal(t, "provider-name", req.Model)
+		_, _ = io.WriteString(w, `{"model":"provider-name","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1,"prompt_tokens":1,"total_tokens":2}}`)
+	}))
+	defer upstream.Close()
+	defer upstream.CloseClientConnections()
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "local", Key: "local", BaseURL: &upstream.URL, Models: "checked,unavailable", Group: "default", ModelMapping: common.GetPointer(`{"checked":"provider-name"}`)}
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	model.InvalidatePricingCache()
+	// The administrator's ordinary test still enforces the retail price.
+	manual := testChannel(t.Context(), &channel, root.Id, "checked", "", false)
+	require.Error(t, manual.localErr)
+	assert.Equal(t, types.ErrorCodeModelPriceError, manual.newAPIError.GetErrorCode())
+	assert.Zero(t, calls.Load())
+	h := modelPerformanceTestHandler{}
+	report, err := h.run(t.Context(), testModelPerformance, func(int, int) {})
+	require.NoError(t, err)
+	assert.Equal(t, modelTestCounts{Attempted: 2, Succeeded: 1, Failed: 1}, report)
+	assert.Equal(t, int32(2), calls.Load())
+	metrics := modelSquareData[perfmetrics.SummaryAllResult](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
+	require.NotNil(t, metrics.ChannelTests)
+	require.Len(t, metrics.ChannelTests.Models, 2)
+	assert.Equal(t, "checked", metrics.ChannelTests.Models[0].ModelName)
+	assert.Equal(t, 100.0, metrics.ChannelTests.Models[0].SuccessRate)
+	assert.Equal(t, 0.0, metrics.ChannelTests.Models[1].SuccessRate)
+	assert.Equal(t, 50.0, metrics.ChannelTests.Summary.SuccessRate)
+	require.NoError(t, db.Take(&root).Error)
+	assert.Equal(t, 500, root.Quota)
+	assert.Zero(t, root.UsedQuota)
+	assert.Zero(t, root.RequestCount)
+	var entries int64
+	require.NoError(t, db.Model(&model.Log{}).Count(&entries).Error)
+	assert.Zero(t, entries)
+	require.NoError(t, db.Take(&channel).Error)
+	assert.Equal(t, common.ChannelStatusEnabled, channel.Status)
+	assert.Zero(t, channel.UsedQuota)
+	assert.Zero(t, channel.TestTime)
+
+	// A lost task lease must interrupt an outstanding request without
+	// turning cancellation into an apparent provider outage.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan testResult, 1)
+	go func() { done <- testModelPerformance(ctx, &channel, root.Id, "checked", constant.EndpointTypeOpenAI) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the test did not reach the upstream")
+	}
+	cancel()
+	select {
+	case <-disconnected:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled test kept the upstream request open")
+	}
+	assert.False(t, (<-done).measured)
+	require.NoError(t, db.Model(&model.ChannelTestMetric{}).Count(&entries).Error)
+	assert.Equal(t, int64(2), entries)
+
+	upstream.Close()
+	unreachable := testModelPerformance(t.Context(), &channel, root.Id, "checked", constant.EndpointTypeOpenAI)
+	require.Error(t, unreachable.localErr)
+	assert.True(t, unreachable.measured)
+	assert.False(t, unreachable.success)
+	checked := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=checked", "default")
+	require.NotNil(t, checked.ChannelTests)
+	assert.Equal(t, int64(2), checked.ChannelTests.SampleCount)
+	assert.Equal(t, 50.0, checked.ChannelTests.Summary.SuccessRate)
+}
+
+func TestChannelTestTimingAndOutputBounds(t *testing.T) {
+	sent := time.Unix(1_800_000_000, 0)
+	info := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, IsStream: true, FirstResponseTime: sent.Add(250 * time.Millisecond)}
+	sample := channelTestMeasurement(info, sent, sent.Add(time.Second), true, 12)
+	assert.Equal(t, sent.Add(time.Second).Unix(), sample.MeasuredAt)
+	assert.Equal(t, int64(1000), sample.LatencyMs)
+	assert.Equal(t, int64(250), sample.TtftMs)
+	assert.Equal(t, int64(750), sample.GenerationMs)
+	assert.Equal(t, int64(12), sample.OutputTokens)
+	failed := channelTestMeasurement(info, sent, sent.Add(time.Second), false, 12)
+	assert.Zero(t, failed.OutputTokens)
+	assert.Zero(t, failed.GenerationMs)
+	assert.Zero(t, failed.TtftMs)
+	assert.True(t, boundedPerformanceRequest([]byte(`{"max_completion_tokens":16}`), types.RelayFormatOpenAI))
+	for _, body := range []string{`{}`, `{"max_tokens":0}`, `{"max_output_tokens":4000}`, `{"max_tokens":16,"max_completion_tokens":1000}`} {
+		assert.False(t, boundedPerformanceRequest([]byte(body), types.RelayFormatOpenAI), body)
+	}
+}
+
+func TestChannelTestPerformanceVisibility(t *testing.T) {
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+	})
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.PerfMetric{}, &model.ChannelTestMetric{}))
+			perfmetrics.DiscardHotBuckets()
+			t.Cleanup(perfmetrics.DiscardHotBuckets)
+			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"internal":2}`))
+			for _, ch := range []model.Channel{
+				{Id: 1, Group: "default,internal", Models: "alpha", Status: common.ChannelStatusEnabled},
+				{Id: 2, Group: "internal", Models: "alpha", Status: common.ChannelStatusEnabled},
+				{Id: 3, Group: "DEFAULT", Models: "restricted", Status: common.ChannelStatusEnabled},
+			} {
+				require.NoError(t, db.Create(&ch).Error)
+				require.NoError(t, ch.AddAbilities(nil))
+			}
+			ts := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour).Unix()
+			require.NoError(t, db.Create(&[]model.ChannelTestMetric{
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: ts, BucketTs: ts, Success: true, LatencyMs: 2000, TtftMs: 500, OutputTokens: 6, GenerationMs: 1500},
+				{ChannelID: 2, ModelName: "alpha", MeasuredAt: ts, BucketTs: ts, LatencyMs: 100},
+				{ChannelID: 3, ModelName: "restricted", MeasuredAt: ts, BucketTs: ts, LatencyMs: 150},
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: ts - 86400, BucketTs: ts - 86400},
+				{ChannelID: 1, ModelName: "ALPHA", MeasuredAt: ts, BucketTs: ts},
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: ts, BucketTs: ts, PassThrough: true},
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: ts, BucketTs: ts, CatalogEditedAt: 123},
+			}).Error)
+			const detail = "/api/perf-metrics?model=alpha"
+			const summary = "/api/perf-metrics/summary?recent_model=alpha"
+			public := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail, "default")
+			require.NotNil(t, public.ChannelTests)
+			assert.Nil(t, public.Summary)
+			assert.Empty(t, public.Groups)
+			assert.Equal(t, int64(1), public.ChannelTests.SampleCount)
+			assert.Equal(t, &perfmetrics.Summary{SuccessRate: 100, AvgLatencyMs: 2000, AvgTps: 4}, public.ChannelTests.Summary)
+			require.Len(t, public.ChannelTests.Groups, 1)
+			assert.Equal(t, "default", public.ChannelTests.Groups[0].Group)
+			assert.Equal(t, int64(500), public.ChannelTests.Groups[0].AvgTtftMs)
+			cards := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summary, "default")
+			assert.Empty(t, cards.Models)
+			require.NotNil(t, cards.ChannelTests)
+			require.Len(t, cards.ChannelTests.Models, 1)
+			assert.Equal(t, public.ChannelTests.Summary, cards.ChannelTests.Summary)
+			assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail+"&group=internal", "default").ChannelTests)
+			assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=ALPHA", "default").ChannelTests)
+
+			both := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail, "internal").ChannelTests
+			require.NotNil(t, both)
+			assert.Equal(t, int64(2), both.SampleCount)
+			assert.Equal(t, &perfmetrics.Summary{SuccessRate: 50, AvgLatencyMs: 1050, AvgTps: 4}, both.Summary)
+			require.Len(t, both.Series, 1)
+			assert.Equal(t, 50.0, both.Series[0].SuccessRate)
+			require.Len(t, both.Groups, 2)
+			assert.Equal(t, 100.0, both.Groups[0].SuccessRate)
+			assert.Equal(t, 50.0, both.Groups[1].SuccessRate)
+			all := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summary, "internal").ChannelTests
+			require.NotNil(t, all)
+			require.Len(t, all.Models, 1)
+			assert.Equal(t, int64(2), all.Models[0].SampleCount)
+			assert.Equal(t, both.Summary, all.Summary)
+			assert.Equal(t, []perfmetrics.SuccessRatePoint{{Ts: ts, SuccessRate: 50}}, all.Models[0].RecentSuccessSeries)
+
+			require.NoError(t, db.Create(&model.PerfMetric{ModelName: "alpha", Group: "default", BucketTs: ts, RequestCount: 4, SuccessCount: 3}).Error)
+			mixed := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail, "internal")
+			require.NotNil(t, mixed.Summary)
+			assert.Equal(t, 75.0, mixed.Summary.SuccessRate)
+			require.NotNil(t, mixed.ChannelTests)
+			assert.Equal(t, both.SampleCount, mixed.ChannelTests.SampleCount)
+			assert.Equal(t, both.Summary, mixed.ChannelTests.Summary)
+			dashboard := modelSquareData[perfmetrics.SummaryAllResult](t, GetDashboardPerfMetricsSummary, summary, "")
+			require.NotNil(t, dashboard.Summary)
+			require.NotNil(t, dashboard.ChannelTests)
+			assert.Equal(t, 75.0, dashboard.Summary.SuccessRate)
+			assert.Equal(t, 33.33, dashboard.ChannelTests.Summary.SuccessRate)
+
+			// Two probes in the same hourly bucket straddle the exact daily cutoff.
+			end := ts - 2*86400 + 45*60
+			cutoff := end - 86400
+			dayStart := cutoff - cutoff%3600
+			require.NoError(t, db.Create(&[]model.ChannelTestMetric{
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: cutoff, BucketTs: dayStart},
+				{ChannelID: 1, ModelName: "alpha", MeasuredAt: cutoff + 1, BucketTs: dayStart, Success: true},
+			}).Error)
+			atBoundary := perfmetrics.QueryResult{ModelName: "alpha", WindowStart: dayStart + 3600, WindowEnd: end}
+			require.NoError(t, atBoundary.IncludeChannelTests(t.Context(), []string{"default"}))
+			require.NotNil(t, atBoundary.ChannelTests)
+			assert.Equal(t, int64(1), atBoundary.ChannelTests.SampleCount)
+			assert.Equal(t, 100.0, atBoundary.ChannelTests.Summary.SuccessRate)
+			wide := perfmetrics.SummaryAllResult{WindowStart: dayStart - 86400, WindowEnd: end}
+			require.NoError(t, wide.IncludeChannelTests(t.Context(), nil))
+			require.NotNil(t, wide.ChannelTests)
+			require.Len(t, wide.ChannelTests.Models, 1)
+			assert.Equal(t, []perfmetrics.SuccessRatePoint{{Ts: dayStart, SuccessRate: 100}}, wide.ChannelTests.Models[0].RecentSuccessSeries)
+			expired := perfmetrics.SummaryAllResult{WindowStart: dayStart + 3600, WindowEnd: end + 1}
+			require.NoError(t, expired.IncludeChannelTests(t.Context(), nil))
+			assert.Nil(t, expired.ChannelTests)
+
+			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 1).Update("catalog_edited_at", time.Now().UnixNano()).Error)
+			assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail, "default").ChannelTests)
+			require.NoError(t, model.DeleteExpiredChannelTestMetrics(t.Context()))
+			var count int64
+			require.NoError(t, db.Model(&model.ChannelTestMetric{}).Count(&count).Error)
+			assert.Equal(t, int64(6), count)
+
+			// A gateway may be upgraded before the primary migrates the
+			// optional series. Existing traffic is still usable in both views.
+			require.NoError(t, db.Migrator().DropTable(&model.ChannelTestMetric{}))
+			partial := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detail, "default")
+			require.True(t, partial.ChannelTestsUnavailable)
+			assert.Nil(t, partial.ChannelTests)
+			assert.Equal(t, mixed.Summary, partial.Summary)
+			partialCards := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, summary, "default")
+			require.True(t, partialCards.ChannelTestsUnavailable)
+			assert.Nil(t, partialCards.ChannelTests)
+			assert.Equal(t, mixed.Summary, partialCards.Summary)
+		})
+	}
+}
+
 func TestModelSquareGroupVisibility(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalRatios := ratio_setting.GroupRatio2JSONString()
@@ -621,7 +890,7 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.ElementsMatch(t, []string{"default", "internal"}, member["shared"].EnableGroup)
 			assert.Equal(t, []string{"internal"}, member["private-only"].EnableGroup)
 
-			require.NoError(t, db.AutoMigrate(&model.PerfMetric{}))
+			require.NoError(t, db.AutoMigrate(&model.PerfMetric{}, &model.ChannelTestMetric{}))
 			perfmetrics.DiscardHotBuckets()
 			t.Cleanup(perfmetrics.DiscardHotBuckets)
 			ts := time.Now().Add(-time.Hour).Unix()
