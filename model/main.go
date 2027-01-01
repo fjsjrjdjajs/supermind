@@ -351,6 +351,7 @@ func migrateDB() error {
 		&SubscriptionPreConsumeRecord{},
 		&WalletReservation{},
 		&PerfMetric{},
+		&PerfMetricCheckpoint{},
 		&SystemInstance{},
 		&SystemTask{},
 		&SystemTaskLock{},
@@ -361,6 +362,9 @@ func migrateDB() error {
 	)
 	if err != nil {
 		return err
+	}
+	if err := migratePerfMetricKeyCollations(DB); err != nil {
+		return fmt.Errorf("migrate performance metric key collations: %w", err)
 	}
 	if err := dropLegacySetupVersion(DB, DB.NamingStrategy.TableName("Setup")); err != nil {
 		return fmt.Errorf("drop legacy setups.version: %w", err)
@@ -677,7 +681,15 @@ func migrateWidenVarcharColumns(db *gorm.DB) error {
 		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 			alterSQL = fmt.Sprintf(`ALTER TABLE %q ALTER COLUMN %q TYPE varchar(%d)`, w.table, w.column, w.width)
 		} else {
-			alterSQL = fmt.Sprintf("ALTER TABLE `%s` MODIFY COLUMN `%s` varchar(%d)%s", w.table, w.column, w.width, w.mysqlSuffix)
+			rowFormat := ""
+			if w.column == "model_name" {
+				var err error
+				rowFormat, err = mysqlWideIndexRowFormat(db, w.table)
+				if err != nil {
+					return fmt.Errorf("inspect %s row format: %w", w.table, err)
+				}
+			}
+			alterSQL = fmt.Sprintf("ALTER TABLE `%s` %sMODIFY COLUMN `%s` varchar(%d)%s", w.table, rowFormat, w.column, w.width, w.mysqlSuffix)
 		}
 		if err := db.Exec(alterSQL).Error; err != nil {
 			return fmt.Errorf("widen %s.%s to varchar(%d): %w", w.table, w.column, w.width, err)

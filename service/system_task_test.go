@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -141,6 +143,73 @@ func TestSystemTaskClaimPassDispatchesByType(t *testing.T) {
 		latest, err := model.GetLatestSystemTask(handler.taskType)
 		return err == nil && latest != nil && latest.Status == model.SystemTaskStatusSucceeded
 	}, 2*time.Second, 20*time.Millisecond)
+}
+
+func TestStopTaskPollingDrainsAdmittedPollBeforeMetricsFlush(t *testing.T) {
+	truncate(t)
+	t.Cleanup(func() { taskPollingStopped.Store(false) })
+	require.NoError(t, model.DB.AutoMigrate(&model.PerfMetric{}, &model.PerfMetricCheckpoint{}))
+	perfmetrics.DiscardHotBuckets()
+	t.Cleanup(perfmetrics.DiscardHotBuckets)
+	const name = "shutdown-test-model"
+	t.Cleanup(func() { require.NoError(t, model.DB.Where("model_name = ?", name).Delete(&model.PerfMetric{}).Error) })
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(release) })
+	defer resume()
+	finished := make(chan error, 2)
+	poll := &stubScheduledHandler{taskType: model.SystemTaskTypeAsyncTaskPoll, onRun: func(ctx context.Context, task *model.SystemTask, runnerID string) {
+		started <- struct{}{}
+		<-release
+		perfmetrics.RecordTaskResult(&model.Task{
+			Status:     model.TaskStatusSuccess,
+			Properties: model.Properties{OriginModelName: name},
+		}, nil)
+		finished <- model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, "")
+	}}
+	other := &stubScheduledHandler{taskType: "test-during-shutdown", onRun: func(ctx context.Context, task *model.SystemTask, runnerID string) {
+		finished <- model.FinishSystemTask(task.TaskID, runnerID, model.SystemTaskStatusSucceeded, nil, "")
+	}}
+	withSystemTaskRegistry(t, poll, other)
+	_, err := model.CreateSystemTask(poll.Type(), nil, nil)
+	require.NoError(t, err)
+	runSystemTaskClaimPass("runner")
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("poll did not start")
+	}
+
+	short, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, StopTaskPolling(short), context.DeadlineExceeded)
+	resume()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, StopTaskPolling(ctx))
+	require.NoError(t, <-finished)
+	require.NoError(t, perfmetrics.Shutdown(ctx))
+	rows, err := model.GetPerfMetrics(ctx, name, "", 0, time.Now().Unix())
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 1, rows[0].SuccessCount)
+
+	pending, err := model.CreateSystemTask(poll.Type(), nil, nil)
+	require.NoError(t, err)
+	_, err = model.CreateSystemTask(other.Type(), nil, nil)
+	require.NoError(t, err)
+	runSystemTaskClaimPass("runner")
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("unrelated task did not finish")
+	}
+	nextPoll, err := model.GetSystemTaskByTaskID(pending.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, nextPoll)
+	assert.Equal(t, model.SystemTaskStatusPending, nextPoll.Status)
 }
 
 func TestSystemTaskClaimPassDispatchesEarliestPendingByType(t *testing.T) {

@@ -1,6 +1,9 @@
 package perf_metrics_setting
 
-import "github.com/SuperMind/supermind/setting/config"
+import (
+	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/setting/config"
+)
 
 type PerfMetricsSetting struct {
 	Enabled       bool   `json:"enabled"`
@@ -21,11 +24,13 @@ func init() {
 }
 
 func GetSetting() PerfMetricsSetting {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
 	return perfMetricsSetting
 }
 
 func GetBucketSeconds() int64 {
-	switch perfMetricsSetting.BucketTime {
+	switch GetSetting().BucketTime {
 	case "minute":
 		return 60
 	case "5min":
@@ -38,8 +43,5 @@ func GetBucketSeconds() int64 {
 }
 
 func GetFlushIntervalMinutes() int {
-	if perfMetricsSetting.FlushInterval < 1 {
-		return 1
-	}
-	return perfMetricsSetting.FlushInterval
+	return max(1, GetSetting().FlushInterval)
 }

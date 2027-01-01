@@ -1,16 +1,19 @@
 package perfmetrics
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 type Store interface {
 	Record(sample Sample)
-	Query(params QueryParams) (QueryResult, error)
+	Query(ctx context.Context, params QueryParams) (QueryResult, error)
 }
 
 type Sample struct {
 	Model        string
 	Group        string
-	LatencyMs    int64
+	LatencyMs    int64 // Negative when elapsed time is unavailable.
 	TtftMs       int64
 	HasTtft      bool
 	Success      bool
@@ -43,22 +46,25 @@ type BucketPoint struct {
 }
 
 type GroupResult struct {
-	Group        string        `json:"group"`
-	AvgTtftMs    int64         `json:"avg_ttft_ms"`
-	AvgLatencyMs int64         `json:"avg_latency_ms"`
-	SuccessRate  float64       `json:"success_rate"`
-	AvgTps       float64       `json:"avg_tps"`
-	Series       []BucketPoint `json:"series"`
+	Group               string             `json:"group"`
+	AvgTtftMs           int64              `json:"avg_ttft_ms"`
+	AvgLatencyMs        int64              `json:"avg_latency_ms"`
+	SuccessRate         float64            `json:"success_rate"`
+	AvgTps              float64            `json:"avg_tps"`
+	Series              []BucketPoint      `json:"series"`
+	HourlySuccessSeries []SuccessRatePoint `json:"hourly_success_series,omitempty"`
 }
 
 type QueryResult struct {
-	ModelName    string        `json:"model_name"`
-	SeriesSchema string        `json:"series_schema"`
-	Summary      *Summary      `json:"summary"`
-	Series       []BucketPoint `json:"series"`
-	WindowStart  int64         `json:"window_start"`
-	WindowEnd    int64         `json:"window_end"`
-	Groups       []GroupResult `json:"groups"`
+	ModelName     string        `json:"model_name"`
+	SeriesSchema  string        `json:"series_schema"`
+	BucketSeconds int64         `json:"bucket_seconds"`
+	Summary       *Summary      `json:"summary"`
+	Series        []BucketPoint `json:"series"`
+	HourlySeries  []BucketPoint `json:"hourly_series,omitempty"`
+	WindowStart   int64         `json:"window_start"`
+	WindowEnd     int64         `json:"window_end"`
+	Groups        []GroupResult `json:"groups"`
 }
 
 type SuccessRatePoint struct {
@@ -92,13 +98,14 @@ type bucketKey struct {
 }
 
 type counters struct {
-	requestCount   int64
-	successCount   int64
-	totalLatencyMs int64
-	ttftSumMs      int64
-	ttftCount      int64
-	outputTokens   int64
-	generationMs   int64
+	requestCount        int64
+	successCount        int64
+	totalLatencyMs      int64
+	missingLatencyCount int64
+	ttftSumMs           int64
+	ttftCount           int64
+	outputTokens        int64
+	generationMs        int64
 }
 
 // A request and all of its measurements must land in the same snapshot
@@ -115,7 +122,9 @@ func (b *atomicBucket) add(sample Sample) {
 	if sample.Success {
 		b.total.successCount++
 	}
-	if sample.LatencyMs > 0 {
+	if sample.LatencyMs < 0 {
+		b.total.missingLatencyCount++
+	} else {
 		b.total.totalLatencyMs += sample.LatencyMs
 	}
 	if sample.HasTtft && sample.TtftMs >= 0 {
@@ -145,11 +154,17 @@ func (b *atomicBucket) drain() counters {
 func (b *atomicBucket) addCounters(c counters) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.total.requestCount += c.requestCount
-	b.total.successCount += c.successCount
-	b.total.totalLatencyMs += c.totalLatencyMs
-	b.total.ttftSumMs += c.ttftSumMs
-	b.total.ttftCount += c.ttftCount
-	b.total.outputTokens += c.outputTokens
-	b.total.generationMs += c.generationMs
+	b.total.merge(c)
+}
+
+// Restore and aggregate the whole sample, including each metric's denominator.
+func (total *counters) merge(c counters) {
+	total.requestCount += c.requestCount
+	total.successCount += c.successCount
+	total.totalLatencyMs += c.totalLatencyMs
+	total.missingLatencyCount += c.missingLatencyCount
+	total.ttftSumMs += c.ttftSumMs
+	total.ttftCount += c.ttftCount
+	total.outputTokens += c.outputTokens
+	total.generationMs += c.generationMs
 }

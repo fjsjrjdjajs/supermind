@@ -21,7 +21,37 @@ func (d mysqlMigrationDialector) Migrator(db *gorm.DB) gorm.Migrator {
 
 type mysqlSchemaMigrator struct{ mysql.Migrator }
 
+func (m mysqlSchemaMigrator) CreateTable(values ...any) error {
+	// MySQL 5.7.8 defaults to COMPACT, whose 767-byte index column
+	// limit cannot hold a 255-character utf8mb4 model name.
+	if _, configured := m.DB.Get("gorm:table_options"); !configured {
+		m.DB = m.DB.Session(&gorm.Session{}).Set("gorm:table_options", "ENGINE=InnoDB ROW_FORMAT=DYNAMIC")
+	}
+	return m.Migrator.CreateTable(values...)
+}
+
+// Converting or widening an indexed model name can exceed the old InnoDB
+// format's limit. Upgrade the format in the same ALTER, keeping an existing
+// DYNAMIC or COMPRESSED table in its chosen format.
+func mysqlWideIndexRowFormat(db *gorm.DB, table string) (string, error) {
+	var legacy bool
+	err := db.Raw(`SELECT ENGINE = 'InnoDB' AND ROW_FORMAT IN ('Compact', 'Redundant')
+		FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`, table).Row().Scan(&legacy)
+	if err != nil {
+		return "", err
+	}
+	if legacy {
+		return "ROW_FORMAT=DYNAMIC, ", nil
+	}
+	return "", nil
+}
+
 func (m mysqlSchemaMigrator) MigrateColumn(value any, field *schema.Field, column gorm.ColumnType) error {
+	// Older MySQL needs byte-exact metric keys. Preserve their migrated
+	// type on restart instead of restoring the schema's portable varchar.
+	if field.Schema.Table == (PerfMetric{}).TableName() && (field.DBName == "model_name" || field.DBName == "group") && strings.EqualFold(column.DatabaseTypeName(), "varbinary") {
+		return nil
+	}
 	if !field.HasDefaultValue || !strings.EqualFold(column.DatabaseTypeName(), "decimal") {
 		return m.Migrator.MigrateColumn(value, field, column)
 	}
