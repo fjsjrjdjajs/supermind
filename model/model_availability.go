@@ -32,12 +32,15 @@ const catalogFreshness = time.Hour
 // A scanner may have read this channel in a batch, or the test runner may
 // have used a cached copy. Check the source once per result before publishing.
 // Neither the credential nor a fingerprint of it belongs in the shared cache.
-func (ch *Channel) currentCatalogSource() bool {
+func (ch *Channel) currentCatalogSource() (int64, bool) {
 	if DB == nil {
-		return false
+		return 0, false
 	}
 	stored, err := GetChannelById(ch.Id, true)
-	return err == nil && ch.Type == stored.Type && ch.Key == stored.Key &&
+	if err != nil {
+		return 0, false
+	}
+	return stored.CatalogEditedAt, ch.Type == stored.Type && ch.Key == stored.Key &&
 		ch.GetBaseURL() == stored.GetBaseURL() && ch.GetModelMapping() == stored.GetModelMapping() &&
 		ch.Models == stored.Models && ch.Other == stored.Other && ch.sameCatalogSettings(stored) &&
 		lo.FromPtr(ch.OpenAIOrganization) == lo.FromPtr(stored.OpenAIOrganization) &&
@@ -88,6 +91,31 @@ func (ch *Channel) catalogModelNames(upstream []string) map[string]bool {
 	return names
 }
 
+// A custom channel can forward a public model ID unchanged on one path
+// and translate it on another. As in the relay, only the first matching
+// route for each path applies, even when a catch-all follows it.
+func catalogRouteModelModes(config *dto.AdvancedCustomConfig, name string) (direct, mapped bool) {
+	for _, route := range config.Routes {
+		path := strings.TrimSpace(route.IncomingPath)
+		if path == dto.AdvancedCustomModelListPath || path == dto.AdvancedCustomBalancePath {
+			continue
+		}
+		match, ok := config.MatchPathForModel(path, name)
+		if !ok {
+			continue
+		}
+		if match.PassThroughBodyEnabled {
+			direct = true
+		} else {
+			mapped = true
+		}
+		if direct && mapped {
+			break
+		}
+	}
+	return direct, mapped
+}
+
 // A partial list confirms only the names it contains. An omission from a
 // complete list is reported as such, never as a failed generation.
 func RecordModelCatalog(channel *Channel, upstream []string, partial bool, started time.Time) {
@@ -103,11 +131,20 @@ func RecordModelCatalog(channel *Channel, upstream []string, partial bool, start
 	if raw := strings.TrimSpace(lo.FromPtr(channel.Setting)); raw != "" && common.UnmarshalJsonStr(raw, &settings) != nil {
 		return
 	}
+	passThrough := model_setting.IsPassThroughRequestEnabled()
 	var mapping map[string]string
-	if !settings.PassThroughBodyEnabled && !model_setting.GetGlobalSettings().PassThroughRequestEnabled {
+	if !settings.PassThroughBodyEnabled && !passThrough {
 		if raw := strings.TrimSpace(channel.GetModelMapping()); raw != "" && common.UnmarshalJsonStr(raw, &mapping) != nil {
 			return
 		}
+	}
+	var routes *dto.AdvancedCustomConfig
+	if len(mapping) > 0 && channel.Type == constant.ChannelTypeAdvancedCustom {
+		var other dto.ChannelOtherSettings
+		if common.UnmarshalJsonStr(channel.OtherSettings, &other) != nil || other.AdvancedCustom == nil {
+			return
+		}
+		routes = other.AdvancedCustom
 	}
 	names := channel.catalogModelNames(upstream)
 	// An explicit empty /api/tags array means the last local model was
@@ -122,14 +159,24 @@ func RecordModelCatalog(channel *Channel, upstream []string, partial bool, start
 		if name == "" || channel.usesLocalModelVariant(name) {
 			continue
 		}
+		aliases := mapping
+		if routes != nil && mapping[name] != "" {
+			direct, mapped := catalogRouteModelModes(routes, name)
+			if !direct && !mapped {
+				continue
+			}
+			if direct && (names[name] || !mapped) {
+				aliases = nil
+			}
+		}
 		target := name
 		// Follow the same direct aliases as the relay, ignoring cycles.
-		for hops := 0; mapping[target] != "" && mapping[target] != target; hops++ {
-			if hops == len(mapping) {
+		for hops := 0; aliases[target] != "" && aliases[target] != target; hops++ {
+			if hops == len(aliases) {
 				target = ""
 				break
 			}
-			target = mapping[target]
+			target = aliases[target]
 		}
 		if names[target] {
 			checks["list:"+name] = "listed"
@@ -137,14 +184,17 @@ func RecordModelCatalog(channel *Channel, upstream []string, partial bool, start
 			checks["list:"+name] = "unlisted"
 		}
 	}
-	if len(checks) != 0 && channel.currentCatalogSource() {
-		storeCatalogChecks(channel.Id, checks, started)
+	if len(checks) == 0 {
+		return
+	}
+	if revision, current := channel.currentCatalogSource(); current {
+		storeCatalogChecks(channel.Id, revision, checks, started, passThrough)
 	}
 }
 
 // RecordModelTest is for completed channel tests only. Never transfer an
 // outcome to the other models of a channel, or a user's own rejection to others.
-func RecordModelTest(channel *Channel, name string, success bool, started time.Time) {
+func RecordModelTest(channel *Channel, name string, success bool, started time.Time, passThrough bool) {
 	if channel == nil || channel.Id <= 0 || name == "" || !slices.Contains(channel.GetModels(), name) {
 		return
 	}
@@ -155,15 +205,15 @@ func RecordModelTest(channel *Channel, name string, success bool, started time.T
 		}
 		state = "failed"
 	}
-	if channel.currentCatalogSource() {
-		storeCatalogChecks(channel.Id, map[string]string{"test:" + name: state}, started)
+	if revision, current := channel.currentCatalogSource(); current {
+		storeCatalogChecks(channel.Id, revision, map[string]string{"test:" + name: state}, started, passThrough)
 	}
 }
 
-func (snapshot catalogSnapshot) availability(name string, now time.Time) ModelAvailability {
+func (snapshot catalogSnapshot) availability(name string, now time.Time, passThrough bool) ModelAvailability {
 	// The same alias can refer to a different upstream ID after a global
 	// pass-through change, even without an edit to this particular channel.
-	if snapshot.PassThrough != model_setting.GetGlobalSettings().PassThroughRequestEnabled {
+	if snapshot.PassThrough != passThrough {
 		return ModelAvailability{State: "connected"}
 	}
 	// A recent test is stronger evidence than membership in a list.
@@ -207,6 +257,7 @@ func SetCatalogAvailability(ctx context.Context, prices []Pricing) {
 		}
 	}
 	loadCatalogChecks(ctx, selected)
+	passThrough := model_setting.IsPassThroughRequestEnabled()
 	now := time.Now()
 	for i := range prices {
 		price := &prices[i]
@@ -220,7 +271,7 @@ func SetCatalogAvailability(ctx context.Context, prices []Pricing) {
 				continue
 			}
 			snapshot := selected[route.channelID]
-			groups[route.group] = bestCatalogRoute(current, snapshot.availability(price.ModelName, now))
+			groups[route.group] = bestCatalogRoute(current, snapshot.availability(price.ModelName, now, passThrough))
 		}
 		var best ModelAvailability
 		for _, group := range groups {

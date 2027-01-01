@@ -401,27 +401,43 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 // A saved channel's remote list supplies an observation. Previews and static
 // plugin manifests can describe a different catalog from the live provider.
 func fetchChannelModelPage(channel *model.Channel, saved bool) ([]string, error) {
+	ids, checkedAt, err := readChannelModelList(channel)
+	if saved {
+		recordChannelModelList(channel, ids, checkedAt, err)
+	}
+	return ids, err
+}
+
+func recordChannelModelList(channel *model.Channel, ids []string, checkedAt time.Time, err error) {
+	if checkedAt.IsZero() {
+		return
+	}
+	// Native Gemini discovery caps the page count and Codex skips entries
+	// without a slug. Neither reports an incomplete list.
+	partial := errors.Is(err, errPartialModelList) || channel.Type == constant.ChannelTypeGemini || channel.Type == constant.ChannelTypeCodex
+	model.RecordModelCatalog(channel, ids, partial, checkedAt)
+}
+
+// A zero timestamp means the page is not evidence for the current route.
+func readChannelModelList(channel *model.Channel) ([]string, time.Time, error) {
 	var plugin *jsplugin.LoadedPlugin
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		var ok bool
 		plugin, ok = jsplugin.DefaultRegistry.Get(channel.GetSetting().TaskPluginKey)
 		if !ok {
-			return nil, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
+			return nil, time.Time{}, fmt.Errorf("task plugin %q is not registered", channel.GetSetting().TaskPluginKey)
 		}
 		if _, ok := plugin.Meta.ModelListRoute(); !ok {
-			return normalizeModelNames(plugin.Meta.Models), nil
+			return normalizeModelNames(plugin.Meta.Models), time.Time{}, nil
 		}
 	}
 
 	checkedAt := time.Now()
 	ids, err := fetchProviderModelPage(channel, plugin)
-	if saved && (err == nil || errors.Is(err, errPartialModelList)) && discoveryMatchesCatalogRoute(channel) {
-		// Native Gemini discovery caps the page count and Codex skips
-		// entries without a slug. Neither reports an incomplete list.
-		partial := errors.Is(err, errPartialModelList) || channel.Type == constant.ChannelTypeGemini || channel.Type == constant.ChannelTypeCodex
-		model.RecordModelCatalog(channel, ids, partial, checkedAt)
+	if (err != nil && !errors.Is(err, errPartialModelList)) || !discoveryMatchesCatalogRoute(channel) {
+		return ids, time.Time{}, err
 	}
-	return ids, err
+	return ids, checkedAt, err
 }
 
 func fetchProviderModelPage(channel *model.Channel, plugin *jsplugin.LoadedPlugin) ([]string, error) {
@@ -677,7 +693,10 @@ func checkAndPersistChannelUpstreamModelUpdates(
 		}
 	}
 
-	upstreamModels, fetchErr := fetchChannelModelPage(channel, true)
+	upstreamModels, checkedAt, fetchErr := readChannelModelList(channel)
+	// Publish only once, against the saved set including newly added models.
+	// Retain the fetch start and completeness even if discovery updates them.
+	defer recordChannelModelList(channel, upstreamModels, checkedAt, fetchErr)
 	partial := errors.Is(fetchErr, errPartialModelList)
 	if partial {
 		fetchErr = nil

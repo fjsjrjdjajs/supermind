@@ -23,6 +23,7 @@ import (
 	"github.com/SuperMind/supermind/setting"
 	"github.com/SuperMind/supermind/setting/config"
 	"github.com/SuperMind/supermind/setting/model_setting"
+	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 	"github.com/SuperMind/supermind/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -60,7 +61,7 @@ func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	model.DB = db
 	model.LOG_DB = db
 
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.ChannelCatalogSnapshot{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -215,7 +216,7 @@ func TestCatalogAvailabilityBeforeFirstRequest(t *testing.T) {
 			assert.Equal(t, "listed", partial["alias"].Availability.State)
 			assert.Equal(t, "connected", partial["missing"].Availability.State)
 			model.RecordModelCatalog(&public, []string{"alpha", "vendor-name"}, false, now)
-			model.RecordModelTest(&private, "missing", true, now)
+			model.RecordModelTest(&private, "missing", true, now, false)
 			member := list("internal")
 			require.NotNil(t, member["missing"].Availability)
 			assert.Equal(t, "responding", member["missing"].Availability.State)
@@ -224,8 +225,8 @@ func TestCatalogAvailabilityBeforeFirstRequest(t *testing.T) {
 			assert.Equal(t, "unlisted", guest["missing"].Availability.State)
 			assert.NotContains(t, guest["missing"].AvailabilityByGroup, "internal")
 			assert.Equal(t, "connected", guest["one-of-two"].Availability.State)
-			model.RecordModelTest(&reserve, "one-of-two", false, now)
-			model.RecordModelTest(&public, "alpha", true, now)
+			model.RecordModelTest(&reserve, "one-of-two", false, now, false)
+			model.RecordModelTest(&public, "alpha", true, now, false)
 			latest := list("default")
 			assert.Equal(t, "failed", latest["one-of-two"].Availability.State)
 			assert.Equal(t, "responding", latest["alpha"].Availability.State)
@@ -237,27 +238,100 @@ func TestCatalogAvailabilityBeforeFirstRequest(t *testing.T) {
 			require.NoError(t, public.Update())
 			require.NoError(t, private.Update())
 			require.NoError(t, reserve.Update())
-			model.RecordModelTest(&public, "alpha", true, inFlight)
+			model.RecordModelTest(&public, "alpha", true, inFlight, false)
 			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
-			model.RecordModelTest(&public, "alpha", true, time.Now().Add(20*time.Minute))
+			model.RecordModelTest(&public, "alpha", true, time.Now().Add(20*time.Minute), false)
 			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
-			model.RecordModelTest(&public, "alpha", true, time.Now())
+			// A second worker may be ahead within the allowed clock skew.
+			// Even a newer-looking observation belongs to the old route.
+			beforeEdit := time.Now().Add(3 * time.Second)
+			model.RecordModelTest(&public, "alpha", true, beforeEdit, false)
+			// A Redis cache disconnected at edit time can still contain the
+			// previous account's answer when another node reads the channel.
+			cache := miniredis.RunT(t)
+			previousClient := common.RDB
+			common.RDB = redis.NewClient(&redis.Options{Addr: cache.Addr()})
+			t.Cleanup(func() {
+				_ = common.RDB.Close()
+				common.RDB = previousClient
+			})
+			common.RedisEnabled = true
+			model.RecordModelTest(&public, "alpha", true, beforeEdit, false)
+			assert.Equal(t, "responding", list("default")["alpha"].Availability.State)
+			common.RedisEnabled = false
 			rotated, err := model.UpdateChannelLocked(public.Id, func(channel *model.Channel) error {
 				channel.Key = "replacement"
 				return nil
 			})
 			require.NoError(t, err)
 			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			common.RedisEnabled = true
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State, "old Redis observations must not survive the change")
+			common.RedisEnabled = false
 			// A scheduled batch or a cache can still hold the old channel when
 			// starting a request after the key change.
 			model.RecordModelCatalog(&public, []string{"alpha"}, false, time.Now())
-			model.RecordModelTest(&public, "alpha", true, time.Now())
+			model.RecordModelTest(&public, "alpha", true, time.Now(), false)
 			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
 			model.RecordModelCatalog(rotated, []string{"alpha"}, false, time.Now())
 			assert.Equal(t, "listed", list("default")["alpha"].Availability.State)
 			model.RecordModelCatalog(rotated, []string{"replacement-model"}, false, time.Now())
 			assert.Equal(t, "unlisted", list("default")["alpha"].Availability.State)
+
+			// A persisted cache entry must not expose the rotated key or
+			// upstream-only names, or require scheduled cleanup to expire.
+			var saved model.ChannelCatalogSnapshot
+			require.NoError(t, db.Take(&saved, rotated.Id).Error)
+			assert.NotContains(t, saved.Payload, rotated.Key)
+			assert.NotContains(t, saved.Payload, "vendor-name")
+			require.NoError(t, db.Model(&saved).Update("payload", "invalid").Error)
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			model.RecordModelCatalog(rotated, []string{"alpha"}, false, time.Now())
+			assert.Equal(t, "listed", list("default")["alpha"].Availability.State, "a fresh check replaces a damaged snapshot")
+			require.NoError(t, db.Model(&saved).Updates(map[string]any{"expires_at": time.Now().Unix() - 1, "payload": "invalid"}).Error)
+			assert.Equal(t, "connected", list("default")["alpha"].Availability.State)
+			model.RecordModelCatalog(rotated, []string{"alpha"}, false, time.Now())
+			assert.Equal(t, "listed", list("default")["alpha"].Availability.State, "a fresh check replaces expired data")
+			require.NoError(t, db.Model(&saved).Update("expires_at", time.Now().Unix()-1).Error)
+			require.NoError(t, model.DeleteExpiredCatalogChecks(t.Context()))
+			var count int64
+			require.NoError(t, db.Model(&saved).Where("channel_id = ?", rotated.Id).Count(&count).Error)
+			assert.Zero(t, count)
 			require.NoError(t, rotated.Update())
+
+			t.Run("advanced route mapping follows the model and path", func(t *testing.T) {
+				const chat = "/v1/chat/completions"
+				custom := model.Channel{
+					Id: 5704, Type: constant.ChannelTypeAdvancedCustom, Name: "custom", Group: "default",
+					Models: "raw-only,mapped-only,both-routes", Status: common.ChannelStatusEnabled,
+					ModelMapping: common.GetPointer(`{"raw-only":"working","mapped-only":"working","both-routes":"working"}`),
+				}
+				custom.SetOtherSettings(dto.ChannelOtherSettings{
+					UpstreamModelUpdateCheckEnabled: true,
+					AdvancedCustom: &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{
+						{IncomingPath: dto.AdvancedCustomModelListPath, UpstreamPath: dto.AdvancedCustomModelListPath},
+						{IncomingPath: chat, UpstreamPath: chat, Models: []string{"raw-only", "both-routes"}, PassThroughBodyEnabled: true},
+						{IncomingPath: chat, UpstreamPath: chat},
+						{IncomingPath: "/v1/responses", UpstreamPath: "/v1/responses", Models: []string{"both-routes"}},
+					}},
+				})
+				require.NoError(t, custom.ValidateSettings())
+				require.NoError(t, db.Create(&custom).Error)
+				require.NoError(t, custom.AddAbilities(nil))
+				model.InvalidatePricingCache()
+				model.RecordModelCatalog(&custom, []string{"working"}, false, time.Now())
+				catalog := list("default")
+				for _, name := range custom.GetModels() {
+					require.NotNil(t, catalog[name].Availability)
+				}
+				assert.Equal(t, "unlisted", catalog["raw-only"].Availability.State)
+				assert.Equal(t, "listed", catalog["mapped-only"].Availability.State)
+				assert.Equal(t, "listed", catalog["both-routes"].Availability.State)
+				model.RecordModelCatalog(&custom, []string{"raw-only", "both-routes"}, false, time.Now())
+				catalog = list("default")
+				assert.Equal(t, "listed", catalog["raw-only"].Availability.State)
+				assert.Equal(t, "listed", catalog["both-routes"].Availability.State)
+			})
 		})
 	}
 }
@@ -279,7 +353,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 			{types.RelayFormatOpenAIImage, `{"data":[{"b64_json":"aQ=="}]}`, true},
 			{types.RelayFormatOpenAIImage, `{"data":[{"revised_prompt":"hi"}]}`, false},
 		} {
-			assert.Equal(t, tc.want, catalogTestResponseConfirmed(&relaycommon.RelayInfo{RelayFormat: tc.format}, []byte(tc.body)), tc.body)
+			assert.Equal(t, tc.want, catalogTestResponseConfirmed(&relaycommon.RelayInfo{RelayFormat: tc.format}, []byte(tc.body), 0), tc.body)
 		}
 	})
 	db := modelManagementDB(t, "sqlite", "")
@@ -297,12 +371,31 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	withTieredBillingConfig(t, map[string]string{"checked-alias": "tiered_expr"}, map[string]string{"checked-alias": `tier("base", p * 1 + c * 1)`})
 	root := model.User{Username: "tester", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default"}
 	require.NoError(t, db.Create(&root).Error)
+	type probe struct {
+		name, body           string
+		status               int
+		stream, priorSuccess bool
+		wantState            string
+	}
+	probes := make(chan probe, 1)
 	calls := make(chan string, 9)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Model string `json:"model"`
 		}
 		assert.NoError(t, common.DecodeJson(r.Body, &req))
+		select {
+		case test := <-probes:
+			if test.stream {
+				w.Header().Set("Content-Type", "text/event-stream")
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+			}
+			w.WriteHeader(test.status)
+			_, _ = io.WriteString(w, test.body)
+			return
+		default:
+		}
 		calls <- req.Model
 		w.Header().Set("Content-Type", "application/json")
 		switch len(calls) {
@@ -349,7 +442,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	}
 	now := time.Now()
 	model.RecordModelCatalog(channel, []string{"provider-name", "untested"}, false, now.Add(-time.Minute))
-	model.RecordModelTest(channel, "untested", false, now.Add(-3600*time.Second))
+	model.RecordModelTest(channel, "untested", false, now.Add(-3600*time.Second), false)
 	require.Equal(t, "listed", list()["untested"].Availability.State)
 	assert.Empty(t, calls)
 	first := testChannel(t.Context(), channel, root.Id, "", "", false)
@@ -370,7 +463,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	completed := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
 	require.NoError(t, completed.localErr)
 	assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
-	model.RecordModelTest(channel, "checked-alias", false, now)
+	model.RecordModelTest(channel, "checked-alias", false, now, false)
 	assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
 	malformed := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
 	require.Error(t, malformed.localErr)
@@ -399,6 +492,99 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	require.NoError(t, channel.Update())
 	model.RecordModelCatalog(channel, []string{"provider-name"}, false, inFlight)
 	assert.Equal(t, "connected", list()["checked-alias"].Availability.State)
+	t.Run("mapping changes while the catalog is being published", func(t *testing.T) {
+		t.Cleanup(func() { global.PassThroughRequestEnabled = previousMode })
+		query := db.Callback().Query()
+		require.NoError(t, query.After("gorm:query").Register("change-pass-through", func(tx *gorm.DB) {
+			if _, ok := tx.Statement.Dest.(*model.Channel); ok {
+				global.PassThroughRequestEnabled = true
+			}
+		}))
+		model.RecordModelCatalog(channel, []string{"provider-name"}, false, time.Now())
+		require.NoError(t, query.Remove("change-pass-through"))
+		require.True(t, global.PassThroughRequestEnabled)
+		assert.Equal(t, "connected", list()["checked-alias"].Availability.State)
+	})
+	for _, test := range []probe{
+		{"HTTP policy refusal", `{"error":{"code":"content_policy_violation","type":"invalid_request_error","message":"blocked"}}`, 400, false, true, "responding"},
+		{"HTTP denied without error code", `{"error":{"type":"invalid_request_error","message":"Unauthorized"}}`, 401, false, true, "failed"},
+		{"HTTP invalid provider key", `{"error":{"code":"invalid_api_key","type":"invalid_request_error","message":"invalid"}}`, 400, false, true, "failed"},
+		{"embedded business error", `{"error":{"code":"context_length_exceeded","type":"invalid_request_error","message":"too long"}}`, 200, false, true, "responding"},
+		{"terminal provider failure", `{"status":"failed","output":[]}`, 200, false, true, "failed"},
+		{"filtered completion", `{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`, 200, false, true, "responding"},
+		{"unknown incomplete reason", `{"status":"incomplete","incomplete_details":{"reason":"upstream_error"},"output":[]}`, 200, false, true, "failed"},
+		{"output limit with generated item", `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`, 200, false, false, "responding"},
+		{"truncated stream", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n", 200, true, true, "failed"},
+		{"cancelled in done event", "data: {\"type\":\"response.done\",\"response\":{\"status\":\"canceled\"}}\n\n", 200, true, false, "failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model.RecordModelTest(channel, "checked-alias", test.priorSuccess, time.Now(), false)
+			probes <- test
+			testChannel(t.Context(), channel, root.Id, "checked-alias", string(constant.EndpointTypeOpenAIResponse), test.stream)
+			require.Empty(t, probes, "the stub must have received the test request")
+			assert.Equal(t, test.wantState, list()["checked-alias"].Availability.State)
+		})
+	}
+	t.Run("chat policy refusal after the body excerpt", func(t *testing.T) {
+		model.RecordModelTest(channel, "checked-alias", true, time.Now(), false)
+		body := fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", strings.Repeat("x", 9<<10)) +
+			`data: {"error":{"type":"invalid_request_error","code":"context_length_exceeded","message":"too long"}}` + "\n\ndata: [DONE]\n\n"
+		probes <- probe{body: body, status: 200, stream: true}
+		result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
+		require.NoError(t, result.localErr)
+		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	})
+	t.Run("a direct provider stream can confirm the tested model", func(t *testing.T) {
+		originalType := channel.Type
+		t.Cleanup(func() {
+			channel.Type = originalType
+			require.NoError(t, channel.Update())
+		})
+		channel.Type = constant.ChannelTypeCohere
+		require.NoError(t, channel.Update())
+		const text = `{"event_type":"text-generation","text":"example response"}` + "\n"
+		for _, test := range []struct{ finish, state string }{
+			{"COMPLETE", "responding"},
+			{"ERROR_TOXIC", "responding"},
+			{"ERROR", "failed"},
+		} {
+			probes <- probe{body: text + fmt.Sprintf(`{"event_type":"stream-end","finish_reason":%q}`, test.finish) + "\n", status: 200, stream: true}
+			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
+			require.NoError(t, result.localErr)
+			require.Empty(t, probes)
+			assert.Equal(t, test.state, list()["checked-alias"].Availability.State, test.finish)
+		}
+	})
+	t.Run("a model override cannot confirm a pass-through request", func(t *testing.T) {
+		seen := make(chan string, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				Model string `json:"model"`
+			}
+			assert.NoError(t, common.DecodeJson(r.Body, &request))
+			seen <- request.Model
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"id":"test","model":%q,"object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"completion_tokens":1,"prompt_tokens":1,"total_tokens":2}}`, request.Model)
+		}))
+		defer srv.Close()
+		channel.BaseURL = &srv.URL
+		channel.SetSetting(dto.ChannelSettings{PassThroughBodyEnabled: true})
+		channel.ModelMapping = common.GetPointer("{}")
+		channel.ParamOverride = common.GetPointer(`{"model":"working"}`)
+		require.NoError(t, channel.Update())
+		result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+		require.NoError(t, result.localErr)
+		require.Len(t, seen, 1)
+		assert.Equal(t, "working", <-seen)
+		assert.Equal(t, "connected", list()["checked-alias"].Availability.State)
+		channel.ParamOverride = common.GetPointer(`{"user":"fixture"}`)
+		require.NoError(t, channel.Update())
+		result = testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+		require.NoError(t, result.localErr)
+		require.Len(t, seen, 1)
+		assert.Equal(t, "checked-alias", <-seen)
+		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	})
 }
 
 func TestModelSquareGroupVisibility(t *testing.T) {
@@ -482,6 +668,46 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 			assert.Len(t, dashboard.Models, 2)
 			require.NotNil(t, dashboard.Summary)
 			assert.Equal(t, 33.33, dashboard.Summary.SuccessRate)
+
+			t.Run("filter summary and history by an exact visible group", func(t *testing.T) {
+				const bucketOption = "perf_metrics_setting.bucket_time"
+				previousBucket := perf_metrics_setting.GetSetting().BucketTime
+				t.Cleanup(func() { require.NoError(t, model.UpdateOption(bucketOption, previousBucket)) })
+				require.NoError(t, model.UpdateOption(bucketOption, "5min"))
+				require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"internal":2}`))
+				require.NoError(t, db.Create(&model.PerfMetric{
+					ModelName: "case-only", Group: "DEFAULT", BucketTs: ts, RequestCount: 1,
+				}).Error)
+				const path = "/api/perf-metrics/summary?recent_model=shared&recent_model=case-only&recent_model=SHARED"
+				allowed := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, path+"&group=default", "internal")
+				require.Len(t, allowed.Models, 1)
+				assert.Equal(t, "shared", allowed.Models[0].ModelName)
+				assert.Equal(t, 100.0, allowed.Models[0].SuccessRate)
+				require.Len(t, allowed.RecentSuccessSeries, 1)
+				require.Len(t, allowed.RecentSuccessSeries["shared"], 1)
+				assert.Equal(t, 100.0, allowed.RecentSuccessSeries["shared"][0].SuccessRate)
+				detail := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, detailPath+"&group=default", "internal")
+				assert.Equal(t, int64(300), detail.BucketSeconds)
+				assert.Equal(t, detail.Summary, allowed.Summary)
+				assert.Empty(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=SHARED", "").Groups)
+				for _, group := range []string{"unknown", "internal", "DEFAULT"} {
+					denied := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, path+"&group="+group, "")
+					assert.Nil(t, denied.Summary, group)
+					assert.Empty(t, denied.Models, group)
+					assert.Empty(t, denied.RecentSuccessSeries, group)
+				}
+				require.NoError(t, db.Create(&[]model.PerfMetric{
+					{ModelName: "mixed-case", Group: "default", BucketTs: ts, RequestCount: 1, SuccessCount: 1},
+					{ModelName: "MIXED-CASE", Group: "internal", BucketTs: ts, RequestCount: 1},
+				}).Error)
+				unfiltered := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, path+"&group=", "internal")
+				rates := map[string]float64{}
+				for _, item := range unfiltered.Models {
+					rates[item.ModelName] = item.SuccessRate
+				}
+				assert.Equal(t, map[string]float64{"shared": 50, "private-only": 0, "mixed-case": 100, "MIXED-CASE": 0}, rates)
+			})
 		})
 	}
 }

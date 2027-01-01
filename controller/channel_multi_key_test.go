@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/model"
@@ -36,7 +37,7 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 	model.LOG_DB = database
 	common.SetLogDatabaseType(common.MainDatabaseType())
-	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Log{}, &model.AuditLog{}))
+	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.User{}, &model.Log{}, &model.AuditLog{}, &model.SystemTask{}))
 	root := &model.User{Username: "multi-key-review-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled}
 	require.NoError(t, database.Create(root).Error)
 	t.Cleanup(func() { require.NoError(t, database.Unscoped().Delete(root).Error) })
@@ -127,5 +128,50 @@ func TestMultiKeyEnableRestoresOnlyExhaustedChannels(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestCatalogChecksFollowChannelIdentity(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			model.InvalidatePricingCache()
+			t.Cleanup(model.InvalidatePricingCache)
+			channel := model.Channel{Id: 8342, Type: 1, Key: "first\nsecond", Status: common.ChannelStatusEnabled,
+				Models: "sample", Group: "default", ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 2}}
+			require.NoError(t, channel.Insert())
+			state := func() string {
+				prices := pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", "default"))
+				require.NotNil(t, prices["sample"].Availability)
+				return prices["sample"].Availability.State
+			}
+			model.RecordModelCatalog(&channel, []string{"sample"}, false, time.Now())
+			require.Equal(t, "listed", state())
+			resp, _ := callChannelAPI(t, ManageMultiKeys, http.MethodPost, "/api/channel/multi_key",
+				`{"channel_id":8342,"action":"disable_key","key_index":0}`)
+			require.True(t, resp.Success, resp.Message)
+			assert.Equal(t, "connected", state(), "the remaining key needs its own observation")
+			detail, body := callChannelAPI(t, GetChannel, http.MethodGet, "/api/channel/8342", "", idParam(channel.Id))
+			require.True(t, detail.Success, detail.Message)
+			assert.NotContains(t, body, "CatalogEditedAt")
+			assert.NotContains(t, body, "catalog_edited_at")
+			for _, bulk := range []bool{false, true} {
+				stored, err := model.GetChannelById(channel.Id, true)
+				require.NoError(t, err)
+				model.RecordModelTest(stored, "sample", true, time.Now(), false)
+				require.Equal(t, "responding", state())
+				require.NoError(t, stored.Delete())
+				replacement := model.Channel{Id: channel.Id, Type: 1, Key: "replacement", Models: "sample", Group: "default", Status: common.ChannelStatusEnabled}
+				if bulk {
+					require.NoError(t, model.BatchInsertChannels([]model.Channel{replacement}))
+				} else {
+					require.NoError(t, replacement.Insert())
+				}
+				assert.Equal(t, "connected", state(), "reusing an ID must not reuse observations (batch=%t)", bulk)
+			}
+		})
 	}
 }

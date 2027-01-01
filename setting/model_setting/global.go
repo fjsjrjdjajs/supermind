@@ -104,6 +104,12 @@ func GetGlobalSettings() *GlobalSettings {
 	return &globalSettings
 }
 
+func IsPassThroughRequestEnabled() bool {
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return globalSettings.PassThroughRequestEnabled
+}
+
 const thinkingBlacklistRegexPrefix = "re:"
 
 type thinkingBlacklistCompiled struct {
