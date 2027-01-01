@@ -19,6 +19,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
+import { invalidateChannelMeasurements } from '@/features/performance-metrics/api'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatDurationMs } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -644,6 +645,7 @@ export async function handleTestAllChannels(
         )
       )
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      if (queryClient) invalidateChannelMeasurements(queryClient)
       onSuccess?.()
     } else {
       handleServerError(

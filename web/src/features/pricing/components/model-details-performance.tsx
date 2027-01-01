@@ -42,6 +42,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { hasMetricsError } from '@/features/performance-metrics/api'
+import { MeasurementSource } from '@/features/performance-metrics/components/measurement-source'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
@@ -136,7 +137,13 @@ export function ModelDetailsPerformance(props: {
     props.model.model_name,
     props.selectedGroup
   )
-  const metrics = metricsQuery.data?.data
+  const traffic = metricsQuery.data?.data
+  const tests = traffic?.channel_tests
+  const [preferredSource, setPreferredSource] = useState('traffic')
+  const hasTraffic = Boolean(traffic?.groups?.length)
+  const hasTests = (tests?.sample_count ?? 0) > 0
+  const showTests = hasTests && (!hasTraffic || preferredSource === 'tests')
+  const metrics = showTests ? tests : traffic
   const groups = useMemo(() => metrics?.groups ?? [], [metrics])
   const summary = metrics?.summary
   const [selectedHour, setSelectedHour] = useState<number>()
@@ -208,11 +215,9 @@ export function ModelDetailsPerformance(props: {
   if (performances.length === 0) {
     return (
       <div className='text-muted-foreground rounded-lg border p-6 text-center text-sm'>
-        {props.model.availability
-          ? t(
-              'No requests were measured in the last 24 hours. Provider checks do not count toward latency, throughput or success rate.'
-            )
-          : t('Performance data is not yet available for this model.')}
+        {t(
+          'No measurements in the last 24 hours. Model requests and channel tests provide measurements. Provider lists show which models are offered.'
+        )}
       </div>
     )
   }
@@ -224,6 +229,15 @@ export function ModelDetailsPerformance(props: {
       : metrics?.window_end,
     bucketSeconds: !hour && hours.length ? 3600 : metrics?.bucket_seconds,
   }
+  const successLabel = showTests ? t('Test success rate') : t('Success rate')
+  const dailySuccessLabel = showTests
+    ? t('Test success rate (last 24h)')
+    : t('Success rate (last 24h)')
+  const successRateHint = hour
+    ? t('Business rejections are not counted.')
+    : t(
+        'Success rate excludes business rejections and includes the current partial hour.'
+      )
   const avgTps = summary?.avg_tps ?? 0
   const avgLatency = summary?.avg_latency_ms ?? 0
   const successRate = summary?.success_rate ?? Number.NaN
@@ -236,12 +250,38 @@ export function ModelDetailsPerformance(props: {
   return (
     <div className='@container/charts flex flex-col gap-4'>
       {warning}
+      {hasTests && (
+        <div className='flex flex-wrap items-center gap-2'>
+          {hasTraffic ? (
+            <MeasurementSource
+              value={preferredSource}
+              onChange={(source) => {
+                setPreferredSource(source)
+                setSelectedHour(undefined)
+              }}
+            />
+          ) : (
+            <span className='text-ui font-semibold'>{t('Tests')}</span>
+          )}
+          {showTests && (
+            <span className='text-muted-foreground text-xs'>
+              {t('Samples: {{number}}', {
+                number: formatNumber(tests?.sample_count ?? 0, locale),
+              })}
+            </span>
+          )}
+        </div>
+      )}
       <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
         <StatCard
           icon={GaugeIcon}
           label={t('Throughput short')}
-          value={formatThroughputValue(avgTps, locale)}
-          hint={t('Average output tokens per second')}
+          value={formatThroughputValue(avgTps, locale, showTests)}
+          hint={
+            showTests
+              ? t('Estimated output tokens per second')
+              : t('Average output tokens per second')
+          }
         />
         <StatCard
           icon={TimerIcon}
@@ -250,7 +290,7 @@ export function ModelDetailsPerformance(props: {
         />
         <StatCard
           icon={HeartbeatIcon}
-          label={t('Success rate')}
+          label={successLabel}
           value={formatUptimePct(successRate, locale)}
           hint={
             uptimeSeries.length
@@ -290,7 +330,8 @@ export function ModelDetailsPerformance(props: {
               header: t('Throughput short'),
               className: tableStyles.compactHeaderCellRight,
               cellClassName: tableStyles.compactNumericCell,
-              cell: (perf) => formatThroughputValue(perf.avg_tps, locale),
+              cell: (perf) =>
+                formatThroughputValue(perf.avg_tps, locale, showTests),
             },
             {
               id: 'ttft',
@@ -315,12 +356,12 @@ export function ModelDetailsPerformance(props: {
             {
               id: 'success',
               mobileHalf: true,
-              header: t('Success rate'),
+              header: successLabel,
               className: cn(tableStyles.compactHeaderCell, 'min-w-[180px]'),
               cellClassName: tableStyles.compactCell,
               cell: (perf) => (
                 <UptimeSparkline
-                  periodLabel={t('Success rate (last 24h)')}
+                  periodLabel={dailySuccessLabel}
                   size='sm'
                   series={uptimeByGroup.get(perf.group) ?? []}
                   overallSuccessRate={perf.success_rate}
@@ -434,16 +475,14 @@ export function ModelDetailsPerformance(props: {
       <section>
         <SectionHeader
           icon={HeartbeatIcon}
-          title={hour ? t('Success rate') : t('Success rate (last 24h)')}
-          description={
-            hour
-              ? t('Business rejections are not counted.')
-              : t(
-                  'Success rate excludes business rejections and includes the current partial hour.'
-                )
-          }
+          title={hour ? successLabel : dailySuccessLabel}
+          description={showTests ? undefined : successRateHint}
         />
-        <UptimeTrendChart series={uptimeSeries} {...chartWindow} />
+        <UptimeTrendChart
+          successLabel={successLabel}
+          series={uptimeSeries}
+          {...chartWindow}
+        />
       </section>
     </div>
   )

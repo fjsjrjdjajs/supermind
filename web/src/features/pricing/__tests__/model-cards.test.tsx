@@ -327,12 +327,13 @@ describe('model cards', () => {
     expect(screen.getByText('Fast general model')).toBeVisible()
   })
 
-  it('uses fixed spacing between available status samples', () => {
+  it('keeps the test source and hourly strip together in a padded row that wraps on narrow cards', () => {
     render(
       <ModelCard
         model={pricingModel()}
         onClick={vi.fn()}
         perf={{
+          channelTest: true,
           avg_latency_ms: 1200,
           avg_tps: 42,
           success_rate: 50,
@@ -344,10 +345,21 @@ describe('model cards', () => {
       />
     )
     const statusStrip = screen.getByRole('img', {
-      name: 'Success rate',
+      name: 'Test success rate',
     })
+    const sourceRow = screen.getByText('Tests').parentElement
+    expect(sourceRow).toContainElement(statusStrip)
+    expect(sourceRow).toHaveClass('w-full', 'min-w-0', 'flex-wrap')
+    expect(sourceRow).not.toContainElement(
+      screen.getByRole('button', { name: 'Details' })
+    )
     expect(statusStrip).toHaveClass('gap-px')
     expect(statusStrip).not.toHaveClass('justify-between')
+    expect(statusStrip.closest('button')).toHaveClass(
+      'px-2',
+      'py-1',
+      'max-w-full'
+    )
   })
 
   it('shows server history for idle models while preserving the current window metrics', async () => {
@@ -1122,6 +1134,32 @@ describe('model cards', () => {
     expect(spans).toHaveLength(2)
     expect(spans[0]).toHaveClass('bg-success')
     expect(spans[1]).toHaveClass('bg-destructive')
+  })
+
+  it('keeps test results from both partial hours of a rolling day', () => {
+    const start = Date.parse('2026-09-07T12:00:00Z') / 1000
+    render(
+      <ModelCard
+        model={pricingModel()}
+        onClick={vi.fn()}
+        perf={{
+          channelTest: true,
+          avg_latency_ms: 1200,
+          avg_tps: 42,
+          success_rate: 96,
+          window_start: start,
+          window_end: start + 24 * 3600 + 1800,
+          recent_success_series: Array.from({ length: 25 }, (_, index) => ({
+            ts: start + index * 3600,
+            success_rate: index === 0 ? 0 : 100,
+          })),
+        }}
+      />
+    )
+    const samples = screen.getByRole('img', { name: 'Test success rate' })
+    expect(samples.children).toHaveLength(25)
+    expect(samples.firstElementChild).toHaveClass('bg-destructive')
+    expect(samples.lastElementChild).toHaveClass('bg-success')
   })
 
   it('shows the latest 24 valid samples without requiring hourly window metadata or mutating the series', () => {

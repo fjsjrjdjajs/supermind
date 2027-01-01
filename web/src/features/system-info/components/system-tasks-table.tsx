@@ -33,7 +33,11 @@ import type {
   SystemTaskStatus,
 } from '@/features/system-settings/types'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatTimestampRelative, formatTimestampToDate } from '@/lib/format'
+import {
+  formatNumber,
+  formatTimestampRelative,
+  formatTimestampToDate,
+} from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { SYSTEM_TASK_TYPE_LABEL } from '../constants'
@@ -79,7 +83,31 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
   const partial = props.total !== props.tasks.length
   const hasExecutor =
     partial || props.tasks.some((task) => task.locked_by?.trim())
-  const hasDetails = props.tasks.some((task) => task.error)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const details = props.tasks.map((task) => {
+    if (task.error || task.type !== 'model_performance_test' || !task.result) {
+      return task.error
+    }
+    const { succeeded, failed, unmeasured, skipped } = task.result
+    if (
+      typeof succeeded !== 'number' ||
+      typeof failed !== 'number' ||
+      typeof unmeasured !== 'number' ||
+      typeof skipped !== 'number'
+    ) {
+      return undefined
+    }
+    return t(
+      'Passed: {{passed}} · Failed: {{failed}} · No measurement: {{unmeasured}} · Skipped: {{skipped}}',
+      {
+        passed: formatNumber(succeeded, locale),
+        failed: formatNumber(failed, locale),
+        unmeasured: formatNumber(unmeasured, locale),
+        skipped: formatNumber(skipped, locale),
+      }
+    )
+  })
+  const hasDetails = details.some(Boolean)
 
   return (
     <StaticDataTable
@@ -104,7 +132,8 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {props.tasks.map((task) => {
+        {props.tasks.map((task, index) => {
+          const detail = details[index]
           const progress = getProgress(task)
           return (
             <TableRow key={task.task_id} className='hover:bg-muted/30'>
@@ -173,18 +202,14 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                 className='text-muted-foreground py-3 align-middle text-xs whitespace-normal'
                 title={formatTimestampToDate(task.updated_at)}
               >
-                {formatTimestampRelative(
-                  task.updated_at,
-                  'seconds',
-                  toIntlLocale(i18n.language)
-                )}
+                {formatTimestampRelative(task.updated_at, 'seconds', locale)}
                 <span className='text-muted-foreground landscape-phone:block! block md:hidden'>
                   {formatTimestampToDate(task.updated_at)}
                 </span>
               </TableCell>
               {hasDetails && (
                 <TableCell
-                  data-record-field={task.error ? undefined : 'empty'}
+                  data-record-field={detail ? undefined : 'empty'}
                   data-label={t('Detail')}
                   className={cn(
                     'py-3 align-middle text-xs',
@@ -192,7 +217,7 @@ export function SystemTasksTable(props: SystemTasksTableProps) {
                   )}
                 >
                   <LongText lines={2} contentClassName='whitespace-pre-wrap'>
-                    {task.error || '-'}
+                    {detail || '-'}
                   </LongText>
                 </TableCell>
               )}

@@ -15,31 +15,36 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import type { UseQueryResult } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 
-import { hasMetricsError } from '../api'
+import { hasMetricsError, type MetricsQuery } from '../api'
 
 export function ModelMetricsWarning(props: {
-  query: Pick<UseQueryResult, 'data' | 'isError' | 'isFetching' | 'refetch'>
+  query: Pick<MetricsQuery, 'data' | 'isError' | 'isFetching' | 'refetch'>
 }) {
   const { t } = useTranslation()
   if (!hasMetricsError(props.query)) return null
+
+  let message = t('Could not load performance metrics.')
+  if (
+    props.query.data?.data?.channel_tests_unavailable &&
+    !props.query.isError
+  ) {
+    message = t('Could not load channel test results.')
+  } else if (props.query.data) {
+    message = t(
+      'Could not refresh performance metrics. Showing the last available data.'
+    )
+  }
   return (
     <Alert
       tone='warning'
       className='flex flex-wrap items-center justify-between gap-2'
     >
-      <AlertTitle>
-        {props.query.data
-          ? t(
-              'Could not refresh performance metrics. Showing the last available data.'
-            )
-          : t('Could not load performance metrics.')}
-      </AlertTitle>
+      <AlertTitle>{message}</AlertTitle>
       <Button
         variant='outline'
         size='sm'

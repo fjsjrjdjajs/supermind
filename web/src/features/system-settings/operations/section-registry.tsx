@@ -44,6 +44,10 @@ const OPERATIONS_SECTIONS = [
         defaultValues={{
           'perf_metrics_setting.enabled':
             settings['perf_metrics_setting.enabled'] ?? true,
+          'perf_metrics_setting.auto_test_models':
+            settings['perf_metrics_setting.auto_test_models'],
+          'perf_metrics_setting.model_test_interval':
+            settings['perf_metrics_setting.model_test_interval'],
           'perf_metrics_setting.flush_interval':
             settings['perf_metrics_setting.flush_interval'] ?? 5,
           'perf_metrics_setting.bucket_time':

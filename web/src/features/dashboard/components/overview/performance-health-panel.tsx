@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 import { GaugeIcon, HeartbeatIcon, TimerIcon } from '@phosphor-icons/react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { hasMetricsError } from '@/features/performance-metrics/api'
+import { MeasurementSource } from '@/features/performance-metrics/components/measurement-source'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
@@ -45,7 +46,12 @@ export function PerformanceHealthPanel(props: {
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const metricsQuery = props.query
 
-  const metrics = metricsQuery.data?.data
+  const traffic = metricsQuery.data?.data
+  const [preferredSource, setPreferredSource] = useState('traffic')
+  const hasTraffic = Boolean(traffic?.summary || traffic?.models?.length)
+  const hasTests = Boolean(traffic?.channel_tests?.models?.length)
+  const showTests = hasTests && (!hasTraffic || preferredSource === 'tests')
+  const metrics = showTests ? traffic?.channel_tests : traffic
   const models = useMemo(() => metrics?.models ?? [], [metrics])
 
   const summary = metrics?.summary
@@ -67,9 +73,20 @@ export function PerformanceHealthPanel(props: {
         <h2 className='text-ui min-w-0 font-semibold wrap-anywhere max-sm:flex-1'>
           {t('Performance health')}
         </h2>
-        <span className='text-muted-foreground basis-full text-xs text-pretty sm:ml-auto sm:basis-auto'>
-          {t('Performance metrics for the last 24 hours')}
-        </span>
+        <div className='flex basis-full flex-wrap items-center justify-between gap-2 sm:ms-auto sm:basis-auto sm:gap-4'>
+          <span className='text-muted-foreground text-xs text-pretty'>
+            {showTests && !hasTraffic && (
+              <span className='font-medium'>{t('Tests')} · </span>
+            )}
+            {t('Performance metrics for the last 24 hours')}
+          </span>
+          {hasTraffic && hasTests && (
+            <MeasurementSource
+              value={preferredSource}
+              onChange={setPreferredSource}
+            />
+          )}
+        </div>
       </div>
 
       <ModelMetricsWarning query={metricsQuery} />
@@ -78,7 +95,7 @@ export function PerformanceHealthPanel(props: {
           <div className='@container/metrics grid auto-rows-fr grid-cols-1 gap-2 @min-[40rem]/performance:grid-cols-3'>
             <MetricCell
               icon={HeartbeatIcon}
-              label={t('Success rate')}
+              label={showTests ? t('Test success rate') : t('Success rate')}
               value={formatUptimePct(
                 summary?.success_rate ?? Number.NaN,
                 locale
@@ -99,7 +116,7 @@ export function PerformanceHealthPanel(props: {
             <MetricCell
               icon={GaugeIcon}
               label={t('Throughput')}
-              value={formatThroughput(summary?.avg_tps ?? 0, locale)}
+              value={formatThroughput(summary?.avg_tps ?? 0, locale, showTests)}
               valueClassName='text-balance'
               loading={loading}
               tone='neutral'
@@ -124,7 +141,9 @@ export function PerformanceHealthPanel(props: {
             hasData && (
               <div>
                 <span className='text-muted-foreground text-2xs mb-1 block font-medium text-balance'>
-                  {t('Success rates for the most-used models')}
+                  {showTests
+                    ? t('Test success rates by model')
+                    : t('Success rates for the most-used models')}
                 </span>
                 <div className='grid grid-cols-1 gap-x-4 @min-[40rem]/performance:grid-cols-2'>
                   {topModels.map((model) => (

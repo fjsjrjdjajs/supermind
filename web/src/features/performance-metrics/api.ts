@@ -15,7 +15,11 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { queryOptions, type UseQueryResult } from '@tanstack/react-query'
+import {
+  queryOptions,
+  type QueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import {
@@ -29,12 +33,26 @@ const dashboardKey = 'dashboard-perf-metrics-summary'
 const catalogKeys = ['perf-metrics', 'perf-metrics-summary'] as const
 type MetricsKey = typeof dashboardKey | (typeof catalogKeys)[number]
 
+// Refresh once at the end of a manual test or batch, even when a provider
+// returned a measured failure. Inactive catalog pages refetch on the next visit.
+export function invalidateChannelMeasurements(client: QueryClient) {
+  for (const key of [dashboardKey, ...catalogKeys, 'pricing']) {
+    void client.invalidateQueries({ queryKey: [key] })
+  }
+}
+
+export type MetricsQuery = UseQueryResult<
+  PerformanceMetricsData | PerfSummaryAllData | null
+>
+
 // A denied request also clears sibling queries. They have no error object
 // of their own, but must still offer a retry instead of showing an empty chart.
-export function hasMetricsError(
-  query: Pick<UseQueryResult, 'data' | 'isError'>
-) {
-  return query.isError || query.data === null
+export function hasMetricsError(query: Pick<MetricsQuery, 'data' | 'isError'>) {
+  return (
+    query.isError ||
+    query.data === null ||
+    Boolean(query.data?.data?.channel_tests_unavailable)
+  )
 }
 
 export function performanceQueryOptions<T>(

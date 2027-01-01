@@ -36,23 +36,26 @@ export function measurementClock(
 /** Speed without the unit for columns that already label tokens per second. */
 export function formatThroughputValue(
   tps: number,
-  locales?: Intl.LocalesArgument
+  locales?: Intl.LocalesArgument,
+  approximate = false
 ): string {
   if (!Number.isFinite(tps) || tps <= 0) return '—'
   const fractionDigits = tps < 10 ? 2 : 1
-  return new Intl.NumberFormat(locales, {
+  const value = new Intl.NumberFormat(locales, {
     notation: tps >= 1_000 ? 'compact' : 'standard',
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
   }).format(tps)
+  return approximate ? `≈ ${value}` : value
 }
 
 /** Tokens per second, localized: "12.5 tokens/s", in Russian "12,5 токенов/с". */
 export function formatThroughput(
   tps: number,
-  locales?: Intl.LocalesArgument
+  locales?: Intl.LocalesArgument,
+  approximate = false
 ): string {
-  const value = formatThroughputValue(tps, locales)
+  const value = formatThroughputValue(tps, locales, approximate)
   return value === '—' ? value : i18next.t('{{value}} tokens/s', { value })
 }
 

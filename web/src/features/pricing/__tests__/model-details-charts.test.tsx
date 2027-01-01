@@ -125,6 +125,21 @@ it.each(['ttft', 'success'])(
 )
 
 it.each(['ttft', 'success'])(
+  '%s includes both partial hours of a day even with only one measured test',
+  (metric) => {
+    const end = start + 24.75 * hour
+    const spec = renderTrend(metric, [12], {
+      windowStart: start / 1000,
+      windowEnd: end / 1000,
+    })
+    const axis = spec.axes.find((item) => item.orient === 'bottom')
+    expect(axis?.min).toBeLessThan(start)
+    expect(axis?.max).toBeGreaterThan(end)
+    expect(spec.data[0].values).toHaveLength(1)
+  }
+)
+
+it.each(['ttft', 'success'])(
   '%s leaves unmeasured hours blank between samples',
   (metric) => {
     const spec = renderTrend(metric, [0, 1, 18])

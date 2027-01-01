@@ -136,7 +136,8 @@ export function OverviewDashboard() {
   const showPerformance =
     isAdmin &&
     (hasMetricsError(performance) ||
-      (performance.data?.data.models.length ?? 0) > 0)
+      (performance.data?.data.models.length ?? 0) > 0 ||
+      (performance.data?.data.channel_tests?.models.length ?? 0) > 0)
   const showUptime = uptimeOn && (uptime.data?.length ?? 0) > 0
   const handlePeriodChange = (value: string) => {
     const next = value as OverviewPeriod

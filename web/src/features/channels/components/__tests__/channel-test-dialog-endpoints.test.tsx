@@ -16,7 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
@@ -172,6 +178,36 @@ test('a long model identifier can wrap alongside its status and test action', as
   expect(
     within(row).getByRole('button', { name: 'Test Connection' })
   ).toBeEnabled()
+})
+
+test('a completed manual batch refreshes cached measurements even when a model failed', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  const keys = [
+    ['pricing'],
+    ['perf-metrics', 'model-a'],
+    ['perf-metrics-summary', 24, ['model-a']],
+    ['dashboard-perf-metrics-summary', 24],
+  ]
+  for (const key of keys) client.setQueryData(key, { success: true })
+  vi.mocked(api.get).mockResolvedValue({
+    data: { success: false, message: 'Unavailable' },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <ChannelsProvider>
+        <OpenDialog channel={{ ...channel(1), models: 'model-a,model-b' }} />
+      </ChannelsProvider>
+    </QueryClientProvider>
+  )
+  await user.click(
+    await screen.findByRole('button', { name: /Test all .*models/i })
+  )
+  await waitFor(() => {
+    for (const key of keys) {
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true)
+    }
+  })
 })
 
 const overload =

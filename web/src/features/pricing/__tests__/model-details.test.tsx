@@ -69,10 +69,26 @@ it.each(['cards', 'overview'])(
     const waiting = new Promise<void>((resolve) => {
       finishRequest = resolve
     })
+    const probes = measured(0).data.data
+    const channel_tests = {
+      ...probes,
+      sample_count: 2,
+      models: probes.models.map((row) => ({ ...row, sample_count: 2 })),
+    }
+    const traffic = measured(88).data.data
+    const both = {
+      data: { success: true, data: { ...traffic, channel_tests } },
+    }
+    const testsOnly = {
+      data: {
+        success: true,
+        data: { summary: null, models: [], groups: [], channel_tests },
+      },
+    }
     const request = vi
       .spyOn(api, 'get')
-      .mockResolvedValueOnce(measured(88))
-      .mockImplementationOnce(() => waiting.then(() => measured(0)))
+      .mockResolvedValueOnce(both)
+      .mockImplementationOnce(() => waiting.then(() => testsOnly))
       .mockRejectedValueOnce(
         Object.assign(new Error('Forbidden'), { response: { status: 403 } })
       )
@@ -108,6 +124,20 @@ it.each(['cards', 'overview'])(
     const { rerender, unmount } = render(view('all'))
     try {
       expect(await screen.findByText('88.00%')).toBeVisible()
+      expect(screen.queryByText('Tests')).toBeNull()
+      if (surface === 'overview') {
+        await userEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+        expect(
+          screen.getByRole('button', { name: 'Requests', pressed: true })
+        ).toBeVisible()
+        const testSource = screen.getByRole('button', { name: 'Tests' })
+        testSource.focus()
+        await userEvent.keyboard('{Enter}')
+        expect(testSource).toHaveAttribute('aria-pressed', 'true')
+        expect(screen.getByText('Samples: 2')).toBeVisible()
+        expect(screen.queryByText('88.00%')).toBeNull()
+        await userEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+      }
       expect(request).toHaveBeenLastCalledWith(
         endpoint,
         expect.objectContaining({ params })
@@ -129,8 +159,11 @@ it.each(['cards', 'overview'])(
         finishRequest()
       })
       expect(await screen.findByText('0.00%')).toBeVisible()
+      expect(screen.getByText('Tests')).toBeVisible()
       if (surface === 'overview') {
         await userEvent.click(screen.getByRole('tab', { name: 'Performance' }))
+        expect(screen.queryByRole('button', { name: 'Requests' })).toBeNull()
+        expect(screen.getByText('Samples: 2')).toBeVisible()
         expect(
           screen.getByRole('tabpanel', { name: 'Performance' })
         ).toHaveTextContent('0.00%')

@@ -20,6 +20,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 export const SYSTEM_TASK_TYPE_LABEL: Record<string, string> = {
   log_cleanup: 'Log cleanup',
   channel_test: 'Batch channel test',
+  model_performance_test: 'Scheduled model performance test',
   channel_balance: 'Batch balance update',
   model_update: 'Batch upstream model update',
   catalog_inventory: 'Channel model inventory',
