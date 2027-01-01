@@ -134,6 +134,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			logger.LogInfo(ctx, common.LogText("sweepTimedOutTasks: task %s already transitioned, skip", task.TaskID))
 			continue
 		}
+		perfmetrics.RecordTaskResult(task, nil)
 		timedOutCount++
 		if !isLegacy && task.Quota != 0 {
 			RefundTaskQuota(ctx, task, reason)

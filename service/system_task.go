@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
@@ -12,6 +14,7 @@ import (
 	"github.com/SuperMind/supermind/model"
 
 	"github.com/bytedance/gopkg/util/gopool"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -105,6 +108,11 @@ type LogCleanupResult struct {
 
 var (
 	systemTaskRunnerOnce sync.Once
+	// Register poll claims before touching their durable task rows. Shutdown
+	// waits for admitted handlers, including the final status and sample.
+	taskPollingStopped atomic.Bool
+	activePollClaims   = semaphore.NewWeighted(math.MaxInt64)
+
 	// systemTaskWakeup signals the runner to check for runnable tasks
 	// immediately instead of waiting for the idle poll. Buffered so a signal
 	// raised while the runner is busy is not lost and is handled on the next loop.
@@ -118,6 +126,17 @@ func notifySystemTaskRunner() {
 	case systemTaskWakeup <- struct{}{}:
 	default:
 	}
+}
+
+// StopTaskPolling leaves new polls pending and waits for admitted polls to
+// finish. Other scheduled handlers keep their own lifecycles.
+func StopTaskPolling(ctx context.Context) error {
+	taskPollingStopped.Store(true)
+	if err := activePollClaims.Acquire(ctx, math.MaxInt64); err != nil {
+		return err
+	}
+	activePollClaims.Release(math.MaxInt64)
+	return nil
 }
 
 func StartSystemTaskRunner() {
@@ -239,19 +258,32 @@ func runSystemTaskClaimPass(runnerID string) {
 		if task == nil {
 			continue
 		}
+		poll := handler.Type() == model.SystemTaskTypeAsyncTaskPoll
+		if poll {
+			if !activePollClaims.TryAcquire(1) {
+				continue
+			}
+			if taskPollingStopped.Load() {
+				activePollClaims.Release(1)
+				continue
+			}
+		}
 		claimedTask, claimed, err := model.ClaimSystemTask(task.ID, handler.Type(), runnerID, systemTaskLockUntil())
-		if err != nil {
-			logger.LogWarn(context.Background(), common.LogText("system task claim failed: %v", err))
+		if err != nil || !claimed {
+			if poll {
+				activePollClaims.Release(1)
+			}
+			if err != nil {
+				logger.LogWarn(context.Background(), common.LogText("system task claim failed: %v", err))
+			}
 			continue
 		}
-		if !claimed {
-			continue
-		}
-		dispatchHandler := handler
-		dispatchTask := claimedTask
 		gopool.Go(func() {
-			runWithLeaseHeartbeat(dispatchTask, runnerID, func(ctx context.Context) {
-				dispatchHandler.Run(ctx, dispatchTask, runnerID)
+			if poll {
+				defer activePollClaims.Release(1)
+			}
+			runWithLeaseHeartbeat(claimedTask, runnerID, func(ctx context.Context) {
+				handler.Run(ctx, claimedTask, runnerID)
 			})
 		})
 	}

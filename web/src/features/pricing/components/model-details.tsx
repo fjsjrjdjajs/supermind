@@ -20,6 +20,7 @@ import {
   CalendarCheckIcon,
   CodeIcon,
   FileTextIcon,
+  GaugeIcon,
   HeartbeatIcon,
   InfoIcon,
   StackIcon,
@@ -52,7 +53,7 @@ import { hasMetricsError } from '@/features/performance-metrics/api'
 import { ModelMetricsWarning } from '@/features/performance-metrics/components/model-metrics-warning'
 import {
   formatLatency,
-  formatThroughput,
+  formatThroughputValue,
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
@@ -267,15 +268,30 @@ function OverviewMetric(props: {
   )
 }
 
-function OverviewSummaryGrid(props: { model: PricingModel }) {
+function OverviewSummaryGrid(props: {
+  model: PricingModel
+  selectedGroup?: string
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const metricsQuery = useModelPerformance(props.model.model_name)
+  const metricsQuery = useModelPerformance(
+    props.model.model_name,
+    props.selectedGroup
+  )
 
   const summary = metricsQuery.data?.data?.summary
   const warning = <ModelMetricsWarning query={metricsQuery} />
   if (hasMetricsError(metricsQuery) && !summary) return warning
-  if (props.model.availability && !summary && !metricsQuery.isLoading) {
+  if (metricsQuery.isPending) {
+    return (
+      <Skeleton
+        role='status'
+        aria-label={t('Loading')}
+        className='h-14 w-full'
+      />
+    )
+  }
+  if (props.model.availability && !summary) {
     return null
   }
   const successRate = summary?.success_rate ?? Number.NaN
@@ -285,11 +301,15 @@ function OverviewSummaryGrid(props: { model: PricingModel }) {
   return (
     <>
       {warning}
-      <div className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'>
+      <div
+        role='group'
+        aria-label={t('Performance metrics for the last 24 hours')}
+        className='bg-muted/20 grid overflow-hidden rounded-lg border max-sm:divide-y sm:grid-cols-3 sm:divide-x'
+      >
         <OverviewMetric
-          icon={TimerIcon}
-          label='TPS'
-          value={formatThroughput(avgTps, locale)}
+          icon={GaugeIcon}
+          label={t('Throughput short')}
+          value={formatThroughputValue(avgTps, locale)}
         />
         <OverviewMetric
           icon={TimerIcon}
@@ -1367,7 +1387,10 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
         </TabsList>
 
         <TabsContent value='overview' className='space-y-6 outline-none'>
-          <OverviewSummaryGrid model={props.model} />
+          <OverviewSummaryGrid
+            model={props.model}
+            selectedGroup={props.selectedGroup}
+          />
 
           <section className='bg-card flex flex-col gap-5 rounded-lg border p-4'>
             <h2 className='text-title font-semibold'>{t('Pricing')}</h2>
@@ -1408,7 +1431,10 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
         </TabsContent>
 
         <TabsContent value='performance' className='outline-none'>
-          <ModelDetailsPerformance model={props.model} />
+          <ModelDetailsPerformance
+            model={props.model}
+            selectedGroup={props.selectedGroup}
+          />
         </TabsContent>
 
         <TabsContent value='api' className='outline-none'>

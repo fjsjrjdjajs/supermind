@@ -123,6 +123,7 @@ func TestObserveResponsesOutcomeRecordsProtocolFacts(t *testing.T) {
 		{"flat sse error", `{"type":"error","code":"context_length_exceeded","message":"too long"}`, relaycommon.ResponseOutcomeFailed, "context_length_exceeded", "", ""},
 		{"done with failed status", `{"type":"response.done","response":{"status":"failed","error":{"code":"invalid_api_key","type":"invalid_request_error","message":"bad key"}}}`, relaycommon.ResponseOutcomeFailed, "invalid_api_key", "invalid_request_error", ""},
 		{"incomplete keeps reason", `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}`, relaycommon.ResponseOutcomeIncomplete, "", "", "max_output_tokens"},
+		{"done with canceled status", `{"type":"response.done","response":{"status":"canceled"}}`, relaycommon.ResponseOutcomeCompleted, "", "", ""},
 		{"in progress is not terminal", `{"type":"response.created","response":{"status":"in_progress"}}`, relaycommon.ResponseOutcomeUnknown, "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

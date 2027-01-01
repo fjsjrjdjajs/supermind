@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 import {
+  focusManager,
+  onlineManager,
   QueryClient,
   QueryClientProvider,
   useQuery,
@@ -24,6 +26,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -38,6 +41,7 @@ import { performanceSummaryQueryOptions } from '@/features/dashboard/lib/overvie
 import { performanceQueryOptions } from '@/features/performance-metrics/api'
 import { ModelDetailsPerformance } from '@/features/pricing/components/model-details-performance'
 import { UptimeSparkline } from '@/features/pricing/components/model-details-uptime-sparkline'
+import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 
@@ -139,11 +143,109 @@ function renderModelDetails(measurements = groups) {
 }
 
 describe('server performance summaries', () => {
+  it('keeps unrequested metrics pending while offline', () => {
+    onlineManager.setOnline(false)
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <OverviewMetrics />
+          <ModelDetailsPerformance
+            model={{
+              id: 1,
+              model_name: 'offline',
+              enable_groups: ['team'],
+              availability: { state: 'listed' },
+            }}
+          />
+        </QueryClientProvider>
+      )
+      expect(screen.queryByText(/No requests were measured/)).toBeNull()
+      expect(
+        screen.getByRole('region', { name: 'Performance health' })
+      ).toHaveAttribute('aria-busy', 'true')
+      expect(screen.queryByText('No performance data available')).toBeNull()
+      expect(screen.getByRole('status', { name: 'Loading' })).toBeVisible()
+    } finally {
+      client.clear()
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('refreshes an expired window when the user returns to the tab', async () => {
+    vi.useFakeTimers()
+    client.setDefaultOptions({ queries: { refetchOnWindowFocus: false } })
+    const request = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { groups: [], summary: null } },
+    })
+    try {
+      renderModelDetails()
+      expect(screen.getByText('99.01%')).toBeVisible()
+      act(() => focusManager.setFocused(false))
+      vi.setSystemTime(new Date(Date.now() + 2 * 86400_000))
+      await act(async () => {
+        focusManager.setFocused(true)
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(screen.queryByText('99.01%')).toBeNull()
+    } finally {
+      focusManager.setFocused(undefined)
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([true, false])(
+    'refreshes provider status on focus only for live catalog views (live=%s)',
+    async (live) => {
+      vi.useFakeTimers()
+      client.setDefaultOptions({ queries: { refetchOnWindowFocus: false } })
+      client.setQueryData(['status'], { price: 1 })
+      const request = vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: [], vendors: [] },
+      })
+      try {
+        renderHook(() => usePricingData(true, { refreshAvailability: live }), {
+          wrapper: ({ children }) => (
+            <QueryClientProvider client={client}>
+              {children}
+            </QueryClientProvider>
+          ),
+        })
+        await act(() => vi.advanceTimersByTimeAsync(1))
+        expect(request).toHaveBeenCalledWith('/api/pricing')
+        request.mockClear()
+        act(() => focusManager.setFocused(false))
+        vi.setSystemTime(new Date(Date.now() + 120_000))
+        await act(async () => {
+          focusManager.setFocused(true)
+          await vi.advanceTimersByTimeAsync(1)
+        })
+        expect(
+          request.mock.calls.filter(([url]) => url === '/api/pricing')
+        ).toHaveLength(live ? 1 : 0)
+      } finally {
+        focusManager.setFocused(undefined)
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  it('keeps the throughput unit in the heading, even for large values', () => {
+    renderModelDetails([{ ...groups[0], avg_tps: 152400 }])
+    const table = within(screen.getByRole('table'))
+    expect(
+      table.getByRole('columnheader', { name: 'Throughput short' })
+    ).toBeVisible()
+    expect(table.getByRole('cell', { name: '152.4K' })).toBeVisible()
+  })
+
   it('omits unmeasured group metrics but preserves a measured zero success rate', () => {
     renderModelDetails([groups[1]])
-    expect(screen.queryByRole('columnheader', { name: 'TPS' })).toBeNull()
     expect(
-      screen.queryByRole('columnheader', { name: 'Average TTFT' })
+      screen.queryByRole('columnheader', { name: 'Throughput short' })
+    ).toBeNull()
+    expect(
+      screen.queryByRole('columnheader', { name: 'First response chunk' })
     ).toBeNull()
     expect(
       screen.getByRole('columnheader', { name: 'Average latency' })
@@ -389,6 +491,169 @@ describe('server performance summaries', () => {
     }
   })
 
+  it('shows weighted hourly marks in the group strip while keeping the five-minute detail series', async () => {
+    const points = [
+      groups[0].series[0],
+      { ...groups[1].series[0], ts: windowStart + 300 },
+    ]
+    client.setQueryData(['perf-metrics', 'five-minute-model'], {
+      success: true,
+      data: {
+        model_name: 'five-minute-model',
+        summary,
+        series: points,
+        bucket_seconds: 300,
+        window_start: windowStart,
+        window_end: windowEnd,
+        groups: [
+          {
+            ...groups[0],
+            ...summary,
+            series: points,
+            hourly_success_series: [
+              { ts: windowStart, success_rate: summary.success_rate },
+            ],
+          },
+        ],
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelDetailsPerformance
+          model={{
+            id: 2,
+            model_name: 'five-minute-model',
+            enable_groups: ['a'],
+          }}
+        />
+      </QueryClientProvider>
+    )
+    const strip = within(screen.getByRole('toolbar'))
+    expect(strip.getAllByRole('button')).toHaveLength(1)
+    expect(strip.getByRole('button')).toHaveAccessibleName(/99.01%/)
+    await waitFor(() => expect(chart).toHaveBeenCalled())
+    const uptime = chart.mock.calls.find(
+      ([{ spec }]) => spec.data[0].id === 'uptime'
+    )
+    expect(
+      uptime?.[0].spec.data[0].values.map((point) => point.uptime)
+    ).toEqual([100, 0])
+  })
+
+  it('offers the original measurements behind a dense weighted hourly chart', async () => {
+    const user = userEvent.setup()
+    const sample = groups[0].series[0]
+    const points = Array.from({ length: 120 }, (_, i) => ({
+      ...sample,
+      ts: windowStart + i * 60 + (i >= 60 ? 3600 : 0),
+      success_rate: i === 1 ? 0 : 100,
+    }))
+    client.setQueryData(['perf-metrics', 'minute-model'], {
+      success: true,
+      data: {
+        model_name: 'minute-model',
+        summary,
+        series: points,
+        hourly_series: [
+          { ...sample, success_rate: summary.success_rate },
+          { ...sample, ts: windowStart + 7200 },
+        ],
+        window_start: windowStart,
+        window_end: windowEnd,
+        bucket_seconds: 60,
+        groups: [{ ...groups[0], ...summary }],
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelDetailsPerformance
+          model={{ id: 2, model_name: 'minute-model', enable_groups: ['a'] }}
+        />
+      </QueryClientProvider>
+    )
+    const history = () =>
+      [...chart.mock.calls]
+        .reverse()
+        .find(([{ spec }]) => spec.data[0].id === 'uptime')?.[0].spec.data[0]
+        .values
+    const hourly = screen.getByRole('button', { name: 'By hour' })
+    expect(hourly).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() =>
+      expect(history()).toEqual([
+        expect.objectContaining({ uptime: 99.01 }),
+        { time: (windowStart + 3600) * 1000, group: undefined },
+        expect.objectContaining({ uptime: 100 }),
+      ])
+    )
+    await user.click(screen.getByRole('button', { name: 'By interval' }))
+    await waitFor(() => expect(history()).toHaveLength(60))
+    const previous = screen.getByRole('button', {
+      name: 'Previous hour with measurements',
+    })
+    const next = screen.getByRole('button', {
+      name: 'Next hour with measurements',
+    })
+    expect(next).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Hour' })).toBeVisible()
+    expect(history()?.[0].time).toBe((windowStart + 7200) * 1000)
+    await user.click(previous)
+    expect(previous).toBeDisabled()
+    await waitFor(() => expect(history()?.[1].uptime).toBe(0))
+    expect(history()?.[0].time).toBe(windowStart * 1000)
+    await user.click(next)
+    await waitFor(() =>
+      expect(history()?.[0].time).toBe((windowStart + 7200) * 1000)
+    )
+    await user.click(hourly)
+    await waitFor(() => expect(history()).toHaveLength(3))
+    expect(screen.queryByRole('combobox', { name: 'Hour' })).toBeNull()
+    const [overallRate, groupRate] = screen.getAllByText('99.01%')
+    expect(overallRate).toBeVisible()
+    expect(groupRate).toBeVisible()
+  })
+
+  it('keeps the configured time scale and omits the TTFT chart without streaming samples', async () => {
+    client.setQueryData(['perf-metrics', 'non-stream'], {
+      success: true,
+      data: {
+        model_name: 'non-stream',
+        summary: groups[1],
+        series: [
+          ...groups[1].series,
+          { ...groups[1].series[0], ts: windowStart + 3600 },
+        ],
+        window_start: windowStart,
+        window_end: windowEnd,
+        bucket_seconds: 300,
+        groups: [groups[1]],
+      },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelDetailsPerformance
+          model={{ id: 1, model_name: 'non-stream', enable_groups: ['b'] }}
+        />
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(chart).toHaveBeenCalled())
+    const specs = chart.mock.calls.map(([props]) => props.spec)
+    expect(specs.every((spec) => spec.data[0].id === 'uptime')).toBe(true)
+    const trend = specs[0]
+    expect(trend.data[0].values.map((value) => value.uptime)).toEqual([
+      0,
+      undefined,
+      0,
+    ])
+    expect(trend).toHaveProperty(
+      'axes.0.max',
+      expect.toSatisfy((max: number) => max >= windowEnd * 1000)
+    )
+    expect(screen.queryByText('First response chunk')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('No latency data available')
+    ).not.toBeInTheDocument()
+  })
+
   it('shows the weighted success rate and counts measured error intervals without inferring incidents', () => {
     renderModelDetails()
     expect(screen.getByText('99.01%')).toBeVisible()
@@ -412,10 +677,10 @@ describe('server performance summaries', () => {
   it('shows each group success rate in its own sparkline label', () => {
     renderModelDetails()
     expect(
-      screen.getByRole('toolbar', { name: 'Availability (last 24h), 100.00%' })
+      screen.getByRole('toolbar', { name: 'Success rate (last 24h), 100.00%' })
     ).toBeVisible()
     expect(
-      screen.getByRole('toolbar', { name: 'Availability (last 24h), 0.00%' })
+      screen.getByRole('toolbar', { name: 'Success rate (last 24h), 0.00%' })
     ).toBeVisible()
   })
 
@@ -524,7 +789,7 @@ describe('server performance summaries', () => {
       await act(() => i18next.changeLanguage('ru'))
       expect(screen.getByText('99,01 %')).toBeVisible()
       const toolbar = screen.getByRole('toolbar', {
-        name: /Доступность.*24.*100,00/,
+        name: /Доля успешных запросов.*24.*100,00/,
       })
       const point = within(toolbar).getByRole('button')
       const timestamp = new Date(windowStart * 1000)
@@ -559,7 +824,7 @@ describe('server performance summaries', () => {
       }).format(1)
       expect(
         screen.getByRole('toolbar', {
-          name: `Availability (last 24h), ${fallbackPercent}`,
+          name: `Success rate (last 24h), ${fallbackPercent}`,
         })
       ).toBeVisible()
     } finally {

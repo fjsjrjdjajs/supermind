@@ -274,6 +274,7 @@ func (s *chatStreamObservations) observeStreamChoices(info *relaycommon.RelayInf
 		// Raw forwarding already delivers the provider's error. Reformatting
 		// strips the envelope, so send a generic error at the end in that case.
 		s.lastError = true
+		info.ObserveChatError(streamResponse.Error)
 		code := "upstream_error"
 		if info.ChannelSetting.ForceFormat || info.ChannelSetting.ThinkingToContent {
 			code = interruptedStreamCode

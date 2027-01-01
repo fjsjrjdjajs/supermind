@@ -29,6 +29,7 @@ type ResponseOutcome string
 
 const (
 	ResponseOutcomeUnknown    ResponseOutcome = ""
+	ResponseOutcomePending    ResponseOutcome = "pending"
 	ResponseOutcomeCompleted  ResponseOutcome = "completed"
 	ResponseOutcomeFailed     ResponseOutcome = "failed"
 	ResponseOutcomeIncomplete ResponseOutcome = "incomplete"

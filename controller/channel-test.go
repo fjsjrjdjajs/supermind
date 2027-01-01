@@ -22,6 +22,7 @@ import (
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
 	"github.com/SuperMind/supermind/pkg/jsplugin"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	"github.com/SuperMind/supermind/relay"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	relayconstant "github.com/SuperMind/supermind/relay/constant"
@@ -118,6 +119,15 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 	return rootUser.Id, nil
 }
 
+// Gin's stream writer expects a disconnect notification even for a test
+// response recorded in memory. The test's caller owns its lifetime.
+type channelTestRecorder struct {
+	*httptest.ResponseRecorder
+	disconnected chan bool
+}
+
+func (w *channelTestRecorder) CloseNotify() <-chan bool { return w.disconnected }
+
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -143,7 +153,12 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
 		}
 	}
-	w := httptest.NewRecorder()
+	w := &channelTestRecorder{ResponseRecorder: httptest.NewRecorder()}
+	if isStream {
+		w.disconnected = make(chan bool)
+		stop := context.AfterFunc(ctx, func() { close(w.disconnected) })
+		defer stop()
+	}
 	c, _ := gin.CreateTestContext(w)
 
 	testModel = strings.TrimSpace(testModel)
@@ -307,6 +322,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	}
 
 	catalogModel := testModel
+	catalogPassThrough := model_setting.IsPassThroughRequestEnabled()
 	testModel = info.UpstreamModelName
 	// Use the upstream model name in the request.
 	request.SetModelName(testModel)
@@ -454,7 +470,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	//	}
 	//}
 
+	var modelOverridden bool
 	if len(info.ParamOverride) > 0 {
+		originalModel := ojson.GetBytes(jsonData, "model").Str
 		jsonData, err = relaycommon.ApplyParamOverrideWithRelayInfo(jsonData, info)
 		if err != nil {
 			if fixedErr, ok := relaycommon.AsParamOverrideReturnError(err); ok {
@@ -470,6 +488,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				newAPIError: types.NewError(err, types.ErrorCodeChannelParamOverrideInvalid),
 			}
 		}
+		modelOverridden = ojson.GetBytes(jsonData, "model").Str != originalModel
 	}
 
 	requestBody := bytes.NewBuffer(jsonData)
@@ -483,28 +502,36 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 	var httpResp *http.Response
+	var providerErr *types.SuperMindError
 	var confirmed, rejected bool
 	if resp != nil {
 		httpResp = resp.(*http.Response)
 		// Record only a provider response to this test. Setup, pricing and
 		// client cancellation failures say nothing about model availability.
 		defer func() {
-			if ctx.Err() != nil || info.PerformanceBusinessRejection {
+			if ctx.Err() != nil {
 				return
 			}
-			// Pass-through sends the caller's original ID. A test of its
-			// mapped target cannot vouch for a different request body.
-			if catalogModel != testModel && (info.ChannelSetting.PassThroughBodyEnabled || model_setting.GetGlobalSettings().PassThroughRequestEnabled) {
+			// A pass-through request keeps the caller's ID, while the
+			// test applies both channel mapping and parameter overrides.
+			if (catalogModel != testModel || modelOverridden) && (info.ChannelSetting.PassThroughBodyEnabled || catalogPassThrough) {
 				return
 			}
-			if httpResp.StatusCode >= 400 || rejected || info.StreamStatus.ResponseFailed() {
-				model.RecordModelTest(channel, catalogModel, false, tik)
+			outcome := perfmetrics.ClassifyRelayOutcome(ctx, info, providerErr)
+			if outcome == perfmetrics.OutcomeIgnored {
+				return
+			}
+			if outcome == perfmetrics.OutcomeFailure || rejected {
+				model.RecordModelTest(channel, catalogModel, false, tik, catalogPassThrough)
 			} else if confirmed {
-				model.RecordModelTest(channel, catalogModel, true, tik)
+				model.RecordModelTest(channel, catalogModel, true, tik, catalogPassThrough)
 			}
 		}()
 		if httpResp.StatusCode != http.StatusOK {
 			err := service.RelayErrorHandler(c.Request.Context(), httpResp, true)
+			if httpResp.StatusCode >= http.StatusBadRequest {
+				providerErr = err
+			}
 			common.SysError(common.LogText(
 				"channel test bad response: channel_id=%d name=%s type=%d model=%s endpoint_type=%s status=%d err=%v",
 				channel.Id,
@@ -527,8 +554,9 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		// Compatible upstreams can return their error envelope with HTTP 200.
 		// The adaptor preserves that status on the parsed provider error.
 		providerError, ok := respErr.RelayError.(types.OpenAIError)
-		rejected = httpResp != nil && httpResp.StatusCode == http.StatusOK && respErr.StatusCode == http.StatusOK &&
-			ok && providerError.Type != "" && providerError.Message != ""
+		if httpResp != nil && respErr.StatusCode == http.StatusOK && ok && providerError.Type != "" && providerError.Message != "" {
+			providerErr = respErr
+		}
 		return testResult{
 			context:     c,
 			localErr:    respErr,
@@ -560,7 +588,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			newAPIError: types.NewOpenAIError(bodyErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError),
 		}
 	}
-	confirmed = catalogTestResponseConfirmed(info, respBody)
+	confirmed = catalogTestResponseConfirmed(info, respBody, usage.CompletionTokens)
 	info.SetEstimatePromptTokens(usage.PromptTokens)
 
 	quota, tieredResult := settleTestQuota(info, usage)
@@ -722,10 +750,21 @@ func validateTestResponseBody(respBody []byte, isStream bool) error {
 
 // A successful channel test may have only estimated usage or an unrecognised
 // response body. Publish a catalog observation only for a model result.
-func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte) bool {
-	if info.IsStream || info.StreamStatus != nil {
+func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte, outputTokens int) bool {
+	if info.IsStream && info.StreamStatus == nil {
+		// Direct scanners report their terminal in PerformanceOutcome.
+		// A bare [DONE] or an estimated prompt cannot confirm generation.
+		outcome := info.PerformanceOutcome
+		return outputTokens > 0 && outcome.ExpectsTerminal &&
+			(outcome.Response == relaycommon.ResponseOutcomeCompleted ||
+				outcome.Response == relaycommon.ResponseOutcomeUnknown && outcome.EndReason == relaycommon.StreamEndReasonDone) &&
+			outcome.EndReason != relaycommon.StreamEndReasonScannerErr
+	}
+	if info.StreamStatus != nil {
 		outcome := info.StreamStatus.OutcomeSnapshot()
-		return outcome.Response == relaycommon.ResponseOutcomeCompleted &&
+		// The classifier decides which incomplete reasons count as success.
+		return (outcome.Response == relaycommon.ResponseOutcomeCompleted ||
+			outcome.Response == relaycommon.ResponseOutcomeIncomplete && outputTokens > 0) &&
 			!outcome.HasErrors && info.StreamStatus.IsNormalEnd()
 	}
 	if !ojson.ValidBytes(body) {
@@ -745,7 +784,8 @@ func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte) bool
 		part := result.Get("candidates.0.content.parts.0")
 		return part.Get("text").Str != "" || part.Get("functionCall.name").Str != "" || part.Get("inlineData.data").Str != ""
 	case types.RelayFormatOpenAIResponses:
-		return result.Get("status").Str == "completed" && result.Get("output.0.type").Str != ""
+		return (result.Get("status").Str == "completed" || info.PerformanceOutcome.Response == relaycommon.ResponseOutcomeIncomplete) &&
+			result.Get("output.0.type").Str != ""
 	case types.RelayFormatOpenAIResponsesCompaction:
 		return result.Get("object").Str == "response.compaction" && result.Get("output.0.type").Str != ""
 	case types.RelayFormatEmbedding:

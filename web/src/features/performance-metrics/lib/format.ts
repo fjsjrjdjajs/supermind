@@ -19,6 +19,20 @@ import i18next from 'i18next'
 
 import { formatDurationMs, formatPercent } from '@/lib/format'
 
+/** An offset distinguishes the two occurrences of a repeated local hour. */
+export function measurementClock(
+  locale: Intl.LocalesArgument,
+  showOffset = true
+) {
+  return new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: showOffset ? 'shortOffset' : undefined,
+  })
+}
+
 /** Speed without the unit for columns that already label tokens per second. */
 export function formatThroughputValue(
   tps: number,

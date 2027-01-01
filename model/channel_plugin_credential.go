@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/constant"
@@ -80,6 +81,10 @@ func UpdateChannelLocked(channelID int, update func(channel *Channel) error) (*C
 			return nil, err
 		} else if string(next) != string(info) {
 			updates["channel_info"] = channel.ChannelInfo
+		}
+		if len(updates) > 0 {
+			channel.CatalogEditedAt = time.Now().UnixNano()
+			updates["catalog_edited_at"] = channel.CatalogEditedAt
 		}
 		return updates, nil
 	}
@@ -179,10 +184,11 @@ func UpdateTaskPluginChannelLocked(channelID int, update func(channel *Channel, 
 		statusChanged, enabled = target.Status != status, target.Status == common.ChannelStatusEnabled
 		target.Keys = nil
 		updates := map[string]any{
-			"key":          target.Key,
-			"status":       target.Status,
-			"other_info":   target.OtherInfo,
-			"channel_info": target.ChannelInfo,
+			"key":               target.Key,
+			"status":            target.Status,
+			"other_info":        target.OtherInfo,
+			"channel_info":      target.ChannelInfo,
+			"catalog_edited_at": time.Now().UnixNano(),
 		}
 		return tx.Model(&Channel{}).Where("id = ?", channelID).Updates(updates).Error
 	})
@@ -283,6 +289,10 @@ func UpdateScheduledChannelLocked(ctx context.Context, channelID int, update fun
 		}
 		if len(updates) == 0 {
 			return nil
+		}
+		if keyChanged || infoChanged {
+			channel.CatalogEditedAt = time.Now().UnixNano()
+			updates["catalog_edited_at"] = channel.CatalogEditedAt
 		}
 		written = true
 		return tx.Model(&Channel{}).Where("id = ?", channelID).Updates(updates).Error

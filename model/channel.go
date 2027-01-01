@@ -61,6 +61,10 @@ type Channel struct {
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // Settings that do not need to be queried, such as the Azure version. See dto.ChannelOtherSettings.
 
+	// Updated in the same statement as a route or credential change. An
+	// older provider reply remains invalid even if a cache was offline.
+	CatalogEditedAt int64 `json:"-"`
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 	// BalanceDetail is the last balance query in channel responses; see
@@ -544,7 +548,11 @@ func BatchInsertChannels(channels []Channel) error {
 	}()
 
 	// Keep each chunk backed by channels so generated IDs reach the caller.
+	createdAt := time.Now().UnixNano()
 	for chunk := range slices.Chunk(channels, 50) {
+		for i := range chunk {
+			chunk[i].CatalogEditedAt = createdAt
+		}
 		if err := tx.Create(&chunk).Error; err != nil {
 			tx.Rollback()
 			return err
@@ -643,8 +651,8 @@ func (channel *Channel) GetStatusCodeMapping() string {
 }
 
 func (channel *Channel) Insert() error {
-	var err error
-	err = DB.Create(channel).Error
+	channel.CatalogEditedAt = time.Now().UnixNano()
+	err := DB.Create(channel).Error
 	if err != nil {
 		return err
 	}
@@ -703,6 +711,7 @@ func (channel *Channel) UpdateChecked(check func(stored *Channel) error) error {
 				}
 			}
 		}
+		channel.CatalogEditedAt = time.Now().UnixNano()
 		if err := tx.Model(channel).Omit("key").Updates(channel).Error; err != nil {
 			return err
 		}
@@ -1007,6 +1016,7 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 		updates := map[string]any{"status": channel.Status}
 		if channel.ChannelInfo.IsMultiKey {
 			updates["channel_info"] = channel.ChannelInfo
+			updates["catalog_edited_at"] = time.Now().UnixNano()
 		}
 		return updates, nil
 	})
@@ -1113,6 +1123,9 @@ func EditChannelByTag(tag string, check func(tagged []*Channel) error, newTag *s
 		ids = make([]int, 0, len(tagged))
 		for _, channel := range tagged {
 			ids = append(ids, channel.Id)
+		}
+		if shouldReCreateAbilities || modelMapping != nil || paramOverride != nil || headerOverride != nil {
+			updateData.CatalogEditedAt = time.Now().UnixNano()
 		}
 		if err := tx.Model(&Channel{}).Where("tag = ? AND id IN ?", tag, ids).Updates(updateData).Error; err != nil {
 			return err

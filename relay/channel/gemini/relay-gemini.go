@@ -201,6 +201,39 @@ func handleFinalStream(c *gin.Context, info *relaycommon.RelayInfo, resp *dto.Ch
 	return nil
 }
 
+// A single usable candidate serves the request even if other candidates were
+// filtered. A technical failure takes precedence when no candidate succeeded.
+func observeGeminiFinish(outcome *relaycommon.StreamOutcome, reason string) {
+	if outcome.Response == relaycommon.ResponseOutcomeCompleted {
+		return
+	}
+	switch reason {
+	case "", "FINISH_REASON_UNSPECIFIED":
+		return
+	case "SAFETY", "RECITATION", "LANGUAGE", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION", "ESCALATION", "MISSING_THOUGHT_SIGNATURE", "OTHER":
+		if outcome.Response == relaycommon.ResponseOutcomeUnknown {
+			*outcome = relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeIncomplete, IncompleteReason: "content_filter"}
+		}
+	case "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MALFORMED_RESPONSE", "NO_IMAGE", "IMAGE_OTHER":
+		*outcome = relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeFailed}
+	default:
+		*outcome = relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeCompleted}
+	}
+}
+
+func geminiResponseOutcome(response *dto.GeminiChatResponse) relaycommon.StreamOutcome {
+	if len(response.Candidates) == 0 && (response.PromptFeedback == nil || response.PromptFeedback.BlockReason == nil) {
+		return relaycommon.StreamOutcome{Response: relaycommon.ResponseOutcomeFailed}
+	}
+	var outcome relaycommon.StreamOutcome
+	for _, candidate := range response.Candidates {
+		if candidate.FinishReason != nil {
+			observeGeminiFinish(&outcome, *candidate.FinishReason)
+		}
+	}
+	return outcome
+}
+
 func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, callback func(data string, geminiResponse *dto.GeminiChatResponse) bool) (*dto.Usage, *types.SuperMindError) {
 	var usage = &dto.Usage{}
 	var imageCount int
@@ -227,10 +260,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			if candidate.FinishReason == nil || *candidate.FinishReason == "" || *candidate.FinishReason == "FINISH_REASON_UNSPECIFIED" {
 				continue
 			}
-			switch *candidate.FinishReason {
-			case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
-				info.PerformanceBusinessRejection = true
-			}
+			observeGeminiFinish(&info.PerformanceOutcome, *candidate.FinishReason)
 			info.StreamStatus.MarkCompleted()
 		}
 
@@ -421,6 +451,7 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
+	info.PerformanceOutcome = geminiResponseOutcome(&geminiResponse)
 	info.ObserveResponseModel(ojson.GetBytes(responseBody, "modelVersion").Str)
 	var grounding geminiGroundingCounter
 	grounding.observe(&geminiResponse)

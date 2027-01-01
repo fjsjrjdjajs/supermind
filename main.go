@@ -92,6 +92,8 @@ func main() {
 			common.FatalLog(common.LogText("failed to close database: %s", err.Error()))
 		}
 	}()
+	stopMetricFlush := perfmetrics.Init()
+	defer stopMetricFlush()
 
 	if common.RedisEnabled {
 		// for compatibility with old versions
@@ -299,10 +301,17 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
+	if err := service.StopTaskPolling(ctx); err != nil {
+		common.SysError(common.LogText("timed out waiting for async task polling: %v", err))
+	}
 	// A failed request can finish before its asynchronous refund commits.
 	// Share the HTTP shutdown deadline so a blocked database cannot extend it.
 	if err := service.WaitPendingRefundsContext(ctx); err != nil {
 		common.SysError(common.LogText("timed out waiting for pending refunds: %v", err))
+	}
+	stopMetricFlush()
+	if err := perfmetrics.Shutdown(ctx); err != nil {
+		common.SysError(common.LogText("failed to flush performance metrics at shutdown: %s", err.Error()))
 	}
 	// Flush dashboard data to the database so a restart does not lose pending updates (issue #5679).
 	if common.DataExportEnabled {
@@ -423,8 +432,6 @@ func InitResources() error {
 	if err != nil {
 		return err
 	}
-
-	perfmetrics.Init()
 
 	// Start system monitoring.
 	common.StartSystemMonitor()

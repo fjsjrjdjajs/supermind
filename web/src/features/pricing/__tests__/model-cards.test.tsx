@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createJSONStorage } from 'zustand/middleware'
 
 import { api } from '@/lib/api'
+import { formatTimestamp } from '@/lib/format'
 import { createAppQueryClient } from '@/lib/query-client'
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -134,7 +135,7 @@ describe('model cards', () => {
   })
 
   it.each([
-    ['connected', 'Not verified'],
+    ['connected', 'No recent check'],
     ['unavailable', 'No active route'],
     ['unlisted', 'Not in provider list'],
   ] as const)(
@@ -354,20 +355,25 @@ describe('model cards', () => {
       data: {
         success: true,
         data: {
+          window_start: 7200,
+          window_end: 93599,
           models: [
             {
               model_name: 'active-model',
               avg_latency_ms: 1200,
               avg_tps: 42,
               success_rate: 99.8,
-              recent_success_series: [{ ts: 7200, success_rate: 0 }],
+              recent_success_series: [{ ts: 7200, success_rate: 99.8 }],
             },
           ],
           recent_success_series: {
-            'active-model': [{ ts: 3600, success_rate: 100 }],
+            'active-model': [
+              { ts: 3600, success_rate: 0 },
+              { ts: 7200, success_rate: 0 },
+            ],
             'idle-model': [
               { ts: 3600, success_rate: 0 },
-              { ts: 7200, success_rate: 100 },
+              { ts: 5400, success_rate: 100 },
             ],
           },
         },
@@ -378,7 +384,11 @@ describe('model cards', () => {
         <ModelCardGrid
           models={[
             pricingModel({ model_name: 'active-model' }),
-            pricingModel({ id: 2, model_name: 'idle-model' }),
+            pricingModel({
+              id: 2,
+              model_name: 'idle-model',
+              availability: { state: 'listed' },
+            }),
           ]}
           onModelClick={vi.fn()}
         />
@@ -391,22 +401,62 @@ describe('model cards', () => {
       signal: expect.any(AbortSignal),
       disableDuplicate: true,
     })
-    const [active, idle] = screen.getAllByLabelText(
+    const idle = screen.getByLabelText('Request history')
+    const active = screen.getByLabelText(
       'Performance metrics for the last 24 hours'
     )
     expect(within(active).getByText('1.20s')).toBeVisible()
-    expect(
-      within(active).getByRole('img', { name: 'Success rate' }).children[0]
-    ).toHaveClass('bg-success')
+    const current = within(active).getByRole('img', { name: 'Success rate' })
+    expect(within(active).getByText('24h')).toBeVisible()
+    expect(current.children).toHaveLength(1)
+    expect(current.children[0]).toHaveClass('bg-success')
     const samples = within(idle).getByRole('img', {
-      name: 'Success rate',
+      name: 'Hourly success rates over the last 7 days',
     }).children
     expect(samples).toHaveLength(2)
     expect(samples[0]).toHaveClass('bg-destructive')
     expect(samples[1]).toHaveClass('bg-success')
-    expect(within(idle).getByText('—')).toBeVisible()
+    expect(within(idle).getByText('No measurements in 24h')).toBeVisible()
+    expect(within(idle).getByText('Success over 7 days')).toBeVisible()
+    expect(within(idle).queryByText('—')).toBeNull()
     expect(within(idle).queryByText('Latency short')).not.toBeInTheDocument()
     expect(within(idle).queryByText('Throughput short')).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    const activeHistory = within(active).getByRole('button', {
+      name: 'Success rate (last 24h)',
+    })
+    activeHistory.focus()
+    await user.keyboard('{Enter}')
+    const currentDetails = await screen.findByRole('dialog', {
+      name: 'Success rate (last 24h)',
+    })
+    expect(
+      within(currentDetails).getByTitle(formatTimestamp(7200))
+    ).toBeVisible()
+    expect(within(currentDetails).getByText('99.80%')).toBeVisible()
+    await user.keyboard('{Escape}')
+    expect(activeHistory).toHaveFocus()
+    await user.pointer({
+      keys: '[TouchA]',
+      target: within(idle).getByRole('button', {
+        name: 'Hourly success rates over the last 7 days',
+      }),
+    })
+    const earlier = await screen.findByRole('dialog', {
+      name: 'Hourly success rates over the last 7 days',
+    })
+    const rows = within(earlier).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByTitle(formatTimestamp(3600))).toHaveAttribute(
+      'datetime',
+      new Date(3600000).toISOString()
+    )
+    expect(rows[0]).toHaveTextContent('0.00%')
+    expect(within(rows[1]).getByTitle(formatTimestamp(5400))).toHaveAttribute(
+      'datetime',
+      new Date(5400000).toISOString()
+    )
+    expect(rows[1]).toHaveTextContent('100.00%')
   })
 
   it('rules the price off inside the card instead of boxing it', () => {

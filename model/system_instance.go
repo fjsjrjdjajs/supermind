@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+
 	"github.com/SuperMind/supermind/common"
 
 	"gorm.io/gorm"
@@ -67,6 +69,14 @@ func UpsertSystemInstance(nodeName string, info any, startedAt int64, lastSeenAt
 			"updated_at",
 		}),
 	}).Create(instance).Error
+}
+
+func HasOtherOnlineInstance(ctx context.Context, nodeName string) (bool, error) {
+	var peers int64
+	err := DB.WithContext(ctx).Model(&SystemInstance{}).
+		Where("last_seen_at >= ? AND node_name <> ?", common.GetTimestamp()-SystemInstanceStaleAfterSeconds, nodeName).
+		Count(&peers).Error
+	return peers > 0, err
 }
 
 func ListSystemInstances() ([]*SystemInstance, error) {

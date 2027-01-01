@@ -2,13 +2,13 @@ package cloudflare
 
 import (
 	"bufio"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/logger"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relay/helper"
@@ -38,6 +38,7 @@ func cfStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Res
 	id := helper.GetResponseID(c)
 	var responseText string
 	isFirst := true
+	info.PerformanceOutcome.ExpectsTerminal = true
 
 	for scanner.Scan() {
 		data := scanner.Text()
@@ -48,16 +49,28 @@ func cfStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Res
 		data = strings.TrimSuffix(data, "\r")
 
 		if data == "[DONE]" {
+			info.PerformanceOutcome.EndReason = relaycommon.StreamEndReasonDone
 			break
 		}
 
-		var response dto.ChatCompletionsStreamResponse
-		err := json.Unmarshal([]byte(data), &response)
+		var payload struct {
+			dto.ChatCompletionsStreamResponse
+			Error any `json:"error"`
+		}
+		err := common.UnmarshalJsonStr(data, &payload)
 		if err != nil {
 			logger.LogError(c, common.LogText("error_unmarshalling_stream_response: %s", err.Error()))
 			continue
 		}
+		info.ObserveChatError(payload.Error)
+		response := payload.ChatCompletionsStreamResponse
 		for _, choice := range response.Choices {
+			if choice.FinishReason != nil && *choice.FinishReason != "" && info.PerformanceOutcome.Response != relaycommon.ResponseOutcomeFailed {
+				info.PerformanceOutcome.Response = relaycommon.ResponseOutcomeCompleted
+				if *choice.FinishReason == constant.FinishReasonContentFilter {
+					info.PerformanceBusinessRejection = true
+				}
+			}
 			choice.Delta.Role = "assistant"
 			responseText += choice.Delta.GetContentString()
 		}
@@ -74,6 +87,7 @@ func cfStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Res
 	}
 
 	if err := scanner.Err(); err != nil {
+		info.PerformanceOutcome.EndReason = relaycommon.StreamEndReasonScannerErr
 		logger.LogError(c, common.LogText("error_scanning_stream_response: %s", err.Error()))
 	}
 	usage := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, info.GetEstimatePromptTokens())
@@ -97,20 +111,27 @@ func cfHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response)
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
 	service.CloseResponseBodyGracefully(resp)
-	var response dto.TextResponse
-	err = json.Unmarshal(responseBody, &response)
-	if err != nil {
+	var payload struct {
+		dto.TextResponse
+		Error any `json:"error"`
+	}
+	if err := common.Unmarshal(responseBody, &payload); err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
+	info.ObserveChatError(payload.Error)
+	response := payload.TextResponse
 	response.Model = info.UpstreamModelName
 	var responseText string
 	for _, choice := range response.Choices {
+		if choice.FinishReason == constant.FinishReasonContentFilter {
+			info.PerformanceBusinessRejection = true
+		}
 		responseText += choice.StringContent()
 	}
 	usage := service.ResponseText2Usage(c, responseText, info.UpstreamModelName, info.GetEstimatePromptTokens())
 	response.Usage = *usage
 	response.Id = helper.GetResponseID(c)
-	jsonResponse, err := json.Marshal(response)
+	jsonResponse, err := common.Marshal(response)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
@@ -127,7 +148,7 @@ func cfSTTHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respon
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
 	service.CloseResponseBodyGracefully(resp)
-	err = json.Unmarshal(responseBody, &cfResp)
+	err = common.Unmarshal(responseBody, &cfResp)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
@@ -136,7 +157,7 @@ func cfSTTHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respon
 		Text: cfResp.Result.Text,
 	}
 
-	jsonResponse, err := json.Marshal(audioResp)
+	jsonResponse, err := common.Marshal(audioResp)
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}

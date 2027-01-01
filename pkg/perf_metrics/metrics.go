@@ -5,11 +5,13 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/SuperMind/supermind/common"
+	"github.com/SuperMind/supermind/constant"
 	"github.com/SuperMind/supermind/model"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/types"
@@ -30,8 +32,10 @@ const MaxRecentModels = 50
 const recentSuccessSampleLimit = 24
 const recentSuccessHistoryHours = 7 * 24
 
-func Init() {
-	go flushLoop()
+func Init() context.CancelFunc {
+	ctx, stop := context.WithCancel(context.Background())
+	go flushLoop(ctx)
+	return stop
 }
 
 // DiscardHotBuckets drops every sample not yet flushed to the database. Tests
@@ -52,35 +56,35 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		return
 	}
 	now := time.Now()
-	hasTtft := info.IsStream && info.HasSendResponse()
-	ttftMs := int64(0)
-	if hasTtft {
-		ttftMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
+	sample := Sample{
+		Model:     info.OriginModelName,
+		Group:     info.UsingGroup,
+		Success:   outcome == OutcomeSuccess,
+		LatencyMs: -1,
 	}
-	latencyMs := now.Sub(info.StartTime).Milliseconds()
-	generationMs := latencyMs
-	if hasTtft {
-		generationMs = now.Sub(info.FirstResponseTime).Milliseconds()
+	if !info.StartTime.IsZero() && !info.StartTime.After(now) {
+		sample.LatencyMs = now.Sub(info.StartTime).Milliseconds()
 	}
-	if generationMs <= 0 {
-		generationMs = latencyMs
+	// A failed response can carry partial usage and a timestamp for its
+	// error frame. Neither measures the speed of a successful generation.
+	if sample.Success && sample.LatencyMs >= 0 {
+		sample.OutputTokens = info.PerformanceOutputTokens
+		sample.GenerationMs = sample.LatencyMs
+		if info.IsStream && info.HasSendResponse() && !info.FirstResponseTime.After(now) {
+			sample.HasTtft = true
+			sample.TtftMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
+			if generationMs := now.Sub(info.FirstResponseTime).Milliseconds(); generationMs > 0 {
+				sample.GenerationMs = generationMs
+			}
+		}
 	}
-	Record(Sample{
-		Model:        info.OriginModelName,
-		Group:        info.UsingGroup,
-		LatencyMs:    latencyMs,
-		TtftMs:       ttftMs,
-		HasTtft:      hasTtft,
-		Success:      outcome == OutcomeSuccess,
-		OutputTokens: info.PerformanceOutputTokens,
-		GenerationMs: generationMs,
-	})
+	Record(sample)
 }
 
 // RecordTaskResult samples one async task exactly once, at its terminal
 // transition, after the polling status CAS is won. Latency is the end-to-end
 // task duration (second resolution, unlike the ms-resolution relay samples);
-// throughput is only present when the provider reports tokens.
+// throughput requires a provider-reported output token count.
 func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 	if task == nil {
 		return
@@ -94,15 +98,16 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 		endTs = time.Now().Unix()
 	}
 	sample := Sample{
-		Model:   modelName,
-		Group:   task.Group,
-		Success: task.Status == model.TaskStatusSuccess,
+		Model:     modelName,
+		Group:     task.Group,
+		LatencyMs: -1,
+		Success:   task.Status == model.TaskStatusSuccess,
 	}
 	if task.SubmitTime > 0 && endTs > task.SubmitTime {
 		sample.LatencyMs = (endTs - task.SubmitTime) * 1000
 	}
 	if sample.Success && result != nil {
-		tokens := int64(cmp.Or(result.TotalTokens, result.CompletionTokens))
+		tokens := taskOutputTokens(task.Platform, result)
 		genStart := cmp.Or(task.StartTime, task.SubmitTime)
 		if tokens > 0 && genStart > 0 && endTs > genStart {
 			sample.OutputTokens = tokens
@@ -114,20 +119,36 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 
 // Immediate failures are submit failures, which are not health samples.
 func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.TaskInfo) {
-	if result == nil || result.Status != string(model.TaskStatusSuccess) {
+	if info == nil || result == nil || result.Status != string(model.TaskStatusSuccess) {
 		return
 	}
 	sample := Sample{
 		Model:     info.OriginModelName,
 		Group:     info.UsingGroup,
-		LatencyMs: time.Since(info.StartTime).Milliseconds(),
+		LatencyMs: -1,
 		Success:   true,
 	}
-	if tokens := int64(cmp.Or(result.TotalTokens, result.CompletionTokens)); tokens > 0 {
+	if !info.StartTime.IsZero() {
+		sample.LatencyMs = time.Since(info.StartTime).Milliseconds()
+	}
+	if tokens := taskOutputTokens("", result); tokens > 0 {
 		sample.OutputTokens = tokens
 		sample.GenerationMs = sample.LatencyMs
 	}
 	Record(sample)
+}
+
+// Polled Kling results report their credit deduction in both token fields.
+// Other task plugins can use upstreamUnits to overwrite both fields with a
+// billable quantity. Neither is an output token count.
+func taskOutputTokens(platform constant.TaskPlatform, result *relaycommon.TaskInfo) int64 {
+	if platform == "kling" || string(platform) == strconv.Itoa(constant.ChannelTypeKling) {
+		return 0
+	}
+	if units, _ := result.UsageFacts["upstreamUnits"].(float64); units >= 1 {
+		return 0
+	}
+	return int64(result.CompletionTokens)
 }
 
 func Record(sample Sample) {
@@ -137,9 +158,6 @@ func Record(sample Sample) {
 	}
 	if sample.Group == "" {
 		sample.Group = "default"
-	}
-	if sample.LatencyMs < 0 {
-		sample.LatencyMs = 0
 	}
 
 	key := bucketKey{
@@ -169,16 +187,45 @@ func queryWindow(now time.Time, hours int) (int64, int64) {
 	return endTs - endTs%3600 - int64(hours-1)*3600, endTs
 }
 
-func Query(params QueryParams) (QueryResult, error) {
-	return queryAt(time.Now(), params)
+// A single gateway can include its unflushed counters immediately. With
+// multiple live instances only SQL is shared: adding the local delta would
+// change the displayed result depending on where the next page was served.
+func rangeLocalBuckets(ctx context.Context, visit func(bucketKey, *atomicBucket)) error {
+	node := common.GetNodeIdentity().Name
+	checkPeers := node != ""
+	var readErr error
+	hotBuckets.Range(func(key, value any) bool {
+		if checkPeers {
+			shared, err := model.HasOtherOnlineInstance(ctx, node)
+			if err != nil || shared {
+				readErr = err
+				return false
+			}
+			checkPeers = false
+		}
+		visit(key.(bucketKey), value.(*atomicBucket))
+		return true
+	})
+	return readErr
 }
 
-func queryAt(now time.Time, params QueryParams) (QueryResult, error) {
+func Query(ctx context.Context, params QueryParams) (QueryResult, error) {
+	return queryAt(ctx, time.Now(), params)
+}
+
+func queryAt(ctx context.Context, now time.Time, params QueryParams) (QueryResult, error) {
 	startTs, endTs := queryWindow(now, params.Hours)
 	allowedGroups := allowedGroupSet(params.AllowedGroups)
 
+	if err := bucketTransfer.Acquire(ctx, 1); err != nil {
+		return QueryResult{}, err
+	}
+	defer bucketTransfer.Release(1)
+	if err := resolveMetricCommit(ctx); err != nil {
+		return QueryResult{}, err
+	}
 	merged := map[bucketKey]counters{}
-	rows, err := model.GetPerfMetrics(params.Model, params.Group, startTs, endTs)
+	rows, err := model.GetPerfMetrics(ctx, params.Model, params.Group, startTs, endTs)
 	if err != nil {
 		return QueryResult{}, err
 	}
@@ -193,51 +240,60 @@ func queryAt(now time.Time, params QueryParams) (QueryResult, error) {
 			group:    row.Group,
 			bucketTs: row.BucketTs,
 		}, counters{
-			requestCount:   row.RequestCount,
-			successCount:   row.SuccessCount,
-			totalLatencyMs: row.TotalLatencyMs,
-			ttftSumMs:      row.TtftSumMs,
-			ttftCount:      row.TtftCount,
-			outputTokens:   row.OutputTokens,
-			generationMs:   row.GenerationMs,
+			requestCount:        row.RequestCount,
+			successCount:        row.SuccessCount,
+			totalLatencyMs:      row.TotalLatencyMs,
+			missingLatencyCount: row.MissingLatencyCount,
+			ttftSumMs:           row.TtftSumMs,
+			ttftCount:           row.TtftCount,
+			outputTokens:        row.OutputTokens,
+			generationMs:        row.GenerationMs,
 		})
 	}
 
-	hotBuckets.Range(func(key, value any) bool {
-		k := key.(bucketKey)
+	err = rangeLocalBuckets(ctx, func(k bucketKey, bucket *atomicBucket) {
 		if k.model != params.Model || k.bucketTs < startTs || k.bucketTs > endTs {
-			return true
+			return
 		}
 		if params.Group != "" && k.group != params.Group {
-			return true
+			return
 		}
 		if allowedGroups != nil {
 			if _, ok := allowedGroups[k.group]; !ok {
-				return true
+				return
 			}
 		}
-		mergeCounters(merged, k, value.(*atomicBucket).snapshot())
-		return true
+		mergeCounters(merged, k, bucket.snapshot())
 	})
+	if err != nil {
+		return QueryResult{}, err
+	}
 
 	result := buildQueryResult(params.Model, merged)
+	result.BucketSeconds = perf_metrics_setting.GetBucketSeconds()
 	result.WindowStart, result.WindowEnd = startTs, endTs
 	return result, nil
 }
 
-func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
-	return querySummaryAllAt(time.Now(), hours, groups, recentModels...)
+func QuerySummaryAll(ctx context.Context, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+	return querySummaryAllAt(ctx, time.Now(), hours, groups, recentModels...)
 }
 
-func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
+func querySummaryAllAt(ctx context.Context, now time.Time, hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
 	if len(recentModels) > MaxRecentModels {
 		return SummaryAllResult{}, common.NewMessage("Invalid parameters")
 	}
 	startTs, endTs := queryWindow(now, hours)
 	recentStartTs, _ := queryWindow(now, recentSuccessHistoryHours)
 	allowedGroups := allowedGroupSet(groups)
-	queryStartTs := startTs
 
+	if err := bucketTransfer.Acquire(ctx, 1); err != nil {
+		return SummaryAllResult{}, err
+	}
+	defer bucketTransfer.Release(1)
+	if err := resolveMetricCommit(ctx); err != nil {
+		return SummaryAllResult{}, err
+	}
 	recentBuckets := make(map[string]map[int64]counters, len(recentModels))
 	for _, name := range recentModels {
 		if name == "" {
@@ -247,12 +303,11 @@ func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels .
 			continue
 		}
 		recentBuckets[name] = map[int64]counters{}
-		buckets, err := model.GetRecentPerfMetricSuccessBuckets(name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
+		buckets, err := model.GetRecentPerfMetricSuccessBuckets(ctx, name, recentStartTs, endTs, groups, recentSuccessSampleLimit)
 		if err != nil {
 			return SummaryAllResult{}, err
 		}
 		for _, bucket := range buckets {
-			queryStartTs = min(queryStartTs, bucket.BucketTs)
 			mergeModelBucket(recentBuckets, name, bucket.BucketTs, counters{
 				requestCount: bucket.RequestCount,
 				successCount: bucket.SuccessCount,
@@ -260,7 +315,7 @@ func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels .
 		}
 	}
 
-	rows, err := model.GetPerfMetricsSummaryBucketsAll(queryStartTs, endTs, groups)
+	rows, err := model.GetPerfMetricsSummaryBucketsAll(ctx, startTs, endTs, groups)
 	if err != nil {
 		return SummaryAllResult{}, err
 	}
@@ -268,38 +323,40 @@ func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels .
 	modelBuckets := map[string]map[int64]counters{}
 	for _, row := range rows {
 		value := counters{
-			requestCount:   row.RequestCount,
-			successCount:   row.SuccessCount,
-			totalLatencyMs: row.TotalLatencyMs,
-			outputTokens:   row.OutputTokens,
-			generationMs:   row.GenerationMs,
+			requestCount:        row.RequestCount,
+			successCount:        row.SuccessCount,
+			totalLatencyMs:      row.TotalLatencyMs,
+			missingLatencyCount: row.MissingLatencyCount,
+			outputTokens:        row.OutputTokens,
+			generationMs:        row.GenerationMs,
 		}
 		mergeModelBucket(modelBuckets, row.ModelName, row.BucketTs, value)
 	}
 
-	hotBuckets.Range(func(key, value any) bool {
-		k := key.(bucketKey)
+	err = rangeLocalBuckets(ctx, func(k bucketKey, bucket *atomicBucket) {
 		if k.bucketTs > endTs {
-			return true
+			return
 		}
 		if allowedGroups != nil {
 			if _, ok := allowedGroups[k.group]; !ok {
-				return true
+				return
 			}
 		}
-		snap := value.(*atomicBucket).snapshot()
+		snap := bucket.snapshot()
 		if snap.requestCount == 0 {
-			return true
+			return
 		}
 		if _, requested := recentBuckets[k.model]; requested && k.bucketTs >= recentStartTs {
 			mergeModelBucket(recentBuckets, k.model, k.bucketTs, snap)
 		}
-		if k.bucketTs < queryStartTs {
-			return true
+		if k.bucketTs < startTs {
+			return
 		}
 		mergeModelBucket(modelBuckets, k.model, k.bucketTs, snap)
-		return true
 	})
+	if err != nil {
+		return SummaryAllResult{}, err
+	}
 
 	recentSeries := make(map[string][]SuccessRatePoint, len(recentBuckets))
 	for name, buckets := range recentBuckets {
@@ -310,71 +367,35 @@ func querySummaryAllAt(now time.Time, hours int, groups []string, recentModels .
 		recentSeries[name] = points[max(0, len(points)-recentSuccessSampleLimit):]
 	}
 
-	// Requested models are summarized over the same hours as their status samples.
-	totals := map[string]counters{}
-	for name, buckets := range modelBuckets {
-		fromTs := startTs
-		if points, ok := recentSeries[name]; ok {
-			fromTs = points[0].Ts
-		}
-		for bucketTs, value := range buckets {
-			if bucketTs < fromTs {
-				delete(buckets, bucketTs)
-				continue
-			}
-			mergeModelTotals(totals, name, value)
-		}
-	}
-
 	all := counters{}
-	models := make([]ModelSummary, 0, len(totals))
-	for name, total := range totals {
-		if total.requestCount == 0 {
+	models := make([]ModelSummary, 0, len(modelBuckets))
+	for name, buckets := range modelBuckets {
+		var total counters
+		for _, value := range buckets {
+			total.merge(value)
+		}
+		summary := summarize(total)
+		if summary == nil {
 			continue
 		}
-		all.requestCount += total.requestCount
-		all.successCount += total.successCount
-		all.totalLatencyMs += total.totalLatencyMs
-		all.outputTokens += total.outputTokens
-		all.generationMs += total.generationMs
-		avgLatency := total.totalLatencyMs / total.requestCount
-		successRate := float64(total.successCount) / float64(total.requestCount) * 100
-		avgTps := 0.0
-		if total.generationMs > 0 {
-			avgTps = float64(total.outputTokens) / (float64(total.generationMs) / 1000.0)
-		}
+		all.merge(total)
 		models = append(models, ModelSummary{
 			ModelName:           name,
-			AvgLatencyMs:        avgLatency,
-			SuccessRate:         math.Round(successRate*100) / 100,
-			AvgTps:              math.Round(avgTps*100) / 100,
-			RecentSuccessSeries: recentSuccessSeries(modelBuckets[name]),
+			AvgLatencyMs:        summary.AvgLatencyMs,
+			SuccessRate:         summary.SuccessRate,
+			AvgTps:              summary.AvgTps,
+			RecentSuccessSeries: recentSuccessSeries(buckets),
 			RequestCount:        total.requestCount,
 		})
 	}
-	sort.Slice(models, func(i, j int) bool {
-		return models[i].RequestCount > models[j].RequestCount
+	slices.SortFunc(models, func(a, b ModelSummary) int {
+		return cmp.Or(cmp.Compare(b.RequestCount, a.RequestCount), cmp.Compare(a.ModelName, b.ModelName))
 	})
 
 	return SummaryAllResult{
 		Summary: summarize(all), WindowStart: startTs, WindowEnd: endTs,
 		Models: models, RecentSuccessSeries: recentSeries,
 	}, nil
-}
-
-func mergeModelTotals(totals map[string]counters, modelName string, value counters) {
-	if value.requestCount == 0 {
-		return
-	}
-	current := totals[modelName]
-	current.requestCount += value.requestCount
-	current.successCount += value.successCount
-	current.totalLatencyMs += value.totalLatencyMs
-	current.ttftSumMs += value.ttftSumMs
-	current.ttftCount += value.ttftCount
-	current.outputTokens += value.outputTokens
-	current.generationMs += value.generationMs
-	totals[modelName] = current
 }
 
 func mergeModelBucket(modelBuckets map[string]map[int64]counters, modelName string, bucketTs int64, value counters) {
@@ -385,28 +406,28 @@ func mergeModelBucket(modelBuckets map[string]map[int64]counters, modelName stri
 		modelBuckets[modelName] = map[int64]counters{}
 	}
 	current := modelBuckets[modelName][bucketTs]
-	current.requestCount += value.requestCount
-	current.successCount += value.successCount
-	current.totalLatencyMs += value.totalLatencyMs
-	current.ttftSumMs += value.ttftSumMs
-	current.ttftCount += value.ttftCount
-	current.outputTokens += value.outputTokens
-	current.generationMs += value.generationMs
+	current.merge(value)
 	modelBuckets[modelName][bucketTs] = current
+}
+
+// Combine counters before taking ratios. Clients cannot weight the returned
+// interval averages without the private request and token counts.
+func hourlyCounters(buckets map[int64]counters) map[int64]counters {
+	hourly := make(map[int64]counters)
+	for ts, value := range buckets {
+		hourTs := ts - ts%3600
+		merged := hourly[hourTs]
+		merged.merge(value)
+		hourly[hourTs] = merged
+	}
+	return hourly
 }
 
 func recentSuccessSeries(buckets map[int64]counters) []SuccessRatePoint {
 	if len(buckets) == 0 {
 		return nil
 	}
-	hourly := map[int64]counters{}
-	for ts, value := range buckets {
-		hourTs := ts - ts%3600
-		merged := hourly[hourTs]
-		merged.requestCount += value.requestCount
-		merged.successCount += value.successCount
-		hourly[hourTs] = merged
-	}
+	hourly := hourlyCounters(buckets)
 	timestamps := make([]int64, 0, len(hourly))
 	for hourTs, value := range hourly {
 		if value.requestCount == 0 {
@@ -417,9 +438,7 @@ func recentSuccessSeries(buckets map[int64]counters) []SuccessRatePoint {
 	if len(timestamps) == 0 {
 		return nil
 	}
-	sort.Slice(timestamps, func(i, j int) bool {
-		return timestamps[i] < timestamps[j]
-	})
+	slices.Sort(timestamps)
 	points := make([]SuccessRatePoint, 0, len(timestamps))
 	for _, hourTs := range timestamps {
 		points = append(points, SuccessRatePoint{
@@ -454,13 +473,7 @@ func mergeCounters(merged map[bucketKey]counters, key bucketKey, value counters)
 		return
 	}
 	current := merged[key]
-	current.requestCount += value.requestCount
-	current.successCount += value.successCount
-	current.totalLatencyMs += value.totalLatencyMs
-	current.ttftSumMs += value.ttftSumMs
-	current.ttftCount += value.ttftCount
-	current.outputTokens += value.outputTokens
-	current.generationMs += value.generationMs
+	current.merge(value)
 	merged[key] = current
 }
 
@@ -482,64 +495,52 @@ func buildQueryResult(modelName string, merged map[bucketKey]counters) QueryResu
 	for group := range groupBuckets {
 		groups = append(groups, group)
 	}
-	sort.Strings(groups)
+	slices.Sort(groups)
 
 	all := counters{}
 	results := make([]GroupResult, 0, len(groups))
 	for _, group := range groups {
 		buckets := groupBuckets[group]
-		timestamps := make([]int64, 0, len(buckets))
-		for ts := range buckets {
-			timestamps = append(timestamps, ts)
-		}
-		sort.Slice(timestamps, func(i, j int) bool {
-			return timestamps[i] < timestamps[j]
-		})
-
 		total := counters{}
-		series := make([]BucketPoint, 0, len(timestamps))
-		for _, ts := range timestamps {
-			value := buckets[ts]
-			total.requestCount += value.requestCount
-			total.successCount += value.successCount
-			total.totalLatencyMs += value.totalLatencyMs
-			total.ttftSumMs += value.ttftSumMs
-			total.ttftCount += value.ttftCount
-			total.outputTokens += value.outputTokens
-			total.generationMs += value.generationMs
-			series = append(series, bucketPoint(ts, value))
+		for _, value := range buckets {
+			total.merge(value)
 		}
-		all.requestCount += total.requestCount
-		all.successCount += total.successCount
-		all.totalLatencyMs += total.totalLatencyMs
-		all.outputTokens += total.outputTokens
-		all.generationMs += total.generationMs
+		all.merge(total)
 
 		results = append(results, GroupResult{
 			Group:        group,
 			AvgTtftMs:    avg(total.ttftSumMs, total.ttftCount),
-			AvgLatencyMs: avg(total.totalLatencyMs, total.requestCount),
+			AvgLatencyMs: avgLatencyMs(total),
 			SuccessRate:  successRate(total),
 			AvgTps:       avgTps(total),
-			Series:       series,
+			Series:       bucketSeries(buckets),
+			// Hourly marks stay readable at minute resolution. Weight by
+			// requests since the client receives no per-bucket counts.
+			HourlySuccessSeries: recentSuccessSeries(buckets),
 		})
 	}
 
-	modelSeries := make([]BucketPoint, 0, len(modelBuckets[modelName]))
-	for ts, value := range modelBuckets[modelName] {
-		modelSeries = append(modelSeries, bucketPoint(ts, value))
-	}
-	sort.Slice(modelSeries, func(i, j int) bool {
-		return modelSeries[i].Ts < modelSeries[j].Ts
-	})
-
-	return QueryResult{
+	buckets := modelBuckets[modelName]
+	result := QueryResult{
 		ModelName:    modelName,
 		SeriesSchema: seriesSchema,
 		Summary:      summarize(all),
-		Series:       modelSeries,
+		Series:       bucketSeries(buckets),
 		Groups:       results,
 	}
+	if hourly := hourlyCounters(buckets); len(hourly) < len(buckets) {
+		result.HourlySeries = bucketSeries(hourly)
+	}
+	return result
+}
+
+func bucketSeries(buckets map[int64]counters) []BucketPoint {
+	series := make([]BucketPoint, 0, len(buckets))
+	for ts, value := range buckets {
+		series = append(series, bucketPoint(ts, value))
+	}
+	slices.SortFunc(series, func(a, b BucketPoint) int { return cmp.Compare(a.Ts, b.Ts) })
+	return series
 }
 
 // summarize returns nil when nothing was sampled, so clients can show
@@ -549,7 +550,7 @@ func summarize(total counters) *Summary {
 		return nil
 	}
 	return &Summary{
-		AvgLatencyMs: avg(total.totalLatencyMs, total.requestCount),
+		AvgLatencyMs: avgLatencyMs(total),
 		SuccessRate:  math.Round(successRate(total)*100) / 100,
 		AvgTps:       math.Round(avgTps(total)*100) / 100,
 	}
@@ -559,10 +560,14 @@ func bucketPoint(ts int64, value counters) BucketPoint {
 	return BucketPoint{
 		Ts:           ts,
 		AvgTtftMs:    avg(value.ttftSumMs, value.ttftCount),
-		AvgLatencyMs: avg(value.totalLatencyMs, value.requestCount),
+		AvgLatencyMs: avgLatencyMs(value),
 		SuccessRate:  successRate(value),
 		AvgTps:       avgTps(value),
 	}
+}
+
+func avgLatencyMs(value counters) int64 {
+	return avg(value.totalLatencyMs, value.requestCount-value.missingLatencyCount)
 }
 
 func avg(sum int64, count int64) int64 {
@@ -596,7 +601,9 @@ func recordRedis(client *redis.Client, key bucketKey, sample Sample) {
 	if sample.Success {
 		pipe.HIncrBy(ctx, redisKey, "ok", 1)
 	}
-	if sample.LatencyMs > 0 {
+	if sample.LatencyMs < 0 {
+		pipe.HIncrBy(ctx, redisKey, "lat_missing", 1)
+	} else if sample.LatencyMs > 0 {
 		pipe.HIncrBy(ctx, redisKey, "lat", sample.LatencyMs)
 	}
 	if sample.HasTtft && sample.TtftMs >= 0 {

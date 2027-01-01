@@ -709,10 +709,25 @@ func TestScheduledCatalogProbeDoesNotChangeChannel(t *testing.T) {
 			assert.Zero(t, summary.FailedChannels)
 			assert.EqualValues(t, 2, calls.Load())
 			// A timestamp written by discovery must not make the cached route stale.
-			model.RecordModelTest(&cached, "listed", true, time.Now())
+			model.RecordModelTest(&cached, "listed", true, time.Now(), false)
 			prices = pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", "default"))
 			assert.Equal(t, "responding", prices["listed"].Availability.State)
+
+			// A newly discovered name is already in this reply. Waiting for
+			// the next scan to confirm it would leave it unverified for a cycle.
+			settings.UpstreamModelUpdateAutoSyncEnabled = true
+			cached.SetOtherSettings(settings)
+			cached.Models = "listed"
 			require.NoError(t, cached.Update())
+			changed, added, err := checkAndPersistChannelUpstreamModelUpdates(&cached, &settings, true, true)
+			require.NoError(t, err)
+			require.True(t, changed)
+			require.Equal(t, 1, added)
+			model.InvalidatePricingCache()
+			prices = pricingByModelName(modelSquareData[[]model.Pricing](t, GetPricing, "/api/pricing", "default"))
+			require.NotNil(t, prices["new-model"].Availability)
+			assert.Equal(t, "listed", prices["new-model"].Availability.State)
+			assert.EqualValues(t, 3, calls.Load(), "the automatic addition must reuse the fetched list")
 		})
 	}
 }

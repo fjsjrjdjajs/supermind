@@ -9,6 +9,7 @@ import (
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
@@ -66,6 +67,16 @@ func TestMigrationMatrix(t *testing.T) {
 			initCol()
 			t.Cleanup(func() { _ = closeDB(DB) })
 			require.NoError(t, migrateDB())
+			if test.dbType == common.DatabaseTypeMySQL {
+				t.Run("explicit table options", func(t *testing.T) {
+					const table = "migration_test_custom_row_format"
+					require.NoError(t, DB.Table(table).Set("gorm:table_options", "ENGINE=InnoDB ROW_FORMAT=COMPACT").Migrator().CreateTable(&Setup{}))
+					t.Cleanup(func() { require.NoError(t, DB.Migrator().DropTable(table)) })
+					var format string
+					require.NoError(t, DB.Raw("SELECT ROW_FORMAT FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", table).Row().Scan(&format))
+					assert.Equal(t, "Compact", format)
+				})
+			}
 			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
 			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
 			legacyTopUp := TopUp{TradeNo: "legacy-platega-migration", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending, Amount: 15}
@@ -95,8 +106,8 @@ func TestMigrationMatrix(t *testing.T) {
 				require.NoError(t, DB.Exec("ALTER TABLE subscription_plans MODIFY COLUMN price_amount double NOT NULL DEFAULT 0").Error)
 				require.NoError(t, DB.Exec("ALTER TABLE tokens MODIFY COLUMN model_limits varchar(1024) NOT NULL DEFAULT ''").Error)
 				require.NoError(t, DB.Exec("ALTER TABLE tasks MODIFY COLUMN `group` varchar(50)").Error)
-				require.NoError(t, DB.Exec("ALTER TABLE quota_data MODIFY COLUMN model_name varchar(64) DEFAULT ''").Error)
-				require.NoError(t, DB.Exec("ALTER TABLE perf_metrics MODIFY COLUMN model_name varchar(128)").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE quota_data ROW_FORMAT=COMPACT, MODIFY COLUMN model_name varchar(64) DEFAULT ''").Error)
+				require.NoError(t, DB.Exec("ALTER TABLE perf_metrics ROW_FORMAT=COMPACT, MODIFY COLUMN model_name varchar(128) CHARACTER SET utf8").Error)
 			}
 			if test.dbType == common.DatabaseTypePostgreSQL {
 				require.NoError(t, DB.Exec("ALTER TABLE subscription_plans ALTER COLUMN price_amount TYPE double precision USING price_amount::double precision").Error)
@@ -107,7 +118,14 @@ func TestMigrationMatrix(t *testing.T) {
 			}
 			legacyTask := Task{TaskID: "legacy-task", Group: "default", UserId: 1}
 			require.NoError(t, DB.Create(&legacyTask).Error)
+			legacyMetric := PerfMetric{ModelName: "migration-narrow-model", Group: "default", BucketTs: 3600, RequestCount: 6, SuccessCount: 2}
+			require.NoError(t, DB.Where("model_name = ?", legacyMetric.ModelName).Delete(&PerfMetric{}).Error)
+			require.NoError(t, DB.Create(&legacyMetric).Error)
+			t.Cleanup(func() { require.NoError(t, DB.Delete(&legacyMetric).Error) })
 			require.NoError(t, migrateDB())
+			var migratedMetric PerfMetric
+			require.NoError(t, DB.First(&migratedMetric, legacyMetric.Id).Error)
+			assert.Equal(t, legacyMetric, migratedMetric)
 			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
 			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
 			require.Equal(t, &legacyTopUp, GetTopUpByTradeNo(legacyTopUp.TradeNo))
@@ -125,6 +143,84 @@ func TestMigrationMatrix(t *testing.T) {
 			require.NoError(t, DB.Create(&QuotaData{UserID: 1, Username: "user", ModelName: longModel, CreatedAt: 3600}).Error)
 			require.NoError(t, DB.Create(&PerfMetric{ModelName: longModel, Group: longGroup, BucketTs: 3600}).Error)
 			require.NoError(t, migrateDB())
+
+			t.Run("case-sensitive metric buckets", func(t *testing.T) {
+				const name = "migration-case-model"
+				const group = "migration-group"
+				for _, phase := range []string{"fresh", "upgrade"} {
+					t.Run(phase, func(t *testing.T) {
+						clearRows := func() {
+							require.NoError(t, DB.Where("model_name IN ?", []string{name, strings.ToUpper(name)}).Delete(&PerfMetric{}).Error)
+						}
+						clearRows()
+						t.Cleanup(clearRows)
+						var noPadKeys bool
+						if phase == "upgrade" && test.dbType == common.DatabaseTypeMySQL {
+							require.NoError(t, DB.Raw("SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE COLLATION_NAME = 'utf8mb4_0900_ai_ci'").Row().Scan(&noPadKeys))
+							if noPadKeys {
+								require.NoError(t, DB.Exec("ALTER TABLE perf_metrics CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci").Error)
+							} else {
+								// The full-width composite key fits the legacy COMPACT
+								// format in GBK, before conversion to utf8mb4.
+								require.NoError(t, DB.Exec("ALTER TABLE perf_metrics ROW_FORMAT=COMPACT, MODIFY COLUMN model_name varchar(255) CHARACTER SET gbk, MODIFY COLUMN `group` varchar(64) CHARACTER SET gbk").Error)
+							}
+						}
+						original := PerfMetric{ModelName: name, Group: group, BucketTs: 3600, RequestCount: 9, SuccessCount: 7, TotalLatencyMs: 125}
+						require.NoError(t, DB.Create(&original).Error)
+						if noPadKeys {
+							require.NoError(t, DB.Create(&PerfMetric{ModelName: name, Group: group + " ", BucketTs: 3600, RequestCount: 4}).Error)
+						}
+						if phase == "upgrade" {
+							require.NoError(t, migrateDB())
+						}
+						for _, variant := range []PerfMetric{
+							{ModelName: strings.ToUpper(name), Group: group, BucketTs: 3600, RequestCount: 1},
+							{ModelName: name, Group: strings.ToUpper(group), BucketTs: 3600, RequestCount: 2},
+							{ModelName: name, Group: group, BucketTs: 3600, RequestCount: 3},
+						} {
+							require.NoError(t, UpsertPerfMetric(t.Context(), &variant))
+						}
+						rows, err := GetPerfMetrics(t.Context(), name, group, 3600, 3600)
+						require.NoError(t, err)
+						original.RequestCount += 3
+						assert.Equal(t, []PerfMetric{original}, rows)
+						var count int64
+						require.NoError(t, DB.Model(&PerfMetric{}).Where("model_name IN ?", []string{name, strings.ToUpper(name)}).Count(&count).Error)
+						wantCount := int64(3)
+						if noPadKeys {
+							wantCount++
+							padded, err := GetPerfMetrics(t.Context(), name, group+" ", 3600, 3600)
+							require.NoError(t, err)
+							require.Len(t, padded, 1)
+							assert.Equal(t, int64(4), padded[0].RequestCount)
+						}
+						assert.Equal(t, wantCount, count)
+						assert.True(t, DB.Migrator().HasIndex(&PerfMetric{}, "idx_perf_model_group_bucket"))
+						assert.True(t, DB.Migrator().HasIndex(&PerfMetric{}, "idx_perf_bucket_ts"))
+						if noPadKeys {
+							// Accent-sensitive linguistic comparisons can still equate
+							// different spellings of a composed character.
+							require.NoError(t, DB.Exec("ALTER TABLE perf_metrics CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs").Error)
+							require.NoError(t, migratePerfMetricKeyCollations(DB))
+						}
+						identities := []string{"é", "e\u0301", "vip", "vip ", strings.Repeat("💡", 64)}
+						for _, key := range identities {
+							require.NoError(t, UpsertPerfMetric(t.Context(), &PerfMetric{ModelName: name, Group: key, BucketTs: 7200, RequestCount: 1}))
+						}
+						for _, key := range identities {
+							samples, err := GetPerfMetrics(t.Context(), name, key, 7200, 7200)
+							require.NoError(t, err)
+							require.Len(t, samples, 1, "identity %q", key)
+							assert.Equal(t, int64(1), samples[0].RequestCount)
+						}
+						recorder := &migrationSQLRecorder{}
+						traced := DB.Session(&gorm.Session{Logger: recorder})
+						require.NoError(t, traced.AutoMigrate(&PerfMetric{}))
+						require.NoError(t, migratePerfMetricKeyCollations(traced))
+						assert.Empty(t, recorder.schemaMutations(), "repeated startup must leave the metric table intact")
+					})
+				}
+			})
 		})
 	}
 }

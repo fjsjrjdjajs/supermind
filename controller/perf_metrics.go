@@ -16,9 +16,13 @@ import (
 func usablePerfMetricGroups(c *gin.Context) []string {
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	usableGroups := service.GetUserUsableGroups(userGroup)
+	requested := c.Query("group")
 	// A non-nil empty list restricts the metrics query to zero groups.
 	groups := make([]string, 0, len(usableGroups))
 	for group := range usableGroups {
+		if requested != "" && requested != group {
+			continue
+		}
 		// The catalog and relay can use the account's own group without
 		// an explicit multiplier. Other groups still have to be selectable.
 		if group == "auto" || (userGroup != "" && group == userGroup) || ratio_setting.ContainsGroupRatio(group) {
@@ -50,7 +54,7 @@ func getPerfMetricsSummary(c *gin.Context, groups []string) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
-	result, err := perfmetrics.QuerySummaryAll(hours, groups, recentModels...)
+	result, err := perfmetrics.QuerySummaryAll(c.Request.Context(), hours, groups, recentModels...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"success": false,
@@ -82,7 +86,7 @@ func GetPerfMetrics(c *gin.Context) {
 		}
 	}
 
-	result, err := perfmetrics.Query(perfmetrics.QueryParams{
+	result, err := perfmetrics.Query(c.Request.Context(), perfmetrics.QueryParams{
 		Model:         modelName,
 		Group:         c.Query("group"),
 		Hours:         hours,

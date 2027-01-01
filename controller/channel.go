@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -156,11 +157,16 @@ func saveManagedKeyStatus(channelID int, change func(stored *model.Channel) erro
 	statusChanged, enabled := false, false
 	written, err := model.UpdateChannelOtherInfo(channelID, func(stored *model.Channel) (map[string]any, error) {
 		status := stored.Status
+		keyStatuses := maps.Clone(stored.ChannelInfo.MultiKeyStatusList)
 		if err := change(stored); err != nil {
 			return nil, err
 		}
 		statusChanged, enabled = stored.Status != status, stored.Status == common.ChannelStatusEnabled
-		return map[string]any{"status": stored.Status, "channel_info": stored.ChannelInfo}, nil
+		updates := map[string]any{"status": stored.Status, "channel_info": stored.ChannelInfo}
+		if !maps.Equal(keyStatuses, stored.ChannelInfo.MultiKeyStatusList) {
+			updates["catalog_edited_at"] = time.Now().UnixNano()
+		}
+		return updates, nil
 	})
 	if err != nil || !written {
 		return err

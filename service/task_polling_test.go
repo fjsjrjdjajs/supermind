@@ -15,6 +15,7 @@ import (
 	taskdto "github.com/SuperMind/supermind/dto"
 	"github.com/SuperMind/supermind/model"
 	"github.com/SuperMind/supermind/pkg/billingexpr"
+	perfmetrics "github.com/SuperMind/supermind/pkg/perf_metrics"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
 	"github.com/SuperMind/supermind/relaykit/dto"
 	"github.com/bytedance/gopkg/util/gopool"
@@ -1219,6 +1220,9 @@ func TestUpdateBatchTasksPollClassification(t *testing.T) {
 // when another poller lost the race, never when no instance may report it.
 func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.PerfMetric{}))
+	perfmetrics.DiscardHotBuckets()
+	t.Cleanup(perfmetrics.DiscardHotBuckets)
 	const userID, tokenID, channelID = 520, 520, 520
 	seedUser(t, userID, 10_000)
 	seedToken(t, tokenID, userID, "sk-poll-report", 7_000)
@@ -1279,4 +1283,9 @@ func TestTaskReportsOnceAtTheFinalState(t *testing.T) {
 	sweepTimedOutTasks(context.Background())
 	sweepTimedOutTasks(context.Background())
 	assert.Equal(t, []string{"report_once:SUCCESS", "fails:FAILURE", "times_out:FAILURE"}, reported)
+	summary, err := perfmetrics.QuerySummaryAll(t.Context(), 1, nil)
+	require.NoError(t, err)
+	require.Len(t, summary.Models, 1)
+	assert.EqualValues(t, 4, summary.Models[0].RequestCount)
+	assert.Equal(t, float64(50), summary.Models[0].SuccessRate)
 }
