@@ -155,8 +155,38 @@ func TestMigrationMatrix(t *testing.T) {
 				require.NoError(t, DB.Delete(&entry).Error)
 				require.NoError(t, DB.Delete(&order).Error)
 			})
+			directID, heldLinkID, heldID, pendingLinkID := "direct-id", "held-link", "held-id", "pending-link"
+			checks := []struct {
+				order  PlategaOrder
+				status string
+				source string
+			}{
+				{PlategaOrder{TradeNo: "earlier-direct", TransactionID: &directID}, "disputed", PlategaDisputeCallback},
+				{PlategaOrder{TradeNo: "earlier-link", LinkID: &heldLinkID, TransactionID: &heldID}, "disputed", PlategaDisputeLookup},
+				{PlategaOrder{TradeNo: "earlier-pending", LinkID: &pendingLinkID}, common.TopUpStatusPending, ""},
+			}
+			for _, check := range checks {
+				check.order.Kopecks = 50000
+				top := TopUp{TradeNo: check.order.TradeNo, PaymentMethod: PaymentMethodPlatega, PaymentProvider: PaymentProviderPlatega, Status: check.status, Amount: 5000}
+				require.NoError(t, DB.Create(&check.order).Error)
+				require.NoError(t, DB.Create(&top).Error)
+				t.Cleanup(func() {
+					require.NoError(t, DB.Delete(&check.order).Error)
+					require.NoError(t, DB.Delete(&top).Error)
+				})
+			}
 			require.NoError(t, DB.Migrator().DropTable(&PlategaBuyer{}))
+			require.NoError(t, DB.Migrator().DropColumn(&PlategaOrder{}, "DisputeSource"))
+			require.False(t, DB.Migrator().HasColumn(&PlategaOrder{}, "DisputeSource"))
 			require.NoError(t, migrateDB())
+			for _, check := range checks {
+				resumed, err := PlategaByTrade(check.order.TradeNo)
+				require.NoError(t, err)
+				assert.Equal(t, check.status, GetTopUpByTradeNo(check.order.TradeNo).Status)
+				assert.Positive(t, resumed.NextCheck)
+				assert.Equal(t, check.source, resumed.DisputeSource)
+				assert.Zero(t, resumed.NetQuota)
+			}
 			require.True(t, DB.Migrator().HasTable(&PlategaBuyer{}))
 			savedOrder, err := PlategaByTrade(order.TradeNo)
 			require.NoError(t, err)

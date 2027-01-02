@@ -129,10 +129,11 @@ func plategaReturnURL() string {
 	}
 	u, _ := url.Parse(base)
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return ""
-	}
-	if ip, err := netip.ParseAddr(host); err == nil && (!ip.IsGlobalUnicast() || ip.IsPrivate()) {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+			return ""
+		}
+	} else if !strings.Contains(host, ".") || strings.HasSuffix(host, ".localhost") {
 		return ""
 	}
 	return base + "/wallet?show_history=true"
@@ -157,11 +158,18 @@ func GetPlatega(c *gin.Context) {
 func writePlategaSettings(c *gin.Context) {
 	cfg := plategaSettings()
 	q := storedPlategaQuote()
+	validQuote := q.valid(time.Now())
+	checkout := cfg
+	if cfg.AutoRate {
+		checkout.Rate = q.Rate
+	}
+	validAddress := plategaReturnURL() != ""
 	common.ApiSuccess(c, gin.H{
 		"enabled": cfg.Enabled, "merchant_id": cfg.Merchant, "configured": cfg.Secret != "",
 		"minimum": cfg.Minimum, "rate": cfg.Rate, "auto_rate": cfg.AutoRate,
-		"cbr": q, "cbr_valid": q.valid(time.Now()),
-		"server_address": plategaServerAddress(), "return_url_valid": plategaReturnURL() != "",
+		"cbr": q, "cbr_valid": validQuote,
+		"server_address": plategaServerAddress(), "return_url_valid": validAddress,
+		"checkout_available": validAddress && (!cfg.AutoRate || validQuote) && checkout.ready(),
 	})
 }
 
@@ -307,8 +315,8 @@ func (cfg plategaConfig) create(ctx context.Context, o *model.PlategaOrder, user
 		return "", err
 	}
 	payment.ID = strings.ToLower(payment.ID)
-	// The v2 response schema names the URL "url"; some responses use "redirect".
-	if payment.URL == "" {
+	// The hosted form guide specifies redirect; the v2 schema calls it url.
+	if payment.Redirect != "" {
 		payment.URL = payment.Redirect
 	}
 	if !validPlategaID(payment.ID) || payment.Status != "PENDING" || !plategaHTTPS(payment.URL) {
@@ -419,7 +427,7 @@ func RequestPlategaPay(c *gin.Context) {
 			UserId: id, Amount: int64(quota), Money: decimal.New(kopecks, -2).InexactFloat64(), TradeNo: trade,
 			PaymentMethod: model.PaymentMethodPlatega, PaymentProvider: model.PaymentProviderPlatega,
 			PaymentCurrency: "RUB",
-			CreateTime:      now, Status: common.TopUpStatusPending,
+			CreateTime:      now, Status: model.PlategaAwaitingPayment,
 		})
 		if reserveErr != nil {
 			common.ApiErrorT(c, "Could not create the Platega payment link. Try again")
@@ -431,7 +439,9 @@ func RequestPlategaPay(c *gin.Context) {
 		if err != nil {
 			// A fast callback may already have completed this order, even
 			// when the response to the create request was lost.
-			if top := model.GetTopUpByTradeNo(trade); top != nil && (top.CompleteTime != 0 || top.Status == "disputed") {
+			top := model.GetTopUpByTradeNo(trade)
+			saved, readErr := model.PlategaByTrade(trade)
+			if readErr == nil && top != nil && (top.CompleteTime != 0 || top.Status == "disputed" || saved.CandidateID != "" || saved.PendingRefund > 0) {
 				checkout, err = order.ReturnURL, nil
 			}
 		}
@@ -447,12 +457,12 @@ func RequestPlategaPay(c *gin.Context) {
 		}
 		// Never invite a second payment for a settled or disputed order.
 		// A form timeout also does not cancel a bank transfer in progress.
-		if top.CompleteTime != 0 || top.Status == "disputed" ||
-			(top.Status == common.TopUpStatusPending && now >= order.ExpiresAt && order.TransactionID != nil) {
+		if top.CompleteTime != 0 || top.Status == "disputed" || order.CandidateID != "" || order.PendingRefund > 0 ||
+			(top.PaymentStatus() == common.TopUpStatusPending && now >= order.ExpiresAt && order.TransactionID != nil) {
 			checkout = order.ReturnURL
 			break
 		}
-		if top.Status != common.TopUpStatusPending || now >= order.ExpiresAt {
+		if top.PaymentStatus() != common.TopUpStatusPending || now >= order.ExpiresAt {
 			common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Platega order has changed or expired"), gin.H{"code": "PLATEGA_NEW_ORDER_REQUIRED"})
 			return
 		}
@@ -498,7 +508,7 @@ func plategaKopecks(raw common.RawMessage) int64 {
 
 func (p *plategaPayment) matches(o *model.PlategaOrder) bool {
 	p.ID = strings.ToLower(p.ID)
-	if !validPlategaID(p.ID) || (o.TransactionID != nil && p.ID != *o.TransactionID) ||
+	if !validPlategaID(p.ID) || (o.TransactionID != nil && p.ID != *o.TransactionID) || (o.CandidateID != "" && p.ID != o.CandidateID) ||
 		p.Currency != "RUB" || plategaKopecks(p.Amount) != o.Kopecks {
 		return false
 	}
@@ -561,9 +571,71 @@ func (cfg plategaConfig) transaction(ctx context.Context, id string) (*plategaPa
 	}, nil
 }
 
+// A full reversal may have no individual refund fields. A partial return
+// always needs the cumulative amount, never just the last operation.
+func (p *plategaPayment) refundKopecks(original int64) (int64, error) {
+	full := p.Status == "CHARGEBACKED"
+	if !full || p.RefundID != "" || p.RefundStatus != "" {
+		p.RefundID = strings.ToLower(p.RefundID)
+		if p.RefundStatus != "Succeeded" || !validPlategaID(p.RefundID) {
+			return 0, errPlategaAPI
+		}
+	}
+	if full && len(p.Refunded) == 0 {
+		return original, nil
+	}
+	amount := plategaKopecks(p.Refunded)
+	if amount <= 0 || amount > original || full != (amount == original) {
+		return 0, model.ErrPaymentMethodMismatch
+	}
+	return amount, nil
+}
+
 func (cfg plategaConfig) verify(ctx context.Context, o *model.PlategaOrder, event *plategaPayment, ip string) error {
 	if cfg.Secret == "" || o.MerchantID != cfg.Merchant {
 		return model.ErrPaymentMethodMismatch
+	}
+	if event != nil && !event.matches(o) {
+		return model.ErrPaymentMethodMismatch
+	}
+	if event != nil && event.Status == "DISPUTED" {
+		if o.Refunded > 0 || o.PendingRefund > 0 {
+			// A partial refund cannot be followed by a new dispute.
+			return nil
+		}
+		// A matched hold cannot move money. Persist it before a possibly
+		// slow status call, including when creation is still in flight.
+		hold := model.PlategaSettlement{TransactionID: event.ID, Status: event.Status}
+		if err := model.ApplyPlatega(o, hold, ip); err != nil {
+			return err
+		}
+		current, err := model.PlategaByTrade(o.TradeNo)
+		if err != nil {
+			return err
+		}
+		if current.Revision != o.Revision+1 {
+			return model.ErrPlategaStale
+		}
+		o = current
+	}
+	refunded, refundID := o.PendingRefund, o.PendingRefundID
+	if event != nil && (event.Status == "PARTIALLY_REFUNDED" || event.Status == "CHARGEBACKED") {
+		if event.RefundStatus == "Declined" {
+			return nil
+		}
+		amount, err := event.refundKopecks(o.Kopecks)
+		if err != nil {
+			return err
+		}
+		if amount <= o.Refunded {
+			return nil
+		}
+		if amount > refunded {
+			refunded, refundID = amount, event.RefundID
+			if err := model.QueuePlategaVerification(o, event.ID, refundID, refunded); err != nil {
+				return err
+			}
+		}
 	}
 	var p *plategaPayment
 	var err error
@@ -572,79 +644,97 @@ func (cfg plategaConfig) verify(ctx context.Context, o *model.PlategaOrder, even
 		p, err = cfg.linkPayment(ctx, *o.LinkID)
 	case o.TransactionID != nil:
 		p, err = cfg.transaction(ctx, *o.TransactionID)
+	case o.CandidateID != "":
+		p, err = cfg.transaction(ctx, o.CandidateID)
 	case event != nil:
 		// If the create response was lost, verify the callback ID directly.
 		// The provider must independently return our exact trade and amount.
 		p, err = cfg.transaction(ctx, event.ID)
 	}
-	if err != nil {
-		return err
-	}
 	if p != nil && (!p.matches(o) || (event != nil && event.ID != p.ID)) {
 		return model.ErrPaymentMethodMismatch
 	}
-	if p == nil || p.Status == "PENDING" {
+	if err != nil && !errors.Is(err, errPlategaAPI) {
+		return err
+	}
+	if err != nil || p == nil || p.Status == "PENDING" {
 		if event != nil {
+			if event.Status == "DISPUTED" {
+				return nil // Already held and scheduled for verification.
+			}
+			if event.Status == "CONFIRMED" && (o.TransactionID == nil || o.NextCheck == 0) {
+				if err := model.QueuePlategaVerification(o, event.ID, "", 0); err != nil {
+					return err
+				}
+			}
 			return errPlategaAPI
+		}
+		if err != nil {
+			return err
 		}
 		if p == nil && common.GetTimestamp() >= o.ExpiresAt {
 			return model.ExpirePlatega(o)
 		}
 		return nil
 	}
-	if event != nil && p.Status != event.Status {
-		// The direct status endpoint can only describe the original charge
-		// as confirmed. Its authenticated callback carries a later dispute
-		// or a partial refund, including the cumulative amount.
-		if o.LinkID != nil || p.Status != "CONFIRMED" ||
-			(event.Status != "PARTIALLY_REFUNDED" && event.Status != "DISPUTED") {
+	settlement := model.PlategaSettlement{TransactionID: p.ID, Status: p.Status}
+	switch {
+	case p.Status == "CHARGEBACKED":
+		// An independently verified full reversal supersedes an earlier
+		// partial. Don't attribute the full amount to the partial refund ID.
+		if refunded == o.Kopecks {
+			settlement.RefundID = refundID
+		}
+		settlement.Refunded = o.Kopecks
+	case refunded > 0:
+		// A direct status lookup may still report the original payment.
+		// Never infer a full reversal, or pay out over a queued refund.
+		if refunded >= o.Kopecks || (p.Status != "PARTIALLY_REFUNDED" && (o.LinkID != nil || p.Status != "CONFIRMED")) {
 			return errPlategaAPI
 		}
-		p.Status = event.Status
+		settlement.Status = "PARTIALLY_REFUNDED"
+		settlement.RefundID, settlement.Refunded = refundID, refunded
+	case p.Status == "PARTIALLY_REFUNDED":
+		return errPlategaAPI
+	case p.Status == "DISPUTED":
+		settlement.DisputeObserved = true
+	case event != nil && p.Status != event.Status:
+		if p.Status == "CONFIRMED" && event.Status == "DISPUTED" {
+			return nil // The original charge does not disprove a hold.
+		}
+		return errPlategaAPI
 	}
-	if event == nil && o.LinkID == nil && p.Status == "CONFIRMED" && o.Revision > 0 {
-		// During a dispute the direct status lookup can still show the
-		// original confirmation. Only a resolution callback can lift it.
-		// ApplyPlatega checks the revision again under the order lock.
-		top, err := model.FindTopUpByTradeNo(o.TradeNo)
-		if err != nil {
-			return err
-		}
-		if top == nil {
-			return model.ErrTopUpNotFound
-		}
-		if top.Status == "disputed" {
+	if settlement.Status == "CONFIRMED" && o.DisputeSource != "" {
+		// The original and post-review CONFIRMED notifications are identical
+		// and can arrive out of order. Only an independent poll can release funds.
+		if event != nil || o.Refunded != 0 {
 			return nil
 		}
-	}
-	var refundID string
-	var refunded int64
-	if p.Status == "PARTIALLY_REFUNDED" || p.Status == "CHARGEBACKED" {
-		// Only the authenticated callback includes cumulative partial refund data.
-		if event != nil && event.RefundStatus == "Declined" {
-			return nil
-		}
-		if p.Status == "PARTIALLY_REFUNDED" || event != nil && (event.RefundID != "" || event.RefundStatus != "") {
-			if event == nil || event.RefundStatus != "Succeeded" || !validPlategaID(strings.ToLower(event.RefundID)) {
-				return errPlategaAPI
+		if o.DisputeSource != model.PlategaDisputeLookup {
+			// A provider that never exposed DISPUTED must corroborate the
+			// current confirmation. Refunds are blocked during a dispute.
+			// Querying eligibility for the full charge never initiates a refund.
+			var eligibility struct {
+				Supported   bool   `json:"supported"`
+				BlockReason string `json:"blockReason"`
 			}
-			refundID = strings.ToLower(event.RefundID)
-			// A full refund can include just the last refundAmount, whereas
-			// partial refunds always require the cumulative refundedAmount.
-			if p.Status == "CHARGEBACKED" && len(event.Refunded) == 0 {
-				refunded = o.Kopecks
-			} else {
-				refunded = plategaKopecks(event.Refunded)
+			amount := decimal.New(o.Kopecks, -2).StringFixed(2)
+			if err := cfg.request(ctx, "/transaction/"+p.ID+"/cancel-supported?amount="+amount, nil, &eligibility); err != nil {
+				return err
 			}
-			if refunded <= 0 || refunded > o.Kopecks || (p.Status == "CHARGEBACKED") != (refunded == o.Kopecks) {
-				return model.ErrPaymentMethodMismatch
+			if !eligibility.Supported || eligibility.BlockReason != "" {
+				// Only the scheduled worker reaches this branch. A refusal
+				// can also mean insufficient merchant funds, not a reversal.
+				common.SysLog(common.LogText("Platega order %s remains under review, full refund eligibility inconclusive. Retrying automatically.", o.TradeNo))
+				return nil
 			}
 		}
+		settlement.ReleaseVerified = true
 	}
 	if o.LinkID == nil && o.TransactionID == nil {
 		o.TransactionID = &p.ID
 	}
-	return model.ApplyPlatega(o, p.ID, p.Status, refundID, refunded, ip)
+	return model.ApplyPlatega(o, settlement, ip)
 }
 
 func PlategaWebhook(c *gin.Context) {
@@ -689,7 +779,7 @@ func CheckPlatega(c *gin.Context) {
 		common.ApiErrorT(c, "Top-up order does not exist")
 		return
 	}
-	if top.Status == common.TopUpStatusPending {
+	if top.PaymentStatus() == common.TopUpStatusPending {
 		o, err := model.PlategaByTrade(req.Trade)
 		if err != nil || plategaSettings().verify(c.Request.Context(), o, nil, c.ClientIP()) != nil {
 			common.ApiErrorT(c, "Could not verify Platega payment")
@@ -701,7 +791,7 @@ func CheckPlatega(c *gin.Context) {
 			return
 		}
 	}
-	common.ApiSuccess(c, gin.H{"status": top.Status})
+	common.ApiSuccess(c, gin.H{"status": top.PaymentStatus()})
 }
 
 func ReconcilePlatega() {

@@ -365,6 +365,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := resumePlategaChecks(DB); err != nil {
+		return fmt.Errorf("resume Platega checks: %w", err)
+	}
 	if err := migratePerfMetricKeyCollations(DB); err != nil {
 		return fmt.Errorf("migrate performance metric key collations: %w", err)
 	}

@@ -46,6 +46,9 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			var loseResponse bool
 			var duringCheckout func()
 			var wrongPayload, wrongMerchant bool
+			var reportDispute, reportPartial, unavailable bool
+			var preflightCalls int
+			preflight := gin.H{"supported": false, "blockReason": "INSUFFICIENT_FUNDS"}
 			var trade string
 			var attempts int
 			status := "CONFIRMED"
@@ -83,10 +86,22 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 						duringCheckout()
 					}
 					out = gin.H{"transactionId": payment, "status": "PENDING", "url": "https://checkout.example/pay", "expiresIn": "00:15:00"}
+				case strings.HasSuffix(r.URL.Path, "/cancel-supported"):
+					preflightCalls++
+					assert.Equal(t, "GET", r.Method)
+					assert.Equal(t, "/transaction/"+payment+"/cancel-supported", r.URL.Path)
+					assert.Equal(t, "10000.00", r.URL.Query().Get("amount"))
+					out = preflight
 				case strings.HasPrefix(r.URL.Path, "/v2/payment-links/"):
+					if unavailable {
+						return nil, io.ErrUnexpectedEOF
+					}
 					assert.Equal(t, "/v2/payment-links/"+link+"/transactions", r.URL.Path)
 					out = gin.H{"items": []gin.H{{"paymentLinkId": link, "id": payment, "status": status, "amount": remoteAmount, "currency": "RUB"}}, "totalCount": 1}
 				default:
+					if unavailable {
+						return nil, io.ErrUnexpectedEOF
+					}
 					assert.Equal(t, "GET", r.Method)
 					assert.Equal(t, "/transaction/"+payment, r.URL.Path)
 					payload, merchantID := trade, merchant
@@ -97,7 +112,7 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 						merchantID = "other"
 					}
 					remoteStatus := status
-					if status == "PARTIALLY_REFUNDED" || status == "DISPUTED" {
+					if (status == "PARTIALLY_REFUNDED" && !reportPartial) || (status == "DISPUTED" && !reportDispute) {
 						remoteStatus = "CONFIRMED"
 					}
 					out = gin.H{"id": payment, "status": remoteStatus, "payload": payload, "mechantId": merchantID, "paymentDetails": gin.H{"amount": remoteAmount, "currency": "RUB"}}
@@ -147,6 +162,11 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			request(GetOptions, nil, user.Id, true)
 			request(UpdateOption, gin.H{"key": plategaOption, "value": ""}, user.Id, false)
 			request(GetTopUpInfo, nil, user.Id, true)
+			assert.Contains(t, call(GetPlatega, nil, user.Id, "").Body.String(), `"checkout_available":true`)
+			system_setting.ServerAddress = "http://localhost:3000"
+			assert.Contains(t, call(GetPlatega, nil, user.Id, "").Body.String(), `"checkout_available":false`)
+			assert.NotContains(t, call(GetTopUpInfo, nil, user.Id, "").Body.String(), `"platega"`)
+			system_setting.ServerAddress = "https://console.example.net/api-root/"
 			pay := gin.H{"request_id": uuid.NewString(), "rate": "100", "rubles": 49}
 			request(RequestPlategaPay, pay, user.Id, false)
 			pay["rubles"] = 500
@@ -170,6 +190,15 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			require.Equal(t, &payment, direct.TransactionID)
 			assert.GreaterOrEqual(t, direct.ExpiresAt, model.GetTopUpByTradeNo(trade).CreateTime+900)
 			assert.LessOrEqual(t, direct.ExpiresAt, common.GetTimestamp()+900)
+			// A previous server would create a second link for an ordinary pending
+			// row with no link ID. Clients still see the public pending status.
+			require.NotEqual(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(trade).Status)
+			status = "PENDING"
+			for _, handler := range []gin.HandlerFunc{GetUserTopUps, GetAllTopUps, CheckPlatega} {
+				response := call(handler, gin.H{"trade_no": trade}, user.Id, "")
+				require.Contains(t, response.Body.String(), `"status":"pending"`)
+			}
+			status = "CONFIRMED"
 			require.ErrorIs(t, model.ManualCompleteTopUp(trade, "", common.NewRequestId()), model.ErrPaymentMethodMismatch)
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id+1, false)
 			cfg.Secret = ""
@@ -183,7 +212,7 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 				var got model.User
 				require.NoError(t, db.First(&got, user.Id).Error)
 				require.Equal(t, want, got.Quota)
-				require.Equal(t, state, model.GetTopUpByTradeNo(trade).Status)
+				require.Equal(t, state, model.GetTopUpByTradeNo(trade).PaymentStatus())
 			}
 			require.Equal(t, 401, call(PlategaWebhook, event, 0, "").Code)
 			event["amount"] = 500.001
@@ -211,6 +240,9 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			event["status"] = status
 			require.Equal(t, 200, hook())
 			balance(23, "failed")
+			canceled, err := model.PlategaByTrade(trade)
+			require.NoError(t, err)
+			assert.Positive(t, canceled.NextCheck, "a late confirmation can still arrive")
 			status = "CONFIRMED"
 			event["status"] = status
 			var wg sync.WaitGroup
@@ -222,14 +254,27 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			require.Equal(t, 200, hook())
 			credit := int(common.QuotaPerUnit * 5)
 			balance(credit+23, "success")
+			reportDispute = true
 			status = "DISPUTED"
 			event["status"] = status
 			require.Equal(t, 200, hook())
 			balance(credit+23, "disputed")
+			// A verified later change of the provider status resolves the hold,
+			// even without a resolution notification or refund support.
+			held, err := model.PlategaByTrade(trade)
+			require.NoError(t, err)
+			require.Positive(t, held.NextCheck)
 			status = "CONFIRMED"
 			event["status"] = status
 			require.Equal(t, 200, hook())
+			balance(credit+23, "disputed")
+			due, err := model.DuePlatega(merchant, held.ExpiresAt+2*86400)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
 			balance(credit+23, "success")
+			assert.Zero(t, preflightCalls)
+			reportDispute = false
 			status = "PARTIALLY_REFUNDED"
 			event["status"] = status
 			event["refundId"] = uuid.NewString()
@@ -242,6 +287,14 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			require.Equal(t, 200, hook())
 			require.Equal(t, 200, hook())
 			balance(credit*4/5+23, "partially_refunded")
+			// A stale pre-refund dispute cannot undo an accepted partial refund.
+			delayed := gin.H{"id": payment, "payload": trade, "status": "DISPUTED", "amount": 500, "currency": "RUB"}
+			require.Equal(t, http.StatusOK, call(PlategaWebhook, delayed, 0, secret).Code)
+			balance(credit*4/5+23, "partially_refunded")
+			reportPartial = true
+			assert.Equal(t, http.StatusOK, call(PlategaWebhook, delayed, 0, secret).Code)
+			balance(credit*4/5+23, "partially_refunded")
+			reportPartial = false
 			event["refundId"] = uuid.NewString()
 			event["refundedAmount"] = 300
 			require.Equal(t, 200, hook())
@@ -277,6 +330,46 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
 			request(CheckPlatega, gin.H{"trade_no": trade}, user.Id, true)
 			balance(146, "success")
+			// A review can also arrive on a settled historical link. Losing the
+			// resolution notification must not strand it or credit it twice.
+			status = "DISPUTED"
+			legacyHold := gin.H{"id": payment, "paymentLinkId": link, "payload": trade, "status": status, "amount": 20_000, "currency": "RUB"}
+			require.Equal(t, http.StatusOK, call(PlategaWebhook, legacyHold, 0, secret).Code)
+			balance(146, "disputed")
+			status = "CONFIRMED"
+			due, err = model.DuePlatega(merchant, order.ExpiresAt+2*86400)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
+			balance(146, "success")
+
+			// A historical link may have no verified payment ID yet when the
+			// first refund arrives. A different transaction must not receive it.
+			trade = "SM-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+			link, payment = uuid.NewString(), uuid.NewString()
+			order = &model.PlategaOrder{TradeNo: trade, MerchantID: merchant, Kopecks: 2_000_000, ExpiresAt: common.GetTimestamp() + 60}
+			top = &model.TopUp{UserId: user.Id, Amount: 200, Money: 20_000, TradeNo: trade, PaymentMethod: model.PaymentMethodPlatega, PaymentProvider: model.PaymentProviderPlatega, Status: common.TopUpStatusPending}
+			_, err = model.ReservePlatega(order, top)
+			require.NoError(t, err)
+			require.NoError(t, model.SavePlategaLink(trade, link, "https://checkout.example/second"))
+			status = "PARTIALLY_REFUNDED"
+			refund := gin.H{"id": payment, "paymentLinkId": link, "payload": trade, "status": status, "amount": 20_000, "currency": "RUB", "refundStatus": "Succeeded", "refundId": uuid.NewString(), "refundedAmount": 5_000}
+			unavailable = true
+			require.Equal(t, http.StatusServiceUnavailable, call(PlategaWebhook, refund, 0, secret).Code)
+			unavailable = false
+			queued, err := model.PlategaByTrade(trade)
+			require.NoError(t, err)
+			require.Nil(t, queued.TransactionID)
+			payment = uuid.NewString()
+			require.ErrorIs(t, plategaSettings().verify(t.Context(), queued, nil, ""), model.ErrPaymentMethodMismatch)
+			balance(146, "pending")
+			payment = refund["id"].(string)
+			require.NoError(t, plategaSettings().verify(t.Context(), queued, nil, ""))
+			balance(296, "partially_refunded")
+			status = "CHARGEBACKED"
+			require.Equal(t, http.StatusOK, call(PlategaWebhook, gin.H{"id": payment, "paymentLinkId": link, "payload": trade, "status": status, "amount": 20_000, "currency": "RUB"}, 0, secret).Code)
+			balance(146, "refunded")
+			status = "CONFIRMED"
 
 			// Create a USD order with the official rate, then lose the feed.
 			// A successful retry, callback and refund must use the original amounts.
@@ -351,6 +444,23 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			balance(146+2*credit, "success")
 			status = "PARTIALLY_REFUNDED"
 			event["status"], event["refundId"], event["refundStatus"], event["refundedAmount"] = status, uuid.NewString(), "Succeeded", 417.41
+			// The provider stops retrying callbacks. Preserve the greatest
+			// authenticated cumulative amount across a status API outage.
+			unavailable = true
+			require.Equal(t, http.StatusServiceUnavailable, hook())
+			smaller := gin.H{"id": payment, "payload": trade, "status": status, "amount": 834.82, "currency": "RUB", "refundStatus": "Succeeded", "refundId": uuid.NewString(), "refundedAmount": 100}
+			require.Equal(t, http.StatusServiceUnavailable, call(PlategaWebhook, smaller, 0, secret).Code)
+			balance(146+2*credit, "success")
+			unavailable = false
+			due, err = model.DuePlatega(merchant, common.GetTimestamp()+600)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
+			balance(146+credit, "partially_refunded")
+			var adjustment model.PlategaAdjustment
+			require.NoError(t, db.Where("trade_no = ? AND refunded = ?", trade, 41741).First(&adjustment).Error)
+			require.NotNil(t, adjustment.RefundID)
+			assert.Equal(t, event["refundId"], *adjustment.RefundID)
 			require.Equal(t, 200, hook())
 			require.Equal(t, 200, hook())
 			balance(146+credit, "partially_refunded")
@@ -380,6 +490,14 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			wrongPayload = true
 			require.Equal(t, 503, hook())
 			wrongPayload = false
+			unavailable = true
+			require.Equal(t, http.StatusServiceUnavailable, hook())
+			unavailable = false
+			due, err = model.DuePlatega(merchant, common.GetTimestamp()+600)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
+			require.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo(trade).Status)
 			require.Equal(t, 200, hook())
 			require.Equal(t, 200, hook())
 			require.NoError(t, db.First(&other, other.Id).Error)
@@ -394,9 +512,26 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			status = "PENDING"
 			require.NoError(t, db.Model(&model.PlategaOrder{}).Where("trade_no = ?", trade).Update("expires_at", common.GetTimestamp()-1).Error)
 			request(CheckPlatega, gin.H{"trade_no": trade}, other.Id, true)
-			require.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(trade).Status)
+			require.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(trade).PaymentStatus())
+			// After prolonged downtime one failed lookup or a still-pending
+			// transfer cannot be the last automatic check.
+			later := common.GetTimestamp() + 2*86400
+			due, err = model.DuePlatega(merchant, later)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			unavailable = true
+			require.ErrorIs(t, plategaSettings().verify(t.Context(), &due[0], nil, ""), errPlategaAPI)
+			unavailable = false
+			due, err = model.DuePlatega(merchant, later+3600)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
 			status = "CONFIRMED"
-			request(CheckPlatega, gin.H{"trade_no": trade}, other.Id, true)
+			due, err = model.DuePlatega(merchant, later+7200)
+			require.NoError(t, err)
+			require.Len(t, due, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &due[0], nil, ""))
+			require.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo(trade).Status)
 			request(CheckPlatega, gin.H{"trade_no": trade}, other.Id, true)
 			paid := call(RequestPlategaPay, pay, other.Id, "")
 			assert.Contains(t, paid.Body.String(), "https://console.example.net/api-root/wallet?show_history=true")
@@ -405,19 +540,25 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int(common.QuotaPerUnit*400), other.Quota)
 			assert.Equal(t, 2, attempts)
 
-			// A dispute can reach the webhook before the POST response or
-			// the initial credit. GET still describes the original charge.
+			// A dispute can beat both the creation response and the initial
+			// credit, even when the status endpoint is temporarily offline.
 			pay["request_id"] = uuid.NewString()
 			payment, status = uuid.NewString(), "DISPUTED"
 			duringCheckout = func() {
 				event = gin.H{"id": payment, "payload": trade, "status": status, "amount": 10000, "currency": "RUB"}
+				unavailable = true
 				require.Equal(t, http.StatusOK, hook())
+				unavailable = false
 			}
 			dispute := call(RequestPlategaPay, pay, other.Id, "")
 			assert.Contains(t, dispute.Body.String(), "https://console.example.net/api-root/wallet?show_history=true")
 			assert.NotContains(t, dispute.Body.String(), "PLATEGA_NEW_ORDER_REQUIRED")
 			pending, err := model.PlategaByTrade(trade)
 			require.NoError(t, err)
+			require.Positive(t, pending.NextCheck)
+			require.Equal(t, &payment, pending.TransactionID)
+			event["status"] = "CONFIRMED"
+			require.Equal(t, http.StatusOK, hook())
 			require.NoError(t, plategaSettings().verify(t.Context(), pending, nil, ""))
 			assert.Equal(t, "disputed", model.GetTopUpByTradeNo(trade).Status)
 			require.NoError(t, db.First(&other, other.Id).Error)
@@ -426,13 +567,79 @@ func TestPlategaDatabaseMatrix(t *testing.T) {
 			event["status"] = status
 			require.Equal(t, http.StatusOK, hook())
 			require.Equal(t, http.StatusOK, hook())
+			// The initial confirmation and the post-review confirmation have the
+			// same body. Replaying a callback alone must not release any funds.
+			require.Equal(t, "disputed", model.GetTopUpByTradeNo(trade).Status)
+			require.NoError(t, db.First(&other, other.Id).Error)
+			require.Equal(t, int(common.QuotaPerUnit*400), other.Quota)
+			checksBefore := preflightCalls
+			// A long-running review outlives the original checkout form.
+			now := pending.ExpiresAt + 2*86400
+			for _, reply := range []gin.H{
+				{"supported": false, "partialSupported": true},
+				{"supported": true, "blockReason": "INSUFFICIENT_FUNDS"},
+				{"partialSupported": true},
+			} {
+				preflight = reply
+				batch, err := model.DuePlatega(merchant, now)
+				require.NoError(t, err)
+				require.Len(t, batch, 1)
+				require.NoError(t, plategaSettings().verify(t.Context(), &batch[0], nil, ""))
+				require.Equal(t, "disputed", model.GetTopUpByTradeNo(trade).Status)
+				now += 3600
+			}
+			assert.Equal(t, checksBefore+3, preflightCalls)
+			preflight = gin.H{"supported": true}
+			batch, err := model.DuePlatega(merchant, now)
+			require.NoError(t, err)
+			require.Len(t, batch, 1)
+			event["status"] = "DISPUTED"
+			require.Equal(t, http.StatusOK, hook())
+			require.ErrorIs(t, plategaSettings().verify(t.Context(), &batch[0], nil, ""), model.ErrPlategaStale)
+			require.Equal(t, "disputed", model.GetTopUpByTradeNo(trade).Status)
+			batch, err = model.DuePlatega(merchant, now+3600)
+			require.NoError(t, err)
+			require.Len(t, batch, 1)
+			require.NoError(t, plategaSettings().verify(t.Context(), &batch[0], nil, ""))
+			event["status"] = "CONFIRMED"
+			require.Equal(t, http.StatusOK, hook())
+			require.Equal(t, "success", model.GetTopUpByTradeNo(trade).Status)
+			finished, err := model.PlategaByTrade(trade)
+			require.NoError(t, err)
+			assert.Zero(t, finished.NextCheck)
 			require.NoError(t, db.First(&other, other.Id).Error)
 			assert.Equal(t, int(common.QuotaPerUnit*600), other.Quota)
+
+			// A genuine hold on a known direct transaction must stop a delayed
+			// confirmation even while the status API is temporarily unavailable.
+			unavailable = true
+			event["status"] = "DISPUTED"
+			assert.Equal(t, http.StatusOK, hook())
+			unavailable = false
+			held, err = model.PlategaByTrade(trade)
+			require.NoError(t, err)
+			assert.Positive(t, held.NextCheck)
+			event["status"] = "CONFIRMED"
+			require.Equal(t, http.StatusOK, hook())
+			assert.Equal(t, "disputed", model.GetTopUpByTradeNo(trade).Status)
+			status = "CHARGEBACKED"
+			require.NoError(t, plategaSettings().verify(t.Context(), held, nil, ""))
+			assert.Equal(t, "refunded", model.GetTopUpByTradeNo(trade).Status)
+			require.NoError(t, db.First(&other, other.Id).Error)
+			assert.Equal(t, int(common.QuotaPerUnit*400), other.Quota)
+
 		})
 	}
 }
 
 func TestPlategaInputs(t *testing.T) {
+	previous := system_setting.ServerAddress
+	t.Cleanup(func() { system_setting.ServerAddress = previous })
+	for _, base := range []string{"https://localhost", "https://127.0.0.1", "https://10.0.0.11", "https://payments", "https://[::1]", "https://app.example.org?x=1", "http://app.example.org"} {
+		system_setting.ServerAddress = base
+		assert.Empty(t, plategaReturnURL(), base)
+	}
+
 	cfg := plategaConfig{Rate: "100.25", Minimum: 1}
 	for _, amount := range []int64{-1, 0, plategaMaxRUB + 1} {
 		_, err := cfg.quota(amount)

@@ -11,6 +11,17 @@ import (
 	"gorm.io/gorm"
 )
 
+// Older servers interpret a pending order without a link ID as an invitation
+// to create a hosted link. Fence direct transactions from that retry path.
+const PlategaAwaitingPayment = "platega_pending"
+
+func (top *TopUp) PaymentStatus() string {
+	if top.PaymentProvider == PaymentProviderPlatega && top.Status == PlategaAwaitingPayment {
+		return common.TopUpStatusPending
+	}
+	return top.Status
+}
+
 // The first checkout fixes the identifier for subsequent payments, even if
 // the customer later links or changes their profile address. This is never
 // a delivery or authentication address.
@@ -34,6 +45,46 @@ type PlategaOrder struct {
 	Refunded      int64
 	NetQuota      int
 	Revision      int64
+	// A direct status lookup can show the original charge throughout a
+	// dispute. Remember whether this hold was ever visible to that lookup.
+	DisputeSource string `gorm:"type:varchar(12)"`
+	// The callback can beat the create response. A candidate only allows
+	// a lookup. It must match the provider before any funds can move.
+	CandidateID string `gorm:"type:varchar(36)"`
+	// Only the callback supplies cumulative partial refund data. Retain the
+	// largest amount awaiting independent verification across restarts.
+	PendingRefund   int64
+	PendingRefundID string `gorm:"type:varchar(36)"`
+}
+
+const (
+	PlategaDisputeLookup   = "lookup"
+	PlategaDisputeCallback = "callback"
+)
+
+// Older versions stopped checking after a day, even for an open review.
+// NULL identifies pre-upgrade rows. Preserve any active polling schedule.
+func resumePlategaChecks(db *gorm.DB) error {
+	next := common.GetTimestamp() + 120
+	disputed := db.Model(&TopUp{}).Select("trade_no").
+		Where("payment_provider = ? AND status = ?", PaymentProviderPlatega, "disputed")
+	if err := db.Model(&PlategaOrder{}).
+		Where("dispute_source IS NULL AND transaction_id IS NOT NULL AND refunded = 0").
+		Where("trade_no IN (?)", disputed).
+		Updates(map[string]any{
+			// Historical links only entered review after the link's
+			// transaction list explicitly reported DISPUTED.
+			"dispute_source": gorm.Expr("CASE WHEN link_id IS NOT NULL THEN ? ELSE ? END", PlategaDisputeLookup, PlategaDisputeCallback),
+			"next_check":     gorm.Expr("CASE WHEN next_check > 0 THEN next_check ELSE ? END", next),
+		}).Error; err != nil {
+		return err
+	}
+	pending := db.Model(&TopUp{}).Select("trade_no").
+		Where("payment_provider = ? AND status = ?", PaymentProviderPlatega, common.TopUpStatusPending)
+	return db.Model(&PlategaOrder{}).
+		Where("dispute_source IS NULL AND next_check = 0 AND (transaction_id IS NOT NULL OR link_id IS NOT NULL)").
+		Where("trade_no IN (?)", pending).
+		Updates(map[string]any{"dispute_source": "", "next_check": next}).Error
 }
 
 // The monetary and wallet movements are committed together, even if the
@@ -91,6 +142,13 @@ func SavePlategaTransaction(trade, transaction, checkout string, expiresAt int64
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		// A notification may have arrived before we obtained the provider
+		// ID. Keep both IDs for comparison and do not reopen the form.
+		if err := DB.Model(&PlategaOrder{}).
+			Where("trade_no = ? AND link_id IS NULL AND transaction_id IS NULL AND candidate_id <> ?", trade, "").
+			Updates(map[string]any{"transaction_id": transaction, "revision": gorm.Expr("revision + 1")}).Error; err != nil {
+			return err
+		}
 		return ErrPlategaStale
 	}
 	return nil
@@ -121,10 +179,10 @@ func ExpirePlatega(order *PlategaOrder) error {
 		if err := lockForUpdate(tx).Where("trade_no = ?", order.TradeNo).First(&o).Error; err != nil {
 			return err
 		}
-		if o.Revision != order.Revision || o.TransactionID != nil || o.ExpiresAt > common.GetTimestamp() || (order.LinkID == nil && o.LinkID != nil) {
+		if o.Revision != order.Revision || o.TransactionID != nil || o.CandidateID != "" || o.ExpiresAt > common.GetTimestamp() || (order.LinkID == nil && o.LinkID != nil) {
 			return ErrPlategaStale
 		}
-		if err := tx.Model(&TopUp{}).Where("trade_no = ? AND payment_provider = ? AND status = ?", o.TradeNo, PaymentProviderPlatega, common.TopUpStatusPending).Update("status", common.TopUpStatusExpired).Error; err != nil {
+		if err := tx.Model(&TopUp{}).Where("trade_no = ? AND payment_provider = ? AND status IN ?", o.TradeNo, PaymentProviderPlatega, []string{common.TopUpStatusPending, PlategaAwaitingPayment}).Update("status", common.TopUpStatusExpired).Error; err != nil {
 			return err
 		}
 		return tx.Model(&o).Update("next_check", 0).Error
@@ -143,9 +201,11 @@ func DuePlatega(merchant string, now int64) ([]PlategaOrder, error) {
 	for _, o := range orders {
 		next := now + 300
 		if now > o.ExpiresAt+86400 {
-			next = 0
+			// Form expiry is not a terminal bank status. A failed or pending
+			// lookup must leave another attempt scheduled, even after downtime.
+			next = now + 3600
 		}
-		r := DB.Model(&o).Where("next_check = ?", o.NextCheck).Update("next_check", next)
+		r := DB.Model(&o).Where("next_check = ? AND revision = ?", o.NextCheck, o.Revision).Update("next_check", next)
 		if r.Error != nil {
 			return nil, r.Error
 		}
@@ -158,10 +218,57 @@ func DuePlatega(merchant string, now int64) ([]PlategaOrder, error) {
 
 var ErrPlategaStale = errors.New("platega order changed during verification")
 
+// QueuePlategaVerification retains an authenticated notice when the provider
+// lookup could outlast webhook retries. Never change the wallet here.
+func QueuePlategaVerification(o *PlategaOrder, transaction, refundID string, refunded int64) error {
+	if transaction == "" || (o.TransactionID != nil && *o.TransactionID != transaction) ||
+		(o.CandidateID != "" && o.CandidateID != transaction) || refunded < 0 || refunded > o.Kopecks {
+		return ErrPaymentMethodMismatch
+	}
+	if refunded == 0 && (o.Refunded != 0 || o.PendingRefund != 0 || o.NetQuota != 0 || o.DisputeSource != "") {
+		return nil
+	}
+	if refunded > 0 && refunded <= max(o.Refunded, o.PendingRefund) {
+		return nil
+	}
+	next := common.GetTimestamp() + 120
+	candidate := ""
+	if o.TransactionID == nil {
+		candidate = transaction
+	}
+	result := DB.Model(&PlategaOrder{}).
+		Where("trade_no = ? AND (transaction_id IS NULL OR transaction_id = ?) AND revision = ?", o.TradeNo, transaction, o.Revision).
+		Updates(map[string]any{
+			"candidate_id": candidate, "pending_refund": refunded, "pending_refund_id": refundID, "revision": o.Revision + 1,
+			"next_check": gorm.Expr("CASE WHEN next_check > 0 AND next_check < ? THEN next_check ELSE ? END", next, next),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrPlategaStale
+	}
+	o.CandidateID = candidate
+	o.PendingRefund, o.PendingRefundID = refunded, refundID
+	o.Revision++
+	return nil
+}
+
+type PlategaSettlement struct {
+	TransactionID   string
+	Status          string
+	RefundID        string
+	Refunded        int64
+	DisputeObserved bool
+	ReleaseVerified bool
+}
+
 // ApplyPlatega takes a fresh provider snapshot. The revision prevents a slow
 // HTTP read from overwriting a newer settlement. Refunded is cumulative, so
 // reordered, replayed and rounded partial refunds cannot multiply a debit.
-func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunded int64, ip string) error {
+func ApplyPlatega(p *PlategaOrder, payment PlategaSettlement, ip string) error {
+	transaction, status := payment.TransactionID, payment.Status
+	refundID, refunded := payment.RefundID, payment.Refunded
 	var top TopUp
 	delta := 0
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -173,14 +280,15 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 			return ErrPlategaStale
 		}
 		if o.MerchantID != p.MerchantID || o.Kopecks != p.Kopecks || transaction == "" ||
-			(o.TransactionID != nil && *o.TransactionID != transaction) {
+			(o.TransactionID != nil && *o.TransactionID != transaction) || (o.CandidateID != "" && o.CandidateID != transaction) {
 			return ErrPaymentMethodMismatch
 		}
+		holdOnly := status == "DISPUTED" && !payment.DisputeObserved
 		if o.LinkID != nil {
 			if p.LinkID == nil || *o.LinkID != *p.LinkID {
 				return ErrPaymentMethodMismatch
 			}
-		} else if p.LinkID != nil || p.TransactionID == nil || *p.TransactionID != transaction {
+		} else if p.LinkID != nil || (!holdOnly && (p.TransactionID == nil || *p.TransactionID != transaction)) {
 			return ErrPaymentMethodMismatch
 		}
 		if err := lockForUpdate(tx).Where("trade_no = ?", o.TradeNo).First(&top).Error; err != nil {
@@ -204,18 +312,43 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 		}
 		before := top.Status
 		target := o.NetQuota
-		o.TransactionID = &transaction
+		if holdOnly && o.TransactionID == nil {
+			o.CandidateID = transaction
+		} else {
+			o.TransactionID = &transaction
+			o.CandidateID = ""
+		}
 		switch status {
 		case "CANCELED":
-			if top.CompleteTime != 0 {
+			if top.CompleteTime != 0 || top.Status == "disputed" {
 				return ErrPaymentMethodMismatch
 			}
 			top.Status = common.TopUpStatusFailed
 		case "DISPUTED":
+			// After a partial refund only further refunds can supersede it.
+			if o.Refunded > 0 {
+				return nil
+			}
+			if top.Status != "disputed" || o.NextCheck == 0 {
+				o.NextCheck = common.GetTimestamp() + 120
+			}
+			o.DisputeSource = PlategaDisputeCallback
+			if payment.DisputeObserved {
+				o.DisputeSource = PlategaDisputeLookup
+			}
+			if top.Status == "disputed" {
+				// Invalidate an in-flight check even when a new dispute
+				// looks identical. Do not duplicate the ledger entry.
+				o.Revision++
+				return tx.Save(&o).Error
+			}
 			top.Status = "disputed"
 		case "CONFIRMED":
-			if o.Refunded != 0 {
-				return ErrPaymentMethodMismatch
+			if top.Status == "disputed" && !payment.ReleaseVerified {
+				return nil
+			}
+			if o.Refunded != 0 || o.PendingRefund != 0 {
+				return nil
 			}
 			target = int(top.Amount)
 			top.Status = common.TopUpStatusSuccess
@@ -226,10 +359,11 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 			if refunded == 0 {
 				return ErrPaymentMethodMismatch
 			}
-			if refunded < o.Refunded {
+			if refunded < max(o.Refunded, o.PendingRefund) {
 				return nil
 			}
 			o.Refunded = refunded
+			o.PendingRefund, o.PendingRefundID = 0, ""
 			remaining := decimal.NewFromInt(top.Amount).Mul(decimal.NewFromInt(o.Kopecks-refunded)).DivRound(decimal.NewFromInt(o.Kopecks), 0)
 			q, err := common.WalletQuotaFromDecimalStrict(remaining)
 			if err != nil {
@@ -262,7 +396,13 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 				delta = 0
 			}
 		}
+		// Platega can confirm a canceled payment late. Preserve the existing
+		// grace period, then stop only after a successful canceled lookup.
+		stopPolling := status != "DISPUTED" && (status != "CANCELED" || common.GetTimestamp() >= o.ExpiresAt+86400)
 		if before == top.Status && delta == 0 && o.Refunded == p.Refunded {
+			if stopPolling && o.NextCheck > 0 {
+				return tx.Model(&o).Update("next_check", 0).Error
+			}
 			return nil
 		}
 		if top.CompleteTime == 0 && status != "CANCELED" && status != "DISPUTED" {
@@ -270,8 +410,9 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 		}
 		o.NetQuota += delta
 		o.Revision++
-		if status != "CANCELED" && status != "DISPUTED" {
+		if stopPolling {
 			o.NextCheck = 0
+			o.DisputeSource = ""
 		}
 		if err := tx.Save(&o).Error; err != nil {
 			return err
