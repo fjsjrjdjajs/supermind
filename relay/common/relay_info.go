@@ -1124,15 +1124,26 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 	return options
 }
 
-// ObserveChatTestResponse preserves evidence that response normalization
-// can drop (refusal) or synthesize (the completion token count).
+// ObserveChatTestResponse reads the original reply before an adaptor can
+// discard errors and refusals or derive output tokens from partial totals.
+// Classification is independent of the test's settlement and health policy.
 func (info *RelayInfo) ObserveChatTestResponse(body []byte) {
 	if info == nil || !info.IsChannelTest || info.IsStream || info.RelayFormat != types.RelayFormatOpenAI {
 		return
 	}
 	response := ojson.ParseBytes(body)
 	choice := response.Get("choices.0")
-	if choice.Get("message.refusal").Str != "" || choice.Get("finish_reason").Str == constant.FinishReasonContentFilter {
+	finish := choice.Get("finish_reason").Str
+	upstream := response.Get("error")
+	if (upstream.Exists() && upstream.Type != ojson.Null) || finish == "error" || finish == "failed" {
+		info.ObserveChatError(types.OpenAIError{Type: upstream.Get("type").Str, Code: upstream.Get("code").Str})
+		return
+	}
+	if finish == "cancelled" || finish == "canceled" {
+		info.PerformanceOutcome.Response = ResponseOutcomeCancelled
+		return
+	}
+	if choice.Get("message.refusal").Str != "" || finish == constant.FinishReasonContentFilter {
 		info.PerformanceBusinessRejection = true
 		return
 	}

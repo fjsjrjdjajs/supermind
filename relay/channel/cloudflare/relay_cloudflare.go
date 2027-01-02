@@ -118,6 +118,7 @@ func cfHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response)
 	if err := common.Unmarshal(responseBody, &payload); err != nil {
 		return types.NewError(err, types.ErrorCodeBadResponseBody), nil
 	}
+	info.ObserveChatTestResponse(responseBody)
 	info.ObserveChatError(payload.Error)
 	response := payload.TextResponse
 	response.Model = info.UpstreamModelName

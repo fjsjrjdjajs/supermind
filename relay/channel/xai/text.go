@@ -13,6 +13,7 @@ import (
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/service"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 )
 
@@ -94,6 +95,12 @@ func xAIHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response
 	info.ObserveChatTestResponse(responseBody)
 	if xaiResponse.Usage != nil {
 		xaiResponse.Usage.CompletionTokens = xaiResponse.Usage.TotalTokens - xaiResponse.Usage.PromptTokens
+		// With complete totals xAI includes reasoning in the normalized count.
+		// A missing prompt count would incorrectly attribute all tokens to output.
+		if info != nil && info.IsChannelTest && info.PerformanceOutputTokens > 0 &&
+			xaiResponse.Usage.CompletionTokens > 0 && ojson.GetBytes(responseBody, "usage.prompt_tokens").Type == ojson.Number {
+			info.PerformanceOutputTokens = int64(xaiResponse.Usage.CompletionTokens)
+		}
 		xaiResponse.Usage.CompletionTokenDetails.TextTokens = xaiResponse.Usage.CompletionTokens - xaiResponse.Usage.CompletionTokenDetails.ReasoningTokens
 	}
 

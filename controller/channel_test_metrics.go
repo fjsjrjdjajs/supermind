@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"time"
 
 	"github.com/MoeForge/moego/ojson"
 	"github.com/SuperMind/supermind/model"
 	relaycommon "github.com/SuperMind/supermind/relay/common"
+	"github.com/SuperMind/supermind/relay/helper"
 	"github.com/SuperMind/supermind/relaykit/types"
 	"github.com/SuperMind/supermind/setting/perf_metrics_setting"
 )
@@ -27,18 +29,17 @@ func channelTestTransportFailure(err error) bool {
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
-// A provider conversion can remove a token limit or replace it with a much
-// larger default. Do not start that request as part of an unattended sweep.
-func boundedPerformanceRequest(body []byte, format types.RelayFormat) bool {
+// Inspect the final request after provider conversion and channel overrides.
+// A manual test can have a larger limit than an unattended sweep permits.
+func channelTestOutputLimit(body []byte, format types.RelayFormat) (limit int64, safeForSweep bool) {
 	switch format {
 	case types.RelayFormatEmbedding, types.RelayFormatRerank:
-		return true
+		return 0, true
 	case types.RelayFormatOpenAI, types.RelayFormatOpenAIResponses, types.RelayFormatClaude, types.RelayFormatGemini:
 	default:
-		return false
+		return 0, false
 	}
 	parsed := ojson.ParseBytes(body)
-	bounded := false
 	for _, path := range []string{
 		"max_tokens", "max_completion_tokens", "max_output_tokens", "generationConfig.maxOutputTokens",
 		"generation_config.max_output_tokens", "inferenceConfig.maxTokens", "parameters.max_tokens", "options.num_predict",
@@ -47,12 +48,22 @@ func boundedPerformanceRequest(body []byte, format types.RelayFormat) bool {
 		if !value.Exists() {
 			continue
 		}
-		if value.Type != ojson.Number || value.Num < 1 || value.Num > 16 || value.Num != float64(value.Int()) {
-			return false
+		if value.Type != ojson.Number || value.Num < 1 || value.Num > math.MaxInt32 || value.Num != float64(value.Int()) {
+			return 0, false
 		}
-		bounded = true
+		limit = max(limit, value.Int())
 	}
-	return bounded
+	return limit, limit > 0 && limit <= 16
+}
+
+// Bound test observations before aggregation. The original request limit
+// is per choice and a channel override can change it before transmission.
+func validChannelTestOutput(count int64) bool {
+	if count <= 0 || uint64(count) > math.MaxUint {
+		return false
+	}
+	tokens := uint(count)
+	return !helper.ExceedsMaxTokensLimit(&tokens)
 }
 
 // Time only the upstream round trip, before writing logs or updating quota.
@@ -78,13 +89,12 @@ func channelTestMeasurement(info *relaycommon.RelayInfo, sent, finished time.Tim
 		sample.TtftMs = info.FirstResponseTime.Sub(sent).Milliseconds()
 		generation = finished.Sub(info.FirstResponseTime).Milliseconds()
 	}
-	// Some adaptors recompute tokens from optional totals. Keep the
-	// provider's explicit count for monitoring when that calculation is empty.
-	output := int64(tokens)
+	// Prefer reported output to estimates and total minus a missing prompt.
+	output := info.PerformanceOutputTokens
 	if output <= 0 {
-		output = info.PerformanceOutputTokens
+		output = int64(tokens)
 	}
-	if output > 0 && generation > 0 {
+	if generation > 0 && validChannelTestOutput(output) {
 		sample.OutputTokens = output
 		sample.GenerationMs = generation
 	}
