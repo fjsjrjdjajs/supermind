@@ -46,6 +46,7 @@ type testResult struct {
 	newAPIError     *types.SuperMindError
 	measured        bool
 	success         bool
+	chatFailed      bool
 	metricWriteTime time.Duration
 }
 
@@ -524,11 +525,12 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 	// A pass-through relay keeps the caller's ID, while the channel test
 	// applies both channel mapping and parameter overrides.
 	differentRoute := (catalogModel != testModel || modelOverridden) && (info.ChannelSetting.PassThroughBodyEnabled || catalogPassThrough)
+	outputLimit, safeForSweep := channelTestOutputLimit(jsonData, relayFormat)
 	if performanceProbe {
 		if !(modelPerformanceTestHandler{}).Enabled() || ctx.Err() != nil {
 			return testResult{localErr: errors.New("model performance test stopped")}
 		}
-		if differentRoute || modelOverridden || !boundedPerformanceRequest(jsonData, relayFormat) {
+		if differentRoute || modelOverridden || !safeForSweep {
 			return testResult{localErr: errors.New("model performance test cannot limit this request")}
 		}
 	}
@@ -651,6 +653,12 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 		}
 	}
 	outputTokens = usage.CompletionTokens
+	// Only single-choice chat replies supply a direct observation. A count
+	// beyond the transmitted limit cannot confirm an otherwise empty reply
+	// or measure speed. Leave the provider usage intact for settlement.
+	if outputLimit > 0 && info.PerformanceOutputTokens > outputLimit {
+		info.PerformanceOutputTokens, outputTokens = 0, 0
+	}
 	confirmed = catalogTestResponseConfirmed(info, respBody, outputTokens)
 	if performanceProbe {
 		// The catalog sweep borrows a relay context, not a customer's wallet.
@@ -683,9 +691,11 @@ func runChannelTest(ctx context.Context, channel *model.Channel, testUserID int,
 	model.UpdateChannelUsedQuota(channel.Id, quota)
 	common.SysLog(common.LogText("testing channel #%d, response: \n%s", channel.Id, string(respBody)))
 	return testResult{
-		context:     c,
-		localErr:    nil,
-		newAPIError: nil,
+		context: c,
+		// An adaptor can consume an HTTP 200 error envelope. Report the
+		// failure to the operator without changing channel recovery policy.
+		chatFailed: !info.IsStream && info.RelayFormat == types.RelayFormatOpenAI &&
+			info.PerformanceOutcome.Response == relaycommon.ResponseOutcomeFailed,
 	}
 }
 
@@ -842,7 +852,18 @@ func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte, outp
 	result := ojson.ParseBytes(body)
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
-		message := result.Get("choices.0.message")
+		choice := result.Get("choices.0")
+		message := choice.Get("message")
+		finish := choice.Get("finish_reason").Str
+		if message.Get("role").Str == "assistant" && (finish == constant.FinishReasonStop || finish == constant.FinishReasonLength) {
+			// A short test can use its entire budget on hidden reasoning.
+			if finish == constant.FinishReasonLength && validChannelTestOutput(info.PerformanceOutputTokens) {
+				return true
+			}
+			if strings.TrimSpace(message.Get("reasoning").Str) != "" {
+				return true
+			}
+		}
 		return message.Get("content").Str != "" || message.Get("content.0.text").Str != "" ||
 			message.Get("reasoning_content").Str != "" || message.Get("tool_calls.0.function.name").Str != ""
 	case types.RelayFormatClaude:
@@ -1121,6 +1142,10 @@ func TestChannel(c *gin.Context) {
 			"time":       consumedTime,
 			"error_code": result.newAPIError.GetErrorCode(),
 		})
+		return
+	}
+	if result.chatFailed {
+		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Upstream request failed"), gin.H{"time": consumedTime})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{

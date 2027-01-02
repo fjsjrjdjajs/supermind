@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -346,6 +347,8 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 			body   string
 			want   bool
 		}{
+			{types.RelayFormatOpenAI, `{"choices":[{"message":{"role":"assistant","content":null,"reasoning":"work"},"finish_reason":"length"}]}`, true},
+			{types.RelayFormatOpenAI, `{"choices":[{"message":{"reasoning_content":"work"}}]}`, true},
 			{types.RelayFormatClaude, `{"type":"message","content":[{"type":"tool_use","name":"lookup"}]}`, true},
 			{types.RelayFormatGemini, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, true},
 			{types.RelayFormatOpenAIResponses, `{"status":"completed","output":[{"type":"message"}]}`, true},
@@ -454,6 +457,30 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
 	const perfPath = "/api/perf-metrics?model=checked-alias"
 	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default").ChannelTests)
+	t.Run("chat tests require a result or confirmed generation at the output limit", func(t *testing.T) {
+		for _, test := range []struct{ name, body string }{
+			{"missing finish", `{"choices":[{"message":{"role":"assistant","reasoning":"partial"}}]}`},
+			{"blank reasoning", `{"choices":[{"message":{"role":"assistant","reasoning":"  "},"finish_reason":"stop"}]}`},
+			{"cancelled reasoning", `{"choices":[{"message":{"role":"assistant","reasoning":"partial"},"finish_reason":"cancelled"}]}`},
+			{"empty stop", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"completion_tokens":16}}`},
+			{"missing output count", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"total_tokens":26}}`},
+			{"zero output", `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":0}}`},
+			{"output above the transmitted limit", `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":1000000}}`},
+			{"wrong role", `{"choices":[{"message":{"role":"user","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"refusal", `{"choices":[{"message":{"role":"assistant","refusal":"blocked"},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"policy filter", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}],"usage":{"completion_tokens":16}}`},
+			{"refused reasoning", `{"choices":[{"message":{"role":"assistant","content":null,"reasoning":"partial","refusal":"blocked"},"finish_reason":"stop"}],"usage":{"completion_tokens":16}}`},
+			{"user reasoning", `{"choices":[{"message":{"role":"user","content":null,"reasoning":"partial"},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"estimated output from another choice", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"},{"message":{"role":"assistant","content":"other choice"},"finish_reason":"stop"}]}`},
+		} {
+			probes <- probe{body: test.body, status: http.StatusOK}
+			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+			require.NoError(t, result.localErr, test.name)
+			assert.False(t, result.measured, test.name)
+		}
+		assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default").ChannelTests)
+		assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
+	})
 	rejected := testChannel(t.Context(), channel, root.Id, "", "", false)
 	require.Error(t, rejected.localErr)
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -469,6 +496,23 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	assert.Equal(t, 50.0, measured.ChannelTests.Summary.SuccessRate)
 	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=untested", "default").ChannelTests)
 	assert.Len(t, calls, 3)
+	t.Run("a short chat probe can finish before visible text", func(t *testing.T) {
+		model.RecordModelTest(channel, "checked-alias", false, time.Now(), false)
+		probes <- probe{status: http.StatusOK, body: `{"object":"chat.completion","model":"provider-name","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}}`}
+		result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+		require.NoError(t, result.localErr)
+		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+		details := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default")
+		require.NotNil(t, details.ChannelTests)
+		assert.Equal(t, int64(3), details.ChannelTests.SampleCount)
+		assert.Equal(t, 66.67, details.ChannelTests.Summary.SuccessRate)
+		cards := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, "/api/perf-metrics/summary", "default")
+		require.NotNil(t, cards.ChannelTests)
+		require.Len(t, cards.ChannelTests.Models, 1)
+		assert.Equal(t, "checked-alias", cards.ChannelTests.Models[0].ModelName)
+		assert.Equal(t, int64(3), cards.ChannelTests.Models[0].SampleCount)
+		assert.Equal(t, details.ChannelTests.Summary, cards.ChannelTests.Summary)
+	})
 	broken := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
 	require.NoError(t, broken.localErr, "the legacy API checks only the first 8 KiB")
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -546,6 +590,52 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 		require.NoError(t, result.localErr)
 		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
 	})
+	t.Run("a provider with normalized chat usage also needs original evidence", func(t *testing.T) {
+		originalType := channel.Type
+		t.Cleanup(func() {
+			channel.Type = originalType
+			require.NoError(t, channel.Update())
+		})
+		for _, kind := range []int{constant.ChannelTypeXai, constant.ChannelCloudflare} {
+			channel.Type = kind
+			require.NoError(t, channel.Update())
+			for _, tc := range []struct {
+				usage    string
+				measured bool
+			}{
+				{`{"prompt_tokens":10,"total_tokens":26}`, false},
+				{`{"completion_tokens":9223372036854775807}`, false},
+				{`{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}`, true},
+				{`{"completion_tokens":16}`, true},
+				{`{"completion_tokens":16,"total_tokens":26}`, true},
+			} {
+				probes <- probe{status: http.StatusOK, body: `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":` + tc.usage + `}`}
+				result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+				require.NoError(t, result.localErr)
+				require.Empty(t, probes)
+				assert.Equal(t, tc.measured, result.measured, "channel %d, usage %s", kind, tc.usage)
+			}
+			assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+			probes <- probe{status: http.StatusOK, body: `{"choices":[{"message":{"role":"assistant","reasoning":"partial","refusal":"blocked"},"finish_reason":"stop"}]}`}
+			assert.False(t, testChannel(t.Context(), channel, root.Id, "checked-alias", "", false).measured)
+			for _, body := range []string{
+				`{"error":{"type":"server_error","message":"failed"},"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`,
+				`{"choices":[{"message":{"role":"assistant","reasoning":"partial"},"finish_reason":"error"}]}`,
+			} {
+				probes <- probe{body: body, status: http.StatusOK}
+				result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+				require.NoError(t, result.localErr, "preserve the existing channel health and settlement path")
+				assert.True(t, result.chatFailed)
+				assert.True(t, result.measured)
+				assert.False(t, result.success)
+				assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
+			}
+			detail := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default")
+			require.NotNil(t, detail.ChannelTests)
+			assert.Equal(t, int64(5), detail.ChannelTests.SampleCount)
+			assert.Equal(t, 60.0, detail.ChannelTests.Summary.SuccessRate)
+		}
+	})
 	t.Run("a direct provider stream can confirm the tested model", func(t *testing.T) {
 		originalType := channel.Type
 		t.Cleanup(func() {
@@ -565,6 +655,24 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 			require.NoError(t, result.localErr)
 			require.Empty(t, probes)
 			assert.Equal(t, test.state, list()["checked-alias"].Availability.State, test.finish)
+		}
+	})
+	t.Run("a manual test uses the final override for its single choice", func(t *testing.T) {
+		previous := channel.ParamOverride
+		t.Cleanup(func() {
+			channel.ParamOverride = previous
+			require.NoError(t, channel.Update())
+		})
+		for _, tc := range []struct {
+			limit int
+			want  bool
+		}{{8, false}, {64, true}} {
+			channel.ParamOverride = common.GetPointer(fmt.Sprintf(`{"max_tokens":%d}`, tc.limit))
+			require.NoError(t, channel.Update())
+			probes <- probe{status: http.StatusOK, body: `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":32}}`}
+			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+			require.NoError(t, result.localErr)
+			assert.Equal(t, tc.want, result.measured, "limit %d", tc.limit)
 		}
 	})
 	t.Run("a model override cannot confirm a pass-through request", func(t *testing.T) {
@@ -627,13 +735,21 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 		assert.NoError(t, common.DecodeJson(r.Body, &req))
 		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
 		assert.Equal(t, common.GetPointer(uint(16)), req.MaxTokens)
-		if calls.Add(1) == 3 {
+		if calls.Add(1) == 5 {
 			close(started)
 			<-r.Context().Done()
 			close(disconnected)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if req.Model == "out-of-range" {
+			_, _ = io.WriteString(w, `{"model":"out-of-range","choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":1000000}}`)
+			return
+		}
+		if req.Model == "limited" {
+			_, _ = io.WriteString(w, `{"model":"limited","choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}}`)
+			return
+		}
 		if req.Model == "unavailable" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"error":{"code":"server_error","message":"Unavailable"}}`)
@@ -644,7 +760,7 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 	defer upstream.CloseClientConnections()
-	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "local", Key: "local", BaseURL: &upstream.URL, Models: "checked,unavailable", Group: "default", ModelMapping: common.GetPointer(`{"checked":"provider-name"}`)}
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "local", Key: "local", BaseURL: &upstream.URL, Models: "checked,limited,out-of-range,unavailable", Group: "default", ModelMapping: common.GetPointer(`{"checked":"provider-name"}`)}
 	require.NoError(t, db.Create(&channel).Error)
 	require.NoError(t, channel.AddAbilities(nil))
 	model.InvalidatePricingCache()
@@ -656,15 +772,17 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	h := modelPerformanceTestHandler{}
 	report, err := h.run(t.Context(), testModelPerformance, func(int, int) {})
 	require.NoError(t, err)
-	assert.Equal(t, modelTestCounts{Attempted: 2, Succeeded: 1, Failed: 1}, report)
-	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, modelTestCounts{Attempted: 4, Succeeded: 2, Failed: 1, Unmeasured: 1}, report)
+	assert.Equal(t, int32(4), calls.Load())
 	metrics := modelSquareData[perfmetrics.SummaryAllResult](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
 	require.NotNil(t, metrics.ChannelTests)
-	require.Len(t, metrics.ChannelTests.Models, 2)
+	require.Len(t, metrics.ChannelTests.Models, 3)
 	assert.Equal(t, "checked", metrics.ChannelTests.Models[0].ModelName)
 	assert.Equal(t, 100.0, metrics.ChannelTests.Models[0].SuccessRate)
-	assert.Equal(t, 0.0, metrics.ChannelTests.Models[1].SuccessRate)
-	assert.Equal(t, 50.0, metrics.ChannelTests.Summary.SuccessRate)
+	assert.Equal(t, "limited", metrics.ChannelTests.Models[1].ModelName)
+	assert.Equal(t, 100.0, metrics.ChannelTests.Models[1].SuccessRate)
+	assert.Equal(t, 0.0, metrics.ChannelTests.Models[2].SuccessRate)
+	assert.Equal(t, 66.67, metrics.ChannelTests.Summary.SuccessRate)
 	require.NoError(t, db.Take(&root).Error)
 	assert.Equal(t, 500, root.Quota)
 	assert.Zero(t, root.UsedQuota)
@@ -696,7 +814,7 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	}
 	assert.False(t, (<-done).measured)
 	require.NoError(t, db.Model(&model.ChannelTestMetric{}).Count(&entries).Error)
-	assert.Equal(t, int64(2), entries)
+	assert.Equal(t, int64(3), entries)
 
 	upstream.Close()
 	unreachable := testModelPerformance(t.Context(), &channel, root.Id, "checked", constant.EndpointTypeOpenAI)
@@ -718,13 +836,30 @@ func TestChannelTestTimingAndOutputBounds(t *testing.T) {
 	assert.Equal(t, int64(250), sample.TtftMs)
 	assert.Equal(t, int64(750), sample.GenerationMs)
 	assert.Equal(t, int64(12), sample.OutputTokens)
+	// A provider may omit the totals used by an adaptor to normalize usage.
+	partial := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, PerformanceOutputTokens: 16}
+	for _, normalized := range []int{0, 26} {
+		direct := channelTestMeasurement(partial, sent, sent.Add(1600*time.Millisecond), true, normalized)
+		assert.Equal(t, int64(16), direct.OutputTokens)
+		assert.Equal(t, int64(1600), direct.GenerationMs)
+	}
+	oversized := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, PerformanceOutputTokens: math.MaxInt64}
+	invalid := channelTestMeasurement(oversized, sent, sent.Add(time.Second), true, 0)
+	assert.Zero(t, invalid.OutputTokens)
+	assert.Zero(t, invalid.GenerationMs)
+	assert.Equal(t, int64(1000), invalid.LatencyMs)
+	multiple := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, Request: &dto.GeneralOpenAIRequest{MaxTokens: common.GetPointer(uint(16)), N: common.GetPointer(2)}}
+	assert.Equal(t, int64(24), channelTestMeasurement(multiple, sent, sent.Add(time.Second), true, 24).OutputTokens)
+
 	failed := channelTestMeasurement(info, sent, sent.Add(time.Second), false, 12)
 	assert.Zero(t, failed.OutputTokens)
 	assert.Zero(t, failed.GenerationMs)
 	assert.Zero(t, failed.TtftMs)
-	assert.True(t, boundedPerformanceRequest([]byte(`{"max_completion_tokens":16}`), types.RelayFormatOpenAI))
+	_, safe := channelTestOutputLimit([]byte(`{"max_completion_tokens":16}`), types.RelayFormatOpenAI)
+	assert.True(t, safe)
 	for _, body := range []string{`{}`, `{"max_tokens":0}`, `{"max_output_tokens":4000}`, `{"max_tokens":16,"max_completion_tokens":1000}`} {
-		assert.False(t, boundedPerformanceRequest([]byte(body), types.RelayFormatOpenAI), body)
+		_, safe := channelTestOutputLimit([]byte(body), types.RelayFormatOpenAI)
+		assert.False(t, safe, body)
 	}
 }
 
