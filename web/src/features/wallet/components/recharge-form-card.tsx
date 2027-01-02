@@ -192,8 +192,13 @@ export function RechargeFormCard({
         </CardTitle>
         <CardDescription>{topUpDescription}</CardDescription>
         {onOpenBilling ? (
-          <CardAction className='@max-sm/funds:mt-2'>
-            <Button variant='outline' size='sm' onClick={onOpenBilling}>
+          <CardAction className='@max-sm/funds:mt-2 @max-sm/funds:w-full'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='@max-sm/funds:w-full'
+              onClick={onOpenBilling}
+            >
               <ReceiptIcon />
               {t('Order History')}
             </Button>
@@ -204,7 +209,7 @@ export function RechargeFormCard({
         {topupInfo?.platega && <PlategaPayment settings={topupInfo.platega} />}
         {/* Online Topup Section */}
         {hasAnyTopup ? (
-          <div className='flex flex-col gap-5'>
+          <div className='flex flex-col gap-5 empty:hidden'>
             {hasConfigurableTopup && (
               <>
                 {presetAmounts.length > 0 && (

@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { getSupportContactHref } from '@/features/legal/support-contact'
 import { isHttpUrl } from '@/lib/content-format'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -59,6 +60,7 @@ const _systemInfoSchema = z.object({
   legal: z.object({
     user_agreement: z.string().optional(),
     privacy_policy: z.string().optional(),
+    support_contact: z.string().optional(),
   }),
 })
 
@@ -91,6 +93,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     legal: {
       user_agreement: normalizeValue(defaultValues.legal?.user_agreement),
       privacy_policy: normalizeValue(defaultValues.legal?.privacy_policy),
+      support_contact: normalizeValue(defaultValues.legal?.support_contact),
     },
   }
 
@@ -132,6 +135,13 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     legal: z.object({
       user_agreement: z.string().optional(),
       privacy_policy: z.string().optional(),
+      support_contact: z
+        .string()
+        .trim()
+        .refine((value) => !value || Boolean(getSupportContactHref(value)), {
+          error: () =>
+            t('Enter an email address or a personal Telegram @username'),
+        }),
     }),
   })
 
@@ -251,7 +261,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                 control={form.control}
                 name='general_setting.docs_link'
                 render={({ field }) => (
-                  <FormItem className='col-span-full'>
+                  <FormItem>
                     <FormLabel>{t('Documentation Link')}</FormLabel>
                     <FormControl>
                       <Input
@@ -261,6 +271,29 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     </FormControl>
                     <FormDescription>
                       {t('Link to your documentation site')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='legal.support_contact'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Support contact')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        autoCapitalize='none'
+                        spellCheck={false}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Public contact for payment questions. Use an email address or a personal Telegram @username.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

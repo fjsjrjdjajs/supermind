@@ -108,6 +108,7 @@ export interface SystemStatus {
     custom_currency_exchange_rate?: number
     user_agreement_enabled?: boolean
     privacy_policy_enabled?: boolean
+    support_contact?: string
     oauth_register_enabled?: boolean
     register_enabled?: boolean
     password_login_enabled?: boolean
@@ -134,6 +135,7 @@ export interface SystemStatus {
   custom_currency_exchange_rate?: number
   user_agreement_enabled?: boolean
   privacy_policy_enabled?: boolean
+  support_contact?: string
   oauth_register_enabled?: boolean
   register_enabled?: boolean
   password_login_enabled?: boolean

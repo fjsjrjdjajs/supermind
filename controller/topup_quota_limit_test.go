@@ -244,41 +244,47 @@ func TestPlategaOperationLimit(t *testing.T) {
 	common.QuotaPerUnit = 500000
 	t.Cleanup(func() { common.QuotaPerUnit = oldQuotaPerUnit })
 
-	cfg := plategaConfig{Minimum: 1, Rate: "83.4818"}
-	kopecks, quota, err := cfg.dollarCheckout(1_000_000)
+	// Check the amount actually sent to the processor, including a half-kopeck
+	// at the upper boundary. The credit must still use the original USD price.
+	cfg := plategaConfig{Minimum: 1, Rate: "100"}
+	kopecks, quota, err := cfg.dollarCheckout(10_000)
 	require.NoError(t, err)
-	assert.EqualValues(t, 83_481_800, kopecks)
-	assert.Equal(t, 5_000_000_000, quota)
-	_, _, err = cfg.dollarCheckout(1_000_001)
-	require.Error(t, err)
-	quota, err = cfg.quota(834_818)
+	assert.EqualValues(t, 1_000_000, kopecks)
+	assert.Equal(t, 50_000_000, quota)
+	_, _, err = cfg.dollarCheckout(10_001)
+	require.EqualError(t, err, "Payment must be between 1 and 10000 RUB")
+	cfg.Rate = "100.000049"
+	kopecks, _, err = cfg.dollarCheckout(10_000)
 	require.NoError(t, err)
-	assert.Equal(t, 5_000_000_000, quota)
-	_, err = cfg.quota(834_819)
-	require.Error(t, err)
+	assert.EqualValues(t, 1_000_000, kopecks)
+	cfg.Rate = "100.00005"
+	_, _, err = cfg.dollarCheckout(10_000)
+	require.EqualError(t, err, "Payment must be between 1 and 10000 RUB")
+	_, err = cfg.quota(10_001)
+	require.EqualError(t, err, "Payment must be between 1 and 10000 RUB")
 
-	// The rounded credit alone would hide this fraction of a dollar.
-	common.QuotaPerUnit = 100
-	cfg.Rate = "83.481799"
-	_, err = cfg.quota(834_818)
-	require.Error(t, err)
-	_, _, err = cfg.dollarCheckout(1)
-	require.EqualError(t, err, "Payment must be between 1 and 834817.99 RUB")
-	cfg.Rate = "110"
-	_, _, err = cfg.dollarCheckout(950_000)
-	require.EqualError(t, err, "Payment must be between 1 and 1000000 RUB")
-	_, err = cfg.quota(1_200_000)
-	require.EqualError(t, err, "Payment must be between 1 and 1000000 RUB")
-
-	common.QuotaPerUnit = 2.10006
-	cfg.Rate = "80"
-	quota, err = cfg.quota(800_000)
+	// At a low rate the existing USD safety cap can still be lower.
+	cfg.Rate = "0.834817"
+	kopecks, quota, err = cfg.dollarCheckout(1_000_000)
 	require.NoError(t, err)
-	assert.Equal(t, 21_001, quota)
-	_, err = cfg.quota(800_001)
-	require.ErrorContains(t, err, "800000")
+	assert.EqualValues(t, 834_817, kopecks)
+	assert.Equal(t, 5_000_000_000, quota)
 	_, _, err = cfg.dollarCheckout(1_000_001)
 	require.ErrorContains(t, err, "10000")
+	_, err = cfg.quota(8348)
+	require.NoError(t, err)
+	_, err = cfg.quota(8349)
+	require.ErrorContains(t, err, "8348")
+	_, _, err = cfg.dollarCheckout(1)
+	require.EqualError(t, err, "Payment must be between 1 and 8348.17 RUB")
+
+	common.QuotaPerUnit = 2.10006
+	cfg.Rate = "0.80"
+	quota, err = cfg.quota(8000)
+	require.NoError(t, err)
+	assert.Equal(t, 21_001, quota)
+	_, err = cfg.quota(8001)
+	require.ErrorContains(t, err, "8000")
 }
 
 func TestTopUpRequestsRejectExcessBeforeCheckout(t *testing.T) {

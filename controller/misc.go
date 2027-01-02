@@ -102,6 +102,7 @@ func GetStatus(c *gin.Context) {
 		"setup":                  setup,
 		"user_agreement_enabled": legalSetting.UserAgreement != "",
 		"privacy_policy_enabled": legalSetting.PrivacyPolicy != "",
+		"support_contact":        legalSetting.SupportContact,
 		"checkin_enabled":        operation_setting.GetCheckinSetting().Enabled,
 		"show_wallet_referrals":  operation_setting.GetGeneralSetting().ShowWalletReferrals,
 		"log_export_enabled":     operation_setting.GetLogSetting().UserExportEnabled,

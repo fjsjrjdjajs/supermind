@@ -116,7 +116,7 @@ func GetTopUpInfo(c *gin.Context) {
 		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
 		"topup_link":              common.TopUpLink,
 	}
-	if cfg := plategaCheckoutSettings(); cfg.ready() {
+	if cfg := plategaCheckoutSettings(); cfg.ready() && plategaReturnURL() != "" {
 		_, maxKopecks := cfg.checkoutRate()
 		data["platega"] = gin.H{
 			"rate": cfg.Rate, "minimum": cfg.Minimum, "maximum": maxKopecks / 100,
@@ -625,9 +625,7 @@ func GetUserTopUps(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(topups)
-	common.ApiSuccess(c, pageInfo)
+	writeTopUpHistory(c, pageInfo, topups, total)
 }
 
 // GetAllTopUps lists top-ups across the platform for administrators.
@@ -650,6 +648,13 @@ func GetAllTopUps(c *gin.Context) {
 		return
 	}
 
+	writeTopUpHistory(c, pageInfo, topups, total)
+}
+
+func writeTopUpHistory(c *gin.Context, pageInfo *common.PageInfo, topups []*model.TopUp, total int64) {
+	for _, top := range topups {
+		top.Status = top.PaymentStatus()
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)

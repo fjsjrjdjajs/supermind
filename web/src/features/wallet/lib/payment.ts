@@ -111,6 +111,8 @@ export function subscriptionBalanceCost(
   return Number.isSafeInteger(cost) ? cost : null
 }
 
+export const MAX_PLATEGA_RUB = 10_000
+
 const plategaRatePattern = /^\d{1,6}(\.\d{1,6})?$/
 
 // A USD order can use the last few kopecks, while a RUB order is for whole
@@ -120,7 +122,7 @@ export function getPlategaKopeckLimit(rate: string): number {
   const { numerator, denominator } = decimalRatio(rate)
   const maximum =
     (BigInt(MAX_WALLET_OPERATION_USD) * 100n * numerator) / denominator
-  return Math.min(100_000_000, Number(maximum))
+  return Math.min(MAX_PLATEGA_RUB * 100, Number(maximum))
 }
 
 export function getPlategaRubleLimit(rate: string): number {
@@ -151,43 +153,49 @@ export function estimatePlategaQuota(
   return Number.isSafeInteger(quota) && quota > 0 ? quota : null
 }
 
-// USD cents times RUB per USD gives kopecks. Round the charge only once.
+// Compute the charge even when it exceeds the payment limit so that the
+// checkout can distinguish an excessive price from invalid wallet units.
+export function getPlategaUSDPrice(value: string, rate: string) {
+  if (
+    !/^\d{1,13}([.,]\d{1,2})?$/.test(value) ||
+    !plategaRatePattern.test(rate)
+  ) {
+    return null
+  }
+  const [whole, fraction = ''] = value.split(/[.,]/)
+  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
+  const price = decimalRatio(rate)
+  const kopecks = Number(
+    (cents * price.numerator + price.denominator / 2n) / price.denominator
+  )
+  if (!Number.isSafeInteger(kopecks) || kopecks <= 0) return null
+  return { cents: Number(cents), kopecks }
+}
+
 // Reject a credit that cannot be represented in whole wallet units.
 export function quotePlategaUSD(
   value: string,
   rate: string,
   quotaPerUnit: number
 ) {
+  const charge = getPlategaUSDPrice(value, rate)
   if (
-    !/^\d{1,13}([.,]\d{1,2})?$/.test(value) ||
-    !plategaRatePattern.test(rate) ||
+    !charge ||
+    charge.cents > MAX_WALLET_OPERATION_USD * 100 ||
+    charge.kopecks > MAX_PLATEGA_RUB * 100 ||
     !Number.isFinite(quotaPerUnit) ||
     quotaPerUnit <= 0
   ) {
     return null
   }
-  const [whole, fraction = ''] = value.split(/[.,]/)
-  const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))
-  if (cents <= 0n || cents > BigInt(MAX_WALLET_OPERATION_USD) * 100n) {
-    return null
-  }
-  const price = decimalRatio(rate)
-  const kopecks = Number(
-    (cents * price.numerator + price.denominator / 2n) / price.denominator
-  )
   const units = decimalRatio(String(quotaPerUnit))
-  const numerator = cents * units.numerator
+  const numerator = BigInt(charge.cents) * units.numerator
   const denominator = 100n * units.denominator
   const quota = Number(numerator / denominator)
-  if (
-    numerator % denominator !== 0n ||
-    !Number.isSafeInteger(quota) ||
-    !Number.isSafeInteger(kopecks) ||
-    kopecks <= 0
-  ) {
+  if (numerator % denominator !== 0n || !Number.isSafeInteger(quota)) {
     return null
   }
-  return { cents: Number(cents), kopecks, quota }
+  return { ...charge, quota }
 }
 
 /**

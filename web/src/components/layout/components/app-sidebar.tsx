@@ -15,7 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
-import { ArrowUpRightIcon, BookOpenTextIcon } from '@phosphor-icons/react'
+import {
+  ArrowUpRightIcon,
+  BookOpenTextIcon,
+  CaretRightIcon,
+  LifebuoyIcon,
+} from '@phosphor-icons/react'
+import { Link } from '@tanstack/react-router'
 import {
   AnimatePresence,
   LayoutGroup,
@@ -27,6 +33,12 @@ import { useTranslation } from 'react-i18next'
 
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Sidebar,
   SidebarContent,
@@ -41,6 +53,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { usePaymentResourceLinks } from '@/features/legal/use-payment-resource-links'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 import { MOTION_TRANSITION, MOTION_VARIANTS } from '@/lib/motion'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -128,6 +141,7 @@ export function AppSidebar() {
             foot, so the header is left to the page. */}
         <SidebarFooter className='shrink-0 gap-2 px-3 py-1.5 group-data-[collapsible=icon]:px-1.5'>
           {docsLink && <DocumentationLink href={docsLink} rail={rail} />}
+          <PaymentResourcesMenu />
           <div className='border-t pt-1.5'>
             <ProfileDropdown
               variant='sidebar'
@@ -166,5 +180,65 @@ function DocumentationLink(props: { href: string; rail: boolean }) {
       <SidebarMenuButton render={<TooltipTrigger render={link} />} />
       <TooltipContent side='right'>{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+function PaymentResourcesMenu() {
+  const { t } = useTranslation()
+  const { isMobile, setOpenMobile } = useSidebar()
+  const links = usePaymentResourceLinks('sidebar')
+  if (!links.length) return null
+  const label = t('Terms and support')
+
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger
+        render={<SidebarMenuButton aria-label={label} tooltip={label} />}
+      >
+        <LifebuoyIcon aria-hidden='true' />
+        <span className='min-w-0 flex-1 truncate'>{label}</span>
+        <CaretRightIcon
+          aria-hidden='true'
+          className='group-data-[collapsible=icon]:hidden'
+        />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        side={isMobile ? 'top' : 'right'}
+        align='end'
+        sideOffset={6}
+        className='w-64 max-w-[calc(100vw-2rem)]'
+      >
+        {links.map(({ label, href, detail, icon: Icon }) => (
+          <DropdownMenuItem
+            key={label}
+            render={
+              href.startsWith('/') ? (
+                <Link to={href} />
+              ) : (
+                <a
+                  href={href}
+                  target={href.startsWith('mailto:') ? undefined : '_blank'}
+                  rel='noopener noreferrer'
+                />
+              )
+            }
+            onClick={() => {
+              if (isMobile) setOpenMobile(false)
+            }}
+            className='min-h-9 gap-2 px-2.5'
+          >
+            <Icon aria-hidden='true' className='text-muted-foreground' />
+            <span className='min-w-0'>
+              {label}{' '}
+              {detail && (
+                <span className='text-muted-foreground block text-xs wrap-anywhere'>
+                  {detail}
+                </span>
+              )}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

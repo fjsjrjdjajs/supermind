@@ -18,8 +18,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import en from '@/i18n/locales/en.json'
+import ru from '@/i18n/locales/ru.json'
 import { api } from '@/lib/api'
 import { formatQuota } from '@/lib/format'
 import {
@@ -88,10 +92,85 @@ it.each([
     expect(document.querySelector('#platega-credit')).toHaveTextContent(credit)
     expect(screen.getByText(credit)).toBeInTheDocument()
     expect(
-      screen.getByText(`RUB ${rubles.toLocaleString('en')}`)
-    ).toBeInTheDocument()
+      screen.getAllByText(`RUB ${rubles.toLocaleString('en')}`)
+    ).toHaveLength(2)
   }
 )
+
+it.each([
+  ['ru', '8 348,18 RUB'],
+  ['en', 'RUB 8,348.18'],
+  ['not_a_locale', 'RUB 8,348.18'],
+])(
+  'shows the computed price and keeps the range visible in %s',
+  async (lng, expected) => {
+    const language = createInstance()
+    await language.init({
+      lng,
+      resources: { en, ru },
+      fallbackLng: 'en',
+      nsSeparator: false,
+    })
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nextProvider i18n={language}>
+          <PlategaPayment
+            settings={{
+              rate: '83.4818',
+              minimum: 50,
+              maximum: 10000,
+              usd_checkout: true,
+            }}
+          />
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    const input = screen.getByLabelText(language.t('Wallet credit in USD'))
+    fireEvent.change(input, { target: { value: '100' } })
+    expect(screen.getByText(expected)).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: language.t('Enter credit in USD') })
+    ).toHaveAttribute('aria-pressed', 'true')
+    const description = document.querySelector('#platega-range')
+    expect(description).toHaveTextContent(lng === 'ru' ? '83,4818' : '83.4818')
+    expect(description).toHaveTextContent(/10[ ,]000/)
+    fireEvent.change(input, { target: { value: '120' } })
+    expect(description).toHaveTextContent(/10[ ,]000/)
+    expect(
+      screen.getByRole('button', { name: language.t('Pay with Platega') })
+    ).toBeDisabled()
+  }
+)
+
+it('distinguishes unrepresentable wallet credit from an out-of-range payment', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: { ...DEFAULT_CURRENCY_CONFIG, quotaPerUnit: 2.5 },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlategaPayment
+        settings={{
+          rate: '100',
+          minimum: 1,
+          maximum: 10000,
+          usd_checkout: true,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const usd = screen.getByLabelText('Wallet credit in USD')
+  fireEvent.change(usd, { target: { value: '1.01' } })
+  expect(usd).toHaveAccessibleDescription(/Invalid top-up amount/)
+  expect(
+    screen.getByRole('button', { name: 'Pay with Platega' })
+  ).toBeDisabled()
+  fireEvent.change(usd, { target: { value: '100.01' } })
+  expect(usd).toHaveAccessibleDescription(
+    /maximum amount per operation is 10,000\s*₽/
+  )
+  fireEvent.change(usd, { target: { value: '2' } })
+  expect(screen.getByRole('button', { name: 'Pay with Platega' })).toBeEnabled()
+})
 
 it('rounds decimal rates to the same whole wallet units as the server', () => {
   expect(estimatePlategaQuota(500, '95', 500000)).toBe(2631579)
@@ -100,7 +179,8 @@ it('rounds decimal rates to the same whole wallet units as the server', () => {
   expect(estimatePlategaQuota(1, '64', 500000)).toBe(7813)
   expect(estimatePlategaQuota(500, '95', 100)).toBe(526)
   expect(estimatePlategaQuota(1, '5', 2.5)).toBe(1)
-  expect(estimatePlategaQuota(1000000, '100', 500000)).toBe(5000000000)
+  expect(estimatePlategaQuota(10000, '100', 500000)).toBe(50000000)
+  expect(estimatePlategaQuota(10001, '100', 500000)).toBeNull()
   // With coarse units an excessive nominal credit could round to the limit.
   expect(estimatePlategaQuota(834819, '83.4818', 1)).toBeNull()
   expect(estimatePlategaQuota(1000000, '0.000001', 500000)).toBeNull()
@@ -123,7 +203,7 @@ it('limits whole RUB amounts and retries a failed checkout with the same request
     name: 'Platega payment in RUB',
   })
   const button = screen.getByRole('button', { name: 'Pay with Platega' })
-  for (const value of ['49', '100.1', '1000001']) {
+  for (const value of ['49', '100.1', '10001']) {
     await user.clear(input)
     await user.type(input, value)
     expect(button).toBeDisabled()
@@ -176,7 +256,7 @@ it('caps the credit in USD and RUB even below the Platega payment ceiling', asyn
     <QueryClientProvider client={new QueryClient()}>
       <PlategaPayment
         settings={{
-          rate: '83.4818',
+          rate: '0.834818',
           minimum: 1,
           maximum: 1000000,
           usd_checkout: true,
@@ -196,12 +276,12 @@ it('caps the credit in USD and RUB even below the Platega payment ceiling', asyn
     screen.getByRole('button', { name: 'Enter payment in RUB' })
   )
   const rub = screen.getByLabelText('Platega payment in RUB')
-  fireEvent.change(rub, { target: { value: '834818' } })
+  fireEvent.change(rub, { target: { value: '8348' } })
   expect(button).toBeEnabled()
-  fireEvent.change(rub, { target: { value: '834819' } })
+  fireEvent.change(rub, { target: { value: '8349' } })
   expect(button).toBeDisabled()
   expect(rub).toHaveAccessibleDescription(/maximum amount per operation/i)
-  expect(rub).toHaveAccessibleDescription(/834,818\s*₽/)
+  expect(rub).toHaveAccessibleDescription(/8,348\s*₽/)
   expect(post).not.toHaveBeenCalled()
 })
 
@@ -210,10 +290,10 @@ it('allows the last kopecks of a USD checkout but only whole rubles in RUB mode'
     <QueryClientProvider client={new QueryClient()}>
       <PlategaPayment
         settings={{
-          rate: '83.481799',
+          rate: '0.834817',
           minimum: 1,
-          maximum: 834817,
-          maximum_kopecks: 83481799,
+          maximum: 8348,
+          maximum_kopecks: 834817,
           usd_checkout: true,
         }}
       />
@@ -228,10 +308,39 @@ it('allows the last kopecks of a USD checkout but only whole rubles in RUB mode'
     screen.getByRole('button', { name: 'Enter payment in RUB' })
   )
   const rubles = screen.getByLabelText('Platega payment in RUB')
-  fireEvent.change(rubles, { target: { value: '834818' } })
+  fireEvent.change(rubles, { target: { value: '8349' } })
   expect(pay).toBeDisabled()
-  fireEvent.change(rubles, { target: { value: '834817' } })
+  fireEvent.change(rubles, { target: { value: '8348' } })
   expect(pay).toBeEnabled()
+})
+
+it('opens with a payable amount when the server ceiling excludes the default USD credit', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PlategaPayment
+        settings={{
+          rate: '100',
+          minimum: 1,
+          maximum: 25,
+          maximum_kopecks: 2500,
+          usd_checkout: true,
+        }}
+      />
+    </QueryClientProvider>
+  )
+  const pay = screen.getByRole('button', { name: 'Pay with Platega' })
+  expect(screen.getByLabelText('Platega payment in RUB')).toHaveValue(1)
+  expect(pay).toBeEnabled()
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Enter credit in USD' })
+  )
+  const usd = screen.getByLabelText('Wallet credit in USD')
+  fireEvent.change(usd, { target: { value: '0.25' } })
+  expect(pay).toBeEnabled()
+  expect(screen.getByText('RUB 25')).toBeVisible()
+  fireEvent.change(usd, { target: { value: '0.26' } })
+  expect(pay).toBeDisabled()
+  expect(usd).toHaveAccessibleDescription(/between 1 and 25 RUB/)
 })
 
 it('applies the RUB ceiling before rounding a fractional wallet credit', () => {
@@ -245,13 +354,15 @@ it('applies the RUB ceiling before rounding a fractional wallet credit', () => {
   )
   const rubles = screen.getByLabelText('Platega payment in RUB')
   const pay = screen.getByRole('button', { name: 'Pay with Platega' })
-  fireEvent.change(rubles, { target: { value: '800000' } })
+  fireEvent.change(rubles, { target: { value: '10000' } })
   expect(pay).toBeEnabled()
-  fireEvent.change(rubles, { target: { value: '800001' } })
+  fireEvent.change(rubles, { target: { value: '10001' } })
   expect(pay).toBeDisabled()
 })
 
 it('rounds USD prices to kopecks without rounding the wallet credit', () => {
+  expect(quotePlategaUSD('100', '100.00004', 500000)?.kopecks).toBe(1000000)
+  expect(quotePlategaUSD('100', '100.00005', 500000)).toBeNull()
   expect(quotePlategaUSD('10', '83.4818', 500000)).toEqual({
     cents: 1000,
     kopecks: 83482,
@@ -293,7 +404,11 @@ it('binds a USD credit to its previewed RUB price and reuses the ID on retry', a
   )
   const input = screen.getByLabelText('Wallet credit in USD')
   const button = screen.getByRole('button', { name: 'Pay with Platega' })
-  expect(screen.getByText(/834.82 ₽/)).toBeVisible()
+  expect(screen.getByText('Amount due')).toBeVisible()
+  expect(screen.getByText('RUB 834.82')).toBeVisible()
+  fireEvent.change(input, { target: { value: '120' } })
+  expect(button).toBeDisabled()
+  expect(input).toHaveAccessibleDescription(/10,000.*RUB/)
   for (const value of ['1', '100000', '10,005']) {
     await user.clear(input)
     await user.type(input, value)
@@ -321,4 +436,45 @@ it('binds a USD credit to its previewed RUB price and reuses the ID on retry', a
   await waitFor(() => expect(button).toBeEnabled())
   await user.click(screen.getByRole('button', { name: 'Enter payment in RUB' }))
   expect(screen.getByLabelText('Platega payment in RUB')).toHaveValue(100)
+})
+
+it('reuses the order after a lost response and starts a new order only on explicit server instruction', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockRejectedValueOnce(new Error('Network error'))
+    .mockResolvedValueOnce({
+      data: {
+        success: false,
+        code: 'PLATEGA_NEW_ORDER_REQUIRED',
+        message: 'Create a new order',
+      },
+    })
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Temporary error' },
+    })
+  const client = new QueryClient()
+  const settings = { rate: '100', minimum: 100, maximum: 10000 }
+  render(
+    <QueryClientProvider client={client}>
+      <PlategaPayment settings={settings} />
+    </QueryClientProvider>
+  )
+  const pay = screen.getByRole('button', { name: 'Pay with Platega' })
+  await userEvent.click(pay)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  const first = post.mock.calls[0][1] as { request_id: string }
+  await waitFor(() => expect(pay).toBeEnabled())
+  await userEvent.click(pay)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+  expect(post.mock.calls[1][1]).toEqual({
+    rubles: 100,
+    rate: '100',
+    request_id: first.request_id,
+  })
+  await waitFor(() => expect(pay).toBeEnabled())
+  await userEvent.click(pay)
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+  const next = post.mock.calls[2][1] as { request_id: string }
+  expect(next.request_id).toEqual(expect.any(String))
+  expect(next.request_id).not.toBe(first.request_id)
 })

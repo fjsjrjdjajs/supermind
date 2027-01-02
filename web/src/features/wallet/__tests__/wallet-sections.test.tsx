@@ -90,6 +90,41 @@ afterEach(() => {
   localStorage.removeItem('status')
 })
 
+test('the wallet gives customers direct access to pricing, configured legal documents and support', async () => {
+  const support = 'payments-and-subscriptions@customer-support.example.com'
+  const client = renderWallet([])
+  await screen.findByText('Add Funds')
+  act(() => {
+    client.setQueryData(STATUS_QUERY_KEY, {
+      user_agreement_enabled: true,
+      privacy_policy_enabled: true,
+      support_contact: support,
+    })
+  })
+  const panel = await screen.findByRole('navigation', {
+    name: 'Pricing, terms and support',
+  })
+  for (const [label, href] of [
+    ['Model prices', '/pricing'],
+    ['User Agreement', '/user-agreement'],
+    ['Privacy Policy', '/privacy-policy'],
+    ['Support contact', `mailto:${support}`],
+  ]) {
+    expect(
+      within(panel).getByRole('link', { name: new RegExp(label) })
+    ).toHaveAttribute('href', href)
+  }
+  // Stack links on phones. When sharing a row, preserve space for the
+  // longest word of a legal title while allowing addresses to wrap.
+  expect(
+    within(panel).getByRole('link', { name: 'Privacy Policy' })
+  ).toHaveClass('basis-full', '@md:min-w-min')
+  expect(within(panel).getByText(support)).toHaveClass('wrap-anywhere')
+  expect(
+    within(panel).queryByRole('link', { name: 'Wallet and plans' })
+  ).toBeNull()
+})
+
 test.each([
   ['USD', 10_000],
   ['CUSTOM', 640_700],

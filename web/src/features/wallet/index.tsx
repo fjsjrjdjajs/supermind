@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { PaymentResourceLinks } from '@/features/legal/payment-resource-links'
 import { statusQueryOptions } from '@/lib/status-query'
 
 import { WalletReferrals } from './components/affiliate-rewards-card'
@@ -361,6 +362,7 @@ export function Wallet(props: WalletProps) {
                 />
               </div>
             )}
+            {revealed && <PaymentResourceLinks />}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

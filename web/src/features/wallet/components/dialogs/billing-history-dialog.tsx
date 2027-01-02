@@ -81,6 +81,7 @@ function AccountBillingHistory({
 }: BillingHistoryDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const accountId = useAuthStore(({ auth }) => auth.user?.id)
   const {
     records,
     total,
@@ -97,6 +98,7 @@ function AccountBillingHistory({
     handleSearch,
     handleCompleteOrder,
     refresh,
+    refreshAfterVerification,
   } = useBillingHistory({ enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
@@ -214,6 +216,7 @@ function AccountBillingHistory({
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
                   const platega = record.payment_provider === 'platega'
+                  const underReview = platega && record.status === 'disputed'
                   const payment = formatOrderPayment(
                     record.money,
                     record.payment_currency || (platega ? 'RUB' : undefined),
@@ -249,42 +252,58 @@ function AccountBillingHistory({
                   return (
                     <div
                       key={record.id}
-                      className='rounded-lg border p-3 sm:p-4'
+                      className='@container/order rounded-lg border p-3 sm:p-4'
                     >
-                      {/* Header Row */}
-                      <div className='flex items-start justify-between gap-2'>
-                        <div className='min-w-0 flex-1 space-y-1'>
-                          <div className='flex min-w-0 items-center gap-2'>
-                            <code className='text-foreground min-w-0 font-mono text-sm wrap-anywhere'>
-                              {record.trade_no}
-                            </code>
-                            <CopyButton
-                              value={record.trade_no}
-                              className='size-6'
-                              iconClassName='size-3'
-                              aria-label={`${t('Copy order number')}: ${record.trade_no}`}
-                            />
-                          </div>
-                          <div className='text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+                      <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1'>
+                        <div className='col-span-full flex min-w-0 items-center justify-between gap-2 @min-[31rem]/order:col-span-1 @min-[31rem]/order:justify-start'>
+                          <code className='text-foreground min-w-0 font-mono text-xs text-balance break-all @sm/order:text-sm'>
+                            {record.trade_no}
+                          </code>
+                          <CopyButton
+                            value={record.trade_no}
+                            className='size-6 shrink-0'
+                            iconClassName='size-3'
+                            aria-label={`${t('Copy order number')}: ${record.trade_no}`}
+                          />
+                        </div>
+                        <div className='text-muted-foreground col-span-full row-start-2 flex flex-wrap items-center gap-2 text-xs @max-[31rem]/order:contents'>
+                          <span className='row-start-2'>
                             {formatTimestamp(record.create_time)}
-                            {isAdmin && record.user_id != null && (
-                              <StatusBadge
-                                label={`${t('User ID')}: ${record.user_id}`}
-                                variant='neutral'
-                                size='sm'
-                                copyText={String(record.user_id)}
-                              />
-                            )}
-                          </div>
+                          </span>
+                          {isAdmin && record.user_id != null && (
+                            <StatusBadge
+                              className='col-span-full row-start-3 h-auto justify-self-start [&>span]:whitespace-normal'
+                              label={`${t('User ID')}: ${record.user_id}`}
+                              variant='neutral'
+                              size='sm'
+                              copyText={String(record.user_id)}
+                            />
+                          )}
                         </div>
                         <StatusBadge
-                          className='h-auto max-w-[65%] shrink-0 [&>span]:whitespace-normal'
+                          className='col-start-2 row-start-2 h-auto max-w-44 justify-self-end @min-[31rem]/order:row-start-1 @min-[31rem]/order:max-w-56 [&>span]:whitespace-normal'
                           label={t(statusConfig.label)}
+                          aria-describedby={
+                            underReview
+                              ? `payment-review-${record.id}`
+                              : undefined
+                          }
                           variant={statusConfig.variant}
                           showDot
                           copyable={false}
                         />
                       </div>
+
+                      {underReview && (
+                        <p
+                          id={`payment-review-${record.id}`}
+                          className='text-muted-foreground mt-2 text-xs'
+                        >
+                          {t(
+                            'We’re checking this payment automatically. Please don’t pay again.'
+                          )}
+                        </p>
+                      )}
 
                       <dl className='mt-3 grid grid-cols-2 gap-x-3 gap-y-1 wrap-anywhere sm:mt-4 sm:grid-cols-3 sm:gap-x-4'>
                         <div className='min-w-0 max-sm:col-span-full max-sm:mb-1.5 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-between max-sm:gap-x-2 sm:row-span-2 sm:grid sm:grid-rows-subgrid'>
@@ -323,15 +342,18 @@ function AccountBillingHistory({
                         </div>
                       </dl>
 
-                      {/* Admin Actions */}
-                      {platega && !isAdmin && record.status === 'pending' && (
-                        <div className='mt-4 flex justify-end'>
-                          <PlategaCheck
-                            trade={record.trade_no}
-                            refresh={refresh}
-                          />
-                        </div>
-                      )}
+                      {/* Admin history includes other buyers. Only the owner can
+                          ask Platega to verify a pending payment. */}
+                      {platega &&
+                        (!isAdmin || record.user_id === accountId) &&
+                        record.status === 'pending' && (
+                          <div className='mt-4 flex justify-end'>
+                            <PlategaCheck
+                              trade={record.trade_no}
+                              refresh={refreshAfterVerification}
+                            />
+                          </div>
+                        )}
                       {isAdmin && !platega && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>
                           <Button

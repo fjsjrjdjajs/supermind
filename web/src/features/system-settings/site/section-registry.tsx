@@ -43,6 +43,7 @@ const SITE_SECTIONS = [
           legal: {
             user_agreement: settings['legal.user_agreement'],
             privacy_policy: settings['legal.privacy_policy'],
+            support_contact: settings['legal.support_contact'],
           },
         }}
       />

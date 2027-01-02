@@ -22,6 +22,7 @@ import {
   CheckCircleIcon,
 } from '@phosphor-icons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,21 +30,28 @@ import { toast } from 'sonner'
 import { CopyButton } from '@/components/copy-button'
 import { PasswordInput } from '@/components/password-input'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { FieldDescription, FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { getPlategaRubleLimit } from '@/features/wallet/lib/payment'
+import { formatOrderPayment } from '@/features/wallet/lib/billing'
+import {
+  getPlategaKopeckLimit,
+  MAX_PLATEGA_RUB,
+} from '@/features/wallet/lib/payment'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
+import { resolveApiAddress } from '@/lib/api-address'
 import { formatNumber, formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { trimUnicodeSpace } from '@/lib/text-length'
+import { cn } from '@/lib/utils'
 
 import { SettingsPageFormActions } from '../components/settings-page-context'
+import { isValidTaskPublicAddress } from '../general/task-public-address'
 import {
   PlategaCalculator,
   PlategaRates,
@@ -51,6 +59,9 @@ import {
 } from './platega-rates'
 
 type Settings = {
+  server_address?: string
+  return_url_valid?: boolean
+  checkout_available?: boolean
   auto_rate: boolean
   cbr_valid: boolean
   cbr: { rate: string; date: string; checked_at: number }
@@ -184,13 +195,16 @@ export function PlategaSettings(props: {
       ? manual
       : undefined
   const activeAuto = query.data.enabled && query.data.auto_rate
-  const paused = activeAuto && !query.data.cbr_valid
+  const ratePaused = activeAuto && !query.data.cbr_valid
   // A chart preview can be stale. Use only a valid official quote or the
   // actual manual rate here. The server checks again when saving.
   const rateForLimit = values.auto_rate
     ? values.enabled && values.cbr_valid && values.cbr?.rate
     : validRate
-  const maximum = rateForLimit ? getPlategaRubleLimit(rateForLimit) : 1_000_000
+  const maximumKopecks = rateForLimit
+    ? getPlategaKopeckLimit(rateForLimit)
+    : MAX_PLATEGA_RUB * 100
+  const maximum = Math.floor(maximumKopecks / 100)
   const minimum = values.minimum ?? 0
   const invalidMinimum =
     !Number.isInteger(minimum) || minimum < 1 || minimum > maximum
@@ -202,8 +216,22 @@ export function PlategaSettings(props: {
     preview = reference
     previewOnly = true
   }
-  const callback = `${window.location.origin}/api/platega/webhook`
-  const secure = window.location.protocol === 'https:'
+  // Older servers omit server_address and used the current site for callbacks.
+  const legacyAddress = values.server_address === undefined
+  const address = legacyAddress
+    ? window.location.origin
+    : values.server_address || ''
+  const secure =
+    values.return_url_valid !== false &&
+    /^https:\/\//i.test(address) &&
+    isValidTaskPublicAddress(address)
+  const available =
+    query.data.checkout_available ?? (!ratePaused && (legacyAddress || secure))
+  const paused = query.data.enabled && !available
+  const callback =
+    secure || legacyAddress
+      ? `${resolveApiAddress(address)}/api/platega/webhook`
+      : ''
   let rateStatus = t(
     'The rate will be checked when you enable Platega and save.'
   )
@@ -212,14 +240,19 @@ export function PlategaSettings(props: {
       date: values.cbr.date,
       rate: values.cbr.rate,
     })
-  } else if (paused) {
+  } else if (ratePaused) {
     rateStatus = t('New payments are paused until the rate is available.')
   }
   return (
     <fieldset disabled={save.isPending} className='flex min-w-0 flex-col gap-5'>
       <SettingsPageFormActions
         onSave={() => save.mutate()}
-        isSaveDisabled={invalidMinimum || keyConflict}
+        isSaveDisabled={
+          invalidMinimum ||
+          keyConflict ||
+          (!values.auto_rate && !validRate) ||
+          (values.enabled && !legacyAddress && !secure)
+        }
         isSaving={save.isPending}
       />
       <div className='grid min-w-0 gap-4 @4xl/settings:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]'>
@@ -270,6 +303,11 @@ export function PlategaSettings(props: {
               onCheckedChange={(enabled) => edit('enabled', enabled)}
             />
           </div>
+          <FieldDescription>
+            {t(
+              'Customers choose their payment method at Platega checkout. Platega receives their profile email or a stable address based on their user ID.'
+            )}
+          </FieldDescription>
           <div className='grid gap-4 @xl/settings:grid-cols-2 @xl/settings:gap-y-2'>
             <div className={storeFieldClassName}>
               <Label htmlFor='platega-merchant'>{t('Merchant ID')}</Label>
@@ -349,27 +387,36 @@ export function PlategaSettings(props: {
                 value={callback}
                 onFocus={(e) => e.target.select()}
               />
-              <CopyButton
-                variant='outline'
-                value={callback}
-                aria-label={t('Copy callback URL')}
-              />
+              {callback && (
+                <CopyButton
+                  variant='outline'
+                  value={callback}
+                  aria-label={t('Copy callback URL')}
+                />
+              )}
             </div>
             {secure ? (
               <p className='text-muted-foreground text-xs'>
                 {t(
-                  'Enter this URL in Platega under Callback URLs. Use the public HTTPS domain of your API.'
+                  'Enter this URL in Platega under Callback URLs. The domain comes from the server address in Site settings.'
                 )}
               </p>
             ) : (
               <p className='text-warning-text flex items-start gap-1.5 text-xs'>
                 <WarningCircleIcon className='size-4 shrink-0' />
                 {t(
-                  'Use your public HTTPS domain for callbacks before accepting payments.'
+                  'Set a public HTTPS server address in Site settings to accept Platega payments.'
                 )}
               </p>
             )}
           </div>
+          <Link
+            to='/system-settings/site/$section'
+            params={{ section: 'system-info' }}
+            className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}
+          >
+            {t('Documents and support settings')}
+          </Link>
         </Card>
         <Card className='min-w-0 gap-4 px-5 py-5'>
           <div className='flex flex-wrap items-center justify-between gap-2'>
@@ -446,6 +493,17 @@ export function PlategaSettings(props: {
                 value={values.minimum || ''}
                 onChange={(e) => edit('minimum', Number(e.target.value))}
               />
+              {!invalidMinimum && (
+                <FieldDescription>
+                  {t('The maximum amount per operation is {{amount}}.', {
+                    amount: formatOrderPayment(
+                      maximumKopecks / 100,
+                      'RUB',
+                      toIntlLocale(i18n.resolvedLanguage || i18n.language)
+                    ),
+                  })}
+                </FieldDescription>
+              )}
               {invalidMinimum && (
                 <FieldError id='platega-min-error'>
                   {maximum < 1

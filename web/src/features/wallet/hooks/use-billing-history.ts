@@ -15,13 +15,16 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClientContext } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useContext, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
+import { selfQueryOptions } from '@/hooks/use-self-query'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getUserBillingHistory,
@@ -46,6 +49,8 @@ interface UseBillingHistoryOptions {
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const { enabled = true, initialPage = 1, initialPageSize = 10 } = options
   const isAdmin = useIsAdmin()
+  const accountId = useAuthStore(({ auth }) => auth.user?.id)
+  const queryClient = useContext(QueryClientContext)
 
   const [records, setRecords] = useState<TopupRecord[]>([])
   const [total, setTotal] = useState(0)
@@ -54,6 +59,9 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const [keyword, setKeyword] = useState('')
   const debouncedKeyword = useDebounce(keyword)
   const requestIdRef = useRef(0)
+  // The dialog stays mounted while closed. Keep the last successful page
+  // so a payment settled in the meantime also refreshes the wallet.
+  const priorPayments = useRef(new Map<number, TopupRecord['status']>())
   const [loading, setLoading] = useState(false)
   // Keep the last successful page visible while refreshing. A failed
   // request must never be presented as an empty list of orders.
@@ -63,43 +71,58 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   /**
    * Fetch billing history
    */
-  const fetchBillingHistory = useCallback(async () => {
-    const requestId = ++requestIdRef.current
-    setLoading(true)
-    try {
-      const response = isAdmin
-        ? await getAllBillingHistory(page, pageSize, debouncedKeyword)
-        : await getUserBillingHistory(page, pageSize, debouncedKeyword)
-
+  const fetchBillingHistory = useCallback(
+    async (source: 'load' | 'poll' | 'verified' = 'load') => {
+      const requestId = ++requestIdRef.current
+      setLoading(true)
+      const getHistory = isAdmin ? getAllBillingHistory : getUserBillingHistory
+      const response = await getHistory(page, pageSize, debouncedKeyword).catch(
+        () => undefined
+      )
       if (requestId !== requestIdRef.current) return
+      setLoading(false)
 
-      if (isApiSuccess(response) && response.data) {
-        // Orders may age out of the history window between visits.
-        const total = response.data.total || 0
-        const lastPage = Math.max(1, Math.ceil(total / pageSize))
-        if (page > lastPage) {
-          setPage(lastPage)
-          return
+      if (!response || !isApiSuccess(response) || !response.data) {
+        if (source !== 'poll') {
+          setRecords([])
+          setTotal(0)
+          setStatus('error')
         }
-        setRecords(response.data.items || [])
-        setTotal(total)
-        setStatus('ready')
         return
       }
-      setRecords([])
-      setTotal(0)
-      setStatus('error')
-    } catch {
-      if (requestId !== requestIdRef.current) return
-      setRecords([])
-      setTotal(0)
-      setStatus('error')
-    } finally {
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
+
+      // Orders may age out of the history window between visits.
+      const total = response.data.total || 0
+      const lastPage = Math.max(1, Math.ceil(total / pageSize))
+      if (page > lastPage) {
+        setPage(lastPage)
+        return
       }
-    }
-  }, [debouncedKeyword, isAdmin, page, pageSize])
+      const items = response.data.items || []
+      const payments = new Map<number, TopupRecord['status']>()
+      let accountChanged = false
+      for (const item of items) {
+        if (item.payment_provider !== 'platega') continue
+        if (isAdmin && item.user_id !== accountId) continue
+        const previous = priorPayments.current.get(item.id)
+        if (previous !== undefined && previous !== item.status) {
+          accountChanged = true
+        }
+        payments.set(item.id, item.status)
+      }
+      priorPayments.current = payments
+      // An explicit payment check already refreshes the shared balance.
+      if (accountChanged && source !== 'verified') {
+        void queryClient?.invalidateQueries({
+          queryKey: selfQueryOptions.queryKey,
+        })
+      }
+      setRecords(items)
+      setTotal(total)
+      setStatus('ready')
+    },
+    [accountId, debouncedKeyword, isAdmin, page, pageSize, queryClient]
+  )
 
   /**
    * Complete a pending order (admin only)
@@ -167,6 +190,29 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     }
   }, [enabled, debouncedKeyword, fetchBillingHistory, keyword])
 
+  useEffect(() => {
+    if (!enabled || loading || keyword !== debouncedKeyword) return
+    const watching = records.some(
+      (row) =>
+        row.payment_provider === 'platega' &&
+        (row.status === 'pending' || row.status === 'disputed')
+    )
+    if (!watching) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchBillingHistory('poll')
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [
+    enabled,
+    loading,
+    records,
+    keyword,
+    debouncedKeyword,
+    fetchBillingHistory,
+  ])
+
   return {
     records,
     total,
@@ -182,6 +228,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
-    refresh: fetchBillingHistory,
+    refresh: () => fetchBillingHistory(),
+    refreshAfterVerification: () => fetchBillingHistory('verified'),
   }
 }
