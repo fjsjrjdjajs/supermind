@@ -78,12 +78,13 @@ func TestMigrationMatrix(t *testing.T) {
 				})
 			}
 			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
+			require.True(t, DB.Migrator().HasTable(&PlategaBuyer{}))
 			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
 			legacyTopUp := TopUp{TradeNo: "legacy-platega-migration", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusPending, Amount: 15}
 			require.NoError(t, DB.Where("trade_no = ?", legacyTopUp.TradeNo).Delete(&TopUp{}).Error)
 			require.NoError(t, DB.Create(&legacyTopUp).Error)
 			t.Cleanup(func() { require.NoError(t, DB.Delete(&legacyTopUp).Error) })
-			require.NoError(t, DB.Migrator().DropTable(&PlategaAdjustment{}, &PlategaOrder{}))
+			require.NoError(t, DB.Migrator().DropTable(&PlategaAdjustment{}, &PlategaOrder{}, &PlategaBuyer{}))
 			setup := Setup{InitializedAt: 123}
 			require.NoError(t, DB.Create(&setup).Error)
 			plan := SubscriptionPlan{Title: "legacy", PriceAmount: 12.345678}
@@ -127,6 +128,7 @@ func TestMigrationMatrix(t *testing.T) {
 			require.NoError(t, DB.First(&migratedMetric, legacyMetric.Id).Error)
 			assert.Equal(t, legacyMetric, migratedMetric)
 			require.True(t, DB.Migrator().HasTable(&PlategaOrder{}))
+			require.True(t, DB.Migrator().HasTable(&PlategaBuyer{}))
 			require.True(t, DB.Migrator().HasTable(&PlategaAdjustment{}))
 			require.Equal(t, &legacyTopUp, GetTopUpByTradeNo(legacyTopUp.TradeNo))
 			var saved Setup
@@ -142,7 +144,26 @@ func TestMigrationMatrix(t *testing.T) {
 			require.NoError(t, DB.Create(&Task{TaskID: "long-group-task", Group: longGroup, UserId: 1}).Error)
 			require.NoError(t, DB.Create(&QuotaData{UserID: 1, Username: "user", ModelName: longModel, CreatedAt: 3600}).Error)
 			require.NoError(t, DB.Create(&PerfMetric{ModelName: longModel, Group: longGroup, BucketTs: 3600}).Error)
+			// Upgrade the last payment-link schema with a real order and a
+			// refund already recorded. Historic amounts may exceed today's cap.
+			link, payment, refund := "legacy-link", "legacy-transaction", "legacy-refund"
+			order := PlategaOrder{TradeNo: "legacy-link-order", LinkID: &link, TransactionID: &payment, Kopecks: 2_000_000, Refunded: 50_000, Revision: 2}
+			entry := PlategaAdjustment{TradeNo: order.TradeNo, RefundID: &refund, Refunded: order.Refunded, Delta: -100, Status: "partially_refunded"}
+			require.NoError(t, DB.Create(&order).Error)
+			require.NoError(t, DB.Create(&entry).Error)
+			t.Cleanup(func() {
+				require.NoError(t, DB.Delete(&entry).Error)
+				require.NoError(t, DB.Delete(&order).Error)
+			})
+			require.NoError(t, DB.Migrator().DropTable(&PlategaBuyer{}))
 			require.NoError(t, migrateDB())
+			require.True(t, DB.Migrator().HasTable(&PlategaBuyer{}))
+			savedOrder, err := PlategaByTrade(order.TradeNo)
+			require.NoError(t, err)
+			assert.Equal(t, &order, savedOrder)
+			var savedEntry PlategaAdjustment
+			require.NoError(t, DB.First(&savedEntry, entry.ID).Error)
+			assert.Equal(t, entry, savedEntry)
 
 			t.Run("case-sensitive metric buckets", func(t *testing.T) {
 				const name = "migration-case-model"

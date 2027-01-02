@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/SuperMind/supermind/common"
@@ -11,15 +12,17 @@ import (
 func TestPlategaLedgerDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			db := useMatrixDatabase(t, dialect, "platega_test_", &User{}, &TopUp{}, &PlategaOrder{}, &PlategaAdjustment{}, &Log{})
+			db := useMatrixDatabase(t, dialect, "platega_test_", &User{}, &TopUp{}, &PlategaBuyer{}, &PlategaOrder{}, &PlategaAdjustment{}, &Log{})
 			now := common.GetTimestamp()
 			merchant := uuid.NewString()
-			user := User{Username: "platega", Quota: common.MaxWalletQuota}
+			user := User{Username: "platega", Quota: common.MaxWalletQuota, Email: "not-an-address"}
 			require.NoError(t, db.Create(&user).Error)
 			reserve := func() *PlategaOrder {
 				o := &PlategaOrder{TradeNo: uuid.NewString(), MerchantID: merchant, Kopecks: 10000, ExpiresAt: now - 5, NextCheck: now - 5}
 				top := &TopUp{UserId: user.Id, Amount: 101, Money: 100, TradeNo: o.TradeNo, PaymentMethod: PaymentMethodPlatega, PaymentProvider: PaymentProviderPlatega, Status: common.TopUpStatusPending}
-				require.NoError(t, ReservePlatega(o, top))
+				email, err := ReservePlatega(o, top)
+				require.NoError(t, err)
+				require.Equal(t, strconv.Itoa(user.Id)+"@mail.ru", email)
 				return o
 			}
 			get := func(trade string) *PlategaOrder { o, err := PlategaByTrade(trade); require.NoError(t, err); return o }

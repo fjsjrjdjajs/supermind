@@ -2,6 +2,8 @@ package model
 
 import (
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/SuperMind/supermind/common"
 	"github.com/SuperMind/supermind/logger"
@@ -9,8 +11,16 @@ import (
 	"gorm.io/gorm"
 )
 
-// The provider handles one transaction per link. Nullable unique IDs allow
-// multiple orders awaiting a link or payment on all three supported databases.
+// The first checkout fixes the identifier for subsequent payments, even if
+// the customer later links or changes their profile address. This is never
+// a delivery or authentication address.
+type PlategaBuyer struct {
+	UserID int    `gorm:"primaryKey;autoIncrement:false"`
+	Email  string `gorm:"type:varchar(254);not null" json:"-"`
+}
+
+// Older orders use a single-use link. Direct checkouts have a transaction
+// ID only. Both columns remain nullable and unique across orders.
 type PlategaOrder struct {
 	TradeNo       string  `gorm:"primaryKey;type:varchar(64)"`
 	MerchantID    string  `gorm:"type:varchar(36)"`
@@ -44,13 +54,46 @@ func PlategaByTrade(trade string) (*PlategaOrder, error) {
 	return &p, err
 }
 
-func ReservePlatega(p *PlategaOrder, topup *TopUp) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
+func ReservePlatega(p *PlategaOrder, topup *TopUp) (string, error) {
+	var buyer PlategaBuyer
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		// Serialize the first purchase across application instances. Never
+		// take either identifier from the customer's checkout request.
+		var user User
+		if err := lockForUpdate(tx).Select("id", "email").Where("id = ?", topup.UserId).First(&user).Error; err != nil {
+			return err
+		}
+		email := strings.TrimSpace(user.Email)
+		if email == "" || len(email) > 254 || common.Validate.Var(email, "email") != nil {
+			email = strconv.Itoa(user.Id) + "@mail.ru"
+		}
+		if err := tx.Where(PlategaBuyer{UserID: user.Id}).Attrs(PlategaBuyer{Email: email}).FirstOrCreate(&buyer).Error; err != nil {
+			return err
+		}
 		if err := tx.Create(p).Error; err != nil {
 			return err
 		}
 		return tx.Create(topup).Error
 	})
+	return buyer.Email, err
+}
+
+// A callback may already have verified this transaction while the response
+// was in flight. Never overwrite that settlement or restart its polling.
+func SavePlategaTransaction(trade, transaction, checkout string, expiresAt int64) error {
+	result := DB.Model(&PlategaOrder{}).
+		Where("trade_no = ? AND link_id IS NULL AND transaction_id IS NULL AND revision = 0", trade).
+		Updates(map[string]any{
+			"transaction_id": transaction, "checkout_url": checkout,
+			"expires_at": expiresAt, "next_check": min(expiresAt, common.GetTimestamp()+120),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrPlategaStale
+	}
+	return nil
 }
 
 func SavePlategaLink(trade, link, checkout string) error {
@@ -129,8 +172,15 @@ func ApplyPlatega(p *PlategaOrder, transaction, status, refundID string, refunde
 		if o.Revision != p.Revision {
 			return ErrPlategaStale
 		}
-		if o.LinkID == nil || p.LinkID == nil || *o.LinkID != *p.LinkID || o.MerchantID != p.MerchantID ||
-			o.Kopecks != p.Kopecks || transaction == "" || (o.TransactionID != nil && *o.TransactionID != transaction) {
+		if o.MerchantID != p.MerchantID || o.Kopecks != p.Kopecks || transaction == "" ||
+			(o.TransactionID != nil && *o.TransactionID != transaction) {
+			return ErrPaymentMethodMismatch
+		}
+		if o.LinkID != nil {
+			if p.LinkID == nil || *o.LinkID != *p.LinkID {
+				return ErrPaymentMethodMismatch
+			}
+		} else if p.LinkID != nil || p.TransactionID == nil || *p.TransactionID != transaction {
 			return ErrPaymentMethodMismatch
 		}
 		if err := lockForUpdate(tx).Where("trade_no = ?", o.TradeNo).First(&top).Error; err != nil {

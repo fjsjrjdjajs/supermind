@@ -347,6 +347,9 @@ func validateNumericOrAddressOption(key string, value string) error {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "legal.support_contact" && !system_setting.IsValidSupportContact(value) {
+		return common.NewMessage("Enter an email address or a personal Telegram @username")
+	}
 	if key == checkinEnabled || key == "perf_metrics_setting.auto_test_models" {
 		if _, err := strconv.ParseBool(value); err != nil {
 			return common.NewMessage("Invalid value for setting {{key}}", map[string]any{"key": key})

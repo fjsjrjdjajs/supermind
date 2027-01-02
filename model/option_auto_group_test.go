@@ -93,6 +93,10 @@ func TestValidateOptionValueRejectsUnusableNumbersAndAddresses(t *testing.T) {
 		{"PayAddress", "ftp://pay.example.com"},
 		{"general_setting.docs_link", "javascript:alert(1)"},
 		{"general_setting.docs_link", "docs.example.com"},
+		{"legal.support_contact", "https://t.me/+invite"},
+		{"legal.support_contact", "support@example.com?bcc=other@example.com"},
+		{"legal.support_contact", "support@example.com\n"},
+		{"legal.support_contact", "@group/invite"},
 	} {
 		assert.Error(t, validateOptionValue(tc.key, tc.value), "%s=%q", tc.key, tc.value)
 	}
@@ -108,6 +112,9 @@ func TestValidateOptionValueRejectsUnusableNumbersAndAddresses(t *testing.T) {
 		{"TopUpLink", "http://shop.example.com/buy"},
 		{"general_setting.docs_link", ""},
 		{"general_setting.docs_link", "https://docs.example.com/start"},
+		{"legal.support_contact", ""},
+		{"legal.support_contact", "@support_agent"},
+		{"legal.support_contact", "support+payments@example.com"},
 	} {
 		assert.NoError(t, validateOptionValue(tc.key, tc.value), "%s=%q", tc.key, tc.value)
 	}
