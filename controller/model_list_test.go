@@ -598,6 +598,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 		}{
 			{`{"prompt_tokens":10,"total_tokens":26}`, false},
 			{`{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}`, true},
+			{`{"completion_tokens":16}`, true},
 		} {
 			probes <- probe{status: http.StatusOK, body: `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":` + tc.usage + `}`}
 			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
@@ -785,6 +786,12 @@ func TestChannelTestTimingAndOutputBounds(t *testing.T) {
 	assert.Equal(t, int64(250), sample.TtftMs)
 	assert.Equal(t, int64(750), sample.GenerationMs)
 	assert.Equal(t, int64(12), sample.OutputTokens)
+	// A provider may omit the totals used by an adaptor to normalize usage.
+	partial := &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI, PerformanceOutputTokens: 16}
+	direct := channelTestMeasurement(partial, sent, sent.Add(1600*time.Millisecond), true, 0)
+	assert.Equal(t, int64(16), direct.OutputTokens)
+	assert.Equal(t, int64(1600), direct.GenerationMs)
+
 	failed := channelTestMeasurement(info, sent, sent.Add(time.Second), false, 12)
 	assert.Zero(t, failed.OutputTokens)
 	assert.Zero(t, failed.GenerationMs)

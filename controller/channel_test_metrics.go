@@ -78,8 +78,14 @@ func channelTestMeasurement(info *relaycommon.RelayInfo, sent, finished time.Tim
 		sample.TtftMs = info.FirstResponseTime.Sub(sent).Milliseconds()
 		generation = finished.Sub(info.FirstResponseTime).Milliseconds()
 	}
-	if tokens > 0 && generation > 0 {
-		sample.OutputTokens = int64(tokens)
+	// Some adaptors recompute tokens from optional totals. Keep the
+	// provider's explicit count for monitoring when that calculation is empty.
+	output := int64(tokens)
+	if output <= 0 {
+		output = info.PerformanceOutputTokens
+	}
+	if output > 0 && generation > 0 {
+		sample.OutputTokens = output
 		sample.GenerationMs = generation
 	}
 	return sample
