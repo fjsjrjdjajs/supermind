@@ -216,6 +216,40 @@ it('refreshes visible Platega history automatically and stops on close or settle
   }
 })
 
+it('refreshes the wallet once when a Platega payment settled while history was closed', async () => {
+  const client = new QueryClient()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const pending = billingPage(1, 1)
+  Object.assign(pending.data.data.items[0], {
+    status: 'pending',
+    payment_method: 'platega',
+    payment_provider: 'platega',
+  })
+  const settled = structuredClone(pending)
+  settled.data.data.items[0].status = 'success'
+  const history = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValue(settled)
+  const { rerender } = render(dialog(true), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  })
+  await screen.findByText('Pending')
+  expect(invalidate).not.toHaveBeenCalled()
+  rerender(dialog(false))
+  rerender(dialog(true))
+  await screen.findByText('Success')
+  expect(invalidate).toHaveBeenCalledExactlyOnceWith({
+    queryKey: ['user', 'self'],
+  })
+  rerender(dialog(false))
+  rerender(dialog(true))
+  await waitFor(() => expect(history).toHaveBeenCalledTimes(3))
+  expect(invalidate).toHaveBeenCalledTimes(1)
+})
+
 it('refreshes the selected admin page and search without changing the operator’s balance cache for another buyer', async () => {
   useAuthStore.getState().auth.setUser({
     id: 8,

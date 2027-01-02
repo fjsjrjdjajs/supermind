@@ -59,6 +59,9 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const [keyword, setKeyword] = useState('')
   const debouncedKeyword = useDebounce(keyword)
   const requestIdRef = useRef(0)
+  // The dialog stays mounted while closed. Keep the last successful page
+  // so a payment settled in the meantime also refreshes the wallet.
+  const priorPayments = useRef(new Map<number, TopupRecord['status']>())
   const [loading, setLoading] = useState(false)
   // Keep the last successful page visible while refreshing. A failed
   // request must never be presented as an empty list of orders.
@@ -69,7 +72,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
    * Fetch billing history
    */
   const fetchBillingHistory = useCallback(
-    async (watched?: TopupRecord[]) => {
+    async (source: 'load' | 'poll' | 'verified' = 'load') => {
       const requestId = ++requestIdRef.current
       setLoading(true)
       const getHistory = isAdmin ? getAllBillingHistory : getUserBillingHistory
@@ -80,7 +83,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
       setLoading(false)
 
       if (!response || !isApiSuccess(response) || !response.data) {
-        if (!watched) {
+        if (source !== 'poll') {
           setRecords([])
           setTotal(0)
           setStatus('error')
@@ -96,21 +99,23 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
         return
       }
       const items = response.data.items || []
-      if (watched?.length) {
-        const statuses = new Map(items.map((item) => [item.id, item.status]))
-        const accountChanged = watched.some((old) => {
-          const status = statuses.get(old.id)
-          return (
-            (!isAdmin || old.user_id === accountId) &&
-            status !== undefined &&
-            status !== old.status
-          )
-        })
-        if (accountChanged) {
-          void queryClient?.invalidateQueries({
-            queryKey: selfQueryOptions.queryKey,
-          })
+      const payments = new Map<number, TopupRecord['status']>()
+      let accountChanged = false
+      for (const item of items) {
+        if (item.payment_provider !== 'platega') continue
+        if (isAdmin && item.user_id !== accountId) continue
+        const previous = priorPayments.current.get(item.id)
+        if (previous !== undefined && previous !== item.status) {
+          accountChanged = true
         }
+        payments.set(item.id, item.status)
+      }
+      priorPayments.current = payments
+      // An explicit payment check already refreshes the shared balance.
+      if (accountChanged && source !== 'verified') {
+        void queryClient?.invalidateQueries({
+          queryKey: selfQueryOptions.queryKey,
+        })
       }
       setRecords(items)
       setTotal(total)
@@ -187,15 +192,15 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
 
   useEffect(() => {
     if (!enabled || loading || keyword !== debouncedKeyword) return
-    const watched = records.filter(
+    const watching = records.some(
       (row) =>
         row.payment_provider === 'platega' &&
         (row.status === 'pending' || row.status === 'disputed')
     )
-    if (!watched.length) return
+    if (!watching) return
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void fetchBillingHistory(watched)
+        void fetchBillingHistory('poll')
       }
     }, 30_000)
     return () => window.clearInterval(timer)
@@ -224,5 +229,6 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     handleSearch,
     handleCompleteOrder,
     refresh: () => fetchBillingHistory(),
+    refreshAfterVerification: () => fetchBillingHistory('verified'),
   }
 }

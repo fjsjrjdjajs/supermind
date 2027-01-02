@@ -98,6 +98,7 @@ function AccountBillingHistory({
     handleSearch,
     handleCompleteOrder,
     refresh,
+    refreshAfterVerification,
   } = useBillingHistory({ enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
@@ -349,7 +350,7 @@ function AccountBillingHistory({
                           <div className='mt-4 flex justify-end'>
                             <PlategaCheck
                               trade={record.trade_no}
-                              refresh={refresh}
+                              refresh={refreshAfterVerification}
                             />
                           </div>
                         )}
