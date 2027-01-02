@@ -346,6 +346,7 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 			body   string
 			want   bool
 		}{
+			{types.RelayFormatOpenAI, `{"choices":[{"message":{"role":"assistant","content":null,"reasoning":"work"},"finish_reason":"length"}]}`, true},
 			{types.RelayFormatClaude, `{"type":"message","content":[{"type":"tool_use","name":"lookup"}]}`, true},
 			{types.RelayFormatGemini, `{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}`, true},
 			{types.RelayFormatOpenAIResponses, `{"status":"completed","output":[{"type":"message"}]}`, true},
@@ -454,6 +455,26 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
 	const perfPath = "/api/perf-metrics?model=checked-alias"
 	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default").ChannelTests)
+	t.Run("chat tests require a result or confirmed generation at the output limit", func(t *testing.T) {
+		for _, test := range []struct{ name, body string }{
+			{"empty stop", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"completion_tokens":16}}`},
+			{"missing output count", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"total_tokens":26}}`},
+			{"zero output", `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":0}}`},
+			{"wrong role", `{"choices":[{"message":{"role":"user","content":null},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"refusal", `{"choices":[{"message":{"role":"assistant","refusal":"blocked"},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"policy filter", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"content_filter"}],"usage":{"completion_tokens":16}}`},
+			{"refused reasoning", `{"choices":[{"message":{"role":"assistant","content":null,"reasoning":"partial","refusal":"blocked"},"finish_reason":"stop"}],"usage":{"completion_tokens":16}}`},
+			{"user reasoning", `{"choices":[{"message":{"role":"user","content":null,"reasoning":"partial"},"finish_reason":"length"}],"usage":{"completion_tokens":16}}`},
+			{"estimated output from another choice", `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"length"},{"message":{"role":"assistant","content":"other choice"},"finish_reason":"stop"}]}`},
+		} {
+			probes <- probe{body: test.body, status: http.StatusOK}
+			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+			require.NoError(t, result.localErr, test.name)
+			assert.False(t, result.measured, test.name)
+		}
+		assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default").ChannelTests)
+		assert.Equal(t, "listed", list()["checked-alias"].Availability.State)
+	})
 	rejected := testChannel(t.Context(), channel, root.Id, "", "", false)
 	require.Error(t, rejected.localErr)
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -469,6 +490,23 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 	assert.Equal(t, 50.0, measured.ChannelTests.Summary.SuccessRate)
 	assert.Nil(t, modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, "/api/perf-metrics?model=untested", "default").ChannelTests)
 	assert.Len(t, calls, 3)
+	t.Run("a short chat probe can finish before visible text", func(t *testing.T) {
+		model.RecordModelTest(channel, "checked-alias", false, time.Now(), false)
+		probes <- probe{status: http.StatusOK, body: `{"object":"chat.completion","model":"provider-name","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}}`}
+		result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+		require.NoError(t, result.localErr)
+		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+		details := modelSquareData[perfmetrics.QueryResult](t, GetPerfMetrics, perfPath, "default")
+		require.NotNil(t, details.ChannelTests)
+		assert.Equal(t, int64(3), details.ChannelTests.SampleCount)
+		assert.Equal(t, 66.67, details.ChannelTests.Summary.SuccessRate)
+		cards := modelSquareData[perfmetrics.SummaryAllResult](t, GetPerfMetricsSummary, "/api/perf-metrics/summary", "default")
+		require.NotNil(t, cards.ChannelTests)
+		require.Len(t, cards.ChannelTests.Models, 1)
+		assert.Equal(t, "checked-alias", cards.ChannelTests.Models[0].ModelName)
+		assert.Equal(t, int64(3), cards.ChannelTests.Models[0].SampleCount)
+		assert.Equal(t, details.ChannelTests.Summary, cards.ChannelTests.Summary)
+	})
 	broken := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
 	require.NoError(t, broken.localErr, "the legacy API checks only the first 8 KiB")
 	assert.Equal(t, "failed", list()["checked-alias"].Availability.State)
@@ -544,6 +582,29 @@ func TestCatalogAvailabilityUsesExistingChannelTests(t *testing.T) {
 		probes <- probe{body: body, status: 200, stream: true}
 		result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", true)
 		require.NoError(t, result.localErr)
+		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
+	})
+	t.Run("a provider with normalized chat usage also needs original evidence", func(t *testing.T) {
+		originalType := channel.Type
+		t.Cleanup(func() {
+			channel.Type = originalType
+			require.NoError(t, channel.Update())
+		})
+		channel.Type = constant.ChannelTypeXai
+		require.NoError(t, channel.Update())
+		for _, tc := range []struct {
+			usage    string
+			measured bool
+		}{
+			{`{"prompt_tokens":10,"total_tokens":26}`, false},
+			{`{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}`, true},
+		} {
+			probes <- probe{status: http.StatusOK, body: `{"choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":` + tc.usage + `}`}
+			result := testChannel(t.Context(), channel, root.Id, "checked-alias", "", false)
+			require.NoError(t, result.localErr)
+			require.Empty(t, probes)
+			assert.Equal(t, tc.measured, result.measured)
+		}
 		assert.Equal(t, "responding", list()["checked-alias"].Availability.State)
 	})
 	t.Run("a direct provider stream can confirm the tested model", func(t *testing.T) {
@@ -627,13 +688,17 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 		assert.NoError(t, common.DecodeJson(r.Body, &req))
 		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
 		assert.Equal(t, common.GetPointer(uint(16)), req.MaxTokens)
-		if calls.Add(1) == 3 {
+		if calls.Add(1) == 4 {
 			close(started)
 			<-r.Context().Done()
 			close(disconnected)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if req.Model == "limited" {
+			_, _ = io.WriteString(w, `{"model":"limited","choices":[{"message":{"role":"assistant","content":null},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":16,"total_tokens":26}}`)
+			return
+		}
 		if req.Model == "unavailable" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"error":{"code":"server_error","message":"Unavailable"}}`)
@@ -644,7 +709,7 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 	defer upstream.CloseClientConnections()
-	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "local", Key: "local", BaseURL: &upstream.URL, Models: "checked,unavailable", Group: "default", ModelMapping: common.GetPointer(`{"checked":"provider-name"}`)}
+	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "local", Key: "local", BaseURL: &upstream.URL, Models: "checked,limited,unavailable", Group: "default", ModelMapping: common.GetPointer(`{"checked":"provider-name"}`)}
 	require.NoError(t, db.Create(&channel).Error)
 	require.NoError(t, channel.AddAbilities(nil))
 	model.InvalidatePricingCache()
@@ -656,15 +721,17 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	h := modelPerformanceTestHandler{}
 	report, err := h.run(t.Context(), testModelPerformance, func(int, int) {})
 	require.NoError(t, err)
-	assert.Equal(t, modelTestCounts{Attempted: 2, Succeeded: 1, Failed: 1}, report)
-	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, modelTestCounts{Attempted: 3, Succeeded: 2, Failed: 1}, report)
+	assert.Equal(t, int32(3), calls.Load())
 	metrics := modelSquareData[perfmetrics.SummaryAllResult](t, GetDashboardPerfMetricsSummary, "/api/data/perf-metrics/summary", "")
 	require.NotNil(t, metrics.ChannelTests)
-	require.Len(t, metrics.ChannelTests.Models, 2)
+	require.Len(t, metrics.ChannelTests.Models, 3)
 	assert.Equal(t, "checked", metrics.ChannelTests.Models[0].ModelName)
 	assert.Equal(t, 100.0, metrics.ChannelTests.Models[0].SuccessRate)
-	assert.Equal(t, 0.0, metrics.ChannelTests.Models[1].SuccessRate)
-	assert.Equal(t, 50.0, metrics.ChannelTests.Summary.SuccessRate)
+	assert.Equal(t, "limited", metrics.ChannelTests.Models[1].ModelName)
+	assert.Equal(t, 100.0, metrics.ChannelTests.Models[1].SuccessRate)
+	assert.Equal(t, 0.0, metrics.ChannelTests.Models[2].SuccessRate)
+	assert.Equal(t, 66.67, metrics.ChannelTests.Summary.SuccessRate)
 	require.NoError(t, db.Take(&root).Error)
 	assert.Equal(t, 500, root.Quota)
 	assert.Zero(t, root.UsedQuota)
@@ -696,7 +763,7 @@ func TestScheduledPerformanceMeasuresWithoutCustomerUsage(t *testing.T) {
 	}
 	assert.False(t, (<-done).measured)
 	require.NoError(t, db.Model(&model.ChannelTestMetric{}).Count(&entries).Error)
-	assert.Equal(t, int64(2), entries)
+	assert.Equal(t, int64(3), entries)
 
 	upstream.Close()
 	unreachable := testModelPerformance(t.Context(), &channel, root.Id, "checked", constant.EndpointTypeOpenAI)

@@ -235,8 +235,8 @@ type RelayInfo struct {
 	// requestInferredToolKey is the tool-price key RecordRequestInferredToolCall
 	// billed for the current channel attempt.
 	requestInferredToolKey string
-	// PerformanceOutputTokens is captured by settlement and sampled once at
-	// the request boundary, independently of billing success or failure.
+	// Settlement captures output tokens for normal traffic. Chat tests
+	// retain the provider's original count before any local estimate.
 	PerformanceOutputTokens      int64
 	PerformanceBusinessRejection bool
 	// PerformanceOutcome carries provider results that are absent from the returned
@@ -1122,6 +1122,26 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 		info.convOptions = options
 	}
 	return options
+}
+
+// ObserveChatTestResponse preserves evidence that response normalization
+// can drop (refusal) or synthesize (the completion token count).
+func (info *RelayInfo) ObserveChatTestResponse(body []byte) {
+	if info == nil || !info.IsChannelTest || info.IsStream || info.RelayFormat != types.RelayFormatOpenAI {
+		return
+	}
+	response := ojson.ParseBytes(body)
+	choice := response.Get("choices.0")
+	if choice.Get("message.refusal").Str != "" || choice.Get("finish_reason").Str == constant.FinishReasonContentFilter {
+		info.PerformanceBusinessRejection = true
+		return
+	}
+	// Usage is shared across choices. It can only confirm the first
+	// assistant's generation when that choice was the only one.
+	tokens := response.Get("usage.completion_tokens")
+	if tokens.Type == ojson.Number && tokens.Int() > 0 && response.Get("choices.#").Int() == 1 {
+		info.PerformanceOutputTokens = tokens.Int()
+	}
 }
 
 // ObserveChatError retains only classification fields from an error inside

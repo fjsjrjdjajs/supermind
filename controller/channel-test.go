@@ -842,7 +842,17 @@ func catalogTestResponseConfirmed(info *relaycommon.RelayInfo, body []byte, outp
 	result := ojson.ParseBytes(body)
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
-		message := result.Get("choices.0.message")
+		choice := result.Get("choices.0")
+		message := choice.Get("message")
+		if message.Get("role").Str == "assistant" {
+			// A short test can use its entire budget on hidden reasoning.
+			if choice.Get("finish_reason").Str == constant.FinishReasonLength && info.PerformanceOutputTokens > 0 && outputTokens > 0 {
+				return true
+			}
+			if message.Get("reasoning").Str != "" {
+				return true
+			}
+		}
 		return message.Get("content").Str != "" || message.Get("content.0.text").Str != "" ||
 			message.Get("reasoning_content").Str != "" || message.Get("tool_calls.0.function.name").Str != ""
 	case types.RelayFormatClaude:
