@@ -15,6 +15,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createRouter,
+  createRootRoute,
+  createMemoryHistory,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeAll, expect, test, vi } from 'vitest'
@@ -22,6 +29,8 @@ import { afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { Search } from '@/components/search'
 import { SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { SearchProvider } from '@/context/search-provider'
+import { PaymentResourceLinks } from '@/features/legal/payment-resource-links'
+import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { AppSidebar } from '../app-sidebar'
@@ -47,15 +56,26 @@ beforeAll(() => {
   })
 })
 
-function renderSidebar() {
+function renderSidebar(status = {}, showWalletLinks = false) {
+  const client = new QueryClient()
+  client.setQueryData(STATUS_QUERY_KEY, status)
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory(),
+  })
   return render(
-    <SearchProvider>
-      <SidebarProvider>
-        <Search />
-        <SidebarTrigger />
-        <AppSidebar />
-      </SidebarProvider>
-    </SearchProvider>
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>
+        <SearchProvider>
+          <SidebarProvider>
+            <Search />
+            <SidebarTrigger />
+            <AppSidebar />
+            {showWalletLinks && <PaymentResourceLinks />}
+          </SidebarProvider>
+        </SearchProvider>
+      </RouterContextProvider>
+    </QueryClientProvider>
   )
 }
 
@@ -95,12 +115,12 @@ test('omits documentation when the setting is blank', () => {
   expect(screen.queryByRole('link', { name: 'Docs' })).toBeNull()
 })
 
-test('does not render the sidebar search trigger in the mobile drawer', async () => {
+test('keeps documentation and the resources menu reachable in the mobile drawer', async () => {
   window.innerWidth = 375
   useSystemConfigStore
     .getState()
     .setConfig({ docsLink: 'https://docs.example.com' })
-  renderSidebar()
+  renderSidebar({ support_contact: '@support_agent' })
   await userEvent.click(screen.getByRole('button', { name: 'Toggle Sidebar' }))
 
   await waitFor(() => {
@@ -115,6 +135,14 @@ test('does not render the sidebar search trigger in the mobile drawer', async ()
       })
     ).toHaveClass('hidden', 'md:flex')
   })
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Terms and support' })
+  )
+  expect(
+    await screen.findByRole('menuitem', {
+      name: 'Support contact @support_agent',
+    })
+  ).toHaveAttribute('href', 'https://t.me/support_agent')
 })
 
 test('keeps the sidebar search trigger on desktop', async () => {
@@ -180,4 +208,63 @@ test('a short landscape phone keeps navigation in a drawer instead of taking up 
   } finally {
     media.mockRestore()
   }
+})
+
+test('the resources menu opens from the icon rail and links to the configured documents and support account', async () => {
+  renderSidebar({
+    user_agreement_enabled: true,
+    privacy_policy_enabled: true,
+    support_contact: '@support_agent',
+  })
+  await userEvent.keyboard('{Control>}b{/Control}')
+  const trigger = screen.getByRole('button', {
+    name: 'Terms and support',
+  })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  const menu = within(await screen.findByRole('menu'))
+  for (const [name, href] of [
+    ['Model prices', '/pricing'],
+    ['Wallet and plans', '/wallet'],
+    ['User Agreement', '/user-agreement'],
+    ['Privacy Policy', '/privacy-policy'],
+    ['Support contact @support_agent', 'https://t.me/support_agent'],
+  ]) {
+    expect(menu.getByRole('menuitem', { name })).toHaveAttribute('href', href)
+  }
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(trigger).toHaveFocus())
+})
+
+test('the wallet shows configured resources, respects disabled pricing, and keeps payment details open', () => {
+  useSystemConfigStore
+    .getState()
+    .setConfig({ docsLink: 'https://docs.example.com' })
+  renderSidebar(
+    {
+      support_contact: 'billing+help@example.com',
+      user_agreement_enabled: true,
+      SidebarModulesAdmin: { console: { pricing: false } },
+    },
+    true
+  )
+  const panel = within(
+    screen.getByRole('navigation', { name: 'Pricing, terms and support' })
+  )
+  expect(panel.getByRole('link', { name: 'User Agreement' })).toHaveAttribute(
+    'target',
+    '_blank'
+  )
+  expect(panel.getByRole('link', { name: 'Docs' })).toHaveAttribute(
+    'href',
+    'https://docs.example.com'
+  )
+  expect(
+    panel.getByRole('link', {
+      name: 'Support contact billing+help@example.com',
+    })
+  ).toHaveAttribute('href', 'mailto:billing%2Bhelp@example.com')
+  expect(panel.queryByRole('link', { name: 'Privacy Policy' })).toBeNull()
+  expect(panel.queryByRole('link', { name: 'Model prices' })).toBeNull()
+  expect(panel.queryByRole('link', { name: 'Wallet and plans' })).toBeNull()
 })

@@ -140,3 +140,30 @@ test('refuses a system name of spaces and a docs link that is not a web address'
   ).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
+
+test('saves a direct payment support contact and rejects group invite URLs', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  renderFixture()
+  const contact = await screen.findByRole('textbox', {
+    name: 'Support contact',
+  })
+  fireEvent.change(contact, { target: { value: 'https://t.me/+invite' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(
+    await screen.findByText(
+      'Enter an email address or a personal Telegram @username'
+    )
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(contact, { target: { value: ' @support_agent ' } })
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith('/api/option/', {
+      key: 'legal.support_contact',
+      value: '@support_agent',
+    })
+  )
+  expect(put).toHaveBeenCalledTimes(1)
+})

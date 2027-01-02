@@ -81,6 +81,7 @@ function AccountBillingHistory({
 }: BillingHistoryDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const accountId = useAuthStore(({ auth }) => auth.user?.id)
   const {
     records,
     total,
@@ -323,15 +324,18 @@ function AccountBillingHistory({
                         </div>
                       </dl>
 
-                      {/* Admin Actions */}
-                      {platega && !isAdmin && record.status === 'pending' && (
-                        <div className='mt-4 flex justify-end'>
-                          <PlategaCheck
-                            trade={record.trade_no}
-                            refresh={refresh}
-                          />
-                        </div>
-                      )}
+                      {/* Admin history includes other buyers. Only the owner can
+                          ask Platega to verify a pending payment. */}
+                      {platega &&
+                        (!isAdmin || record.user_id === accountId) &&
+                        record.status === 'pending' && (
+                          <div className='mt-4 flex justify-end'>
+                            <PlategaCheck
+                              trade={record.trade_no}
+                              refresh={refresh}
+                            />
+                          </div>
+                        )}
                       {isAdmin && !platega && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>
                           <Button

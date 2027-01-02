@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { selfQueryOptions } from '@/hooks/use-self-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
@@ -33,12 +34,17 @@ import {
   MAX_WALLET_OPERATION_USD,
 } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getServerErrorSources,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
-import { getStatusConfig } from '../lib/billing'
+import { formatOrderPayment, getStatusConfig } from '../lib/billing'
 import {
   estimatePlategaQuota,
   getPlategaKopeckLimit,
+  getPlategaUSDPrice,
+  MAX_PLATEGA_RUB,
   quotePlategaUSD,
 } from '../lib/payment'
 import type { TopupInfo, TopupStatus } from '../types'
@@ -49,8 +55,6 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const client = useQueryClient()
-  const [usd, setUSD] = useState(Boolean(settings.usd_checkout))
-  const [value, setValue] = useState(usd ? '10' : String(settings.minimum))
   const previous = useRef<{ key: string; id: string } | null>(null)
   const units = getCurrencyDisplay().config.quotaPerUnit
   const maximumKopecks = Math.min(
@@ -61,14 +65,27 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
     settings.maximum,
     Math.floor(maximumKopecks / 100)
   )
+  const [usd, setUSD] = useState(() => {
+    if (!settings.usd_checkout) return false
+    const suggested = quotePlategaUSD('10', settings.rate, units)
+    return (
+      suggested !== null &&
+      suggested.kopecks >= settings.minimum * 100 &&
+      suggested.kopecks <= maximumKopecks
+    )
+  })
+  const [value, setValue] = useState(usd ? '10' : String(settings.minimum))
   const quote = usd ? quotePlategaUSD(value, settings.rate, units) : null
   const rubles = Number(value)
-  const kopecks = usd ? quote?.kopecks : rubles * 100
+  const kopecks = usd
+    ? (quote ?? getPlategaUSDPrice(value, settings.rate))?.kopecks
+    : rubles * 100
+  const limit = usd ? maximumKopecks : maximumRubles * 100
   const inRange =
     kopecks !== undefined &&
     Number.isSafeInteger(kopecks) &&
     kopecks >= settings.minimum * 100 &&
-    kopecks <= (usd ? maximumKopecks : maximumRubles * 100)
+    kopecks <= limit
   let quota: number | null = null
   if (inRange) {
     if (usd) {
@@ -77,34 +94,35 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
       quota = estimatePlategaQuota(rubles, settings.rate, units)
     }
   }
-  const overLimit = usd
-    ? Number(value.replace(',', '.')) > MAX_WALLET_OPERATION_USD
-    : rubles > maximumRubles
+  const range = t('Payment must be between {{min}} and {{max}} RUB', {
+    min: formatNumber(settings.minimum, locale),
+    max: formatNumber(limit / 100, locale),
+  })
   let hint = t('Invalid top-up amount')
-  if (overLimit) {
-    quota = null
-    hint = t('The maximum amount per operation is {{amount}}.', {
-      amount: usd
-        ? `${formatNumber(MAX_WALLET_OPERATION_USD, locale)} USD`
-        : `${formatNumber(maximumRubles, locale)} ₽`,
+  if (quota !== null) {
+    hint = t('Estimated wallet credit {{credit}}', {
+      credit: formatWalletAmount(quota, locale),
     })
-  } else if (quota !== null && kopecks !== undefined) {
-    const credit = formatWalletAmount(quota, locale)
-    hint = usd
-      ? t('Wallet credit {{credit}} · Pay {{amount}} ₽', {
-          credit,
-          amount: formatNumber(kopecks / 100),
-        })
-      : t('Estimated wallet credit {{credit}}', { credit })
+  } else if (
+    usd &&
+    maximumKopecks < MAX_PLATEGA_RUB * 100 &&
+    Number(value.replace(',', '.')) > MAX_WALLET_OPERATION_USD
+  ) {
+    hint = t('The maximum amount per operation is {{amount}}.', {
+      amount: `${formatNumber(MAX_WALLET_OPERATION_USD, locale)} USD`,
+    })
+  } else if (kopecks !== undefined && kopecks > limit) {
+    hint = t('The maximum amount per operation is {{amount}}.', {
+      amount: `${formatNumber(limit / 100, locale)} ₽`,
+    })
+  } else if (usd && kopecks !== undefined && kopecks < settings.minimum * 100) {
+    hint = t('Minimum {{amount}}', {
+      amount: `${formatNumber(settings.minimum, locale)} ₽`,
+    })
   } else if (!usd) {
     hint = t('Enter whole rubles from {{min}} to {{max}}', {
-      min: settings.minimum,
-      max: maximumRubles,
-    })
-  } else if (quote) {
-    hint = t('Payment must be between {{min}} and {{max}} RUB', {
-      min: settings.minimum,
-      max: formatNumber(maximumKopecks / 100, locale),
+      min: formatNumber(settings.minimum, locale),
+      max: formatNumber(maximumRubles, locale),
     })
   }
   const pay = useMutation({
@@ -135,6 +153,13 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
       window.location.assign(target.href)
     },
     onError: (err) => {
+      if (
+        getServerErrorSources(err).some(
+          (source) => source.code === 'PLATEGA_NEW_ORDER_REQUIRED'
+        )
+      ) {
+        previous.current = null
+      }
       void client.invalidateQueries({ queryKey: ['wallet-topup-info'] })
       handleServerError(
         err,
@@ -143,30 +168,43 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
     },
   })
   return (
-    <div className='flex flex-col gap-2.5'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <Label htmlFor='platega-amount'>
-          {usd ? t('Wallet credit in USD') : t('Platega payment in RUB')}
-        </Label>
-        {settings.usd_checkout && (
-          <Button
-            type='button'
-            variant='link'
-            size='sm'
-            disabled={pay.isPending}
-            onClick={() => {
-              setValue(usd ? String(settings.minimum) : '10')
-              setUSD(!usd)
-            }}
-          >
-            {usd ? t('Enter payment in RUB') : t('Enter credit in USD')}
-          </Button>
-        )}
-      </div>
-      <div className='flex flex-wrap gap-2'>
+    <div className='grid min-w-0 gap-4 @2xl/funds:grid-cols-[minmax(0,1.3fr)_minmax(16rem,1fr)] @2xl/funds:gap-6'>
+      <div className='flex min-w-0 flex-col justify-center gap-2.5'>
+        <div className='flex flex-wrap items-center justify-between gap-2'>
+          <Label htmlFor='platega-amount'>
+            {usd ? t('Wallet credit in USD') : t('Platega payment in RUB')}
+          </Label>
+          {settings.usd_checkout && (
+            <ToggleGroup
+              variant='outline'
+              size='sm'
+              aria-label={t('Currency')}
+              disabled={pay.isPending}
+              value={[usd ? 'USD' : 'RUB']}
+              onValueChange={([next]) => {
+                if (!next) return
+                setValue(next === 'USD' ? '10' : String(settings.minimum))
+                setUSD(next === 'USD')
+              }}
+            >
+              <ToggleGroupItem
+                value='USD'
+                aria-label={t('Enter credit in USD')}
+              >
+                USD
+              </ToggleGroupItem>
+              <ToggleGroupItem
+                value='RUB'
+                aria-label={t('Enter payment in RUB')}
+              >
+                RUB
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+        </div>
         <Input
           id='platega-amount'
-          className='min-w-32 flex-1'
+          className='w-full font-mono'
           type={usd ? 'text' : 'number'}
           inputMode={usd ? 'decimal' : 'numeric'}
           min={usd ? undefined : settings.minimum}
@@ -175,10 +213,50 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           aria-invalid={quota === null}
-          aria-describedby='platega-credit'
+          aria-describedby='platega-credit platega-range'
           disabled={pay.isPending}
         />
+        <div
+          id='platega-range'
+          className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs'
+        >
+          <span>{range}</span>{' '}
+          <span className='font-mono tabular-nums'>
+            {t('1 USD = {{rate}} ₽', {
+              rate: new Intl.NumberFormat(locale, {
+                maximumFractionDigits: 6,
+              }).format(Number(settings.rate)),
+            })}
+          </span>
+        </div>
+      </div>
+      <div className='bg-muted flex min-w-0 flex-col justify-center gap-2 rounded-md p-3'>
+        <div
+          className='flex flex-wrap items-center justify-between gap-x-3 gap-y-1'
+          aria-live='polite'
+        >
+          <span className='text-muted-foreground text-ui'>
+            {t('Amount due')}
+          </span>
+          <strong className='font-mono text-xl font-semibold tabular-nums'>
+            {quota !== null && kopecks !== undefined
+              ? formatOrderPayment(kopecks / 100, 'RUB', locale)
+              : '—'}
+          </strong>
+        </div>
+        <p
+          id='platega-credit'
+          aria-live='polite'
+          className={
+            quota === null
+              ? 'text-destructive text-xs wrap-anywhere'
+              : 'text-muted-foreground text-xs wrap-anywhere'
+          }
+        >
+          {hint}
+        </p>
         <Button
+          className='w-full'
           type='button'
           onClick={() => pay.mutate()}
           disabled={quota === null || pay.isPending}
@@ -186,19 +264,6 @@ export function PlategaPayment({ settings }: { settings: Settings }) {
           {t('Pay with Platega')}
         </Button>
       </div>
-      <p
-        id='platega-credit'
-        aria-live='polite'
-        className={
-          quota === null
-            ? 'text-destructive text-sm wrap-anywhere'
-            : 'text-muted-foreground text-sm wrap-anywhere'
-        }
-      >
-        {hint}
-        {' · '}
-        {t('1 USD = {{rate}} ₽', { rate: settings.rate })}
-      </p>
     </div>
   )
 }

@@ -219,18 +219,19 @@ export function PlategaCalculator(props: {
   const { t } = useTranslation()
   const { locale, price, percent } = useRateFormat()
   const [input, setInput] = useState('10')
-  const quote = quotePlategaUSD(
-    input,
-    props.rate ?? '',
-    getCurrencyDisplay().config.quotaPerUnit
-  )
-  const maximum = getPlategaKopeckLimit(props.rate ?? '')
-  const valid =
-    quote &&
-    Number.isInteger(props.minimum) &&
-    props.minimum >= 1 &&
-    quote.kopecks >= props.minimum * 100 &&
-    quote.kopecks <= maximum
+  const rate = props.rate ?? ''
+  const units = getCurrencyDisplay().config.quotaPerUnit
+  const quote = quotePlategaUSD(input, rate, units)
+  const maximum = getPlategaKopeckLimit(rate)
+  function inRange(kopecks?: number) {
+    return (
+      kopecks !== undefined &&
+      Number.isInteger(props.minimum) &&
+      props.minimum >= 1 &&
+      kopecks >= props.minimum * 100 &&
+      kopecks <= maximum
+    )
+  }
   const difference =
     props.rate && props.reference
       ? Number(props.rate) / Number(props.reference) - 1
@@ -282,6 +283,9 @@ export function PlategaCalculator(props: {
               type='button'
               size='sm'
               variant='outline'
+              disabled={
+                !inRange(quotePlategaUSD(String(n), rate, units)?.kopecks)
+              }
               aria-pressed={String(n) === input}
               className='aria-pressed:border-brand aria-pressed:bg-brand-subtle aria-pressed:text-signal font-mono'
               key={n}
@@ -300,7 +304,7 @@ export function PlategaCalculator(props: {
           {t('Amount due')}
           <ArrowRightIcon className='size-4' />
         </span>
-        {valid ? (
+        {quote && inRange(quote.kopecks) ? (
           <strong className='font-mono text-2xl font-semibold'>
             {money.format(quote.kopecks / 100)} ₽
           </strong>

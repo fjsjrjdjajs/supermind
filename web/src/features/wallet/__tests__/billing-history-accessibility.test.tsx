@@ -116,6 +116,39 @@ it('reads only when opened and distinguishes a failed history lookup from an emp
   }
 })
 
+it('lets an administrator check only their own pending Platega payment', async () => {
+  useAuthStore
+    .getState()
+    .auth.setUser({ id: 8, username: 'operator', role: ROLE.ADMIN })
+  const pending = billingPage(1, 2)
+  pending.data.data.items.forEach((row, i) => {
+    Object.assign(row, {
+      status: 'pending',
+      user_id: 7 + i,
+      payment_method: 'platega',
+      payment_provider: 'platega',
+    })
+  })
+  vi.spyOn(api, 'get').mockResolvedValue(pending)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { status: 'pending' } },
+  })
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      {dialog(true)}
+    </QueryClientProvider>
+  )
+  const verify = await screen.findByRole('button', { name: 'Check payment' })
+  expect(screen.queryByRole('button', { name: 'Complete Order' })).toBeNull()
+  await userEvent.click(verify)
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith('/api/user/platega/check', {
+      trade_no: 'order-1',
+    })
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
 it('does not expose administrator orders while personal history is loading', async () => {
   const user = { id: 1, username: 'history' }
   useAuthStore.getState().auth.setUser({ ...user, role: ROLE.ADMIN })

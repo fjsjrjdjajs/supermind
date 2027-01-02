@@ -30,6 +30,9 @@ import type { SystemOptionsResponse, SystemOptionWrite } from '../types'
 // These resources have independent caches in addition to the shared status.
 function dependentQueries(key: string): readonly (readonly string[])[] {
   if (key === 'Notice') return [['notice']]
+  if (key === 'ServerAddress') {
+    return [['platega-settings'], ['wallet-topup-info']]
+  }
   if (key === 'legal.user_agreement') return [['user-agreement']]
   if (key === 'legal.privacy_policy') return [['privacy-policy']]
   if (key.startsWith('checkin_setting.')) return [['checkin-status']]

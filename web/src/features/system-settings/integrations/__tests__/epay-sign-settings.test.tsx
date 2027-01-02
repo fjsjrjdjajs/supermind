@@ -392,6 +392,7 @@ describe('Epay signature type', () => {
 it('saves Platega separately without copying a stored secret into the form', async () => {
   const user = await openEpayTab()
   const settings = {
+    server_address: 'https://payments.example.org/gateway/',
     enabled: false,
     configured: true,
     merchant_id: '11111111-2222-4333-8444-555555555555',
@@ -421,7 +422,7 @@ it('saves Platega separately without copying a stored secret into the form', asy
   expect(key).toHaveAccessibleDescription(hint)
   fireEvent.change(merchant, { target: { value: settings.merchant_id } })
   expect(screen.getByLabelText('Callback URL')).toHaveValue(
-    `${window.location.origin}/api/platega/webhook`
+    'https://payments.example.org/gateway/api/platega/webhook'
   )
   await user.click(
     screen.getByRole('switch', { name: 'Enable Platega wallet payments' })
@@ -438,6 +439,36 @@ it('saves Platega separately without copying a stored secret into the form', asy
     })
   )
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('explains how to correct an invalid checkout address and permits disabling payments', async () => {
+  const user = await openEpayTab()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        enabled: true,
+        server_address: 'http://api.example.org',
+        rate: '100',
+        minimum: 100,
+      },
+    },
+  })
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  expect(
+    await screen.findByText(
+      'Set a public HTTPS server address in Site settings to accept Platega payments.'
+    )
+  ).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Copy callback URL' })).toBeNull()
+  expect(
+    screen.getByRole('link', { name: 'Documents and support settings' })
+  ).toHaveAttribute('href', '/system-settings/site/system-info')
+  expect(screen.getByText('Payments paused')).toBeVisible()
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Platega wallet payments' })
+  )
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
 })
 
 it('keeps unsaved Platega credentials scoped to their tab and guards the page until saved', async () => {
@@ -744,22 +775,55 @@ it('prevents a Platega minimum that would disable all payments at the active off
   await user.click(screen.getByRole('tab', { name: 'Platega' }))
   const minimum = await screen.findByLabelText('Minimum payment in RUB')
   const save = screen.getByRole('button', { name: 'Save' })
-  fireEvent.change(minimum, { target: { value: '800001' } })
+  fireEvent.change(minimum, { target: { value: '10001' } })
   expect(minimum).toHaveAttribute('aria-invalid', 'true')
-  expect(minimum).toHaveAccessibleDescription(/800,000/)
+  expect(minimum).toHaveAccessibleDescription(/10,000/)
   expect(save).toBeDisabled()
   await user.click(save)
   expect(post).not.toHaveBeenCalled()
-  fireEvent.change(minimum, { target: { value: '800000' } })
+  fireEvent.change(minimum, { target: { value: '10000' } })
   expect(save).toBeEnabled()
   fireEvent.change(minimum, { target: { value: '1000' } })
   expect(
-    screen.getByText('Payment must be between 1,000 and 800,000 RUB')
+    screen.getByText('Payment must be between 1,000 and 10,000 RUB')
   ).toBeVisible()
   fireEvent.change(screen.getByLabelText('Wallet credit in USD'), {
-    target: { value: '10000' },
+    target: { value: '125' },
   })
-  expect(screen.getByText('800,000.00 ₽')).toBeVisible()
+  expect(screen.getByText('10,000.00 ₽')).toBeVisible()
+})
+
+it('keeps the fixed RUB ceiling before an official rate is available and respects a lower manual limit', async () => {
+  const user = await openEpayTab()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        enabled: false,
+        auto_rate: true,
+        rate: '0.75',
+        minimum: 100,
+        cbr_valid: false,
+      },
+    },
+  })
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  expect(await screen.findByLabelText('Callback URL')).toHaveValue(
+    `${window.location.origin}/api/platega/webhook`
+  )
+  const minimum = screen.getByLabelText('Minimum payment in RUB')
+  const save = screen.getByRole('button', { name: 'Save' })
+  fireEvent.change(minimum, { target: { value: '10001' } })
+  expect(save).toBeDisabled()
+  fireEvent.change(minimum, { target: { value: '10000' } })
+  expect(save).toBeEnabled()
+  await user.click(
+    screen.getByRole('switch', { name: 'Use the Bank of Russia USD rate' })
+  )
+  expect(save).toBeDisabled()
+  expect(minimum).toHaveAccessibleDescription(/7,500/)
+  fireEvent.change(minimum, { target: { value: '7500' } })
+  expect(save).toBeEnabled()
 })
 
 it('switches Platega to the official rate and restores the saved manual rate', async () => {
@@ -857,6 +921,10 @@ it('loads the reference before setup, changes the period and previews a draft wi
   expect(screen.getByText('Draft rate')).toBeVisible()
   await user.click(screen.getByRole('button', { name: '$25' }))
   expect(screen.getByText('2,250.00 ₽')).toBeVisible()
+  fireEvent.change(rate, { target: { value: '250' } })
+  expect(screen.getByRole('button', { name: '$50' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '$25' })).toBeEnabled()
+  fireEvent.change(rate, { target: { value: '90' } })
   const credit = screen.getByLabelText('Wallet credit in USD')
   await user.clear(credit)
   await user.type(credit, '1')
