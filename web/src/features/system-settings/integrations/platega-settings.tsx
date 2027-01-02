@@ -38,7 +38,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { formatOrderPayment } from '@/features/wallet/lib/billing'
 import {
-  getPlategaRubleLimit,
+  getPlategaKopeckLimit,
   MAX_PLATEGA_RUB,
 } from '@/features/wallet/lib/payment'
 import { toIntlLocale } from '@/i18n/languages'
@@ -61,6 +61,7 @@ import {
 type Settings = {
   server_address?: string
   return_url_valid?: boolean
+  checkout_available?: boolean
   auto_rate: boolean
   cbr_valid: boolean
   cbr: { rate: string; date: string; checked_at: number }
@@ -200,9 +201,10 @@ export function PlategaSettings(props: {
   const rateForLimit = values.auto_rate
     ? values.enabled && values.cbr_valid && values.cbr?.rate
     : validRate
-  const maximum = rateForLimit
-    ? getPlategaRubleLimit(rateForLimit)
-    : MAX_PLATEGA_RUB
+  const maximumKopecks = rateForLimit
+    ? getPlategaKopeckLimit(rateForLimit)
+    : MAX_PLATEGA_RUB * 100
+  const maximum = Math.floor(maximumKopecks / 100)
   const minimum = values.minimum ?? 0
   const invalidMinimum =
     !Number.isInteger(minimum) || minimum < 1 || minimum > maximum
@@ -223,7 +225,9 @@ export function PlategaSettings(props: {
     values.return_url_valid !== false &&
     /^https:\/\//i.test(address) &&
     isValidTaskPublicAddress(address)
-  const paused = ratePaused || (query.data.enabled && !legacyAddress && !secure)
+  const available =
+    query.data.checkout_available ?? (!ratePaused && (legacyAddress || secure))
+  const paused = query.data.enabled && !available
   const callback =
     secure || legacyAddress
       ? `${resolveApiAddress(address)}/api/platega/webhook`
@@ -493,7 +497,7 @@ export function PlategaSettings(props: {
                 <FieldDescription>
                   {t('The maximum amount per operation is {{amount}}.', {
                     amount: formatOrderPayment(
-                      maximum,
+                      maximumKopecks / 100,
                       'RUB',
                       toIntlLocale(i18n.resolvedLanguage || i18n.language)
                     ),

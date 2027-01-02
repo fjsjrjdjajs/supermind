@@ -793,6 +793,35 @@ it('prevents a Platega minimum that would disable all payments at the active off
   expect(screen.getByText('10,000.00 ₽')).toBeVisible()
 })
 
+it('keeps an unavailable saved checkout paused until the corrected minimum is saved', async () => {
+  const user = await openEpayTab()
+  const saved = {
+    enabled: true,
+    auto_rate: false,
+    configured: true,
+    merchant_id: 'store',
+    minimum: 20000,
+    rate: '100',
+    checkout_available: false,
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: saved },
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { ...saved, minimum: 100, checkout_available: true },
+    },
+  })
+  await user.click(screen.getByRole('tab', { name: 'Platega' }))
+  const minimum = await screen.findByLabelText('Minimum payment in RUB')
+  expect(screen.getByText('Payments paused')).toBeVisible()
+  fireEvent.change(minimum, { target: { value: '100' } })
+  expect(screen.getByText('Payments paused')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Payments enabled')).toBeVisible()
+})
+
 it('keeps the fixed RUB ceiling before an official rate is available and respects a lower manual limit', async () => {
   const user = await openEpayTab()
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -801,7 +830,7 @@ it('keeps the fixed RUB ceiling before an official rate is available and respect
       data: {
         enabled: false,
         auto_rate: true,
-        rate: '0.75',
+        rate: '0.123456',
         minimum: 100,
         cbr_valid: false,
       },
@@ -821,9 +850,13 @@ it('keeps the fixed RUB ceiling before an official rate is available and respect
     screen.getByRole('switch', { name: 'Use the Bank of Russia USD rate' })
   )
   expect(save).toBeDisabled()
-  expect(minimum).toHaveAccessibleDescription(/7,500/)
-  fireEvent.change(minimum, { target: { value: '7500' } })
+  expect(minimum).toHaveAccessibleDescription(/1,234/)
+  expect(minimum).toHaveAttribute('max', '1234')
+  fireEvent.change(minimum, { target: { value: '1234' } })
   expect(save).toBeEnabled()
+  expect(
+    screen.getByText(/maximum amount per operation is RUB\s*1,234\.56/)
+  ).toBeVisible()
 })
 
 it('switches Platega to the official rate and restores the saved manual rate', async () => {

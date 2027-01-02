@@ -42,7 +42,7 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
     label: 'Pending',
   },
   failed: { variant: 'danger', label: 'Failed' },
-  disputed: { variant: 'warning', label: 'Disputed' },
+  disputed: { variant: 'warning', label: 'Payment under review' },
   partially_refunded: { variant: 'warning', label: 'Partially refunded' },
   refunded: { variant: 'warning', label: 'Refunded' },
   refund_review: { variant: 'danger', label: 'Refund needs review' },

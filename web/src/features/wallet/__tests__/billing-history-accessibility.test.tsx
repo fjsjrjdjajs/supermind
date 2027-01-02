@@ -139,6 +139,9 @@ it('lets an administrator check only their own pending Platega payment', async (
     </QueryClientProvider>
   )
   const verify = await screen.findByRole('button', { name: 'Check payment' })
+  expect(
+    screen.getByText('User ID: 7').closest('[data-slot=status-badge]')
+  ).toHaveClass('col-span-full')
   expect(screen.queryByRole('button', { name: 'Complete Order' })).toBeNull()
   await userEvent.click(verify)
   await waitFor(() =>
@@ -147,6 +150,123 @@ it('lets an administrator check only their own pending Platega payment', async (
     })
   )
   expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('refreshes visible Platega history automatically and stops on close or settlement', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    const client = new QueryClient()
+    const invalidate = vi.spyOn(client, 'invalidateQueries')
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    const pending = billingPage(1, 1)
+    Object.assign(pending.data.data.items[0], {
+      status: 'pending',
+      payment_provider: 'platega',
+      payment_method: 'platega',
+    })
+    const disputed = structuredClone(pending)
+    disputed.data.data.items[0].status = 'disputed'
+    const settled = structuredClone(pending)
+    settled.data.data.items[0].status = 'success'
+    const history = vi.spyOn(api, 'get').mockResolvedValue(pending)
+    const payment = vi.spyOn(api, 'post')
+    const { rerender } = render(dialog(true), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    })
+    await screen.findByText('Pending')
+    const url = history.mock.calls[0][0]
+    expect(url).toMatch(/^\/api\/user\/topup\/self\?/)
+    visibility.mockReturnValue('hidden')
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(history).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('visible')
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(invalidate).not.toHaveBeenCalled()
+    history.mockResolvedValueOnce({ data: { success: false } })
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(screen.getByText('Pending')).toBeVisible()
+    expect(screen.queryByText('Failed to load billing history')).toBeNull()
+    history.mockResolvedValue(disputed)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    const badge = screen.getByText('Payment under review')
+    expect(badge.closest('[aria-describedby]')).toHaveAccessibleDescription(
+      'We’re checking this payment automatically. Please don’t pay again.'
+    )
+    expect(invalidate).toHaveBeenCalledExactlyOnceWith({
+      queryKey: ['user', 'self'],
+    })
+    rerender(dialog(false))
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(history).toHaveBeenCalledTimes(4)
+    rerender(dialog(true))
+    await screen.findByText('Payment under review')
+    history.mockResolvedValue(settled)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(screen.getByText('Success')).toBeVisible()
+    expect(screen.queryByText(/checking this payment automatically/)).toBeNull()
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(history.mock.calls.map(([path]) => path)).toEqual(Array(6).fill(url))
+    expect(payment).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('refreshes the selected admin page and search without changing the operator’s balance cache for another buyer', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 8,
+    username: 'operator',
+    role: ROLE.ADMIN,
+  })
+  const client = new QueryClient()
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const second = billingPage(2, 11)
+  Object.assign(second.data.data.items[0], {
+    user_id: 7,
+    status: 'pending',
+    payment_method: 'platega',
+    payment_provider: 'platega',
+  })
+  const history = vi
+    .spyOn(api, 'get')
+    .mockImplementation(async (url: string) =>
+      new URL(url, 'http://localhost').searchParams.get('p') === '2'
+        ? second
+        : billingPage(1, 11)
+    )
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    render(
+      <QueryClientProvider client={client}>{dialog(true)}</QueryClientProvider>
+    )
+    await screen.findByText('order-0')
+    await userEvent.type(screen.getByRole('textbox'), 'order')
+    await waitFor(() =>
+      expect(history).toHaveBeenLastCalledWith(
+        expect.stringContaining('keyword=order')
+      )
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Go to next page' })
+    )
+    await screen.findByText('order-10')
+    const settled = structuredClone(second)
+    settled.data.data.items[0].status = 'success'
+    history.mockResolvedValueOnce(settled)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(screen.getByText('Success')).toBeVisible()
+    expect(history.mock.calls.slice(-2)).toEqual([
+      ['/api/user/topup?p=2&page_size=10&keyword=order'],
+      ['/api/user/topup?p=2&page_size=10&keyword=order'],
+    ])
+    expect(invalidate).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('does not expose administrator orders while personal history is loading', async () => {
@@ -458,7 +578,10 @@ it('keeps the complete Pancake order number available to copy and labels legacy 
   vi.spyOn(api, 'get').mockResolvedValue(page)
   const user = userEvent.setup()
   renderDialog()
-  expect(await screen.findByText(trade)).toBeVisible()
+  const number = await screen.findByText(trade)
+  expect(number).toBeVisible()
+  expect(number).toHaveClass('break-all')
+  expect(number.parentElement).toHaveClass('col-span-full')
   expect(screen.getByText('Waffo Pancake')).toBeVisible()
   expect(screen.getAllByText('Currency not recorded')).toHaveLength(PAGE_SIZE)
   await user.click(

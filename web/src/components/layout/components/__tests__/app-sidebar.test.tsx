@@ -90,6 +90,7 @@ test('keeps the configured documentation above the account, even in the icon rai
     .setConfig({ docsLink: ' https://docs.example.com ' })
   renderSidebar()
   const docs = await screen.findByRole('link', { name: 'Docs' })
+  expect(screen.queryByRole('button', { name: 'Terms and support' })).toBeNull()
   const profile = screen.getByTestId('profile-dropdown-sidebar')
   expect(profile.closest('[data-slot=sidebar-footer]')).toContainElement(docs)
   expect(

@@ -47,6 +47,14 @@ export function usePaymentResourceLinks(location: 'sidebar' | 'wallet') {
   const docs = useSystemConfigStore((s) => s.config.docsLink?.trim())
   const support = getSupportContactHref(status?.support_contact)
   const links: ResourceLink[] = []
+  if (
+    location === 'sidebar' &&
+    !status?.user_agreement_enabled &&
+    !status?.privacy_policy_enabled &&
+    !support
+  ) {
+    return links
+  }
   if (isVisible('/pricing')) {
     links.push({ label: t('Model prices'), href: '/pricing', icon: CoinsIcon })
   }

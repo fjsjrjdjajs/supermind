@@ -15,13 +15,16 @@ You should have received a copy of the GNU Affero General Public License
 along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
+import { QueryClientContext } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useContext, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
+import { selfQueryOptions } from '@/hooks/use-self-query'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getUserBillingHistory,
@@ -46,6 +49,8 @@ interface UseBillingHistoryOptions {
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const { enabled = true, initialPage = 1, initialPageSize = 10 } = options
   const isAdmin = useIsAdmin()
+  const accountId = useAuthStore(({ auth }) => auth.user?.id)
+  const queryClient = useContext(QueryClientContext)
 
   const [records, setRecords] = useState<TopupRecord[]>([])
   const [total, setTotal] = useState(0)
@@ -63,43 +68,56 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   /**
    * Fetch billing history
    */
-  const fetchBillingHistory = useCallback(async () => {
-    const requestId = ++requestIdRef.current
-    setLoading(true)
-    try {
-      const response = isAdmin
-        ? await getAllBillingHistory(page, pageSize, debouncedKeyword)
-        : await getUserBillingHistory(page, pageSize, debouncedKeyword)
-
+  const fetchBillingHistory = useCallback(
+    async (watched?: TopupRecord[]) => {
+      const requestId = ++requestIdRef.current
+      setLoading(true)
+      const getHistory = isAdmin ? getAllBillingHistory : getUserBillingHistory
+      const response = await getHistory(page, pageSize, debouncedKeyword).catch(
+        () => undefined
+      )
       if (requestId !== requestIdRef.current) return
+      setLoading(false)
 
-      if (isApiSuccess(response) && response.data) {
-        // Orders may age out of the history window between visits.
-        const total = response.data.total || 0
-        const lastPage = Math.max(1, Math.ceil(total / pageSize))
-        if (page > lastPage) {
-          setPage(lastPage)
-          return
+      if (!response || !isApiSuccess(response) || !response.data) {
+        if (!watched) {
+          setRecords([])
+          setTotal(0)
+          setStatus('error')
         }
-        setRecords(response.data.items || [])
-        setTotal(total)
-        setStatus('ready')
         return
       }
-      setRecords([])
-      setTotal(0)
-      setStatus('error')
-    } catch {
-      if (requestId !== requestIdRef.current) return
-      setRecords([])
-      setTotal(0)
-      setStatus('error')
-    } finally {
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
+
+      // Orders may age out of the history window between visits.
+      const total = response.data.total || 0
+      const lastPage = Math.max(1, Math.ceil(total / pageSize))
+      if (page > lastPage) {
+        setPage(lastPage)
+        return
       }
-    }
-  }, [debouncedKeyword, isAdmin, page, pageSize])
+      const items = response.data.items || []
+      if (watched?.length) {
+        const statuses = new Map(items.map((item) => [item.id, item.status]))
+        const accountChanged = watched.some((old) => {
+          const status = statuses.get(old.id)
+          return (
+            (!isAdmin || old.user_id === accountId) &&
+            status !== undefined &&
+            status !== old.status
+          )
+        })
+        if (accountChanged) {
+          void queryClient?.invalidateQueries({
+            queryKey: selfQueryOptions.queryKey,
+          })
+        }
+      }
+      setRecords(items)
+      setTotal(total)
+      setStatus('ready')
+    },
+    [accountId, debouncedKeyword, isAdmin, page, pageSize, queryClient]
+  )
 
   /**
    * Complete a pending order (admin only)
@@ -167,6 +185,29 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     }
   }, [enabled, debouncedKeyword, fetchBillingHistory, keyword])
 
+  useEffect(() => {
+    if (!enabled || loading || keyword !== debouncedKeyword) return
+    const watched = records.filter(
+      (row) =>
+        row.payment_provider === 'platega' &&
+        (row.status === 'pending' || row.status === 'disputed')
+    )
+    if (!watched.length) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchBillingHistory(watched)
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [
+    enabled,
+    loading,
+    records,
+    keyword,
+    debouncedKeyword,
+    fetchBillingHistory,
+  ])
+
   return {
     records,
     total,
@@ -182,6 +223,6 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
-    refresh: fetchBillingHistory,
+    refresh: () => fetchBillingHistory(),
   }
 }
